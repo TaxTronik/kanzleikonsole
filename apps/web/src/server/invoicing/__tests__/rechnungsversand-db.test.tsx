@@ -1,4 +1,5 @@
 // Fachkatalog: INV-STORNO-REFERENCE-001, INV-LIFECYCLE-FREEZE-001, MAIL-OUTBOX-001
+// Fachkatalog: INV-PORTAL-SHARING-001
 //
 // Versand, Storno und Fremdrechnung gegen PostgreSQL mit der App-Rolle: echte
 // Actions und Seiten, echte Belege (PDF und XML), echte Versandaufträge und der
@@ -30,7 +31,7 @@ vi.mock('@/server/auth/staff', () => ({
 }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: async () => m.session }));
 vi.mock('@/server/settings/module-page', () => ({
-  requireModulePage: async () => ({ invoiceMode: 'IN_APP' }),
+  requireStaffModulePage: async () => ({ invoiceMode: 'IN_APP' }),
 }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 vi.mock('@/server/container', async () => {
@@ -224,7 +225,8 @@ dbSuite('Rechnungsversand gegen PostgreSQL', () => {
     const mails = [];
     for (const row of rows) {
       const payload = parseMailOutboxPayload(row.payload);
-      const auftrag = mailOutboxDispatch(row, payload, {}, []);
+      if (row.kind !== 'DIRECT') throw new Error('Rechnungsmails gehen an Einzeladressen.');
+      const auftrag = mailOutboxDispatch({ ...row, kind: row.kind }, payload, {}, []);
       if (auftrag.kind !== 'DIRECT') throw new Error('Rechnungsmails gehen an Einzeladressen.');
       m.sendMail.mockClear();
       await sendTemplateMail(auftrag.options);
@@ -256,7 +258,7 @@ dbSuite('Rechnungsversand gegen PostgreSQL', () => {
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
-    owner = db.prismaOwner;
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     const suffix = randomUUID();
     tenantId = (
       await owner.tenant.create({
@@ -410,6 +412,76 @@ dbSuite('Rechnungsversand gegen PostgreSQL', () => {
     expect(mail!.text).toContain('Fälligkeit: 24.6.2026');
     expect(mail!.text).not.toContain('als PDF bei');
     expect(mail!.text).not.toMatch(/\n{3}/);
+  });
+
+  // Ein Einzelrecht (hier Lohn) kann nur den Beleg verbergen, nicht die Rechnung.
+  describe('Beleg, den die Person nicht sehen darf', () => {
+    const RECHTE = ['INVOICE_SEND', 'INVOICE_MANAGE'] as const;
+    let leitung: unknown;
+    beforeAll(async () => {
+      leitung = m.session;
+      const { id } = await owner.staffUser.create({
+        data: {
+          tenantId,
+          email: `versand-${randomUUID()}@example.test`,
+          fullName: 'Max Muster',
+          passwordHash: 'x',
+          roles: { create: { role: 'EMPLOYEE' } },
+          permissions: { create: RECHTE.map((permission) => ({ permission })) },
+        },
+      });
+      m.session = {
+        user: { tenantId, staffId: id, roles: ['EMPLOYEE'], permissions: [...RECHTE] },
+      } as unknown as StaffSession;
+    });
+    afterAll(() => {
+      m.session = leitung;
+    });
+    const verborgenerBeleg = async (clientId: string) =>
+      (
+        await owner.document.create({
+          data: {
+            tenantId,
+            clientId,
+            title: 'Beleg',
+            classification: 'GOBD_INVOICE',
+            mimeType: 'application/pdf',
+            requiresPayrollAccess: true,
+          },
+        })
+      ).id;
+
+    it('versendet nicht, statt den Mandanten ohne Beleg zu lassen', async () => {
+      await modul('EXTERNAL');
+      const { id: clientId } = await mandant();
+      const rechnung = await entwurf(clientId, {
+        format: 'PDF',
+        documentId: await verborgenerBeleg(clientId),
+      });
+      expect(await markSentAction(null, formular(rechnung.id))).toEqual({
+        ok: false,
+        error: expect.stringContaining('konnte nicht für den Mandanten freigegeben werden'),
+      });
+      expect(await status(rechnung.id)).toBe('DRAFT');
+      expect(await verschickt(rechnung.id)).toEqual([]);
+    });
+
+    it('verwirft keinen Entwurf, dessen Beleg in der Ablage stehen bliebe', async () => {
+      const { id: clientId } = await mandant();
+      const documentId = await verborgenerBeleg(clientId);
+      const rechnung = await entwurf(clientId, { documentId });
+      expect(await stornieren(rechnung.id)).toEqual({
+        ok: false,
+        error: expect.stringContaining('konnte nicht ausgeblendet werden'),
+      });
+      expect(await status(rechnung.id)).toBe('DRAFT');
+      expect(
+        await owner.invoice.findUniqueOrThrow({
+          where: { id: rechnung.id },
+          select: { documentId: true },
+        }),
+      ).toEqual({ documentId });
+    });
   });
 
   describe('Mail zur Fremdrechnung', () => {

@@ -23,7 +23,7 @@ import {
 } from '@taxone/core';
 import { ENDPUNKTE, UuidSchema } from '@taxtronik/fibu-contract';
 import { z } from 'zod';
-import { fibuPortalAktion } from '@/server/fibu/aktion';
+import { fibuPortalAktion } from '@/server/fibu/portal-aktion';
 import {
   taxoneAbgelehnt,
   taxoneEingabe,

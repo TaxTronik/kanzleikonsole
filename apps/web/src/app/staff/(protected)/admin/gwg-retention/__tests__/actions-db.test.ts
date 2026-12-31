@@ -16,8 +16,8 @@
 //   - K-01: Ein im Tax-CMS verknüpftes Dokument (Nachweis oder Anlage einer
 //     Ereignismeldung) wird mit festem Grund abgewiesen – ohne Vormerkung,
 //     Audit und Object-Store-Aufruf; die Verknüpfung bleibt offen.
-//   - kk-tcms-s11 (Produktentscheidung Rey Koxha, 21.10.2026): Ein GwG-Beleg,
-//     der als Nachweis gebunden war, gilt zugleich als steuerliche Unterlage.
+//   - Produktentscheidung Rey Koxha, 21.10.2026: Ein GwG-Beleg,
+//     der als Nachweis (oder an fibu) gebunden war, gilt zugleich als steuerliche Unterlage.
 //     Nach der Freigabe der Bindung weist die Aktion ihn bis zum Ablauf der
 //     GoBD-Frist der Steuerunterlage ab (fester Text, ohne Vormerkung, Audit
 //     und Bytes); nach Ablauf beider Fristen vernichtet sie ihn vollständig,
@@ -29,20 +29,23 @@
 //     Bestätigung ihres Ausweises anders oder ist sie keine mehr, werden Beleg und
 //     Prüfung trotzdem vernichtet. Vorher scheiterte der DB-Abschluss nach dem
 //     Löschen der Bytes, auch bei jeder Wiederholung.
+//   - Dasselbe gilt für Verweise anderer Tabellen auf die Version; je Tabelle prüft
+//     das packages/db/src/__tests__/gwg-vernichtung-verweise.test.ts.
 //
 // Die Aktion übersetzt eine Ablehnung des Claims in einen festen Text. Welchen
 // Datenbankfehler sie dabei übersetzt hat, hält der Spion an der Einordnung
 // (`isDatabaseError`) fest; geprüft wird er mit der gemeinsamen Prüfhilfe
-// (SQLSTATE und Meldung der Datenbank, kk-tcms-qual). Sonst bliebe der Test
+// (SQLSTATE und Meldung der Datenbank). Sonst bliebe der Test
 // auch grün, wenn der Claim aus einem anderen Grund scheitert (vor K-02 etwa
 // am Lesen von void).
 //
 //   DB_TESTS=1 (db_suite_env) pnpm exec vitest run --config vitest.db.config.ts \
 //     'src/app/staff/(protected)/admin/gwg-retention/__tests__/actions-db.test.ts'
-// Fachkatalog: GWG-RETENTION-DESTRUCTION-001, TCMS-NACHWEIS-001
+// Fachkatalog: GWG-RETENTION-DESTRUCTION-001, TCMS-NACHWEIS-001, FIBU-NACHWEIS-001
 // =============================================================================
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbAbgewiesen, erwarteDbFehler } from '@taxtronik/db/testing/db-fehler';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient, TxClient } from '@taxtronik/db';
 import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
@@ -110,8 +113,8 @@ import {
   tcmsNachweisSteuerfristText,
 } from '@/server/tcms/durchfuehrung/sperre';
 import { gobdRetentionYears, retentionUntilForYears } from '@taxtronik/storage';
+import { findDueGwgDeletionDocs } from '@/server/gwg/retention';
 import { confirmGwgCheckDeletionAction, confirmGwgDeletionAction } from '../actions';
-import { erwarteDbFehler } from '@taxtronik/db/testing/db-fehler';
 
 const DURCHF = 'cmvfgwgfix30000000001';
 
@@ -238,7 +241,8 @@ dbSuite('GwG-Pflichtvernichtung gegen PostgreSQL', () => {
   }
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({
         data: { slug: `gwg-fix3-${randomUUID()}`, name: 'GwG-Vernichtung fix3' },
@@ -317,6 +321,40 @@ dbSuite('GwG-Pflichtvernichtung gegen PostgreSQL', () => {
     const nachher = await owner.document.findUniqueOrThrow({ where: { id: beleg.id } });
     expect(nachher).toMatchObject({ title: 'VERNICHTET', gwgDestructionError: null });
     expect(await owner.documentVersion.count({ where: { documentId: beleg.id } })).toBe(0);
+  });
+
+  it('schließt auch einen Beleg ab, der vorher Quelle des Belegassistenten war', async () => {
+    const documentId = await allgemein(altMandant);
+    const version = await owner.documentVersion.findFirstOrThrow({ where: { documentId } });
+    const sourceHash = Buffer.from(version.sha256).toString('hex');
+    const hilfe = await owner.clientAssistanceCase.create({
+      data: {
+        tenantId,
+        clientId: altMandant,
+        kind: 'PROCEDURE',
+        title: 'Verfahrensdokumentation',
+        schemaSnapshot: {},
+        sourceDocumentVersionId: version.id,
+        sourceHash,
+      },
+    });
+    await owner.document.update({
+      where: { id: documentId },
+      data: { classification: 'GWG_EVIDENCE', documentTypeId: typGwg },
+    });
+
+    // Vorher hielt der Fremdschlüssel die Version fest, nachdem die Datei schon gelöscht war.
+    expect(await confirmGwgDeletionAction({ documentId })).toEqual({ ok: true });
+
+    expect(m.geloescht).toEqual([version.storageKey]);
+    expect(await owner.document.findUniqueOrThrow({ where: { id: documentId } })).toMatchObject({
+      title: 'VERNICHTET',
+      gwgDestroyedAt: expect.any(Date),
+      gwgDestructionError: null,
+    });
+    expect(
+      await owner.clientAssistanceCase.findUniqueOrThrow({ where: { id: hilfe.id } }),
+    ).toMatchObject({ sourceDocumentVersionId: null, sourceHash });
   });
 
   it.each([
@@ -536,7 +574,7 @@ dbSuite('GwG-Pflichtvernichtung gegen PostgreSQL', () => {
     return { id, verknuepfungId };
   }
 
-  it('kk-tcms-s11: ein früherer Nachweis wird nach der Freigabe erst nach Ablauf der steuerlichen Frist vernichtet', async () => {
+  it('ein früherer Nachweis wird nach der Freigabe erst nach Ablauf der steuerlichen Frist vernichtet', async () => {
     // Anlage 2019: GwG-Frist (Mandatsende 2019) seit 1.1.2025 abgelaufen, Steuerfrist bis 1.1.2030.
     const { id, verknuepfungId } = await fruehererNachweis(new Date('2019-01-15T00:00:00Z'));
     const steuerfrist = new Date('2030-01-01T00:00:00Z');
@@ -560,7 +598,98 @@ dbSuite('GwG-Pflichtvernichtung gegen PostgreSQL', () => {
     expect(await owner.tcmsDocumentReference.count({ where: { id: verknuepfungId } })).toBe(1);
   });
 
-  it('kk-tcms-s11: nach Ablauf beider Fristen vernichtet die Aktion den früheren Nachweis vollständig, samt freigegebenem Verweis', async () => {
+  /** Wie `fruehererNachweis`, mit Bindung an fibu. */
+  async function frueherInFibu(createdAt: Date) {
+    const id = await allgemein(altMandant, createdAt);
+    const { id: documentVersionId, sha256 } = await owner.documentVersion.findFirstOrThrow({
+      where: { documentId: id },
+    });
+    const { id: verknuepfungId } = await owner.fibuDocumentReference.create({
+      data: {
+        tenantId,
+        clientId: altMandant,
+        documentId: id,
+        documentVersionId,
+        sha256,
+        fibuSubject: 'BELEG',
+        fibuBelegZweck: 'FIBU_BELEG',
+        vonArt: 'KANZLEI',
+        vonId: admin,
+        createdBy: admin,
+      },
+    });
+    await owner.fibuDocumentReference.update({
+      where: { id: verknuepfungId },
+      data: { releasedAt: new Date(), releasedBy: admin, releaseReason: 'ENTFERNT' },
+    });
+    await owner.document.update({
+      where: { id },
+      data: { classification: 'GWG_EVIDENCE', documentTypeId: typGwg },
+    });
+    return { id, verknuepfungId };
+  }
+
+  it.each([
+    // GwG-Frist (Mandatsende 2019) jeweils seit 1.1.2025 abgelaufen.
+    ['2019', new Date('2030-01-01T00:00:00Z')],
+    ['2014', null],
+  ])(
+    'FIBU-NACHWEIS-001: ein früher an fibu gebundener Beleg von %s, Steuerfrist bis %s',
+    async (jahr, steuerfrist) => {
+      const { id, verknuepfungId } = await frueherInFibu(new Date(`${jahr}-03-01T00:00:00Z`));
+
+      expect(await confirmGwgDeletionAction({ documentId: id })).toEqual(
+        steuerfrist ? { ok: false, error: tcmsNachweisSteuerfristText(steuerfrist) } : { ok: true },
+      );
+      expect(m.eingeordnet, 'keine Ablehnung der Datenbank').toEqual([]);
+      expect(m.geloescht).toHaveLength(steuerfrist ? 0 : 1);
+      // Den Object-Lock einer steuerlichen Unterlage übersteuert die Aktion nicht.
+      expect([...m.bypass.values()]).toEqual(steuerfrist ? [] : [false]);
+      expect(await owner.fibuDocumentReference.count({ where: { id: verknuepfungId } })).toBe(
+        steuerfrist ? 1 : 0,
+      );
+    },
+  );
+
+  const STEUERLICHE_UNTERLAGEN = [
+    ['Tax-CMS', fruehererNachweis],
+    ['fibu', frueherInFibu],
+  ] as const;
+
+  it.each(STEUERLICHE_UNTERLAGEN)(
+    '%s: steht vor Ablauf der Steuerfrist nicht als löschreif an',
+    async (_herkunft, anlegen) => {
+      const { id } = await anlegen(new Date('2019-03-01T00:00:00Z'));
+      const faellig = await anlegen(new Date('2014-03-01T00:00:00Z'));
+      const liste = (await imTenant((tx) => findDueGwgDeletionDocs(tx))).map((z) => z.documentId);
+      expect(liste).not.toContain(id);
+      expect(liste).toContain(faellig.id);
+    },
+  );
+
+  it.each(STEUERLICHE_UNTERLAGEN)(
+    '%s: ein zurückdatiertes Anlagedatum verkürzt die Steuerfrist nicht',
+    async (_herkunft, anlegen) => {
+      const { id } = await anlegen(new Date('2019-03-01T00:00:00Z'));
+      await dbAbgewiesen(
+        imTenant(
+          (tx) =>
+            tx.$executeRaw`UPDATE document SET created_at = '2010-03-01' WHERE id = ${id}::uuid`,
+        ),
+        {
+          sqlState: '23001',
+          meldung: /^document: steuerliche Unterlage, Anlagedatum unveränderlich$/,
+        },
+      );
+      expect(await confirmGwgDeletionAction({ documentId: id })).toEqual({
+        ok: false,
+        error: tcmsNachweisSteuerfristText(new Date('2030-01-01T00:00:00Z')),
+      });
+      expect(m.geloescht).toEqual([]);
+    },
+  );
+
+  it('nach Ablauf beider Fristen vernichtet die Aktion den früheren Nachweis vollständig, samt freigegebenem Verweis', async () => {
     // Anlage 2014: Steuerfrist 1.1.2025 und GwG-Frist 1.1.2025 abgelaufen.
     const { id, verknuepfungId } = await fruehererNachweis(new Date('2014-03-01T00:00:00Z'));
 
@@ -577,7 +706,7 @@ dbSuite('GwG-Pflichtvernichtung gegen PostgreSQL', () => {
     expect(await audits(id, 'gwg.evidence.destroy')).toBe(1);
   });
 
-  it('kk-tcms-s11: der Stichtag der Datenbank ist der der GoBD-Höherstufung (Steuerunterlage, zehn Jahre)', async () => {
+  it('der Stichtag der Datenbank ist der der GoBD-Höherstufung (Steuerunterlage, zehn Jahre)', async () => {
     for (const iso of [
       '2014-03-01T00:00:00Z',
       '2019-01-01T00:00:00Z',

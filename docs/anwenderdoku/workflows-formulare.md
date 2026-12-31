@@ -85,9 +85,10 @@ Gehört zur Anforderung ein Formular, bleibt sie offen, bis der Mandant es
 abgesendet hat. Textantworten und Dateien davor gelten als Rückfrage oder
 Ergänzung. Über Antworten und abgesendete Formulare benachrichtigt TaxTronik die
 Person, die die Anforderung angelegt hat, ersatzweise die Zuständigen des Mandanten
-oder die Kanzleileitung. Mit dem Schließen der Anforderung sind diese Hinweise
-erledigt. Ist das Modul Formulare ausgeschaltet, sieht der Mandant das Formular
-nicht; seine Nachricht beantwortet dann die Anforderung.
+oder die Kanzleileitung. Schließen Sie die Anforderung oder öffnen Sie sie wieder,
+sind diese Hinweise und der auf eine abgewiesene Datei erledigt. Ist das Modul
+Formulare ausgeschaltet, sieht der Mandant das Formular nicht; seine Nachricht
+beantwortet dann die Anforderung.
 
 Der Status **Beantwortet** beendet nicht die interne Zusammenarbeit:
 Kanzleimitarbeiter können danach weiterhin Kommentare, Prüfhinweise und
@@ -102,6 +103,11 @@ Detailansicht über **Anforderung wieder öffnen** auditierbar auf **Offen**
 zurücksetzen. Stornierte Anforderungen bleiben terminal. Ein noch nicht
 abgesendetes verknüpftes Formular wird dann wieder freigegeben. Bereits
 übermittelte oder geprüfte Formulare bleiben unveränderlich.
+
+Weist die Virenprüfung eine Datei der Antwort oder des Formulars ab, bleibt die
+Anforderung **Beantwortet** und Sie erhalten einen Hinweis. Der Mandant liest im
+Portal, dass die Datei nicht ankam und Sie sich melden, falls sie noch einmal
+gebraucht wird. Soll er sie neu schicken, öffnen Sie die Anforderung wieder.
 
 ## 4. Formularvorlagen und Versand
 

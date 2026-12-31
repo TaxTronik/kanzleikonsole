@@ -9,7 +9,6 @@ const {
   gwgMock,
   detailMock,
   inboundMock,
-  researchMock,
   reportMock,
   legacyEnv,
 } = vi.hoisted(() => ({
@@ -19,7 +18,6 @@ const {
   gwgMock: vi.fn(),
   detailMock: vi.fn(),
   inboundMock: vi.fn(),
-  researchMock: vi.fn(),
   reportMock: vi.fn(),
   legacyEnv: { N8N_LEGACY_CALLBACKS_ENABLED: true },
 }));
@@ -40,7 +38,6 @@ vi.mock('@/server/n8n/operations', () => ({
   handleInboundRequestEmail: inboundMock,
 }));
 
-vi.mock('@/server/risk', () => ({ receiveResearchResult: researchMock }));
 vi.mock('@/server/logger', () => ({ log: { warn: vi.fn() } }));
 vi.mock('@/server/n8n/legacy-access', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/server/n8n/legacy-access')>()),
@@ -51,7 +48,6 @@ import { GET as getGwg } from '@/app/api/n8n/expiring-gwg-checks/route';
 import { GET as getOverdue } from '@/app/api/n8n/overdue-requests/route';
 import { GET as getDetail } from '@/app/api/n8n/request-detail/[id]/route';
 import { POST as postInbound } from '@/app/api/n8n/request-inbound/route';
-import { POST as postResearch } from '@/app/api/n8n/research-result/route';
 
 const TENANT_ID = randomUUID();
 const REQUEST_ID = randomUUID();
@@ -79,7 +75,6 @@ beforeEach(() => {
   gwgMock.mockResolvedValue({ count: 0, checks: [] });
   detailMock.mockResolvedValue({ id: REQUEST_ID });
   inboundMock.mockResolvedValue({ status: 200 });
-  researchMock.mockResolvedValue({ resultId: randomUUID() });
 });
 
 describe('Legacy-n8n-Aliase sind default-off', () => {
@@ -102,7 +97,6 @@ describe('Legacy-n8n-Aliase sind default-off', () => {
         { params: Promise.resolve({ id: REQUEST_ID }) },
       ),
       await postInbound(postRequest('/api/n8n/request-inbound', '{not even parsed')),
-      await postResearch(postRequest('/api/n8n/research-result', '{not even parsed')),
     ];
 
     for (const response of responses) {
@@ -116,7 +110,6 @@ describe('Legacy-n8n-Aliase sind default-off', () => {
     expect(gwgMock).not.toHaveBeenCalled();
     expect(detailMock).not.toHaveBeenCalled();
     expect(inboundMock).not.toHaveBeenCalled();
-    expect(researchMock).not.toHaveBeenCalled();
     expect(reportMock).not.toHaveBeenCalled();
   });
 });
@@ -146,22 +139,18 @@ describe('Legacy-n8n-Aliase melden ihre Nutzung für die Abschaltentscheidung', 
           message: 'Antwort',
         }),
       ),
-      await postResearch(
-        postRequest('/api/n8n/research-result', { tenantId: TENANT_ID, body: 'Ergebnis' }),
-      ),
     ];
   }
 
   it('meldet jede Route nach erfolgreicher Signaturprüfung', async () => {
     const responses = await callAllRoutes();
 
-    expect(responses.map((response) => response.status)).toEqual([200, 200, 200, 200, 200]);
+    expect(responses.map((response) => response.status)).toEqual([200, 200, 200, 200]);
     expect(reportMock.mock.calls).toEqual([
       ['overdue-requests'],
       ['expiring-gwg-checks'],
       ['request-detail'],
       ['request-inbound'],
-      ['research-result'],
     ]);
   });
 
@@ -170,7 +159,7 @@ describe('Legacy-n8n-Aliase melden ihre Nutzung für die Abschaltentscheidung', 
 
     const responses = await callAllRoutes();
 
-    expect(responses.map((response) => response.status)).toEqual([401, 401, 401, 401, 401]);
+    expect(responses.map((response) => response.status)).toEqual([401, 401, 401, 401]);
     expect(reportMock).not.toHaveBeenCalled();
   });
 });
@@ -186,24 +175,6 @@ describe('Legacy-n8n-Aliase entfernen Steuerzeichen wie die v1-Schnittstelle', (
     expect(inboundMock.mock.calls.map(([, { message }]) => message)).toEqual(['Zeile 1\nZeile 2']);
     expect((await route(NUL)).status).toBe(400);
     expect(inboundMock).toHaveBeenCalledOnce();
-  });
-
-  it('in Titel, Text und Quelle des Rechercheergebnisses', async () => {
-    const response = await postResearch(
-      postRequest('/api/n8n/research-result', {
-        tenantId: TENANT_ID,
-        title: `Titel${NUL}`,
-        body: `Text${NUL}`,
-        source: `Quelle${NUL}`,
-      }),
-    );
-    expect(response.status).toBe(200);
-    expect(researchMock).toHaveBeenCalledWith({
-      tenantId: TENANT_ID,
-      title: 'Titel',
-      body: 'Text',
-      source: 'Quelle',
-    });
   });
 });
 
@@ -280,28 +251,6 @@ describe('Legacy-n8n-Aliase reservieren erst nach Validierung', () => {
     vi.clearAllMocks();
     verifyMock.mockResolvedValue({ ...VERIFIED, body: '{invalid' });
     const invalid = await postInbound(postRequest('/api/n8n/request-inbound', '{invalid'));
-    expect(invalid.status).toBe(400);
-    expect(runReservedMock).not.toHaveBeenCalled();
-  });
-
-  it('deckt research-result ab', async () => {
-    const valid = await postResearch(
-      postRequest('/api/n8n/research-result', {
-        tenantId: TENANT_ID,
-        body: 'Rechercheergebnis',
-      }),
-    );
-    expect(valid.status).toBe(200);
-    expect(runReservedMock).toHaveBeenCalledOnce();
-
-    vi.clearAllMocks();
-    verifyMock.mockResolvedValue({
-      ...VERIFIED,
-      body: JSON.stringify({ body: 'Korrelation fehlt' }),
-    });
-    const invalid = await postResearch(
-      postRequest('/api/n8n/research-result', { body: 'Korrelation fehlt' }),
-    );
     expect(invalid.status).toBe(400);
     expect(runReservedMock).not.toHaveBeenCalled();
   });

@@ -86,15 +86,15 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
-async function pendingArchive(key = 'unique-attempt-1') {
+async function pendingArchive(name = 'unique-attempt-1') {
   const state = await transaction((tx) => readRiskArchiveStateTx(tx, tenantId, analysisId));
   return {
     tenantId,
     analysisId,
     expectedStateHash: riskArchiveStateHash(state),
     archivedAt: new Date(),
-    bucket: 'synthetic-gobd',
-    key,
+    bucket: 'gobd',
+    key: `tenants/${tenantId}/gobd/${name}`,
   };
 }
 const markingData = () => ({
@@ -367,7 +367,7 @@ describe('RISK-ARCHIVE-SNAPSHOT-001 real concurrent writers', () => {
     expect((await losingResult!)[0]!.status).toBe('rejected');
     expect(
       (await owner.riskAnalysis.findUniqueOrThrow({ where: { id: analysisId } })).archiveKey,
-    ).toBe('attempt-one');
+    ).toBe(first.key);
   });
 });
 
@@ -521,7 +521,10 @@ describe('RISK-ARCHIVE-SNAPSHOT-001 immutable DB boundary and retention exceptio
     );
     await dbAbgewiesen(
       transaction((tx) =>
-        tx.riskAnalysis.update({ where: { id: analysisId }, data: { archiveKey: 'replace' } }),
+        tx.riskAnalysis.update({
+          where: { id: analysisId },
+          data: { archiveKey: `tenants/${tenantId}/gobd/replace` },
+        }),
       ),
       /immutable/,
     );

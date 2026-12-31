@@ -1,7 +1,7 @@
 import 'server-only';
 
 // =============================================================================
-// Nachweise anhängen und entfernen (TCMS Stufe 3, Bereich C; Fachkatalog
+// Nachweise der Kanzlei ablegen (TCMS Stufe 3, Bereich C; Fachkatalog
 // TCMS-NACHWEIS-001). Bausteine für die Aktionen in
 // app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/[did]/actions.ts –
 // die Aktionen selbst laufen über tcmsKanzleiAktion (Gate, Akteur, Fehler).
@@ -12,31 +12,21 @@ import 'server-only';
 // Commit-Transaktion Audit `document.upload` und die offene Verknüpfung
 // (verweis.ts). Der Verweis an das Tax-CMS entsteht aus der gespeicherten
 // Version, nie aus dem Formular.
-//
-// Anhängen: Dienstaufruf außerhalb jeder Transaktion; Annahme → Nachweis-ID an
-// der Verknüpfung; eindeutige Ablehnung → Verknüpfung freigeben; offener
-// Ausgang (Zeitlimit, Transport, 5xx, Protokoll) → Verknüpfung bleibt
-// (im Zweifel schützen).
+// Anhängen und Entfernen am Dienst: nachweis-binden.ts.
 // =============================================================================
 
-import { createHash } from 'node:crypto';
 import type { TenantContext, TxClient } from '@taxtronik/db';
 import { withTenantContext } from '@taxtronik/db/tenant-context';
 import { classificationToTier, type ProtectionTier } from '@taxtronik/storage';
-import { TcmsNichtGefunden } from '@taxtronik/tcms-client';
-import {
-  ENDPUNKTE,
-  type DurchfuehrungDetail,
-  type NachweisErgebnis,
-  type NachweisVerweisEingabe,
-} from '@taxtronik/tcms-contract';
+import { ENDPUNKTE, type DurchfuehrungDetail } from '@taxtronik/tcms-contract';
+import { sha256 } from '@taxtronik/storage/sha256';
 import { ActionError } from '@/server/actions/action-error';
 import { audit } from '@/server/actions/audit';
 import type { StaffCtx } from '@/server/actions/staff-action';
 import { canAccessClientTx } from '@/server/auth/rbac';
 import { runJournaledUpload, uploadFailureCause } from '@/server/documents/journaled-upload';
 import { createDocumentWithVersion } from '@/server/documents/upload-helpers';
-import { log } from '@/server/logger';
+import { assertDocumentReleaseTx } from '@/server/gwg/document-release';
 import { tcmsTextBereinigen } from '@/server/tcms/zeichen';
 import type { TcmsDienst } from '@/server/tcms/aktion';
 import { tcmsDokumentHochgeladen } from '@/server/tcms/hochgeladen';
@@ -48,12 +38,8 @@ import {
   TCMS_AKTION_TEXTE,
   TCMS_KEIN_RECHT,
 } from '@/server/tcms/zustand';
-import {
-  nachweisVerknuepfenTx,
-  nachweisVerknuepfungBestaetigen,
-  nachweisVerknuepfungFreigeben,
-  type NachweisBezug,
-} from './verweis';
+import type { NachweisVerknuepft } from './nachweis-binden';
+import { nachweisVerknuepfenTx, type NachweisBezug } from './verweis';
 
 /** Herkunft im Speicher-Journal und im Audit. */
 export const NACHWEIS_UPLOAD_QUELLE = 'staff.tcms.nachweis';
@@ -63,11 +49,6 @@ export interface NachweisDatei {
   bytes: Buffer;
   fileName: string;
   mimeType: string;
-}
-
-export interface NachweisVerknuepft {
-  verknuepfungId: string;
-  verweis: NachweisVerweisEingabe;
 }
 
 // ---------------------------------------------------------------------------
@@ -96,121 +77,6 @@ function anhaengenText(fehler: unknown): string {
   return (
     aktionsFehlerAus(fehler, { keinRecht: 'DURCHFUEHREN', schreibend: true })?.error ??
     TCMS_AKTION_TEXTE.unklar
-  );
-}
-
-/**
- * Endpunkte zum Anhängen bzw. Entfernen eines Nachweises: Kanzlei
- * (Durchführung) oder Portal (Kontrollaufgabe, Integration TCMS Stufe 3).
- * Beide haben dieselben Parameter, Körper und Antworten.
- */
-type AnhaengenEndpunkt =
-  typeof ENDPUNKTE.nachweisAnhaengen | typeof ENDPUNKTE.portalAnlageAnhaengen;
-type EntfernenEndpunkt =
-  typeof ENDPUNKTE.nachweisEntfernen | typeof ENDPUNKTE.portalAnlageEntfernen;
-
-/**
- * Hängt den Verweis an (Dienst) und führt die Verknüpfung nach: Annahme →
- * Nachweis-ID setzen; eindeutige Ablehnung → freigeben; sonst offen lassen.
- * Wirft den Fehler des Dienstes weiter.
- */
-export async function nachweisAnhaengenUndBinden(
-  dienst: TcmsDienst,
-  ctx: TenantContext,
-  durchfuehrungId: string,
-  verknuepft: NachweisVerknuepft,
-  endpunkt: AnhaengenEndpunkt = ENDPUNKTE.nachweisAnhaengen,
-): Promise<NachweisErgebnis> {
-  let ergebnis: NachweisErgebnis;
-  try {
-    ({ daten: ergebnis } = await dienst.rufe(endpunkt, {
-      params: { durchfuehrungId },
-      body: { verweis: verknuepft.verweis },
-    }));
-  } catch (fehler) {
-    if (eindeutigAbgelehnt(fehler)) {
-      await nachweisVerknuepfungFreigeben(
-        ctx,
-        { verknuepfungId: verknuepft.verknuepfungId },
-        'NOT_ATTACHED',
-      ).catch((freigabeFehler: unknown) =>
-        log.error(
-          { component: 'tcms-nachweis', err: (freigabeFehler as Error)?.name ?? 'unbekannt' },
-          'tcms-nachweis: Verknüpfung nach Ablehnung nicht freigegeben (Sperre bleibt)',
-        ),
-      );
-    }
-    throw fehler;
-  }
-  const bestaetigt = await nachweisVerknuepfungBestaetigen(
-    ctx,
-    verknuepft.verknuepfungId,
-    ergebnis.nachweis.id,
-  ).catch(() => false);
-  if (!bestaetigt) {
-    // Die Sperre bleibt bestehen (offene Verknüpfung ohne Nachweis-ID).
-    log.error(
-      { component: 'tcms-nachweis', durchfuehrungId },
-      'tcms-nachweis: Nachweis-ID nicht an der Verknüpfung gesetzt',
-    );
-  }
-  return ergebnis;
-}
-
-/**
- * true, wenn die aktuelle Durchführung den Nachweis nicht mehr führt. Nur mit
- * lesbarer Antwort des Dienstes; ausgeblendete Nachweise zählen als vorhanden.
- */
-async function nachweisNichtMehrGefuehrt(
-  dienst: TcmsDienst,
-  ziel: { durchfuehrungId: string; nachweisId: string },
-  endpunkt: EntfernenEndpunkt,
-): Promise<boolean> {
-  const lesen =
-    endpunkt.name === ENDPUNKTE.portalAnlageEntfernen.name
-      ? ENDPUNKTE.portalAufgabeLesen
-      : ENDPUNKTE.durchfuehrungLesen;
-  try {
-    const { daten } = await dienst.rufe(lesen, {
-      params: { durchfuehrungId: ziel.durchfuehrungId },
-    });
-    return (
-      daten.nachweiseAusgeblendet === 0 && !daten.nachweise.some((n) => n.id === ziel.nachweisId)
-    );
-  } catch (fehler) {
-    protokolliereTcmsFehler({ komponente: 'tcms-aktion', endpunkt: lesen.name }, fehler);
-    return false;
-  }
-}
-
-/**
- * Entfernt einen Nachweis im Tax-CMS und gibt danach die Verknüpfung frei. Ein
- * 404 zu einem hier noch gebundenen Nachweis, den die Durchführung nicht mehr
- * führt, heißt „bereits entfernt“ (die Antwort des ersten Versuchs ging
- * verloren) und endet ebenso mit der Freigabe.
- */
-export async function nachweisEntfernenUndFreigeben(
-  dienst: TcmsDienst,
-  ctx: TenantContext,
-  ziel: { mandantId: string; durchfuehrungId: string; nachweisId: string },
-  endpunkt: EntfernenEndpunkt = ENDPUNKTE.nachweisEntfernen,
-): Promise<void> {
-  try {
-    await dienst.rufe(endpunkt, {
-      params: { durchfuehrungId: ziel.durchfuehrungId, nachweisId: ziel.nachweisId },
-    });
-  } catch (fehler) {
-    if (!(fehler instanceof TcmsNichtGefunden)) throw fehler;
-    if (!(await nachweisNichtMehrGefuehrt(dienst, ziel, endpunkt))) throw fehler;
-    // Ohne eigene Verknüpfung bleibt es beim 404 (fremder oder erfundener Nachweis).
-    if ((await nachweisVerknuepfungFreigeben(ctx, ziel, 'REMOVED')) === 0) throw fehler;
-    return;
-  }
-  await nachweisVerknuepfungFreigeben(ctx, ziel, 'REMOVED').catch((fehler: unknown) =>
-    log.error(
-      { component: 'tcms-nachweis', err: (fehler as Error)?.name ?? 'unbekannt' },
-      'tcms-nachweis: Verknüpfung nach Entfernen nicht freigegeben (Sperre bleibt)',
-    ),
   );
 }
 
@@ -247,8 +113,8 @@ export async function nachweisVorpruefung(
 }
 
 /** SHA-256 (hex) der Bytes, um denselben Inhalt nicht doppelt anzuhängen. */
-export function sha256Hex(bytes: Buffer): string {
-  return createHash('sha256').update(bytes).digest('hex');
+export async function sha256Hex(bytes: Buffer): Promise<string> {
+  return (await sha256(bytes)).toString('hex');
 }
 
 /** Nachweis derselben Durchführung mit gleichem Inhalt oder Dokument (Anzeige der Meldung). */
@@ -299,6 +165,11 @@ async function uploadPruefenTx(
   if (!mandant || !(await canAccessClientTx(tx, g.session, bezug.mandantId))) {
     throw new ActionError('Mandant nicht gefunden.');
   }
+  // GWG-ACTIVATION-GATE-001: vor dem Object-Write.
+  await assertDocumentReleaseTx(tx, {
+    clientId: bezug.mandantId,
+    classification: NACHWEIS_KLASSIFIKATION,
+  });
   const typ = await tx.documentType.findFirst({
     where: {
       tenantId: bezug.tenantId,
@@ -401,13 +272,12 @@ export async function nachweisDateiAblegen(
   } catch (fehler) {
     throw uploadFailureCause(fehler);
   }
-  // kk-tcms-s11: dasselbe n8n-Ereignis wie jeder Upload, nach dem Commit.
+  // Dasselbe n8n-Ereignis wie jeder Upload, nach dem Commit.
   await tcmsDokumentHochgeladen({
     tenantId: bezug.tenantId,
     mandantId: bezug.mandantId,
     dokumentId: ablage.dokumentId,
     classification: NACHWEIS_KLASSIFIKATION,
-    quelle: 'tcms-nachweis',
   });
   return ablage;
 }

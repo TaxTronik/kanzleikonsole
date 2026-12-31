@@ -10,8 +10,19 @@ BEGIN
     IS DISTINCT FROM
     ROW(OLD.id,OLD.document_id,OLD.version_no,OLD.storage_bucket,OLD.storage_key,
         OLD.storage_version_id,OLD.sha256,OLD.size_bytes,OLD.created_at,OLD.created_by_id)
-    -- Hoeherstufung: dieselben Bytes als geschuetzte Kopie mit eigener Objektversion.
-    AND NOT (NOT OLD.immutable AND NEW.immutable
+    -- Abschluss der Virenprüfung: Die Datei erhält ihre Fassung im Speicher, sonst nichts.
+    AND NOT (OLD.scan_status = 'PENDING' AND OLD.storage_version_id IS NULL
+        AND ROW(NEW.id,NEW.document_id,NEW.version_no,NEW.storage_bucket,NEW.storage_key,
+                NEW.sha256,NEW.size_bytes,NEW.created_at,NEW.created_by_id)
+            IS NOT DISTINCT FROM
+            ROW(OLD.id,OLD.document_id,OLD.version_no,OLD.storage_bucket,OLD.storage_key,
+                OLD.sha256,OLD.size_bytes,OLD.created_at,OLD.created_by_id))
+    -- Hoeherstufung oder Wechsel zwischen den Buckets ohne Frist: dieselben Bytes als Kopie mit
+    -- eigener Objektversion.
+    AND NOT (NOT OLD.immutable
+        AND (NEW.immutable
+             OR (OLD.storage_bucket, NEW.storage_bucket)
+                IN (('general', 'staff-private'), ('staff-private', 'general')))
         AND NEW.storage_version_id IS NOT NULL AND NEW.storage_version_id <> ''
         AND ROW(NEW.id,NEW.document_id,NEW.version_no,NEW.sha256,NEW.size_bytes,
                 NEW.created_at,NEW.created_by_id)

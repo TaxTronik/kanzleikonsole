@@ -34,7 +34,9 @@ async function main() {
   process.stdout.write(
     '[verify:deploy] Prüfe Prod-Konfiguration (S3/Object-Lock/ClamAV/Roundtrip)…\n',
   );
-  const report = await checkDeployReadiness({ clamavScanBytes });
+  // Das Argument gibt nur der Rollback auf einen Stand ohne `staff-private` (scripts/ops/rollback.sh).
+  const generalAusgesetzt = process.argv.includes('--general-ausgesetzt');
+  const report = await checkDeployReadiness({ clamavScanBytes, generalAusgesetzt });
 
   for (const c of report.checks) {
     process.stdout.write(

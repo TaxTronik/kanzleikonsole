@@ -34,7 +34,6 @@ declare module 'next-auth' {
       clientId?: string;
       sessionIssuedAt?: number;
       sessionIssuedAtMs?: number;
-      sessionOriginContactId?: string;
     };
   }
 }
@@ -48,7 +47,7 @@ declare module 'next-auth/jwt' {
     permissions?: string[];
     authMethod?: 'totp' | 'backup_code' | 'dev_skip_totp' | 'security_key';
     authRevision?: number;
-    contactId?: string;
-    clientId?: string;
+    // Portal: Geheimnis der Sitzung (server/auth/portal-session.ts)
+    portalSession?: string;
   }
 }

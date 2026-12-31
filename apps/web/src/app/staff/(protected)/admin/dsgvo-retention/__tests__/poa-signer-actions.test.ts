@@ -21,7 +21,6 @@ vi.mock('@/server/actions/staff-action', async () => ({
     )
   ).createActionRunner(m.staffActionGuard),
 }));
-vi.mock('@/server/auth/revocation', () => ({ revokeAllSessions: vi.fn() }));
 vi.mock('@/server/dsgvo/anonymize-contact', () => ({
   anonymizeContactInTx: vi.fn(),
   isAnonymizedContactEmail: vi.fn(),

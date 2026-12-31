@@ -118,7 +118,7 @@ const BEGRUENDUNG = 'Live-Test Bereich B: Bewertung und Frequenz mit der Kanzlei
   }
 
   beforeAll(async () => {
-    ({ prismaOwner: owner } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     await owner.tenant.deleteMany({ where: { id: DEMO.tenant } });
     await owner.tenant.create({
       data: { id: DEMO.tenant, slug: `tcms-demo-b-${randomUUID()}`, name: 'Kanzlei Muster (Demo)' },

@@ -4,7 +4,7 @@ import type { Metadata } from 'next';
 import { InboundDetail } from '@taxone/ui';
 import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite } from '@/server/fibu/portal-seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import {
   assignInboundAccount,

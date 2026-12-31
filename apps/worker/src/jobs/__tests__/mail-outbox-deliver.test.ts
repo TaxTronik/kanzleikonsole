@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   process: vi.fn(),
+  verteilen: vi.fn(),
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
@@ -15,6 +16,7 @@ vi.mock('../../notify', () => ({ notify: vi.fn() }));
 vi.mock('../../prisma-owner', () => ({ prismaOwner: {} }));
 vi.mock('../../tenant-context', () => ({ withWorkerTenantContext: vi.fn() }));
 vi.mock('../mail-outbox', () => ({ processMailOutbox: h.process }));
+vi.mock('../taxone-rueckfrage', () => ({ rueckfragenVerteilen: h.verteilen }));
 
 import type { TenantRun } from '../../tenant-run';
 import { processors } from './mocks/bullmq';
@@ -77,6 +79,16 @@ describe('mail-outbox-deliver: Ausgang des Laufs', () => {
     h.process.mockImplementation(batch(0, 25));
     await expect(deliver()).rejects.toThrow('mail-outbox-deliver: 200 Einträge fehlgeschlagen');
     expect(h.process).toHaveBeenCalledTimes(8);
+  });
+
+  it('ersetzt Aufträge an die Betreuung vor der Zustellung; ein Fehler hält sie nicht auf', async () => {
+    h.verteilen.mockImplementationOnce(async (run: TenantRun) => {
+      expect(h.process).not.toHaveBeenCalled();
+      run.record({ tenantId: 'tenant-1' }, new Error('kaputt'));
+    });
+    h.process.mockImplementationOnce(batch(2));
+    await expect(deliver()).rejects.toThrow('mail-outbox-deliver: 1 Eintrag fehlgeschlagen');
+    expect(h.process).toHaveBeenCalledTimes(1);
   });
 
   it('endet ohne Fehler mit den Summen', async () => {

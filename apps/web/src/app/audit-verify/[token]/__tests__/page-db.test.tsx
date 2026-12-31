@@ -61,8 +61,8 @@ class StubTsa implements TimestampPort {
 
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
 // Erst beim Zugriff der Seite aufgelöst: Die Klasse entsteht nach dem Mock.
-vi.mock('@/server/container', () => ({
-  get evidenceService() {
+vi.mock('@/server/audit-access/chain-service', () => ({
+  get chainService() {
     return new EvidenceService(new StubTsa());
   },
 }));

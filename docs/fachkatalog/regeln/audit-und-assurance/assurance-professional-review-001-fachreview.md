@@ -127,6 +127,9 @@ Codeverweise aus Basis- und Zielstand. Auch ein ausschließlich im Katalog
 referenzierter Buildpfad kann damit nachvollziehbar verhaltensneutral geändert
 werden. Bereits erfasste Ausnahmen bleiben unveränderlich erhalten, wenn eine
 Codeverknüpfung später entfällt; fremde neue Pfade werden weiter abgewiesen.
+Ohne Zuordnung bleiben reine Teständerungen: Außer Testdateien ist kein Fachpfad
+betroffen, und keine geänderte Datei ist Nachweis einer Regel (`test_refs`).
+Fixtures und Shell-Tests zählen nicht als Testdatei.
 Die statischen Fachpfade stehen in `docs/fachkatalog/pfade.json`. Das Diff-Gate
 lädt die Datei beim Start und bricht bei unbekannten Feldern, unsicheren oder
 doppelten Pfaden und Hinweisen zu nicht gelisteten Pfaden ab. Das Werkzeug ist

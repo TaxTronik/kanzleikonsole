@@ -270,7 +270,7 @@ describeWithDatabase('R-11: gebündelter Notification-Pfad', () => {
   it.each([
     'SYSTEM_AUDIT_ARCHIVE_BACKLOG',
     'SYSTEM_STORAGE_CLEANUP_BACKLOG',
-    // RT3D-K-01 (kk-tcms-fix5): Object-Lock gebundener GwG-Belege.
+    // RT3D-K-01: Object-Lock gebundener GwG-Belege.
     'SYSTEM_GWG_OBJECT_LOCK_BACKLOG',
   ] as const)('B14: legt %s je Empfänger und UTC-Tag höchstens einmal neu an', async (kind) => {
     const fixture = await createFixture(`backlog-${kind.toLowerCase()}`);

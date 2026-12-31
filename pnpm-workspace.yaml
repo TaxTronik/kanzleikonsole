@@ -88,9 +88,10 @@ overrides:
   vite: '8.4.0'
   # tmp 0.2.6 is vulnerable (GHSA-7c78-jf6q-g5cm); force the patched release.
   tmp: '0.2.7'
-  # js-yaml <4.3.2 erlaubt CPU-DoS ueber leere Merge-Quellen
-  # (GHSA-2883-xcg3-v3hh); den gepatchten v4-Stand auch transitiv erzwingen.
-  js-yaml: '4.3.2'
+  # js-yaml <4.3.3 erlaubt CPU- und Speicher-DoS ueber leere Merge-Quellen
+  # und Aliasse in Listenschluesseln (GHSA-2883-xcg3-v3hh, GHSA-2xrw-5p2q-h55j);
+  # den gepatchten v4-Stand auch transitiv erzwingen.
+  js-yaml: '4.3.3'
   # Auch Mailparser und Auth.js muessen die SMTP-/Addressparser-Fixes erhalten
   # (u. a. GHSA-v53p-9fqp-m79j, GHSA-g57g-f23g-4646; ab 10.1.4 GHSA-85x2-q946-cp5h,
   # GHSA-8c8m-p3m8-cjg8, GHSA-m943-m63m-w62w; ab 10.0.13 GHSA-g73g-hqqh-jr95,

@@ -4,6 +4,7 @@
 // storniertem Original und versendetem Korrekturbeleg: Der Korrekturbeleg ist
 // keine Forderung. Die Uhr steht so, dass UTC und Kanzleizeit verschiedene Tage
 // ergeben und der tägliche Statuswechsel noch aussteht.
+import { imKanzleiprozess } from '@taxtronik/db/testing/portalprozess';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
@@ -18,7 +19,9 @@ vi.mock('@/server/auth/staff', () => ({
   staffAuth: async () => null,
   fibuAuditorAuth: async () => null,
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: async () => ({}) }));
+vi.mock('@/server/settings/portal-module-page', () => ({
+  requirePortalModulePage: async () => ({}),
+}));
 vi.mock('next/navigation', () => ({
   redirect: (href: string) => {
     throw new Error(`redirect:${href}`);
@@ -49,7 +52,7 @@ dbSuite('Korrekturbelege sind keine Forderung (PostgreSQL)', () => {
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
-    owner = db.prismaOwner;
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     const suffix = randomUUID();
     tenantId = (
       await owner.tenant.create({
@@ -168,9 +171,10 @@ dbSuite('Korrekturbelege sind keine Forderung (PostgreSQL)', () => {
   });
 
   it('mindert die offenen Beträge der Auswertung nicht', async () => {
-    const { billing } = await db.withTenantContext(
-      { tenantId, actorId: staffId, actorType: 'STAFF' },
-      (tx) => loadReports(tx, true, {}),
+    const { billing } = await imKanzleiprozess(() =>
+      db.withTenantContext({ tenantId, actorId: staffId, actorType: 'STAFF' }, (tx) =>
+        loadReports(tx, true, {}),
+      ),
     );
     const summen = Object.fromEntries(
       billing!.invoiceStatusSums.map((s) => [

@@ -18,7 +18,7 @@ vi.mock('@/server/tcms/aktion', () => ({
     return { ok: true };
   }),
 }));
-// kk-tcms-s11: neu adressiert wird nur an Kontakte mit aktivem Portalzugang.
+// Neu adressiert wird nur an Kontakte mit aktivem Portalzugang.
 vi.mock('@/server/tcms/personen', () => ({ freigabeEmpfaengerTx: h.kontakte }));
 
 import { DEMO } from '@/__tests__/tcms-fixtures';

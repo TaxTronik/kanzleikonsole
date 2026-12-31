@@ -15,9 +15,9 @@ vi.mock('@taxtronik/storage', async () => {
     commitPreparedBytes: storageJournal.commit,
   };
 });
-vi.mock('@/server/db/prisma-owner', async () => {
+vi.mock('@taxtronik/db/tenant-context', async () => {
   const { storageJournal } = await import('./storage-journal-fake');
-  return { prismaOwner: storageJournal.owner };
+  return storageJournal.tenantContext;
 });
 vi.mock('@taxtronik/db', () => ({ withTenantContext: h.withTenantContext }));
 vi.mock('@/server/db/prisma-bytes', () => ({ prismaBytes: (value: Uint8Array) => value }));

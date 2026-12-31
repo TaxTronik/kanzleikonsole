@@ -6,7 +6,7 @@ import { INVOICE_STATUS_LABELS } from '@/lib/domain-labels';
 import { fmtDateTimeMedium, fmtEUR } from '@/lib/fmt';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { assertClientAccessTx, hasStaffPermission } from '@/server/auth/rbac';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { staffNamesTx } from '@/server/staff/names';
 import { ListPageNav } from '@/components/offset-pagination';
 import { firstListParam, loadListPage, type ListParam } from '@/lib/list-page';
@@ -31,7 +31,7 @@ export default async function ClientStbvvPage({
     actorId: session.user.staffId,
     actorType: 'STAFF',
   };
-  const modules = await requireModulePage('staff', 'feeCalculator');
+  const modules = await requireStaffModulePage('feeCalculator');
   const data = await withTenantContext(
     ctx,
     async (tx) => {

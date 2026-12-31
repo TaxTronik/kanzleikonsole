@@ -58,15 +58,9 @@ describe('signIcalToken', () => {
 });
 
 describe('verifyIcalToken — Roundtrip', () => {
-  it('gültiger Token → contactId + Version', () => {
-    expect(verifyIcalToken(signIcalToken(CONTACT_ID, 1))).toEqual({
-      contactId: CONTACT_ID,
-      version: 1,
-    });
-    expect(verifyIcalToken(signIcalToken(CONTACT_ID, 42))).toEqual({
-      contactId: CONTACT_ID,
-      version: 42,
-    });
+  it('gültiger Token → Kennung des Kontakts, gleich welche Version', () => {
+    for (const version of [1, 42])
+      expect(verifyIcalToken(signIcalToken(CONTACT_ID, version))).toBe(CONTACT_ID);
   });
 });
 

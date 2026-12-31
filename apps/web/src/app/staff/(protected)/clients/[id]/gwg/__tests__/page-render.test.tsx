@@ -61,6 +61,7 @@ vi.mock('@/server/mail/resend-actions', () => ({ resendMailOutboxAction: vi.fn()
 import GwgPage from '../page';
 import { loadGwgPageData } from '../gwg-page-data';
 import { buildGwgPageModel } from '../gwg-page-model';
+import { GwgStructureForm } from '@/components/mandate-expansion/gwg-structure-form';
 import { gwgIdentityDocumentSetRevision } from '@/server/gwg/revisions';
 import { gwgProfessionalReviewSnapshotHash } from '@/server/gwg/review-snapshot';
 
@@ -187,6 +188,15 @@ beforeEach(() => {
       client: { findUnique: mocks.client },
       gwgCheck: { findFirst: mocks.check, findMany: mocks.history },
       gwgOnboardingInvite: { findMany: mocks.invites },
+      tenantSetting: {
+        findUnique: async () => ({
+          value: {
+            responsibleBody: 'Musterkanzlei',
+            supervisoryAuthority: 'Musteraufsicht',
+            privacyContact: 'datenschutz@example.test',
+          },
+        }),
+      },
       clientContact: { findMany: mocks.contacts },
       clientResponsibility: { findFirst: mocks.assignment },
       document: { findMany: mocks.uploads },
@@ -607,6 +617,48 @@ describe('GWG-IDENTIFICATION-EVIDENCE-001 / GWG-BENEFICIAL-OWNERS-001 / GWG-REPR
     expect(model.persons[0]!.groups).toHaveLength(1);
     expect(model.persons[0]!.groups[0]!.revision).toBe(gwgIdentityDocumentSetRevision([doc]));
   });
+  // Den Rückweg im Browser prüft apps/e2e/tests/33-zurueck.spec.ts.
+  it.each(['DRAFT', 'IN_REVIEW', 'VERIFIED'])(
+    'GWG-RISK-REVIEW-001: kein Formular (%s) lässt den Browser frühere Eingaben einsetzen',
+    async (status) => {
+      mocks.client.mockResolvedValue({
+        id: clientId,
+        tenantId,
+        name: 'Test GmbH',
+        kind: 'JURPERS',
+      });
+      const html =
+        (await renderPage(
+          check({
+            status,
+            representatives: [representative()],
+            beneficialOwners: [owner()],
+            idDocuments: [
+              evidence({ naturalClientSubjectId: null, beneficialOwnerSubjectId: 'owner-1' }),
+            ],
+          }),
+        )) +
+        renderToStaticMarkup(
+          <GwgStructureForm
+            action={vi.fn()}
+            clientId={clientId}
+            hint={null}
+            target={{
+              checkId: 'check-1',
+              checkCreatedOn: '01.08.2026',
+              shownClientKind: 'JURPERS',
+              versionId: 'version-1',
+              versionRevision: 1,
+              contentHash: 'abc',
+              bindingRevision: 0,
+            }}
+          />,
+        );
+      const forms = html.match(/<form[^>]*>/g) ?? [];
+      expect(forms.length).toBeGreaterThan(1);
+      expect(forms.filter((form) => !form.includes('autoComplete="off"'))).toEqual([]);
+    },
+  );
   // GwG-Schwelle „mehr als 25 Prozent“: Ein gerundeter Anteil stünde auf der falschen Seite.
   it.each([
     ['24.90', '24,9'],

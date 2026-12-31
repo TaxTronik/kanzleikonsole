@@ -1,19 +1,43 @@
-# Vollmachten: Hinweis zur Unterschrift und technischer Ablaufworker
+# Vollmachten: Unterschrift über den Link und technischer Ablaufworker
+
+## Unterschrift über den Link
+
+Der Weg `/poa/sign` läuft im Portalprozess ohne Sitzung (`POA-SIGNING-CONFIRMATION-001`).
+`server/poa/signing-link.ts` ruft als Gast (`withEmptyContext`) Datenbankfunktionen auf und nennt
+ihnen den SHA-256 des Linktokens:
+
+| Schritt          | Funktion                                                  | Ergebnis                                                |
+| ---------------- | --------------------------------------------------------- | ------------------------------------------------------- |
+| Anzeige          | `app.poa_signing_open`                                    | versandter Inhalt, Kanzleiname                          |
+| Dokument         | `app.poa_signing_document`                                | Speicherort der versandten Fassung                      |
+| Code anfordern   | `app.poa_signing_request_code`                            | Kennung der Anforderung, Wartezeit oder Grenze erreicht |
+| Stand abfragen   | `app.poa_signing_code_status`                             | `REQUESTED` bis `SENT`, `UNCERTAIN` oder `FAILED`       |
+| Code hinterlegen | `app.poa_signing_issue_code`, nur Worker                  | Mailauftrag                                             |
+| Versand melden   | `app.poa_signing_finish_code`, nur Worker                 | entwertet den Code nach sicherem Fehlschlag             |
+| Unterschreiben   | `app.poa_signing_submit_code`, `app.poa_signing_complete` | gezählt; danach unterschrieben oder nicht               |
+
+Das Portal setzt nur einen Schalter ohne Inhalt. Der Job `poa-signing-code` liest die Anforderung
+aus der Datenbank, übernimmt sie höchstens einmal und nur in den ersten zwei Minuten. Bricht er beim Versand ab, bleibt
+der Stand `SENDING`; ein zweiter Lauf versendet nicht noch einmal. Die Seite fragt den Stand 25 Sekunden
+lang ab und meldet den Versand danach als ungewiss. Den Code gibt der Worker nur in die Mail; in
+Protokoll oder Fehlertext gehört er nicht.
+
+`poa_signing_code` hält je Anforderung den Stand und die gezählten Eingaben. Die Tabelle ist für
+jede Anwendungsrolle geschlossen. Codehash, Ablauf und Zähler stehen weiter an der Vollmacht; der
+Worker löscht Anforderungen nach sieben Tagen (`magic-link-cleanup`).
+
+Eingabe und Vergleich müssen zwei Transaktionen bleiben: `app.poa_signing_complete` wertet nur eine
+Eingabe aus einer festgeschriebenen anderen Transaktion. In einer gemeinsamen Transaktion ist die
+Antwort immer „falsch“.
 
 ## Hinweis zur Unterschrift
 
-Mit ausgewähltem Ansprechpartner (`signerContactId`) läuft `signPoaAction` im
-Kontext `CLIENT_CONTACT`. Der Hinweis `POA_SIGNED` entsteht dort über
-`app.upsert_client_contact_notification`, das ihn nur zur eigenen, in derselben
-Transaktion unterschriebenen Vollmacht und nur an `created_by_staff` zulässt. Ist
-diese Person inaktiv oder ohne Zugriff auf den Mandanten, lässt die Funktion eine
-andere berechtigte Person oder den kanzleiweiten Hinweis zu; die Auswahl trifft
-`resolveClientEventRecipientsTx`.
-Ohne ausgewählten Ansprechpartner läuft der Abschluss im Systemkontext. Bei
-ausgeschaltetem Vollmachtsmodul entfällt der Hinweis in beiden Fällen. Neue
-Ereignisse aus diesem Weg brauchen eine Migration der Positivliste
-(`ACCESS-NOTIFICATION-RECIPIENT-001`); fehlt sie, rollt die ganze Unterschrift
-zurück. `sign-contact-db.test.ts` belegt beide Wege gegen PostgreSQL.
+`app.poa_signing_complete` schreibt Status, Protokolleintrag und den Hinweis `POA_SIGNED` in einer
+Transaktion. Empfänger ist die anlegende Person. Ist sie inaktiv oder ohne Zugriff auf den Mandanten,
+geht er an Berufsträger und Hauptbearbeiter mit Zugriff, sonst an die Leitung und zuletzt an alle
+Berechtigten (`ACCESS-NOTIFICATION-RECIPIENT-001`). Bei ausgeschaltetem Vollmachtsmodul entfällt er.
+Mit ausgewähltem Ansprechpartner (`signerContactId`) steht dieser als Akteur im Protokoll, sonst
+`SYSTEM`. `sign-contact-db.test.ts` und `signing-link-db.test.ts` belegen das gegen PostgreSQL.
 
 ## Ablaufworker
 

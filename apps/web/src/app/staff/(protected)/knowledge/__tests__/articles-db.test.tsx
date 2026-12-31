@@ -23,7 +23,7 @@ vi.mock('next/navigation', async (original) => ({
 }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => m.session }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: async () => m.session }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn() }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: vi.fn() }));
 vi.mock('@/server/rate-limit', async (original) => ({
   ...(await original<Record<string, unknown>>()),
   checkStaffSearchLimit: async () => ({ ok: true, remaining: 1, retryAfter: 0 }),
@@ -142,7 +142,7 @@ dbSuite('Wissensartikel gegen PostgreSQL', () => {
             create: typen.slice(1).map((mimeType, i) => ({
               versionNo: i + 1,
               storageBucket: 'general',
-              storageKey: `wissen/${crypto.randomUUID()}`,
+              storageKey: `tenants/${f.tenantId}/none/wissen/${crypto.randomUUID()}`,
               sha256: Buffer.alloc(32, i + 1),
               sizeBytes: 1n,
               scanStatus: 'CLEAN' as const,

@@ -125,7 +125,6 @@ describe('shared notification persistence', () => {
         tenantId: 'tenant-id',
         resourceType: 'appointment_request',
         resourceId: 'request-id',
-        resolvedAt: new Date('2026-08-23T09:00:00.000Z'),
       }),
     ).resolves.toBe(2);
 

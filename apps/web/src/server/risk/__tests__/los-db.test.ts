@@ -9,7 +9,7 @@ import { dbSuite } from '@taxtronik/db/testing/db-suite';
 // Berliner Kalendertagen. Nur die Risk-Engine ist ein Stellvertreter.
 // =============================================================================
 
-import { withTenantContext } from '@taxtronik/db';
+import { mitGestellterUhr } from '@taxtronik/evidence/testing/gestellte-uhr';
 import type { LosNachweis } from '@taxtronik/risk-layer';
 import { evidenceService } from '@/server/container';
 import { buildLosRahmen, getLosStart, resumeLosStartProof, zieheLosStichprobe } from '../los';
@@ -133,8 +133,8 @@ dbSuite('Quantenlos-Ziehung mit Mandantentreffer', () => {
     const amTag = await f.analyse({ createdAt: JETZT });
     await f.analyse({ createdAt: new Date('2026-07-14T21:59:59.999Z') });
     await f.analyse({ createdAt: new Date('2026-07-15T22:00:00.000Z') });
-    await withTenantContext(f.ctx, (tx) =>
-      evidenceService.record(tx, {
+    await f.owner.$transaction((tx) =>
+      evidenceService.record(mitGestellterUhr(tx), {
         tenantId: f.tenantId,
         actorType: 'STAFF',
         actorId: f.staffId,

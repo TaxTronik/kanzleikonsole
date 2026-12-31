@@ -16,6 +16,22 @@ export class IdentitySourceStorageError extends Error {
   }
 }
 
+/** Geprüfte Ausweisdatei in ihrer neuesten Fassung samt Ablageort. */
+export interface IdentitySource {
+  documentId: string;
+  title: string;
+  mimeType: string;
+  version: {
+    id: string;
+    storageBucket: string;
+    storageKey: string;
+    storageVersionId: string | null;
+    sha256: Uint8Array;
+    sizeBytes: bigint;
+    pdfPageCount: number | null;
+  };
+}
+
 export async function loadIdentitySourceTx(
   tx: TxClient,
   input: {
@@ -23,7 +39,7 @@ export async function loadIdentitySourceTx(
     clientId: string;
     documentId: string;
   },
-) {
+): Promise<IdentitySource | null> {
   const document = await tx.document.findFirst({
     where: {
       id: input.documentId,
@@ -73,7 +89,6 @@ export async function loadIdentitySourceTx(
     version,
   };
 }
-export type IdentitySource = NonNullable<Awaited<ReturnType<typeof loadIdentitySourceTx>>>;
 
 /**
  * R-05: gemeinsamer, immer prüfender Leseweg. Abweichende Bytes bleiben ein

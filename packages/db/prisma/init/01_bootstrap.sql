@@ -16,6 +16,10 @@
 -- Migration 20261006160000_owner_role_least_privilege; sie legt die
 -- Owner-Rolle notfalls selbst NOLOGIN an.
 --
+-- Portalprozess (`taxtronik_portal`, ohne Sonderrechte, RLS): ebenfalls Passwort =
+-- Rollenname. Verbindungen wie im Betrieb begrenzt, aber genug für gleichzeitige Suiten.
+-- Rechte vergeben allein die Migrationen ab 20261231100000_portalrolle.
+--
 -- NICHT für Produktion — dort macht infra/scripts/postgres-init.sh das mit
 -- einem zufälligen Passwort aus der .env.
 -- =============================================================================
@@ -49,6 +53,13 @@ BEGIN
     ALTER ROLE taxtronik_drill WITH LOGIN NOSUPERUSER CREATEDB NOCREATEROLE NOREPLICATION
       BYPASSRLS PASSWORD 'taxtronik_drill';
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'taxtronik_portal') THEN
+    CREATE ROLE taxtronik_portal LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION
+      NOBYPASSRLS CONNECTION LIMIT 50 PASSWORD 'taxtronik_portal';
+  ELSE
+    ALTER ROLE taxtronik_portal WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION
+      NOBYPASSRLS CONNECTION LIMIT 50 PASSWORD 'taxtronik_portal';
+  END IF;
 END $$;
 
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
@@ -56,3 +67,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO taxtronik_app;
 GRANT USAGE ON SCHEMA public TO taxtronik_app;
+
+-- Wie scripts/ops/postgres.sh (_database_access_sql): Fremde Datenbanken des Servers sind zu.
+REVOKE ALL ON DATABASE postgres, template1 FROM PUBLIC;
+GRANT CONNECT ON DATABASE postgres TO taxtronik_drill;

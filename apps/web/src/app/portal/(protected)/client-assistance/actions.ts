@@ -1,4 +1,5 @@
 'use server';
+import { portalAccess } from '@/server/actions/portal-access';
 import { portalAction } from '@/server/actions/portal-action';
 import { saveAssistance, reimportAssistance } from '@/server/client-assistance/service';
 import { archiveAssistance } from '@/server/client-assistance/outputs';
@@ -8,14 +9,14 @@ export async function saveAction(
   data: FormData,
 ) {
   return portalAction({
-    run: () => saveAssistance('portal', assistanceFormInput(data)),
+    run: () => saveAssistance(portalAccess, assistanceFormInput(data)),
     revalidate: '/portal/client-assistance',
   });
 }
 export async function archiveAction(data: FormData) {
   return portalAction({
     run: () =>
-      archiveAssistance('portal', {
+      archiveAssistance(portalAccess, {
         id: String(data.get('id')),
         clientId: String(data.get('clientId')),
         kind: String(data.get('kind')),
@@ -28,7 +29,7 @@ export async function archiveAction(data: FormData) {
 export async function reimportAction(data: FormData) {
   return portalAction({
     run: () =>
-      reimportAssistance('portal', {
+      reimportAssistance(portalAccess, {
         id: String(data.get('id')),
         clientId: String(data.get('clientId')),
         kind: String(data.get('kind')),

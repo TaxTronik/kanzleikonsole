@@ -32,35 +32,49 @@ valid_setup_email() {
   [[ "$value" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]
 }
 
-# Router eines Anwendungs-Hosts: Uploads mit Puffer und Obergrenze, alles
-# andere ohne Buffering.
-#
-# Das Buffering-Middleware legt Anfrage und Antwort in /tmp ab (tmpfs in
-# docker-compose.traefik.yml). Durch den Upload-Router laufen deshalb nur
-# Anfragen mit grossem (ab 1.000.000 Byte) oder unbekanntem Koerper; Downloads,
-# Seiten und kleine Formulare zaehlen nicht mit und belegen keinen Puffer.
-# shellcheck disable=SC2016 # Backticks sind Traefik-Regelsyntax, keine Kommandosubstitution
+# $1 Name, $2 Regel, $3 Dienst, $4 Prioritaet, $5 Middlewares (leer: Vorgabe).
+_traefik_router() {
+  printf '    taxtronik-%s:\n      rule: "%s"\n' "$1" "$2"
+  [[ -z "${4:-}" ]] || printf '      priority: %s\n' "$4"
+  printf '      entryPoints: [websecure]\n'
+  [[ -z "${5:-}" ]] || printf '      middlewares: [%s]\n' "$5"
+  printf '      service: taxtronik-%s\n      tls:\n        certResolver: letsencrypt\n' "$3"
+}
+
+# Router eines Anwendungs-Hosts ($1 Name, $2 Host, $3 Dienst): grosse Anfragen (ab 1.000.000
+# Byte) oder solche ohne Laengenangabe, die Skripte der Oberflaeche, Downloads und Seiten.
+# Traefik zaehlt je Router: Haengen Downloads am Object Store, laufen die Seiten weiter.
 _traefik_app_routers() {
-  local name="$1" host="$2"
-  printf '    taxtronik-%s-upload:\n' "$name"
-  printf '      rule: "Host(`%s`) && (HeaderRegexp(`Content-Length`, `^[0-9]{7,}$`) || (!HeaderRegexp(`Content-Length`, `^[0-9]`) && (Method(`POST`) || Method(`PUT`) || Method(`PATCH`))))"\n' "$host"
-  printf '      priority: 90\n'
-  printf '      entryPoints: [websecure]\n'
-  printf '      middlewares: [taxtronik-upload-kennung, taxtronik-upload-anzahl, taxtronik-app-body-limit]\n'
-  printf '      service: taxtronik-app\n'
-  printf '      tls:\n'
-  printf '        certResolver: letsencrypt\n'
-  printf '    taxtronik-%s:\n' "$name"
-  printf '      rule: "Host(`%s`)"\n' "$host"
-  printf '      entryPoints: [websecure]\n'
-  printf '      service: taxtronik-app\n'
-  printf '      tls:\n'
-  printf '        certResolver: letsencrypt\n'
+  _traefik_router "$1-upload" \
+    "Host(\`$2\`) && (HeaderRegexp(\`Content-Length\`, \`^[0-9]{7,}\$\`) || (!HeaderRegexp(\`Content-Length\`, \`^[0-9]\`) && (Method(\`POST\`) || Method(\`PUT\`) || Method(\`PATCH\`))))" \
+    "$3" 90 'taxtronik-upload-absender, taxtronik-upload'
+  _traefik_router "$1-skripte" \
+    "Host(\`$2\`) && PathPrefix(\`/_next/static/\`) && (Method(\`GET\`) || Method(\`HEAD\`))" "$3" 80
+  _traefik_router "$1-api" "Host(\`$2\`) && PathPrefix(\`/api/\`)" "$3" 20 'taxtronik-anfragen, taxtronik-inhalt'
+  _traefik_router "$1" "Host(\`$2\`)" "$3" 10 'taxtronik-anfragen, taxtronik-inhalt'
+}
+
+# $1 Name, $2 Art der Grenze je Absender, danach ihre Angaben.
+_traefik_je_absender() {
+  printf '    %s:\n      %s:\n' "$1" "$2"
+  printf '        %s\n' "${@:3}"
+  printf '        sourceCriterion:\n          ipStrategy:\n            ipv6Subnet: 64\n'
+}
+
+# $1 Name, $2 groesster Inhalt einer Anfrage.
+_traefik_puffer() {
+  printf '    %s:\n      buffering:\n        disableResponseBuffer: true\n' "$1"
+  printf '        maxRequestBodyBytes: %s\n        memRequestBodyBytes: 1048576\n' "$2"
+}
+
+# $1 Dienst, $2 Adresse im Docker-Netz.
+_traefik_service() {
+  printf '    taxtronik-%s:\n      loadBalancer:\n        servers:\n          - url: "%s"\n' "$1" "$2"
 }
 
 render_traefik_dynamic_config() {
   [[ "$(deployment_method)" == "traefik" ]] || return 0
-  local staff_url portal_url staff_host portal_host n8n_host acme_email routen
+  local staff_url portal_url staff_host portal_host n8n_host acme_email routen portal_dienst=app
   staff_url="${NEXTAUTH_URL:-$(get_env NEXTAUTH_URL)}"
   portal_url="${PORTAL_PUBLIC_URL:-$(get_env PORTAL_PUBLIC_URL)}"
   acme_email="${TRAEFIK_ACME_EMAIL:-$(get_env TRAEFIK_ACME_EMAIL)}"
@@ -81,73 +95,64 @@ render_traefik_dynamic_config() {
   valid_setup_email "$acme_email" || \
     die "TRAEFIK_ACME_EMAIL fehlt oder ist ungueltig."
 
-  # shellcheck disable=SC2016 # Backticks sind Traefik-Regelsyntax, keine Kommandosubstitution
+  if portal_vorgesehen; then portal_dienst=portal; fi
   routen="$(
     printf 'http:\n'
     printf '  middlewares:\n'
-    printf '    taxtronik-app-body-limit:\n'
-    printf '      buffering:\n'
-    printf '        maxRequestBodyBytes: 27262976\n'
-    printf '        memRequestBodyBytes: 1048576\n'
-    # Hoechstens sechs grosse Uploads je Host zugleich (wie taxtronik_upload_global
-    # im nginx-Beispiel); weitere erhalten 429 statt eines vollen Puffers (500).
-    # Anzahl x Koerpergrenze x 2 Hosts muss in den tmpfs passen
-    # (scripts/tests/traefik-upload.test.mjs). Der Zaehler haengt an einem fest
-    # gesetzten Header: Host liesse sich je Anfrage mit Port oder Schreibweise
-    # variieren und die Grenze damit umgehen.
-    printf '    taxtronik-upload-kennung:\n'
-    printf '      headers:\n'
-    printf '        customRequestHeaders:\n'
-    printf '          X-Taxtronik-Upload: "1"\n'
-    printf '    taxtronik-upload-anzahl:\n'
-    printf '      inFlightReq:\n'
-    printf '        amount: 6\n'
-    printf '        sourceCriterion:\n'
-    printf '          requestHeaderName: X-Taxtronik-Upload\n'
-    printf '    taxtronik-login-body-limit:\n'
-    printf '      buffering:\n'
-    printf '        maxRequestBodyBytes: 65536\n'
-    printf '        memRequestBodyBytes: 65536\n'
+    # Was der Webprozess bekommt, ist vollstaendig: `buffering` sammelt jede Anfrage, bevor es
+    # sie weitergibt, kleine im Speicher und grosse in /tmp (tmpfs in
+    # docker-compose.traefik.yml). Antworten laufen durch; ein Export waere groesser als /tmp.
+    #
+    # Gezaehlt wird je Absender (IPv6 je /64 wie apps/web/src/server/rate-limit/ip-key.ts) und
+    # je Route. Eine Seite kostet den Webprozess rund 20 ms, und er bearbeitet eine nach der
+    # anderen: So viele Anfragen ein Absender zugleich offen hat, so lange warten die uebrigen.
+    # Die Skripte einer Seite laedt der Browser alle auf einmal; sie zaehlen deshalb nicht dazu.
+    # Wer auflegt, hat nichts mehr offen, belegt den Webprozess aber mit neuen Verbindungen;
+    # dagegen zaehlt `taxtronik-takt` die Anfragen je Sekunde. `taxtronik-takt` und
+    # `taxtronik-absender` haengen fuer alle Routen am Entrypoint (docker-compose.traefik.yml).
+    _traefik_je_absender taxtronik-takt rateLimit 'average: 200' 'burst: 1000'
+    _traefik_je_absender taxtronik-absender inFlightReq 'amount: 100'
+    _traefik_je_absender taxtronik-anfragen inFlightReq 'amount: 30'
+    _traefik_puffer taxtronik-inhalt 1048576
+    _traefik_puffer taxtronik-upload 27262976
+    # Ein Platz gilt ab den Kopfzeilen als belegt, auch wenn der Inhalt nie kommt. Wie viele
+    # Uploads aller Absender zugleich laufen, begrenzt nur der tmpfs: Eine gemeinsame Zahl
+    # sperrte alle uebrigen aus, solange der Virenscanner oder Object Store nicht antwortet.
+    _traefik_je_absender taxtronik-upload-absender inFlightReq 'amount: 2'
+    # Bis n8n einen Eigentuemer hat, macht sich der erste Aufrufer dazu. Der Name der Domain
+    # steht mit dem Zertifikat in oeffentlichen Verzeichnissen: anlegen nur ueber den Server.
+    printf '    taxtronik-nur-server:\n      ipAllowList:\n        sourceRange: [127.0.0.1/32]\n'
     printf '  routers:\n'
-    printf '    taxtronik-staff-password-login:\n'
-    printf '      rule: "Host(`%s`) && Path(`/staff/login/password`)"\n' "$staff_host"
-    printf '      priority: 100\n'
-    printf '      entryPoints: [websecure]\n'
-    printf '      middlewares: [taxtronik-login-body-limit]\n'
-    printf '      service: taxtronik-app\n'
-    printf '      tls:\n'
-    printf '        certResolver: letsencrypt\n'
-    printf '    taxtronik-staff-login-action:\n'
-    printf '      rule: "Host(`%s`) && Path(`/staff/login`) && Method(`POST`)"\n' "$staff_host"
-    printf '      priority: 110\n'
-    printf '      entryPoints: [websecure]\n'
-    printf '      middlewares: [taxtronik-login-body-limit]\n'
-    printf '      service: taxtronik-app\n'
-    printf '      tls:\n'
-    printf '        certResolver: letsencrypt\n'
-    _traefik_app_routers staff "$staff_host"
-    _traefik_app_routers portal "$portal_host"
-    printf '    taxtronik-n8n:\n'
-    printf '      rule: "Host(`%s`)"\n' "$n8n_host"
-    printf '      entryPoints: [websecure]\n'
-    printf '      service: taxtronik-n8n\n'
-    printf '      tls:\n'
-    printf '        certResolver: letsencrypt\n'
+    # Versendete Prueflinks der Audit-Kette nennen die Portal-Adresse; berechnet
+    # werden sie aus dem Protokoll der ganzen Kanzlei, also im Kanzleiprozess. Formulare
+    # hat die Seite nicht.
+    [[ "$portal_dienst" == app ]] || \
+      _traefik_router portal-prueflink \
+        "Host(\`$portal_host\`) && PathPrefix(\`/audit-verify/\`) && (Method(\`GET\`) || Method(\`HEAD\`))" app 120 \
+        'taxtronik-anfragen, taxtronik-inhalt'
+    _traefik_app_routers staff "$staff_host" app
+    _traefik_app_routers portal "$portal_host" "$portal_dienst"
+    # n8n unterscheidet weder Gross- und Kleinschreibung noch einen Schraegstrich am Ende. Ohne
+    # Angabe ist die Laenge der Regel ihr Vorrang: Eine lange Domain ueberstimmte die Sperre.
+    _traefik_router n8n-eigentuemer \
+      "Host(\`$n8n_host\`) && PathRegexp(\`(?i)^/+rest/+owner/+setup\`)" n8n 100 'taxtronik-nur-server'
+    _traefik_router n8n "Host(\`$n8n_host\`)" n8n 10
     printf '  services:\n'
-    printf '    taxtronik-app:\n'
-    printf '      loadBalancer:\n'
-    printf '        servers:\n'
-    printf '          - url: "http://app:3000"\n'
-    printf '    taxtronik-n8n:\n'
-    printf '      loadBalancer:\n'
-    printf '        servers:\n'
-    printf '          - url: "http://n8n:5678"\n'
+    _traefik_service app http://app:3000
+    [[ "$portal_dienst" == app ]] || _traefik_service portal http://portal:3000
+    _traefik_service n8n http://n8n:5678
     printf 'tls:\n'
     printf '  options:\n'
     printf '    default:\n'
     printf '      minVersion: VersionTLS12\n'
+    # Kein HTTP/2 (docker-compose.traefik.yml). Ein Handschlag mit P-521 kostet den Server
+    # siebenmal so viel wie mit den drei hier, die alle Browser koennen.
+    printf '      alpnProtocols: [http/1.1]\n'
+    printf '      curvePreferences: [X25519MLKEM768, X25519, CurveP256]\n'
   )"
-  datei_ersetzen "$TRAEFIK_DYNAMIC" "$routen"$'\n' || \
+  # Lesbar fuer alle: Traefik laeuft im Container als root ohne DAC_OVERRIDE und liest
+  # die Datei eines anderen Benutzers sonst nicht. Geheimnisse stehen nicht darin.
+  datei_ersetzen "$TRAEFIK_DYNAMIC" "$routen"$'\n' 0644 || \
     die "Traefik-Routen konnten nicht geschrieben werden; die bisherigen bleiben."
   export TRAEFIK_DYNAMIC_CONFIG_PATH="$TRAEFIK_DYNAMIC"
 }

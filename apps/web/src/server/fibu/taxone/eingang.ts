@@ -6,7 +6,7 @@ import 'server-only';
 // Fachkatalog: FIBU-PORTAL-001; im Dienst FIBU-SOURCE-IMPORT-001, FIBU-BANK-001
 //
 // Die Bytes bleiben in der Konsole. Je Datei:
-//   1. Grenzen der Konsole vor jedem Scan: leer, größer als die Grenze des
+//   1. Grenzen der Konsole vor der Ablage: leer, größer als die Grenze des
 //      Kerns je Datei (`MAX_INBOUND_FILE_BYTES`, 15 MB), mehr Dateien als der
 //      Kern auf einmal annimmt (`MAX_INBOUND_FILES`), Format, das der Kern
 //      weder als Beleg (`sniffInboundFile`) noch als Kontoauszug
@@ -17,21 +17,19 @@ import 'server-only';
 //      verhindern nur, dass eine Datei, die fibu sicher ablehnt, acht Jahre
 //      gesperrt im GoBD-Speicher liegt. Mehrere Konten in einer Datei erkennt
 //      erst fibu; das steht danach am Beleg (./auszugsergebnis.ts).
-//   2. Ablage über die Upload-Pipeline der Konsole (`runJournaledUpload`:
-//      Journal, Virenscan, SHA-256, Object Lock) als Dokument des Mandanten:
-//      Stufe GOBD, Klassifikation GOBD_INVOICE (Buchungsbeleg, acht Jahre;
-//      Eingangsrechnungen und Kontoauszüge sind Buchungsbelege), im Portal
-//      sichtbar wie ein eigener Upload (`sharedWithClientAt`). So legte schon
-//      der Quellstand Eingangsdateien ab (76ca3380, server/taxone/store/files.ts,
+//   2. Ablage wie jeder Upload aus dem Portal (`runPortalUpload`) als Dokument des Mandanten: Stufe GOBD, Klassifikation
+//      GOBD_INVOICE (Buchungsbeleg, acht Jahre; Eingangsrechnungen und
+//      Kontoauszüge sind Buchungsbelege), im Portal sichtbar wie ein eigener
+//      Upload (`sharedWithClientAt`). So legte schon der Quellstand
+//      Eingangsdateien ab (76ca3380, server/taxone/store/files.ts,
 //      `putInboundFile`: GOBD_INVOICE, sharedWithClientAt). Titel ist der
 //      (für den Vertrag gültige) Dateiname, MIME-Typ der erkannte Typ: Der
-//      Worker sendet beide aus der Dokumentzeile an fibu (server/fibu/belege.ts).
+//      Worker sendet beide aus der Dokumentzeile an fibu.
 //      Dieselbe Transaktion bindet den Beleg an fibu (`fibuBelegBindenTx`).
-//   3. Danach der Auftrag an den Worker (`fibuBelegEinreichenLassen`), der als
-//      Systemakteur über `belegEinreichen` einreicht (Zweck TAXONE_EINGANG;
-//      einen Kontoauszug erkennt fibu am Inhalt, `zweckNachInhalt`). Kommt der
-//      Auftrag nicht zustande, reicht der Worker den gebundenen Beleg von selbst
-//      nach.
+//   3. Der Worker prüft die Datei auf Viren, legt sie mit Aufbewahrungsfrist ab und
+//      reicht sie dann als Systemakteur über `belegEinreichen` ein (Zweck
+//      TAXONE_EINGANG; einen Kontoauszug erkennt fibu am Inhalt,
+//      `zweckNachInhalt`). Solange die Prüfung aussteht, bekommt fibu nichts.
 //
 // Die Auswertung kommt damit asynchron: Welche Eingänge entstehen, weiß die
 // Konsole bei der Antwort noch nicht (siehe Route eingang/route.ts).
@@ -47,12 +45,13 @@ import {
   sniffInboundFile,
 } from '@taxone/core/client';
 import { gueltigerDateiname, MimeSchema } from '@taxtronik/fibu-contract';
+import { withTenantContext } from '@taxtronik/db';
 import { MAX_UPLOAD_BYTES } from '@taxtronik/storage';
 import { StoredObjectError, UploadRejectedError } from '@taxtronik/storage/errors';
 import { audit } from '@/server/actions/audit';
-import { runJournaledUpload, uploadFailureCause } from '@/server/documents/journaled-upload';
-import { createDocumentWithVersion } from '@/server/documents/upload-helpers';
-import { fibuBelegBindenTx, fibuBelegEinreichenLassen } from '@/server/fibu/belege';
+import { uploadFailureCause } from '@/server/documents/journaled-upload';
+import { createUncheckedDocumentTx, runPortalUpload } from '@/server/documents/portal-upload';
+import { fibuBelegBindenTx } from '@/server/fibu/belege';
 import { log } from '@/server/logger';
 import { auszugskontoZusatz, type Auszugskontostand } from './auszugskonto';
 
@@ -71,10 +70,6 @@ export const EINGANG_GRUENDE = {
   zuViele: `Mehr als ${MAX_INBOUND_FILES} Dateien auf einmal gehen nicht. Bitte laden Sie diese noch einmal hoch.`,
   format:
     'Dieses Format geht nicht. Möglich sind PDF, E-Rechnung (XML), Fotos (JPEG, PNG, WebP) und Kontoauszüge (CSV, CAMT).',
-  schadsoftware:
-    'Die Prüfung auf Schadsoftware hat angeschlagen. Die Datei wurde nicht angenommen.',
-  nichtGeprueft:
-    'Die Datei konnte gerade nicht geprüft werden. Bitte später noch einmal versuchen.',
   nichtGespeichert:
     'Die Datei konnte nicht gespeichert werden. Bitte später noch einmal versuchen.',
 } as const;
@@ -95,12 +90,10 @@ export interface EingangAbgewiesen {
 }
 
 export interface EingangErgebnis {
-  /** Gespeichert und zur Auswertung beauftragt (Dateinamen). */
+  /** Gespeichert und an fibu gebunden (Dateinamen). */
   angenommen: string[];
   /** Nicht angenommen (vor oder bei der Ablage). */
   abgewiesen: EingangAbgewiesen[];
-  /** Gespeichert und gebunden, aber ohne Auftrag: Der Worker reicht später nach. */
-  nichtBeauftragt: string[];
   /** Unter den gespeicherten Dateien ist ein Kontoauszug (Bankkonto nötig, FP-A7-16). */
   kontoauszug: boolean;
 }
@@ -122,14 +115,9 @@ function mimeFuer(erkannt: string | null | undefined, gemeldet: string): string 
 
 function grundAus(fehler: unknown): string {
   const ursache = uploadFailureCause(fehler);
-  if (ursache instanceof UploadRejectedError) {
-    if (ursache.reason === 'INFECTED') return EINGANG_GRUENDE.schadsoftware;
-    if (ursache.reason === 'TOO_LARGE') return EINGANG_GRUENDE.zuGross;
-    if (ursache.reason === 'SCAN_ERROR') return EINGANG_GRUENDE.nichtGeprueft;
-  }
-  if (ursache instanceof StoredObjectError && ursache.reason === 'TOO_LARGE') {
-    return EINGANG_GRUENDE.zuGross;
-  }
+  const vomSpeicher =
+    ursache instanceof UploadRejectedError || ursache instanceof StoredObjectError;
+  if (vomSpeicher && ursache.reason === 'TOO_LARGE') return EINGANG_GRUENDE.zuGross;
   return EINGANG_GRUENDE.nichtGespeichert;
 }
 
@@ -160,31 +148,24 @@ class MandantFehlt extends Error {
   }
 }
 
-/** Zweck und Einreicher jedes Belegs dieses Wegs (Bindung und Auftrag). */
+/** Zweck und Einreicher jedes Belegs dieses Wegs. */
 const HERKUNFT = { zweck: 'TAXONE_EINGANG', vonArt: 'MANDANT' } as const;
-
-interface Abgelegt {
-  dokumentId: string;
-  versionId: string;
-  sha256: string;
-  mime: string;
-}
 
 async function ablegen(
   k: EingangKontext,
   dateiname: string,
   gemeldet: string,
   bytes: Buffer,
-): Promise<Abgelegt> {
+): Promise<void> {
   const context = {
     tenantId: k.tenantId,
     actorId: k.kontaktId,
     actorType: 'CLIENT_CONTACT',
   } as const;
-  const { result } = await runJournaledUpload({
-    context,
-    source: 'portal.taxone.eingang',
-    // Vor Scan und Journal und erneut im Commit: Mandant im Tenant.
+  await runPortalUpload({
+    tenantId: k.tenantId,
+    runTx: (fn) => withTenantContext(context, fn),
+    // Vor dem Lesen und erneut im Commit: Mandant im Tenant.
     check: async (tx) => {
       const mandant = await tx.client.findFirst({
         where: { id: k.mandantId, tenantId: k.tenantId },
@@ -193,30 +174,28 @@ async function ablegen(
       if (!mandant) throw new MandantFehlt();
     },
     readBytes: async () => bytes,
-    storage: () => ({ tier: 'GOBD', classification: 'GOBD_INVOICE' }),
-    commitTx: async (tx, { commit }) => {
-      const mime = mimeFuer(commit.detectedMime, gemeldet);
-      const { document, version } = await createDocumentWithVersion(tx, {
+    storage: { tier: 'GOBD', classification: 'GOBD_INVOICE' },
+    eintragen: async (tx, { prepared }) => {
+      const { documentId, versionId } = await createUncheckedDocumentTx(tx, {
         documentData: {
           tenantId: k.tenantId,
           clientId: k.mandantId,
-          ownerStaffId: null,
           title: dateiname,
           classification: 'GOBD_INVOICE',
-          mimeType: mime,
           // Eigener Beleg der Mandantin: im Portal sichtbar wie ein eigener Upload.
           sharedWithClientAt: new Date(),
           // E3 (K-T02): Eingangsweg Portal.
           origin: 'PORTAL_UPLOAD',
         },
-        commit,
+        prepared,
+        mimeType: mimeFuer(prepared.detectedMime, gemeldet),
         createdById: k.kontaktId,
       });
-      const sha256 = commit.sha256.toString('hex');
+      const sha256 = prepared.sha256.toString('hex');
       await audit(tx, context, {
         action: 'document.upload',
         resourceType: 'document',
-        resourceId: document.id,
+        resourceId: documentId,
         after: {
           title: dateiname,
           classification: 'GOBD_INVOICE',
@@ -230,44 +209,14 @@ async function ablegen(
       await fibuBelegBindenTx(tx, context, {
         tenantId: k.tenantId,
         mandantId: k.mandantId,
-        dokumentId: document.id,
-        versionId: version.id,
+        dokumentId: documentId,
+        versionId,
         sha256,
         ...HERKUNFT,
         vonId: k.kontaktId,
       });
-      return { dokumentId: document.id, versionId: version.id, sha256, mime };
     },
   });
-  return result;
-}
-
-async function beauftragen(k: EingangKontext, dateiname: string, a: Abgelegt): Promise<boolean> {
-  try {
-    await fibuBelegEinreichenLassen({
-      tenantId: k.tenantId,
-      mandantId: k.mandantId,
-      dokumentId: a.dokumentId,
-      versionId: a.versionId,
-      sha256: a.sha256,
-      dateiname,
-      mime: a.mime,
-      ...HERKUNFT,
-      vonId: k.kontaktId,
-    });
-    return true;
-  } catch (fehler) {
-    log.error(
-      {
-        component: 'taxone-eingang',
-        tenantId: k.tenantId,
-        documentId: a.dokumentId,
-        errName: fehler instanceof Error ? fehler.name : typeof fehler,
-      },
-      'taxone-eingang: Auswertung nicht beauftragt',
-    );
-    return false;
-  }
 }
 
 async function eineDatei(k: EingangKontext, datei: File, e: EingangErgebnis): Promise<void> {
@@ -287,9 +236,8 @@ async function eineDatei(k: EingangKontext, datei: File, e: EingangErgebnis): Pr
     e.abgewiesen.push({ fileName: dateiname, reason: geprueft.grund });
     return;
   }
-  let abgelegt: Abgelegt;
   try {
-    abgelegt = await ablegen(k, dateiname, datei.type, Buffer.from(inhalt));
+    await ablegen(k, dateiname, datei.type, Buffer.from(inhalt));
   } catch (fehler) {
     const reason = grundAus(fehler);
     if (reason === EINGANG_GRUENDE.nichtGespeichert) {
@@ -306,13 +254,12 @@ async function eineDatei(k: EingangKontext, datei: File, e: EingangErgebnis): Pr
     return;
   }
   e.kontoauszug ||= geprueft.kontoauszug;
-  if (await beauftragen(k, dateiname, abgelegt)) e.angenommen.push(dateiname);
-  else e.nichtBeauftragt.push(dateiname);
+  e.angenommen.push(dateiname);
 }
 
 /**
  * Nimmt die Dateien einer Sendung nacheinander an (Ablauf im Kopf). Wirft
- * nicht: Jede Datei endet als angenommen, abgewiesen oder nicht beauftragt.
+ * nicht: Jede Datei endet als angenommen oder abgewiesen.
  */
 export async function taxoneEingangAnnehmen(
   k: EingangKontext,
@@ -321,7 +268,6 @@ export async function taxoneEingangAnnehmen(
   const ergebnis: EingangErgebnis = {
     angenommen: [],
     abgewiesen: [],
-    nichtBeauftragt: [],
     kontoauszug: false,
   };
   const zuViele = dateien.slice(MAX_INBOUND_FILES);
@@ -378,12 +324,7 @@ export function eingangAntwort(
   const teile: string[] = [];
   if (e.angenommen.length > 0) {
     teile.push(
-      `${liste(e.angenommen)} ${e.angenommen.length === 1 ? 'ist' : 'sind'} angekommen. Die Auswertung läuft noch und dauert einen Moment. Laden Sie die Seite gleich neu, dann sehen Sie das Ergebnis.`,
-    );
-  }
-  if (e.nichtBeauftragt.length > 0) {
-    teile.push(
-      `${liste(e.nichtBeauftragt)} ${e.nichtBeauftragt.length === 1 ? 'ist' : 'sind'} angekommen. Die Auswertung verzögert sich gerade und startet später von selbst. Bitte laden Sie die Datei nicht noch einmal hoch.`,
+      `${liste(e.angenommen)} ${e.angenommen.length === 1 ? 'ist' : 'sind'} angekommen. Virenprüfung und Auswertung laufen noch und dauern einen Moment. Laden Sie die Seite gleich neu, dann sehen Sie das Ergebnis.`,
     );
   }
   const zusatz = e.kontoauszug ? auszugskontoZusatz(auszugskonto) : null;
@@ -395,7 +336,7 @@ export function eingangAntwort(
 }
 
 function eingangStatus(e: EingangErgebnis): number {
-  if (e.angenommen.length > 0 || e.nichtBeauftragt.length > 0) return 202;
+  if (e.angenommen.length > 0) return 202;
   if (e.abgewiesen.length > 0 && e.abgewiesen.every((a) => a.reason === EINGANG_GRUENDE.zuGross)) {
     return 413;
   }

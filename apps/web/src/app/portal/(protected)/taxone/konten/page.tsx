@@ -3,7 +3,7 @@
 import type { Metadata } from 'next';
 import { LedgerView } from '@taxone/ui';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite } from '@/server/fibu/portal-seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { saveAccount, saveAdvisorAccount } from '../_aktionen/eingang';
 import { JAHR, nurGueltig, type Suchparameter } from '../_components/seite';

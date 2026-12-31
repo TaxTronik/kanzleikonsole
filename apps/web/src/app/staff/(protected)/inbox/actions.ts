@@ -248,6 +248,7 @@ export async function acceptInboxAttachmentAction(
             detectedMime: accepted.staging.mimeType,
           },
           cause: new Error('PORTAL_INBOX_STAGING_REPLACED_BY_DOCUMENT'),
+          geplant: true,
         });
       }
       return { documentId: accepted.documentId };

@@ -376,30 +376,6 @@ export async function resetRateLimit(key: string): Promise<void> {
   }
 }
 
-const RELEASE_LUA = `
-if tonumber(redis.call('GET', KEYS[1]) or '0') > 0 then
-  return redis.call('DECR', KEYS[1])
-end
-return 0
-`;
-
-/**
- * Bucht einen Verbrauch zurück, wenn der begrenzte Vorgang sicher nicht
- * stattfand. Das Zeitfenster bleibt; ein abgelaufener Zähler entsteht nicht neu.
- */
-export async function releaseRateLimit(key: string): Promise<void> {
-  const r = getRedis();
-  if (!r) return;
-  try {
-    await r.eval(RELEASE_LUA, 1, `rl:${key}`);
-  } catch (err) {
-    log.warn(
-      { component: 'rate-limit', keyKind: key.split(':')[0], err: (err as Error).message },
-      'rate-limit: Zurückbuchen fehlgeschlagen',
-    );
-  }
-}
-
 const BRACKETED_IPV6 = /^\[([^\]]+)\](?::\d{1,5})?$/;
 const IPV4_WITH_PORT = /^(\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}$/;
 const IPV4_MAPPED_IPV6 = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/;

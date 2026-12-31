@@ -1,7 +1,7 @@
 // =============================================================================
 // pnpm --filter @taxtronik/storage verify:s3-zugaenge
 //
-// Belegt am laufenden SeaweedFS, was jeder der vier S3-Zugänge darf und was
+// Belegt am laufenden SeaweedFS, was jeder der fünf S3-Zugänge darf und was
 // nicht (infra/scripts/seaweedfs-s3.template.json; ADR 0005, Nachtrag
 // 2026-12-28). Jede Handlung unten läuft mit jedem Zugang; weicht das Ergebnis
 // in eine der beiden Richtungen ab, endet der Lauf mit Exit 1. Verwaltung wird
@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto';
 import {
   CopyObjectCommand,
   CreateBucketCommand,
+  CreateMultipartUploadCommand,
   DeleteBucketCommand,
   DeleteBucketPolicyCommand,
   DeleteObjectCommand,
@@ -29,6 +30,7 @@ import {
   GetObjectLockConfigurationCommand,
   GetObjectRetentionCommand,
   HeadBucketCommand,
+  HeadObjectCommand,
   ListObjectVersionsCommand,
   ListObjectsV2Command,
   PutBucketAclCommand,
@@ -42,13 +44,16 @@ import {
 } from '@aws-sdk/client-s3';
 import '@taxtronik/config/profiles/cli-storage';
 import { createS3Client } from '../src/client';
+import { eingangSchluessel, loescheAusEingang } from '../src/eingang';
 
-const ZUGAENGE = ['web', 'worker', 'betrieb', 'init'] as const;
+const ZUGAENGE = ['web', 'portal', 'worker', 'betrieb', 'init'] as const;
 type Zugang = (typeof ZUGAENGE)[number];
 
 const ALLE = [...ZUGAENGE];
 const NIEMAND: Zugang[] = [];
-const OHNE_WEB: Zugang[] = ['worker', 'betrieb', 'init'];
+const OHNE_PORTAL: Zugang[] = ['web', 'worker', 'betrieb', 'init'];
+const OHNE_WEB: Zugang[] = ['portal', 'worker', 'betrieb', 'init'];
+const BETRIEB: Zugang[] = ['worker', 'betrieb', 'init'];
 const NUR_INIT: Zugang[] = ['init'];
 
 const TAG = 86_400_000;
@@ -63,6 +68,7 @@ function pflicht(name: string): string {
 const zugangsname = pflicht('S3_ACCESS_KEY');
 const clients: Record<Zugang, S3Client> = {
   web: client('-web', 'S3_SECRET_KEY_WEB'),
+  portal: client('-portal', 'S3_SECRET_KEY_PORTAL'),
   worker: client('-worker', 'S3_SECRET_KEY_WORKER'),
   betrieb: client('', 'S3_SECRET_KEY'),
   init: client('-init', 'S3_SECRET_KEY_INIT'),
@@ -77,9 +83,13 @@ function client(endung: string, schluessel: string): S3Client {
 
 type Fassung = { Bucket: string; Key: string; VersionId?: string };
 
+/** Schlüssel wie in der Anwendung: tenants/<Kanzlei>/<Stufe>/…; danach richten sich die Leserechte. */
+function schluessel(bucket: string, bereich = bucket in SPERRE ? bucket : 'none'): string {
+  return `tenants/s3-zugaenge/${bereich}/${randomUUID()}`;
+}
+
 /** Vom Admin-Zugang abgelegtes Objekt; in den Schutz-Buckets mit 30 Tagen Sperre. */
-async function abgelegt(bucket: string): Promise<Fassung> {
-  const Key = `s3-zugaenge/${randomUUID()}`;
+async function abgelegt(bucket: string, Key = schluessel(bucket)): Promise<Fassung> {
   const sperre = SPERRE[bucket];
   const antwort = await clients.init.send(
     new PutObjectCommand({ Bucket: bucket, Key, Body: 'Probe', ...sperre?.(30) }),
@@ -153,62 +163,108 @@ const verwaltung = (bucket: string): Handlung[] => [
   },
 ];
 
-const inBucket = (bucket: string, erlaubt: readonly Zugang[]): Handlung[] => [
+/** Wer in einen Bucket schreibt, wer einzelne Dateien liest und wer ihn sonst nutzt. */
+interface Rechte {
+  ablegen: readonly Zugang[];
+  lesen: readonly Zugang[];
+  auflisten: readonly Zugang[];
+}
+
+const inBucket = (bucket: string, { ablegen, lesen, auflisten }: Rechte): Handlung[] => [
   ...verwaltung(bucket),
   {
     name: `${bucket}: ablegen`,
-    erlaubt,
+    erlaubt: ablegen,
     tun: (s3) =>
       s3.send(
         new PutObjectCommand({
           Bucket: bucket,
-          Key: `s3-zugaenge/${randomUUID()}`,
+          Key: schluessel(bucket),
           Body: 'Probe',
           ...SPERRE[bucket]?.(30),
         }),
       ),
   },
   {
+    name: `${bucket}: mehrteiligen Upload beginnen`,
+    // Einen nie beendeten Upload in den Eingang räumte niemand weg.
+    erlaubt: bucket === 'eingang' ? BETRIEB : ablegen,
+    tun: (s3) =>
+      s3.send(new CreateMultipartUploadCommand({ Bucket: bucket, Key: schluessel(bucket) })),
+  },
+  {
     name: `${bucket}: lesen`,
-    erlaubt,
+    erlaubt: lesen,
     tun: async (s3) => s3.send(new GetObjectCommand(await abgelegt(bucket))),
   },
   {
     name: `${bucket}: auflisten`,
-    erlaubt,
+    erlaubt: auflisten,
     tun: (s3) => s3.send(new ListObjectsV2Command({ Bucket: bucket, MaxKeys: 1 })),
   },
   {
     name: `${bucket}: Fassungen auflisten`,
-    erlaubt,
+    erlaubt: auflisten,
     tun: (s3) => s3.send(new ListObjectVersionsCommand({ Bucket: bucket, MaxKeys: 1 })),
   },
   {
     name: `${bucket}: erreichbar (HeadBucket)`,
-    erlaubt,
+    erlaubt: auflisten,
     tun: (s3) => s3.send(new HeadBucketCommand({ Bucket: bucket })),
   },
 ];
 
-const ohneSperre = (bucket: string, erlaubt: readonly Zugang[]): Handlung[] => [
-  ...inBucket(bucket, erlaubt),
+const ohneSperre = (bucket: string, rechte: Rechte): Handlung[] => [
+  ...inBucket(bucket, rechte),
   {
     name: `${bucket}: löschen`,
-    erlaubt,
+    erlaubt: rechte.auflisten,
     tun: async (s3) => s3.send(new DeleteObjectCommand(await abgelegt(bucket))),
+  },
+  {
+    name: `${bucket}: Fassung löschen`,
+    erlaubt: rechte.auflisten,
+    tun: async (s3) => {
+      const { Key } = await abgelegt(bucket);
+      const { Versions = [] } = await clients.init.send(
+        new ListObjectVersionsCommand({ Bucket: bucket, Prefix: Key }),
+      );
+      return s3.send(
+        new DeleteObjectCommand({ Bucket: bucket, Key, VersionId: Versions[0]?.VersionId }),
+      );
+    },
   },
 ];
 
-const mitSperre = (bucket: string, vorzeitigLoeschen: readonly Zugang[]): Handlung[] => [
-  ...inBucket(bucket, ALLE),
+const KANZLEIDATEI: Rechte = { ablegen: OHNE_PORTAL, lesen: ALLE, auflisten: OHNE_PORTAL };
+const NUR = (zugaenge: Zugang[]): Rechte => ({
+  ablegen: zugaenge,
+  lesen: zugaenge,
+  auflisten: zugaenge,
+});
+
+const mitSperre = (
+  bucket: string,
+  verdecken: readonly Zugang[],
+  vorzeitigLoeschen: readonly Zugang[],
+): Handlung[] => [
+  ...inBucket(bucket, KANZLEIDATEI),
+  {
+    name: `${bucket}: mit Löschmarke verdecken`,
+    erlaubt: verdecken,
+    tun: async (s3) => {
+      const { Key } = await abgelegt(bucket);
+      return s3.send(new DeleteObjectCommand({ Bucket: bucket, Key }));
+    },
+  },
   {
     name: `${bucket}: Frist lesen`,
-    erlaubt: ALLE,
+    erlaubt: OHNE_PORTAL,
     tun: async (s3) => s3.send(new GetObjectRetentionCommand(await abgelegt(bucket))),
   },
   {
     name: `${bucket}: Frist verlängern`,
-    erlaubt: ALLE,
+    erlaubt: OHNE_PORTAL,
     tun: async (s3) =>
       s3.send(
         new PutObjectRetentionCommand({
@@ -299,20 +355,58 @@ const mitSperre = (bucket: string, vorzeitigLoeschen: readonly Zugang[]): Handlu
 ];
 
 const HANDLUNGEN: Handlung[] = [
-  ...mitSperre('gobd', NIEMAND),
-  ...mitSperre('gwg', ['web', 'betrieb', 'init']),
-  ...ohneSperre('general', ALLE),
-  ...ohneSperre('staff-private', ALLE),
-  ...ohneSperre('backups', OHNE_WEB),
+  ...mitSperre('gobd', BETRIEB, NIEMAND),
+  ...mitSperre('gwg', OHNE_PORTAL, OHNE_PORTAL),
+  ...ohneSperre('general', KANZLEIDATEI),
+  ...ohneSperre('staff-private', NUR(OHNE_PORTAL)),
+  // Ins Portal gelangt, was dort ankommt, erst nach der Prüfung durch den Worker.
+  ...ohneSperre('eingang', { ablegen: OHNE_WEB, lesen: BETRIEB, auflisten: BETRIEB }),
+  // SeaweedFS führt solche Ordner selbst und nennt ihren Inhalt in keiner Liste.
+  ...['.uploads', '.versions', 'a.versions'].map((ordner): Handlung => ({
+    name: `eingang: unter ${ordner}/ ablegen`,
+    erlaubt: BETRIEB,
+    tun: async (s3) => {
+      const ziel = { Bucket: 'eingang', Key: `tenants/${ordner}/${randomUUID()}` };
+      await s3.send(new PutObjectCommand({ ...ziel, Body: 'Probe' }));
+      await clients.init.send(new DeleteObjectCommand(ziel));
+    },
+  })),
+  ...ohneSperre('backups', NUR(BETRIEB)),
+  {
+    name: 'Prüfarchiv lesen',
+    erlaubt: OHNE_PORTAL,
+    tun: async (s3) =>
+      s3.send(new GetObjectCommand(await abgelegt('gobd', schluessel('gobd', 'audit-archive')))),
+  },
+  {
+    name: 'Datei außerhalb der Kanzleidateien lesen (Zwischenablage der E-Mails)',
+    erlaubt: OHNE_PORTAL,
+    tun: async (s3) =>
+      s3.send(new GetObjectCommand(await abgelegt('general', `s3-zugaenge/${randomUUID()}`))),
+  },
+  {
+    name: 'Interne Datei in den Eingang kopieren',
+    erlaubt: BETRIEB,
+    tun: async (s3) => {
+      const quelle = await abgelegt('staff-private');
+      return s3.send(
+        new CopyObjectCommand({
+          Bucket: 'eingang',
+          Key: schluessel('eingang'),
+          CopySource: `${quelle.Bucket}/${quelle.Key}`,
+        }),
+      );
+    },
+  },
   {
     name: 'Sicherung in einen eigenen Bucket kopieren',
-    erlaubt: OHNE_WEB,
+    erlaubt: BETRIEB,
     tun: async (s3) => {
       const quelle = await abgelegt('backups');
       return s3.send(
         new CopyObjectCommand({
           Bucket: 'general',
-          Key: `s3-zugaenge/${randomUUID()}`,
+          Key: schluessel('general'),
           CopySource: `${quelle.Bucket}/${quelle.Key}`,
         }),
       );
@@ -366,6 +460,32 @@ async function versuche(handlung: Handlung, zugang: Zugang): Promise<Ergebnis> {
   }
 }
 
+/** Der Eingang nimmt vom Portal fast jeden Schlüssel an; der Worker muss jeden davon räumen. */
+async function raeumtJedenSchluessel(): Promise<string[]> {
+  const ordner = `tenants/s3-zugaenge/none/${randomUUID()}`;
+  const keys = ['\u0001\u001f', '\ufffe', 'a\rb', ' a + %41 ', 'ä&<>', 'ordner/'].map(
+    (name) => `${ordner}/${name}`,
+  );
+  for (const Key of keys) {
+    const ablage = new PutObjectCommand({ Bucket: 'eingang', Key, Body: 'Probe' });
+    await clients.portal.send(ablage);
+  }
+  const gelistet = new Set<string>();
+  for await (const seite of eingangSchluessel()) for (const { key } of seite) gelistet.add(key);
+  const abweichungen: string[] = [];
+  for (const Key of keys) {
+    const name = `eingang: ${JSON.stringify(Key.slice(ordner.length + 1))}`;
+    if (!gelistet.has(Key)) abweichungen.push(`${name} steht nicht in der Liste`);
+    await loescheAusEingang(Key);
+    const rest = await clients.init
+      .send(new HeadObjectCommand({ Bucket: 'eingang', Key }))
+      .catch(() => null);
+    if (rest) abweichungen.push(`${name} ist nach dem Löschen noch da`);
+  }
+  process.stdout.write(`  eingang: ${keys.length} ungewöhnliche Schlüssel aufgeräumt\n`);
+  return abweichungen;
+}
+
 async function main() {
   if (process.env['S3_ZUGAENGE_WEGWERFSPEICHER'] !== 'ja') {
     throw new Error(
@@ -384,6 +504,7 @@ async function main() {
     const zeile = ergebnisse.map(({ zugang, ist }) => `${zugang} ${ist}`).join(', ');
     process.stdout.write(`  ${handlung.name}: ${zeile}\n`);
   }
+  abweichungen.push(...(await raeumtJedenSchluessel()));
   if (abweichungen.length > 0) {
     process.stderr.write(`[s3-zugaenge] ${abweichungen.length} Abweichung(en):\n`);
     for (const a of abweichungen) process.stderr.write(`  ${a}\n`);

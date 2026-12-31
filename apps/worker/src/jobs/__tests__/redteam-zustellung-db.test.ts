@@ -1,5 +1,5 @@
 // =============================================================================
-// Red Team kk-tcms-redteam3b (TCMS Stufe 4): ausgeführte Angriffe auf die
+// Ausgeführte Angriffe auf die
 // Zustellung des Postausgangs mit einem BÖSARTIGEN Dienst – ein lokaler
 // HTTP-Server auf TCMS_URL, der schemanahe, aber feindliche Antworten liefert –
 // und dem echten Client, PostgreSQL (Owner wie im Worker, Tenant-
@@ -483,7 +483,7 @@ dbSuite('Red Team: Zustellung mit bösartigem Dienst', () => {
     async (_name, abruf) => {
       const stub = await boeserDienst(abruf);
       // Abgewiesen hat der Client des Dienstes – ein Fehler der Anwendung, kein
-      // Datenbankfehler (gemeinsame Prüfhilfe, kk-tcms-qual). Sonst bliebe der
+      // Datenbankfehler (gemeinsame Prüfhilfe). Sonst bliebe der
       // Test auch grün, wenn nach einem angenommenen Abruf erst die Datenbank
       // das Einplanen verhindert.
       const abgewiesen: unknown[] = [];

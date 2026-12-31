@@ -62,6 +62,7 @@ async function PortalStammdatenPage({
               ...range,
               where: { clientId },
               orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+              select: { id: true, fields: true, status: true, createdAt: true, decisionNote: true },
             }),
         }),
       ]),

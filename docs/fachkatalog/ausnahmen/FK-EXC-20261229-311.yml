@@ -1,0 +1,21 @@
+id: FK-EXC-20261229-311
+date: '2026-12-30'
+paths:
+  - .forgejo/workflows/ci.yml
+  - apps/web/next.config.mjs
+  - apps/web/src/app/gwg-onboarding/actions.ts
+  - apps/web/src/server/actions/form-data.ts
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+  - GWG-SELF-ONBOARDING-001
+  - TCMS-DIENST-001
+reason: >-
+  Formulare werden in einem Durchlauf gelesen und haben eine Obergrenze für Felder und Zeichen;
+  für die Seiten ohne Anmeldung liegt sie enger. Der Anmeldelink des Portals gibt als Referrer
+  nur den Host weiter. Der E2E-Job startet die Kanzlei ohne Geheimnisse, die ihr Profil ablehnt.
+  Welche Angaben gelten und wer sie sieht, bleibt gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/__tests__/token-route-referrer-policy.test.ts
+  - apps/web/src/server/actions/__tests__/angriff-portal-viele-felder.test.ts
+  - packages/config/src/__tests__/angriff-portal-fremde-zugaenge.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

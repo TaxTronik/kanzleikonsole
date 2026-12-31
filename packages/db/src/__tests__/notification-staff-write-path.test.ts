@@ -399,14 +399,15 @@ describeWithDatabase('Hinweise von Person zu Person (App-Rolle)', () => {
       ),
       { sqlState: '22023', meldung: 'Unklassifizierter Notification-Ressourcentyp' },
     );
-    for (const patch of [
-      { resourceId: randomUUID() },
-      { clientId: secretClientId },
-      { resourceType: 'client_reminder', resourceId: null },
-    ]) {
+    // Unbekannt und ohne Zugriff lauten gleich (ACCESS-CLIENT-MODE-001).
+    for (const [patch, sqlState] of [
+      [{ resourceId: randomUUID() }, '42501'],
+      [{ resourceType: 'client_reminder', resourceId: null }, '42501'],
+      [{ clientId: secretClientId }, '23503'],
+    ] as const) {
       await dbAbgewiesen(
         asStaff('admin', (tx) => upsertNotificationTx(tx, reminderHint(persons.kollegium, patch))),
-        { sqlState: '23503' },
+        { sqlState },
       );
     }
     // Der Mandantenposteingang hat einen eigenen, inhaltsneutralen Weg.

@@ -29,7 +29,8 @@ import { MyDayToggle } from '@/components/work/my-day-toggle';
 import { toggleItemDoneAction } from '../../clients/[id]/workflows/actions';
 import { NotesEditor } from '../notes-editor';
 import { countsBy, idsOf } from '@/server/db/counts-by';
-import { clientAccessFilter, optionalClientAccessFilter } from '@/server/auth/client-access-filter';
+import type { Prisma } from '@prisma/client';
+import { optionalClientAccessFilter, withClientAccess } from '@/server/auth/client-access-filter';
 import { ListShell, MoreLink, WIDGET_ROWS, widgetRows, type RenderCtx } from './_shared';
 
 // --- Bookmarks ---------------------------------------------------------------
@@ -297,14 +298,16 @@ export async function MyDay({ tx, staffId, clientAccess, modules }: RenderCtx): 
 
 export async function MyWorkflows({ tx, staffId, clientAccess }: RenderCtx): Promise<ReactNode> {
   const rows = await tx.workflowInstance.findMany({
-    where: {
-      status: 'ACTIVE',
-      ...clientAccessFilter(clientAccess),
-      OR: [
-        { startedByStaff: staffId },
-        { items: { some: { assigneeStaffId: staffId, doneAt: null } } },
-      ],
-    },
+    where: withClientAccess<Prisma.WorkflowInstanceWhereInput>(
+      {
+        status: 'ACTIVE',
+        OR: [
+          { startedByStaff: staffId },
+          { items: { some: { assigneeStaffId: staffId, doneAt: null } } },
+        ],
+      },
+      clientAccess,
+    ),
     orderBy: { startedAt: 'desc' },
     take: WIDGET_ROWS + 1,
     include: {

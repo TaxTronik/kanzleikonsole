@@ -30,7 +30,8 @@ afterAll(async () => {
 });
 
 const LEITUNG = ['admin', 'partner'];
-const UEBRIGE = ['mitarbeit', 'alleRechte', 'inaktiv', 'andereKanzlei'];
+const UEBRIGE = ['mitarbeit', 'alleRechte'];
+const OHNE_ZUGANG = ['inaktiv', 'andereKanzlei'];
 
 describe.skipIf(!hasDatabase)('Vertrauliche Dokumente ohne Mandant', () => {
   let tenantId!: string;
@@ -65,8 +66,8 @@ describe.skipIf(!hasDatabase)('Vertrauliche Dokumente ohne Mandant', () => {
         versions: {
           create: {
             versionNo: 1,
-            storageBucket: 'test',
-            storageKey: `test/${randomUUID()}`,
+            storageBucket: 'general',
+            storageKey: `tenants/${tenantId}/none/${randomUUID()}`,
             sha256: Buffer.alloc(32, 1),
             sizeBytes: 1n,
             immutable: false,
@@ -149,9 +150,13 @@ describe.skipIf(!hasDatabase)('Vertrauliche Dokumente ohne Mandant', () => {
     for (const name of UEBRIGE) {
       expect(await sichtbar(person[name]!, 'STAFF'), name).toEqual(['offen']);
     }
-    expect(await sichtbar(null, 'STAFF')).toEqual(['offen']);
-    expect(await sichtbar(person['admin']!, 'CLIENT_CONTACT')).toEqual(['offen']);
-    expect(await sichtbar(null, null)).toEqual(['offen']);
+    // Kanzleidokumente sehen nur aktive Mitarbeitende der Kanzlei.
+    for (const name of OHNE_ZUGANG) {
+      expect(await sichtbar(person[name]!, 'STAFF'), name).toEqual([]);
+    }
+    expect(await sichtbar(null, 'STAFF')).toEqual([]);
+    expect(await sichtbar(person['admin']!, 'CLIENT_CONTACT')).toEqual([]);
+    expect(await sichtbar(null, null)).toEqual([]);
   });
 
   it('lässt nur Admin und Partner quittieren, kennzeichnen und vertraulich anlegen', async () => {
@@ -170,6 +175,11 @@ describe.skipIf(!hasDatabase)('Vertrauliche Dokumente ohne Mandant', () => {
       expect((await quittieren(name)).count, name).toBe(0);
       expect((await kennzeichnen(name, vertraulich, false)).count, name).toBe(0);
       await dbAbgewiesen(kennzeichnen(name, offen, true), { sqlState: '42501' });
+      await dbAbgewiesen(anlegen(name), { sqlState: '42501' });
+    }
+    for (const name of OHNE_ZUGANG) {
+      expect((await quittieren(name)).count, name).toBe(0);
+      expect((await kennzeichnen(name, offen, true)).count, name).toBe(0);
       await dbAbgewiesen(anlegen(name), { sqlState: '42501' });
     }
     for (const name of LEITUNG) {

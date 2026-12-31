@@ -37,6 +37,7 @@ const router = { refresh: h.refresh, push: h.push };
 const request = vi.fn<typeof fetch>();
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/staff/admin');
   h.call.mockReset();
   h.refresh.mockReset();
   h.push.mockReset();

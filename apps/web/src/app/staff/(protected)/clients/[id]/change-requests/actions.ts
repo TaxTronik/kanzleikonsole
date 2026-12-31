@@ -10,6 +10,11 @@ import { TaxChangeRequestSchema } from '@/server/tax-master-data/schema';
 import { saveTaxMasterDataTx } from '@/server/tax-master-data/service';
 import { audit } from '@/server/actions/audit';
 import { COUNTRY_ISO_MESSAGE, isCountryIso } from '@/server/actions/country-iso';
+import {
+  MASTER_DATA_FIELDS,
+  requestedMasterData,
+  type MasterDataField,
+} from '@/server/clients/master-change-request';
 import { changedGwgFields } from '@/server/clients/master-data';
 import { normalizeCountryIso } from '@/lib/countries';
 
@@ -20,26 +25,14 @@ const InputSchema = z.object({
   decisionNote: z.string().max(500).nullable().optional(),
 });
 
-const ALLOWED_FIELDS = [
-  'name',
-  'street',
-  'postalCode',
-  'city',
-  'countryIso',
-  'vatId',
-  'invoiceEmail',
-] as const;
-
-type ClientField = (typeof ALLOWED_FIELDS)[number];
-
 /** Beantragte Werte in der Schreibweise der Stammdaten; leer entfernt die Angabe. */
 function requestedClientFields(
-  fields: Record<string, unknown>,
-): Partial<Record<ClientField, string | null>> {
-  const requested: Partial<Record<ClientField, string | null>> = {};
-  for (const field of ALLOWED_FIELDS) {
+  fields: ReturnType<typeof requestedMasterData>,
+): Partial<Record<MasterDataField, string | null>> {
+  const requested: Partial<Record<MasterDataField, string | null>> = {};
+  for (const field of MASTER_DATA_FIELDS) {
     const value = fields[field];
-    if (typeof value !== 'string') continue;
+    if (value === undefined) continue;
     requested[field] = (field === 'countryIso' ? normalizeCountryIso(value) : value.trim()) || null;
   }
   // Anträge von vor der Eingabeprüfung können einen leeren Namen oder einen
@@ -84,7 +77,7 @@ export async function decideChangeRequestAction(
         resources: [{ resourceType: 'client_master_change_request', resourceId: requestId }],
       });
 
-      const fields = (req.fields ?? {}) as Record<string, unknown>;
+      const fields = requestedMasterData(req.fields);
       if (approve && 'taxData' in fields) {
         const taxRequest = TaxChangeRequestSchema.safeParse(fields.taxData);
         if (!taxRequest.success || Object.keys(fields).length !== 1)

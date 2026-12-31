@@ -10,7 +10,7 @@ import { Workflow, Plus, FileText, ArrowLeft } from 'lucide-react';
 import { clientAccessFilter } from '@/server/auth/client-access-filter';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { requireStaffPage } from '@/server/auth/staff-page';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { countsBy, idsOf } from '@/server/db/counts-by';
 import { CreateTemplateForm } from './create-form';
@@ -19,7 +19,7 @@ import { QuickStartButton } from '../quick-start-button';
 
 export default async function WorkflowsPage() {
   const session = await requireStaffPage();
-  await requireModulePage('staff', 'workflows');
+  await requireStaffModulePage('workflows');
   const { tenantId, staffId } = session.user;
 
   // Die Mandantenauswahl im Startdialog sucht serverseitig (mit Zugriffsregel);

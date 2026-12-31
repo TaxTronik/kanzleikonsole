@@ -314,11 +314,11 @@ describeWithDatabase('GwG-Löschreife: COUNT-Filter = Fristlogik (P-21)', () => 
   );
 });
 
-// kk-tcms-s11 (TCMS-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001): löschreif erst,
+// TCMS-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001: löschreif erst,
 // wenn auch das Aufbewahrungsende erreicht ist (Maximum mit einer längeren
 // Aufbewahrung, etwa der steuerlichen eines früheren Tax-CMS-Nachweises).
 // Eigener Tenant, damit die Zählungen oben unverändert bleiben.
-describeWithDatabase('GwG-Löschreife: Aufbewahrungsende (kk-tcms-s11)', () => {
+describeWithDatabase('GwG-Löschreife: Aufbewahrungsende', () => {
   let t = '';
   let s = '';
   const ids: Record<'steuerfrist' | 'ohneEnde' | 'abgelaufen', string> = {

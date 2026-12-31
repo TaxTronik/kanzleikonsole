@@ -5,6 +5,7 @@ import { PDFDocument } from 'pdf-lib';
 import { strFromU8, unzipSync } from 'fflate';
 import { extractText } from 'unpdf';
 import {
+  caseFields,
   assistanceSnapshotHash,
   checkedAssistanceSnapshot,
   buildAssistanceSnapshot,
@@ -150,5 +151,23 @@ describe('CLIENT-ASSISTANCE-001 / DOC-UPLOAD-JOURNAL-001 reproducible output byt
       answers: { legacy: 'Gelebtes Verfahren mit offenen Punkten. '.repeat(300) },
     });
     expect((await PDFDocument.load(bytes)).getPageCount()).toBeGreaterThan(1);
+  });
+});
+
+// Fachkatalog: ACCESS-TENANT-RLS-001. Beim Anlegen im Portal schreibt es auch die Felder.
+describe('gespeicherte Felder eines Vorgangs', () => {
+  const field = { key: 'date', label: 'Tag', type: 'date', required: true };
+  it('liest die Felder und lässt fremde Angaben daran weg', () => {
+    expect(caseFields({ title: 'Eigenbeleg', fields: [{ ...field, extra: {} }] })).toEqual([field]);
+  });
+  it.each([null, {}, { fields: {} }, { fields: [null] }, { fields: [{ ...field, label: {} }] }])(
+    'liest aus der Form %j keine',
+    (stored) => expect(caseFields(stored)).toEqual([]),
+  );
+  it('nimmt kein Feld doppelt und höchstens 100 an', () => {
+    const fields = Array.from({ length: 101 }, (_, i) => ({ ...field, key: `feld-${i}` }));
+    expect(caseFields({ fields: fields.slice(1) })).toHaveLength(100);
+    expect(caseFields({ fields })).toEqual([]);
+    expect(caseFields({ fields: [field, field] })).toEqual([]);
   });
 });

@@ -37,7 +37,8 @@ vi.mock('@/server/container', async () => {
   return { evidenceService: new EvidenceService(new LocalTimestampAdapter()) };
 });
 
-import { prisma, prismaOwner as owner, withTenantContext } from '@taxtronik/db';
+import { prisma, withTenantContext } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { loadScopeDocumentsTx } from '@/server/documents/title-search';
 import { GET as herunterladen } from '@/app/api/staff/documents/[id]/download/route';
 import { POST as neueFassung } from '@/app/api/staff/documents/[id]/new-version/commit/route';

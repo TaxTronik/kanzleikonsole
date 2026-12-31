@@ -33,10 +33,6 @@ const LEGACY_CALLBACKS = {
     route: '/api/n8n/request-inbound',
     replacement: '/api/integrations/n8n/v1/request-inbound',
   },
-  'research-result': {
-    route: '/api/n8n/research-result',
-    replacement: '/api/integrations/n8n/v1/research-result',
-  },
 } as const;
 
 export type LegacyN8nCallbackRoute = keyof typeof LEGACY_CALLBACKS;

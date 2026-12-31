@@ -110,7 +110,7 @@ function Ensure-Secret([string]$key, [int]$bytes) {
 # Auth / HMAC / Verschlüsselung
 Ensure-Secret 'AUTH_SECRET'           32
 if (-not (Get-EnvVar 'SECRET_BOX_KEY')) {
-  Write-Warn 'SECRET_BOX_KEY fehlt in bestehender .env; vor dem Setzen Bestands-Secrets migrieren (docs/operations/secret-rotation.md).'
+  Write-Warn 'SECRET_BOX_KEY fehlt in bestehender .env; ohne ihn startet die App nicht. Erstmals setzen nach docs/operations/secret-rotation.md.'
 }
 Ensure-Secret 'N8N_HMAC_SECRET'       32
 Ensure-Secret 'N8N_ENCRYPTION_KEY'    24
@@ -139,8 +139,11 @@ if (-not (Get-EnvVar 'TAXTRONIK_APP_PASSWORD')) {
 # Infrastruktur-Passwörter (nur generieren, wenn noch nicht aus URL übernommen)
 Ensure-Secret 'POSTGRES_PASSWORD'        24
 Ensure-Secret 'TAXTRONIK_APP_PASSWORD'   24
+# Nur für einen einzeln gestarteten Portalprozess (docs/development/entwicklungsverfahren.md).
+Ensure-Secret 'TAXTRONIK_PORTAL_PASSWORD' 24
 Ensure-Secret 'S3_SECRET_KEY'            32
 Ensure-Secret 'S3_SECRET_KEY_WEB'        32
+Ensure-Secret 'S3_SECRET_KEY_PORTAL'     32
 Ensure-Secret 'S3_SECRET_KEY_WORKER'     32
 Ensure-Secret 'S3_SECRET_KEY_INIT'       32
 Ensure-Secret 'N8N_DB_PASSWORD'          24

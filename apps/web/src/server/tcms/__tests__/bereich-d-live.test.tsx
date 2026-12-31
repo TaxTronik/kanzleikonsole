@@ -13,7 +13,7 @@
 // (neuer Code setzt die Versuche zurück); die Meldung legt je Lauf ein
 // Ereignis an, die idempotente Meldung (TCMS s10) ein weiteres.
 //
-// Die Freigabe einer ungeklärten Anlage (kk-tcms-s11) schreibt ein
+// Die Freigabe einer ungeklärten Anlage schreibt ein
 // Audit-Ereignis; das Aufräumen löscht die Audit-Einträge des Demo-Tenants
 // (nur anhängend) und braucht dafür als `DATABASE_URL` eine Verbindung, die
 // `session_replication_role` setzen darf (wie bereich-c-live.test.tsx).
@@ -57,7 +57,8 @@ import { DEMO } from '@/__tests__/tcms-fixtures';
 import { underPortalLayout } from '@/__tests__/portal-layout';
 import { renderServerMarkup } from '@/__tests__/render-helpers';
 import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
-import { tcmsLesen, tcmsMandantSeite, tcmsPortalSeite } from '../seite';
+import { tcmsLesen, tcmsMandantSeite } from '../seite';
+import { tcmsPortalSeite } from '../portal-seite';
 import { pruefeDurchfuehrungsformulare } from './durchfuehrungsformulare-live';
 import { TCMS_KEIN_RECHT } from '../zustand';
 import { erwarteAnwendungsfehler } from '@taxtronik/db/testing/db-fehler';
@@ -110,7 +111,6 @@ const ZEIT = 60_000;
       contactId,
       clientId: DEMO.talwind,
       sessionIssuedAt: 0,
-      sessionOriginContactId: contactId,
     },
     expires: inEinerStunde(),
   });
@@ -125,7 +125,7 @@ const ZEIT = 60_000;
   }
 
   beforeAll(async () => {
-    ({ prismaOwner: owner } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     await aufraeumen();
     await owner.tenant.create({
       data: { id: DEMO.tenant, slug: `tcms-demo-d-${randomUUID()}`, name: 'Kanzlei Muster (Demo)' },
@@ -414,7 +414,7 @@ const ZEIT = 60_000;
   );
 
   it(
-    'Idempotente Meldung (TCMS s10, kk-tcms-s10nach): Antwort verloren, das erneute Absenden liefert dasselbe Ereignis; anderer Inhalt mit demselben Schlüssel → fester Text',
+    'Idempotente Meldung (TCMS s10): Antwort verloren, das erneute Absenden liefert dasselbe Ereignis; anderer Inhalt mit demselben Schlüssel → fester Text',
     async () => {
       sitzung.portal = portalSitzung(DEMO.jana);
       const { portalEreignisMeldenAction } =
@@ -509,7 +509,7 @@ const ZEIT = 60_000;
   );
 
   it(
-    'Ungeklärte Anlage freigeben (TCMS s11, kk-tcms-s11): ohne Ereignis frei, mit Ereignis-Anlage nur zuordnen',
+    'Ungeklärte Anlage freigeben (TCMS s11): ohne Ereignis frei, mit Ereignis-Anlage nur zuordnen',
     async () => {
       sitzung.staff = staffSitzung(DEMO.anna, ['ADMIN']);
       const { withTenantContext } = await import('@taxtronik/db/tenant-context');

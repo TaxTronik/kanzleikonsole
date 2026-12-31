@@ -12,7 +12,7 @@
 //   - Kontakte: Kontakte genau dieses Mandanten (Standard: nur aktive).
 //   - Empfänger einer Freigabe, Risikoakzeptanz oder Kenntnisnahme
 //     (Bestätigung im Portal per Code): zusätzlich mit aktivem Portalzugang
-//     (kk-tcms-s11, @taxtronik/db/portal-zugang – dieselbe Regel wie der
+//     (@taxtronik/db/portal-zugang – dieselbe Regel wie der
 //     Zustell-Worker). Rollen dürfen auch Kontakte ohne Portalzugang haben.
 // Eine unzulässige ID bricht die ganze Aktion ab (TcmsPersonUnzulaessig, feste
 // Meldung, Feld optional), statt sie still zu entfernen.
@@ -162,7 +162,7 @@ export interface MandantKontaktAnzeige {
   name: string;
   email: string;
   aktiv: boolean;
-  /** Aktiver Portalzugang (kann Freigaben im Portal erteilen; kk-tcms-s11). */
+  /** Aktiver Portalzugang (kann Freigaben im Portal erteilen). */
   portal: boolean;
   /** Funktion aus der kanzleikonsole (ClientContact.role), nur Anzeige. */
   funktion: string | null;

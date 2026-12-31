@@ -17,6 +17,7 @@ export const {
   Konflikt: TcmsKonflikt,
   Ungueltig: TcmsUngueltig,
   NichtAuthentifiziert: TcmsNichtAuthentifiziert,
+  NichtZugelassen: TcmsNichtZugelassen,
   NichtVerfuegbar: TcmsNichtVerfuegbar,
   ProtokollFehler: TcmsProtokollFehler,
 } = TCMS_FEHLER;
@@ -26,5 +27,6 @@ export type TcmsNichtBerechtigt = InstanceType<typeof TcmsNichtBerechtigt>;
 export type TcmsKonflikt = InstanceType<typeof TcmsKonflikt>;
 export type TcmsUngueltig = InstanceType<typeof TcmsUngueltig>;
 export type TcmsNichtAuthentifiziert = InstanceType<typeof TcmsNichtAuthentifiziert>;
+export type TcmsNichtZugelassen = InstanceType<typeof TcmsNichtZugelassen>;
 export type TcmsNichtVerfuegbar = InstanceType<typeof TcmsNichtVerfuegbar>;
 export type TcmsProtokollFehler = InstanceType<typeof TcmsProtokollFehler>;

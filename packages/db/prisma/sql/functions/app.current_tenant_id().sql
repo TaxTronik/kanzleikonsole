@@ -5,12 +5,12 @@ CREATE OR REPLACE FUNCTION app.current_tenant_id()
  SET search_path TO 'pg_catalog'
 AS $function$
 DECLARE
-    v TEXT;
+  v_kanzlei uuid;
 BEGIN
-    v := current_setting('app.current_tenant_id', TRUE);
-    IF v IS NULL OR v = '' THEN
-        RETURN NULL;
-    END IF;
-    RETURN v::UUID;
+  IF session_user = 'taxtronik_portal' THEN
+    SELECT sitzung.tenant_id INTO v_kanzlei FROM app.portal_session_current() sitzung;
+    IF FOUND THEN RETURN v_kanzlei; END IF;
+  END IF;
+  RETURN nullif(current_setting('app.current_tenant_id', TRUE), '')::uuid;
 END;
 $function$;

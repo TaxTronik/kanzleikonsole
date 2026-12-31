@@ -19,6 +19,8 @@ export type DatabaseErrorKind =
   | 'UNIQUE_VIOLATION'
   /** P2003 bzw. SQLSTATE 23503. */
   | 'FOREIGN_KEY_VIOLATION'
+  /** Ein anderer Vorgang schrieb nach dem eigenen Snapshot; siehe isSnapshotConflict. */
+  | 'SNAPSHOT_CONFLICT'
   /** GwG-Schranke: Dokument/Anforderung/Rechnung für nicht aktiven Mandanten. */
   | 'GWG_CLIENT_INACTIVE'
   /**
@@ -31,7 +33,12 @@ export type DatabaseErrorKind =
    * Löschen, Umklassifizieren, Mandantenwechsel, neue Version gesperrt).
    */
   | 'FIBU_DOCUMENT_LOCKED'
+  /** ACCESS-TENANT-RLS-001: Zeile aus dem Portal über der Größengrenze. */
+  | 'ROW_TOO_LARGE'
   | 'OTHER';
+
+/** Eindeutiger Index der Audit-Kette (Migration 20261201120000). */
+export const AUDIT_CHAIN_LINEAR_INDEX = 'audit_log_tenant_id_prev_hash_key';
 
 export interface DatabaseErrorInfo {
   kind: DatabaseErrorKind;
@@ -48,7 +55,8 @@ export interface DatabaseErrorInfo {
  * iter88: `app.enforce_client_active_for_{document,request,invoice}`;
  * TCMS-NACHWEIS-001: `app.guard_tcms_referenced_document*` und der Claim
  * `app.assert_gwg_document_destruction_due`, restrict_violation;
- * FIBU-NACHWEIS-001: `app.guard_fibu_referenced_document*`, restrict_violation).
+ * FIBU-NACHWEIS-001: `app.guard_fibu_referenced_document*`, restrict_violation;
+ * ACCESS-TENANT-RLS-001: `app.guard_portalzeile_groesse`, program_limit_exceeded).
  */
 const KNOWN_TRIGGER_REJECTIONS: ReadonlyArray<{
   kind: DatabaseErrorKind;
@@ -62,6 +70,7 @@ const KNOWN_TRIGGER_REJECTIONS: ReadonlyArray<{
     marker: /als Nachweis im Tax-CMS verknüpft/,
   },
   { kind: 'FIBU_DOCUMENT_LOCKED', sqlStates: ['23001'], marker: /: in fibu verknüpft, / },
+  { kind: 'ROW_TOO_LARGE', sqlStates: ['54000'], marker: /Die Angaben sind zu umfangreich/ },
 ];
 
 function stringOrStringList(value: unknown): string | string[] | undefined {
@@ -83,13 +92,32 @@ function stringField(source: Record<string, unknown> | undefined, key: string): 
   return typeof value === 'string' ? value : null;
 }
 
+function mentionsAuditChainIndex(value: unknown): boolean {
+  if (typeof value === 'string') return value.includes(AUDIT_CHAIN_LINEAR_INDEX);
+  if (Array.isArray(value)) {
+    return (
+      value.some(mentionsAuditChainIndex) ||
+      (value.length === 2 && value.includes('tenant_id') && value.includes('prev_hash'))
+    );
+  }
+  if (value !== null && typeof value === 'object') {
+    return Object.values(value).some(mentionsAuditChainIndex);
+  }
+  return false;
+}
+
 function classify(
   prismaCode: string,
   sqlState: string | null,
   databaseMessage: string | null,
+  meta: unknown,
 ): DatabaseErrorKind {
   if (prismaCode === 'P2025') return 'NOT_FOUND';
-  if (prismaCode === 'P2002' || sqlState === '23505') return 'UNIQUE_VIOLATION';
+  if (prismaCode === 'P2034' || sqlState === '40001') return 'SNAPSHOT_CONFLICT';
+  if (prismaCode === 'P2002' || sqlState === '23505') {
+    // Den Platz in der Audit-Kette vergibt kein Vorgang: Hier war nur ein anderer schneller.
+    return mentionsAuditChainIndex(meta) ? 'SNAPSHOT_CONFLICT' : 'UNIQUE_VIOLATION';
+  }
   if (prismaCode === 'P2003' || sqlState === '23503') return 'FOREIGN_KEY_VIOLATION';
   if (sqlState !== null && databaseMessage !== null) {
     const known = KNOWN_TRIGGER_REJECTIONS.find(
@@ -118,7 +146,7 @@ export function databaseErrorInfo(error: unknown): DatabaseErrorInfo | null {
   const constraint = objectField(cause, 'constraint');
   const modelName = error.meta?.['modelName'];
   return {
-    kind: classify(error.code, sqlState, message),
+    kind: classify(error.code, sqlState, message, error.meta),
     prismaCode: error.code,
     sqlState,
     modelName: typeof modelName === 'string' ? modelName : null,
@@ -135,7 +163,21 @@ export function isDatabaseError(error: unknown, kind: DatabaseErrorKind): boolea
   return databaseErrorInfo(error)?.kind === kind;
 }
 
-/** Eindeutigkeitskonflikt aus Prisma-Query (P2002) oder Raw-SQL (SQLSTATE 23505). */
+/**
+ * AUDIT-HASH-CHAIN-001: Konflikt einer Transaktion mit festem Snapshot, den eine
+ * Wiederholung mit frischem Snapshot auflöst. Das ist ein Serialisierungsfehler
+ * (P2034 bzw. SQLSTATE 40001) oder die Verletzung des eindeutigen Kettenindex:
+ * Ein zweiter Schreiber hat nach dem Snapshot ein Audit-Ereignis committet.
+ * Andere Eindeutigkeitskonflikte zählen nicht dazu.
+ */
+export function isSnapshotConflict(error: unknown): boolean {
+  return isDatabaseError(error, 'SNAPSHOT_CONFLICT');
+}
+
+/**
+ * Eindeutigkeitskonflikt aus Prisma-Query (P2002) oder Raw-SQL (SQLSTATE 23505), ohne den
+ * der Audit-Kette (isSnapshotConflict): Er sagt nichts über einen vorhandenen Eintrag.
+ */
 export function isUniqueViolation(error: unknown): boolean {
   return isDatabaseError(error, 'UNIQUE_VIOLATION');
 }

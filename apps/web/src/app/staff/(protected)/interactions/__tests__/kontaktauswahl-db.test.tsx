@@ -30,12 +30,13 @@ import InteractionsPage from '../page';
 
 dbSuite('Kontaktauswahl der Rückmeldungen', () => {
   let db: typeof import('@taxtronik/db');
+  let owner: typeof import('@taxtronik/db/owner-client').prismaOwner;
   let tenantId = '';
   const ids: Record<string, string> = {};
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
-    const owner = db.prismaOwner;
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({ data: { slug: `rueck-${randomUUID()}`, name: 'Rückmeldung' } })
     ).id;
@@ -146,9 +147,9 @@ dbSuite('Kontaktauswahl der Rückmeldungen', () => {
       await ohneSchutztrigger(async (tx) => {
         await tx.clientInteraction.deleteMany({ where: { tenantId } });
       });
-      await db.prismaOwner.tenant.delete({ where: { id: tenantId } });
+      await owner.tenant.delete({ where: { id: tenantId } });
     }
-    await Promise.all([db.prismaOwner.$disconnect(), db.prisma.$disconnect()]);
+    await Promise.all([owner.$disconnect(), db.prisma.$disconnect()]);
   });
 
   it('bietet vor der Mandantenwahl weder Vorgang noch Kontakt an', async () => {

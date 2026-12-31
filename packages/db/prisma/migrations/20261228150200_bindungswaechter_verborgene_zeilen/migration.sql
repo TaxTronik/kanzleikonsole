@@ -10,9 +10,27 @@
 -- nach der abgeschlossenen Übergabe beantwortet eine Funktion mit Eigentümerrecht. Eine Übergabe
 -- ohne lesbaren Empfänger lehnt der Wächter ab.
 --
--- Aufwand beim Deploy: legt Funktionen an und ersetzt welche, liest keine Zeilen. Der
--- bisherige Stand der Anwendung läuft unverändert weiter.
+-- Ob ein Dokument eine steuerliche Unterlage ist, beantwortet jetzt eine Funktion für Tax-CMS und
+-- fibu. Bisher galt die Steuerfrist eines früher an fibu gebundenen GwG-Belegs nirgends.
+--
+-- Aufwand beim Deploy: legt Funktionen an und ersetzt welche; angehoben wird das
+-- Aufbewahrungsende der GwG-Belege mit Bindung an fibu. Der bisherige Stand der Anwendung läuft
+-- unverändert weiter.
 BEGIN;
+
+CREATE FUNCTION app.steuerliche_unterlage(p_document_id uuid)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'pg_catalog', 'pg_temp'
+AS $function$
+  -- Als Nachweis im Tax-CMS verknüpft oder an fibu gebunden, auch nach der Freigabe. Danach
+  -- richten sich Aufbewahrungsende, Schutz des Anlagedatums, Vernichtung und Object-Lock.
+  SELECT EXISTS (SELECT 1 FROM public.tcms_document_reference r WHERE r.document_id = p_document_id)
+      OR EXISTS (SELECT 1 FROM public.fibu_document_reference r WHERE r.document_id = p_document_id)
+$function$;
+REVOKE ALL ON FUNCTION app.steuerliche_unterlage(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.steuerliche_unterlage(uuid) TO taxtronik_app, taxtronik_owner;
 
 CREATE FUNCTION app.uebergabe_abgeschlossen(p_offboarding uuid)
  RETURNS boolean
@@ -202,7 +220,7 @@ BEGIN
   -- GwG-Pflichtvernichtung. Die Umklassifizierung der Ablage prüft vorher
   -- selbst und nennt den Grund; dieser Trigger ist die Rückfallebene für
   -- jeden Pfad (WHEN des Triggers: nur Wechsel in einen solchen Rahmen).
-  -- kk-tcms-s10nach: Ebenso bleibt ein gebundenes Dokument bei seinem
+  -- Ebenso bleibt ein gebundenes Dokument bei seinem
   -- Mandanten und Tenant. Ein Wechsel von client_id (auf einen anderen
   -- Mandanten oder NULL) oder tenant_id ließe den Verweis des Tax-CMS auf ein
   -- Dokument eines anderen Mandanten zeigen; die Auslieferung prüft den
@@ -273,60 +291,47 @@ CREATE OR REPLACE FUNCTION app.guard_tcms_referenced_document_retention()
  SET row_security TO 'off'
 AS $function$
 BEGIN
-  -- TCMS-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001 (RT3D-K-01, kk-tcms-fix5):
-  -- Die Steuerfrist eines GwG-Belegs mit Verweis des Tax-CMS (kk-tcms-s11)
-  -- rechnet der Claim app.assert_gwg_document_destruction_due aus created_at;
-  -- Claim und Aktion prüfen zusätzlich retention_until. Beide Spalten waren bis
-  -- zum Vormerken unter der App-Rolle frei änderbar: zurückdatiert und gesenkt,
-  -- ließ der Claim die Vernichtung Jahre vor der Steuerfrist zu. Ab der ersten
-  -- Bindung (ein Verweis in tcms_document_reference, offen oder freigegeben;
-  -- Verweise werden nie gelöscht, app.guard_tcms_document_reference_delete)
-  -- gilt deshalb für jede Rolle:
-  --   - created_at und tenant_id jedes verwiesenen Dokuments sind
-  --     unveränderlich: created_at ist der Anker der Steuerfrist, und der Claim
-  --     sucht den Verweis im Tenant des Dokuments. Das gilt auch für Nachweise,
-  --     die (noch) keine GwG-Belege sind; nach der Freigabe kann ein Nachweis
-  --     zum GwG-Beleg werden (app.tcms_gwg_evidence_classification_retention).
-  --   - Ein GwG-Beleg mit Verweis bleibt GwG-Beleg (die Ablage lässt die
-  --     GwG-Stufe ohnehin nie verlassen, BLOCK_GWG_TIER_CHANGE) und bei seinem
-  --     Mandanten, dessen Mandatsende die GwG-Frist bestimmt.
-  --   - Sein Aufbewahrungsende sinkt nie und wird nie NULL. Ein fehlendes Ende
-  --     (fail closed: keine Vernichtung) ersetzt nur ein Ende ab der Steuerfrist.
-  -- Kein Anwendungspfad ändert diese Spalten so (neue Versionen und
-  -- app.raise_tcms_gwg_evidence_retention heben nur an); einen Wartungsweg
-  -- gibt es nicht.
-  IF NOT EXISTS (
-    SELECT 1
-      FROM public.tcms_document_reference r
-     WHERE r.document_id = OLD.id
-  ) THEN
+  -- TCMS-NACHWEIS-001, FIBU-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001 (RT3D-K-01):
+  -- Die Steuerfrist rechnet der Claim app.assert_gwg_document_destruction_due aus
+  -- created_at; Claim und Aktion prüfen zusätzlich retention_until. Ab der ersten Bindung
+  -- (offen oder freigegeben; Verweise und Bindungen werden nie gelöscht) gilt deshalb für
+  -- jede Rolle:
+  --   - created_at und tenant_id sind unveränderlich, auch solange das Dokument kein
+  --     GwG-Beleg ist; nach der Freigabe kann es einer werden
+  --     (app.tcms_gwg_evidence_classification_retention).
+  --   - Ein GwG-Beleg bleibt GwG-Beleg und bei seinem Mandanten, dessen Mandatsende die
+  --     GwG-Frist bestimmt.
+  --   - Sein Aufbewahrungsende sinkt nie und wird nie NULL. Ein fehlendes Ende (fail
+  --     closed: keine Vernichtung) ersetzt nur ein Ende ab der Steuerfrist.
+  -- Kein Anwendungspfad ändert diese Spalten so; einen Wartungsweg gibt es nicht.
+  IF NOT app.steuerliche_unterlage(OLD.id) THEN
     RETURN NEW;
   END IF;
   IF NEW.created_at IS DISTINCT FROM OLD.created_at THEN
-    RAISE EXCEPTION 'document: Verweis des Tax-CMS, Anlagedatum unveränderlich'
+    RAISE EXCEPTION 'document: steuerliche Unterlage, Anlagedatum unveränderlich'
       USING ERRCODE = 'restrict_violation';
   END IF;
   IF NEW.tenant_id IS DISTINCT FROM OLD.tenant_id THEN
-    RAISE EXCEPTION 'document: Verweis des Tax-CMS, Tenantwechsel gesperrt'
+    RAISE EXCEPTION 'document: steuerliche Unterlage, Tenantwechsel gesperrt'
       USING ERRCODE = 'restrict_violation';
   END IF;
   IF OLD.classification = 'GWG_EVIDENCE' THEN
     IF NEW.classification IS DISTINCT FROM OLD.classification THEN
-      RAISE EXCEPTION 'document: GwG-Beleg mit Verweis des Tax-CMS, Umklassifizieren gesperrt'
+      RAISE EXCEPTION 'document: GwG-Beleg und steuerliche Unterlage, Umklassifizieren gesperrt'
         USING ERRCODE = 'restrict_violation';
     END IF;
     IF NEW.client_id IS DISTINCT FROM OLD.client_id THEN
-      RAISE EXCEPTION 'document: GwG-Beleg mit Verweis des Tax-CMS, Mandantenwechsel gesperrt'
+      RAISE EXCEPTION 'document: GwG-Beleg und steuerliche Unterlage, Mandantenwechsel gesperrt'
         USING ERRCODE = 'restrict_violation';
     END IF;
     IF OLD.retention_until IS NOT NULL
        AND (NEW.retention_until IS NULL OR NEW.retention_until < OLD.retention_until) THEN
-      RAISE EXCEPTION 'document: GwG-Beleg mit Verweis des Tax-CMS, Aufbewahrungsende nie früher'
+      RAISE EXCEPTION 'document: GwG-Beleg und steuerliche Unterlage, Aufbewahrungsende nie früher'
         USING ERRCODE = 'restrict_violation';
     END IF;
     IF OLD.retention_until IS NULL
        AND NEW.retention_until < app.tcms_gwg_evidence_tax_retention_until(OLD.created_at) THEN
-      RAISE EXCEPTION 'document: GwG-Beleg mit Verweis des Tax-CMS, Aufbewahrungsende vor der Steuerfrist'
+      RAISE EXCEPTION 'document: GwG-Beleg und steuerliche Unterlage, Aufbewahrungsende vor der Steuerfrist'
         USING ERRCODE = 'restrict_violation';
     END IF;
   END IF;
@@ -334,6 +339,79 @@ BEGIN
 END
 $function$;
 REVOKE ALL ON FUNCTION app.guard_tcms_referenced_document_retention() FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION app.raise_tcms_gwg_evidence_retention(p_document_id uuid)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SET search_path TO 'pg_catalog', 'public', 'app', 'pg_temp'
+AS $function$
+DECLARE
+  raised integer;
+  ziel timestamp;
+BEGIN
+  -- TCMS-NACHWEIS-001, FIBU-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001: Ein GwG-Beleg, der
+  -- auch steuerliche Unterlage ist (app.steuerliche_unterlage), wird bis zum Ende der
+  -- GoBD-Frist der Steuerunterlage aufbewahrt (app.tcms_gwg_evidence_tax_retention_until),
+  -- nach dem Mandatsende mindestens bis zum Ende der GwG-Frist. Das Ende sinkt nie
+  -- (app.guard_tcms_referenced_document_retention); ein später zurückgenommenes oder früher
+  -- eingetragenes Mandatsende verkürzt es deshalb nicht.
+  -- Nicht angehoben werden ein fehlendes Aufbewahrungsende (NULL hält die Vernichtung
+  -- gesperrt; ein Datum würde sie später erlauben) und vorgemerkte oder vernichtete Belege
+  -- (eingefroren, app.guard_gwg_document_invite_and_claim); für sie prüft der Claim
+  -- app.assert_gwg_document_destruction_due dieselbe Frist.
+  -- Läuft mit den Rechten des Aufrufers (RLS des Tenants).
+  SELECT GREATEST(
+           app.tcms_gwg_evidence_tax_retention_until(doc.created_at),
+           app.retention_until_from_utc(c.mandate_ended_at AT TIME ZONE 'UTC', 5)
+         )
+    INTO ziel
+    FROM public.document doc
+    LEFT JOIN public.client c
+      ON c.id = doc.client_id AND c.tenant_id = doc.tenant_id
+   WHERE doc.id = p_document_id;
+  UPDATE public.document d
+     SET retention_until = ziel
+   WHERE d.id = p_document_id
+     AND d.classification = 'GWG_EVIDENCE'
+     AND d.gwg_destruction_requested_at IS NULL
+     AND d.gwg_destroyed_at IS NULL
+     AND d.retention_until IS NOT NULL
+     AND d.retention_until < ziel
+     AND app.steuerliche_unterlage(d.id);
+  GET DIAGNOSTICS raised = ROW_COUNT;
+  RETURN raised;
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION app.tcms_gwg_evidence_mandate_end_retention()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+ SET row_security TO 'off'
+AS $function$
+DECLARE
+  d record;
+BEGIN
+  -- TCMS-NACHWEIS-001, FIBU-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001 (RT3D-K-01): Mit dem
+  -- Mandatsende beginnt die GwG-Frist. Für GwG-Belege, die auch steuerliche Unterlage sind,
+  -- hält app.raise_tcms_gwg_evidence_retention sie im Aufbewahrungsende fest. Mit
+  -- Eigentümerrecht: Jeder solche Beleg wird angehoben, auch wenn die handelnde Person ihn
+  -- nicht sieht.
+  FOR d IN
+    SELECT doc.id
+      FROM public.document doc
+     WHERE doc.client_id = NEW.id
+       AND doc.tenant_id = NEW.tenant_id
+       AND doc.classification = 'GWG_EVIDENCE'
+       AND app.steuerliche_unterlage(doc.id)
+     ORDER BY doc.id
+  LOOP
+    PERFORM app.raise_tcms_gwg_evidence_retention(d.id);
+  END LOOP;
+  RETURN NULL;
+END;
+$function$;
 
 CREATE OR REPLACE FUNCTION app.tcms_document_reference_gwg_retention()
  RETURNS trigger
@@ -343,7 +421,7 @@ CREATE OR REPLACE FUNCTION app.tcms_document_reference_gwg_retention()
  SET row_security TO 'off'
 AS $function$
 BEGIN
-  -- TCMS-NACHWEIS-001 (kk-tcms-s11): Bei der Bindung eines GwG-Belegs als
+  -- TCMS-NACHWEIS-001: Bei der Bindung eines GwG-Belegs als
   -- Nachweis steigt seine Aufbewahrung auf die GoBD-Frist der Steuerunterlage
   -- (app.raise_tcms_gwg_evidence_retention). Heute weist der Guard der
   -- Verknüpfung GwG-Belege ab (Zugriffsbeschränkung); dieser Trigger hält die
@@ -363,12 +441,12 @@ CREATE OR REPLACE FUNCTION app.tcms_gwg_evidence_classification_retention()
  SET row_security TO 'off'
 AS $function$
 BEGIN
-  -- TCMS-NACHWEIS-001 (RT3D-K-01, kk-tcms-fix5): Wird ein früherer Nachweis
+  -- TCMS-NACHWEIS-001 (RT3D-K-01): Wird ein früherer Nachweis
   -- nach der Freigabe seiner Bindung zum GwG-Beleg (Umklassifizierung der
   -- Ablage mit Re-Store in den GwG-Bucket), gilt er ab dann als steuerliche
   -- Unterlage wie ein gebundener GwG-Beleg: Sein Aufbewahrungsende steigt wie
   -- bei einer Bindung (app.raise_tcms_gwg_evidence_retention); bisher hielt
-  -- nur der Claim die Steuerfrist (kk-tcms-s11, offener Punkt 2).
+  -- nur der Claim die Steuerfrist.
   PERFORM app.raise_tcms_gwg_evidence_retention(NEW.id);
   RETURN NULL;
 END;
@@ -387,5 +465,16 @@ BEGIN
  RETURN NEW;
 END $function$;
 REVOKE ALL ON FUNCTION app.guard_mandate_artifact_document() FROM PUBLIC;
+
+-- Altbestand: früher an fibu gebundene GwG-Belege.
+DO $migration$
+DECLARE
+  angehoben integer;
+BEGIN
+  SELECT COALESCE(sum(app.raise_tcms_gwg_evidence_retention(d.id)), 0) INTO angehoben
+    FROM (SELECT DISTINCT r.document_id AS id FROM public.fibu_document_reference r) d;
+  RAISE NOTICE 'FIBU-NACHWEIS-001: % Aufbewahrungsenden angehoben.', angehoben;
+END
+$migration$;
 
 COMMIT;

@@ -3,7 +3,7 @@
 // Vorgang, bei dem diese Zeilen verborgen sind. Fachkatalog-Regeln: verborgene-zeilen.test.ts.
 // =============================================================================
 
-import { text, uuid, type Welt } from './probewelt';
+import { speicherort, text, uuid, type Welt } from './probewelt';
 import type { Verborgenfall } from './verborgen';
 
 export type Fall = Verborgenfall & {
@@ -68,7 +68,7 @@ const zweiterAusweis = (werte: Record<string, string>) => [
   kopie('document_version', {
     id: uuid('zweite', 'zeile'),
     document_id: uuid('zweite', 'zeile'),
-    storage_key: 'probe/zweite',
+    storage_key: speicherort('vertraulich', 'zweite', 'gobd'),
   }),
   kopie('gwg_id_document', {
     id: uuid('zweite', 'zeile'),
@@ -318,6 +318,7 @@ const GWG_FOLGEN: Record<string, Fall> = {
     trigger: [ENTFALLEN],
     vorher: [aendern('gwg_check', GUELTIG), aendern('client', "kind = 'NATPERS'")],
     verborgen: { client: ALLE },
+    offen: ['gwg_check'],
     vorgang: aendern('gwg_check', "status = 'EXPIRED'"),
     danach: `NOT (SELECT allow_active FROM public.client WHERE id = ${id('client')})`,
   },
@@ -372,6 +373,7 @@ const GWG_FOLGEN: Record<string, Fall> = {
       ...auslagern('gwg_check'),
     ],
     verborgen: { client: ALLE },
+    offen: ['gwg_check'],
     vorgang: anlegen('gwg_check'),
     danach: `EXISTS (SELECT 1 FROM public.gwg_person_anchor WHERE natural_client_id = ${id('client')})`,
   },
@@ -488,7 +490,7 @@ const NACHWEISE: Record<string, Fall> = {
     ],
     verborgen: { tcms_document_reference: ALLE },
     vorgang: aendern('document', "retention_until = '2027-01-15'"),
-    ablehnung: /^document: GwG-Beleg mit Verweis des Tax-CMS, Aufbewahrungsende nie früher/,
+    ablehnung: /^document: GwG-Beleg und steuerliche Unterlage, Aufbewahrungsende nie früher/,
   },
   'tcms: neue Bindung hebt die Aufbewahrung bis zur GwG-Frist': {
     trigger: [['tcms_document_reference', 'tcms_document_reference_gwg_retention']],
@@ -498,6 +500,7 @@ const NACHWEISE: Record<string, Fall> = {
       ...auslagern('tcms_document_reference'),
     ],
     verborgen: { client: ALLE },
+    offen: ['tcms_document_reference'],
     vorgang: anlegen('tcms_document_reference'),
     danach: GWG_FRIST,
   },
@@ -505,6 +508,7 @@ const NACHWEISE: Record<string, Fall> = {
     trigger: [['document', 'document_tcms_gwg_evidence_retention']],
     vorher: [aendern('document', "retention_until = '2027-01-15'"), aendern('client', MANDATSENDE)],
     verborgen: { client: ALLE },
+    offen: ['document'],
     vorgang: aendern('document', "classification = 'GWG_EVIDENCE'"),
     danach: GWG_FRIST,
   },
@@ -580,19 +584,17 @@ const VORGAENGE: Record<string, Fall> = {
     vorgang: loeschen('risk_marking'),
     ablehnung: /^Archived risk marking is immutable/,
   },
-  'verantwortliche Person bearbeitet ihre Markierung ohne Zugriff auf die Analyse': {
+  'Markierung bearbeiten, ohne die Analyse zu sehen': {
     trigger: [MARKIERUNG],
     verborgen: { risk_analysis: ALLE },
     offen: ['risk_marking'],
-    person: 'fremd',
     vorgang: aendern('risk_marking', "notiz = 'Probe'"),
     sperrt: 'risk_analysis',
   },
-  'Formular eines Kontakts friert die Felder ein': {
+  'neues Formular friert die Felder ein': {
     trigger: [['form_submission', 'form_submission_frozen_schema']],
     vorher: [aendern('form_submission', 'schema_snapshot = NULL'), ...auslagern('form_submission')],
     verborgen: { form_field: ALLE },
-    person: 'kontakt',
     vorgang: anlegen('form_submission'),
     danach: `(SELECT jsonb_array_length(schema_snapshot -> 'fields') = 1 FROM public.form_submission
                WHERE id = ${id('form_submission')})`,
@@ -601,7 +603,6 @@ const VORGAENGE: Record<string, Fall> = {
     trigger: [['form_submission', 'form_submission_frozen_schema']],
     vorher: auslagern('form_submission'),
     verborgen: { form_template: ALLE },
-    person: 'kontakt',
     vorgang: anlegen('form_submission'),
     sperrt: 'form_template',
   },
@@ -679,7 +680,6 @@ const VORGAENGE: Record<string, Fall> = {
       aendern('request', 'closed_at = NULL'),
     ],
     verborgen: { workflow_item: ALLE },
-    person: 'kontakt',
     vorgang: aendern(
       'request',
       `closed_at = now(), workflow_item_id = ${id('workflow_item', 'offen')}`,

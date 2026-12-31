@@ -11,6 +11,7 @@ import { confirmDialog } from '@/components/ui/modal';
 import { ClientStatusFlowCard, type ClientStatusFlowDefinition } from '../status-flow-card';
 import { createHandoverAction, deleteHandoverAction, updateHandoverStatusAction } from './actions';
 import { useActionForm } from '@/components/action-form';
+import { FieldError, FormErrorSummary, fieldErrorProps } from '@/components/form-errors';
 
 type HandoverStatus = 'RECEIVED' | 'IN_PROGRESS' | 'READY' | 'PICKED_UP';
 
@@ -53,6 +54,7 @@ const HANDOVER_FLOW = {
 
 export function HandoversBlock({ clientId, initial }: { clientId: string; initial: Handover[] }) {
   const { state, pending: isPending, formProps } = useActionForm(createHandoverAction);
+  const fieldErrors = state?.fieldErrors;
 
   return (
     <ClientStatusFlowCard<HandoverStatus, Handover>
@@ -83,21 +85,42 @@ export function HandoversBlock({ clientId, initial }: { clientId: string; initia
           className="p-4 border-b border-default bg-gray-50/50 dark:bg-gray-900/30 space-y-2"
         >
           <input type="hidden" name="clientId" value={clientId} />
-          <input
-            type="text"
-            name="label"
-            placeholder='Bezeichnung — z. B. „ESt-Unterlagen 2024"'
-            className="input text-sm"
-            maxLength={200}
-            required
+          <FormErrorSummary
+            error={state?.error}
+            fieldErrors={fieldErrors}
+            fieldIds={{ label: 'handover-label', contents: 'handover-contents' }}
           />
-          <textarea
-            name="contents"
-            placeholder='Inhalt (optional) — z. B. „1× Ordner Belege, Kontoauszüge Q1–Q4, Spendenquittungen"'
-            rows={2}
-            maxLength={4000}
-            className="input text-sm"
-          />
+          <div>
+            <label className="label" htmlFor="handover-label">
+              Bezeichnung
+            </label>
+            <input
+              id="handover-label"
+              type="text"
+              name="label"
+              placeholder='z. B. „ESt-Unterlagen 2024"'
+              className="input text-sm"
+              maxLength={200}
+              required
+              {...fieldErrorProps('label', fieldErrors, { prefix: 'handover' })}
+            />
+            <FieldError name="label" errors={fieldErrors?.label} prefix="handover" />
+          </div>
+          <div>
+            <label className="label" htmlFor="handover-contents">
+              Inhalt (optional)
+            </label>
+            <textarea
+              id="handover-contents"
+              name="contents"
+              placeholder='z. B. „1× Ordner Belege, Kontoauszüge Q1–Q4, Spendenquittungen"'
+              rows={2}
+              maxLength={4000}
+              className="input text-sm"
+              {...fieldErrorProps('contents', fieldErrors, { prefix: 'handover' })}
+            />
+            <FieldError name="contents" errors={fieldErrors?.contents} prefix="handover" />
+          </div>
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -111,7 +134,6 @@ export function HandoversBlock({ clientId, initial }: { clientId: string; initia
               {isPending ? 'Lege an…' : 'Anlegen'}
             </button>
           </div>
-          {state && !state.ok && <p className="text-xs text-red-700">{state.error}</p>}
         </form>
       )}
       renderMeta={(handover) => (

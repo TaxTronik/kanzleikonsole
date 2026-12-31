@@ -6,8 +6,8 @@
 //   - Annahme der Meldung → Ereignis-ID an allen Anlagen; eindeutige
 //     Ablehnung des ersten Versuchs → freigeben („nicht angehängt“); offener
 //     Ausgang (Zeitlimit, Transport, 5xx, Protokoll) → Sperre bleibt, der
-//     Vorgang wird mit demselben Idempotenzschlüssel wiederholt (kk-tcms-s10nach;
-//     Datenbank und Wiederholung: meldevorgang-db.test.ts).
+//     Vorgang wird mit demselben Idempotenzschlüssel wiederholt
+//     (Datenbank und Wiederholung: meldevorgang-db.test.ts).
 //   - Verwerfen gibt die Anlagen nur nach eindeutiger Antwort frei (dasselbe
 //     Ereignis, Status „verworfen“), nur dieses Ereignis dieses Mandanten.
 // Fachkatalog: TCMS-NACHWEIS-001
@@ -128,7 +128,7 @@ describe('meldungsAnlagenAblegen', () => {
   });
 });
 
-describe('meldungErfassen (idempotent, kk-tcms-s10nach)', () => {
+describe('meldungErfassen (idempotent)', () => {
   const B = { tenantId: 't', mandantId: 'm', kontaktId: 'k' };
   const VORGANG = { id: 'vorgang-1', schluessel: SCHLUESSEL, token: 'lease-1' };
   const EINGABE = {

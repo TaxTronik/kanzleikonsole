@@ -17,8 +17,10 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('@/server/auth/staff', () => ({ staffAuth: h.staffAuth }));
-vi.mock('@/server/auth/rbac', () => ({
+vi.mock('@/server/auth/staff-gate', () => ({
   requireSubsumtionAccess: h.requireSubsumtionAccess,
+}));
+vi.mock('@/server/auth/rbac', () => ({
   canWriteClientTx: h.canWriteClientTx,
   ForbiddenError: class ForbiddenError extends Error {},
   UnauthorizedError: class UnauthorizedError extends Error {},

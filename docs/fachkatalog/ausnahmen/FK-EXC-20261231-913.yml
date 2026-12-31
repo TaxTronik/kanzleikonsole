@@ -1,0 +1,14 @@
+id: FK-EXC-20261231-913
+date: '2026-12-31'
+paths:
+  - packages/mail/src/send.ts
+  - packages/mail/src/smtp-settings.ts
+rule_ids:
+  - TAX-DEADLINE-AUTOREQUEST-001
+reason: >-
+  Die Test-Mail und ein Kommentar nennen die geltende Verschlüsselung: STARTTLS ist Pflicht, außer
+  auf Port 25. Verbindungsaufbau, Empfänger, Vorlagen und Zeitpunkte der automatischen
+  Anforderungen bleiben unverändert. Keine fachliche Freigabe.
+tests:
+  - packages/mail/src/__tests__/plaintext-mailhog.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -58,7 +58,7 @@ services:
     <<: *werkzeug
     networks:
       daten: {}
-      dienste: {}
+      intern-dienste: {}
 
   # Nur für einen Restore, dessen Ziel außerhalb des Stacks liegt.
   werkzeug-ausgang:
@@ -71,8 +71,8 @@ networks:
   daten:
     name: taxtronik-daten
     external: true
-  dienste:
-    name: taxtronik-dienste
+  intern-dienste:
+    name: taxtronik-intern-dienste
     external: true
   ausgang:
     name: taxtronik-werkzeug-ausgang

@@ -28,7 +28,7 @@ import { AccessibleDisplayProvider } from '@/components/accessible-display';
 import {
   saveStaffAccessibleDisplayAction,
   saveStaffAccessibleDisplayOptionsAction,
-} from '@/server/actions/accessible-display';
+} from '@/server/actions/accessible-display-staff';
 
 export default async function StaffLayout({ children }: { children: ReactNode }) {
   const session = await staffAuth();

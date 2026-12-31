@@ -41,9 +41,9 @@ vi.mock('@taxtronik/storage', async () => {
     commitPreparedBytes: storageJournal.commit,
   };
 });
-vi.mock('@/server/db/prisma-owner', async () => {
+vi.mock('@taxtronik/db/tenant-context', async () => {
   const { storageJournal } = await import('@/server/documents/__tests__/storage-journal-fake');
-  return { prismaOwner: storageJournal.owner };
+  return storageJournal.tenantContext;
 });
 vi.mock('@/server/db/prisma-bytes', () => ({ prismaBytes: (value: Uint8Array) => value }));
 vi.mock('@/server/documents/upload-helpers', () => ({
@@ -131,7 +131,7 @@ function gobdTypeTx() {
         retentionYears: 8,
       }),
     },
-    client: { findFirst: vi.fn().mockResolvedValue({ id: CLIENT_ID }) },
+    client: { findFirst: vi.fn().mockResolvedValue({ id: CLIENT_ID, allowActive: true }) },
     riskAnalysis: { findFirst: vi.fn() },
     workflowItem: { findFirst: vi.fn() },
   };
@@ -211,7 +211,7 @@ describe('POST /api/staff/documents/commit - TOCTOU', () => {
             retentionYears: null,
           }),
         },
-        client: { findFirst: vi.fn().mockResolvedValue({ id: CLIENT_ID }) },
+        client: { findFirst: vi.fn().mockResolvedValue({ id: CLIENT_ID, allowActive: true }) },
         clientReminder: { findFirst: vi.fn() },
       });
       const reminder = {

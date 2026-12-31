@@ -74,8 +74,11 @@ code_refs:
   - apps/web/src/server/inbox/staff-mutations.ts
   - apps/web/src/server/fibu/taxone/rueckfragen.ts
   - packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql
+  - packages/db/prisma/migrations/20261230233300_analysen_und_stapel_je_anweisung/migration.sql
+  - packages/db/prisma/rollback/20261230233300_analysen_und_stapel_je_anweisung.sql
   - packages/db/prisma/sql/functions/app.portal_inbox_recipients(uuid).sql
   - apps/web/src/server/portal/staff.ts
+  - packages/db/prisma/migrations/20261230234900_kontakt_nur_eigene_angaben/migration.sql
 test_refs:
   - apps/web/src/app/staff/(protected)/dashboard/__tests__/page-work-basket.test.tsx
   - apps/web/src/app/staff/(protected)/dashboard/__tests__/my-work-basket.test.tsx
@@ -92,6 +95,8 @@ test_refs:
   - apps/web/src/server/inbox/__tests__/staging-upload.test.ts
   - apps/web/src/server/inbox/__tests__/accept-attachment.test.ts
   - apps/web/src/server/inbox/__tests__/rejection.test.ts
+  - apps/web/src/server/inbox/__tests__/angriff-portal-fremde-datei-db.test.ts
+  - apps/worker/src/jobs/__tests__/upload-abschluss-db.test.ts
   - apps/web/src/server/inbox/__tests__/attachment-delivery.test.ts
   - apps/web/src/server/inbox/__tests__/client-notification.test.ts
   - apps/web/src/server/inbox/__tests__/queries.test.ts
@@ -116,6 +121,7 @@ test_refs:
   - apps/e2e/tests/inbox-read-state.spec.ts
   - apps/web/src/server/fibu/taxone/__tests__/rueckfragen.test.ts
   - apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-dokumente.test.ts
 feature_refs:
   - docs/development/module/portal-inbox.md
 related_rules:
@@ -205,6 +211,8 @@ Ein abgelehnter Eintrag darf über die sichere Quittungsprojektion einen
 kanonischen, neutralen Reason-Code zeigen. Freitextbegründungen, Hashes,
 Storage-Keys, Bucketnamen, Scannerdiagnosen und blockierte Objekte gehören nicht
 in diese Portalprojektion. `REJECTED` und `BLOCKED` sind niemals downloadbar.
+Eine blockierte Datei erscheint nur mit Name, Größe und „Virenprüfung nicht bestanden“,
+damit der Mandant weiß, dass sie die Kanzlei nicht erreicht hat.
 
 ## Beispiele
 
@@ -327,19 +335,27 @@ Anlegen und beim Absenden.
 
 Je Kontakt sind höchstens drei Entwürfe gleichzeitig offen. Ein neuer Entwurf
 verwirft bei erreichtem Limit den ältesten ohne laufenden Upload, mit
-Audit-Eintrag und Übergabe der Bytes an das Orphan-Journal. Laden in allen drei
+Audit-Eintrag. Seine Dateien merkt der Aufräumjob nach 24 Stunden zum Löschen vor
+(30. Dezember 2026, ungeprüfter Entwurf). Laden in allen drei
 Entwürfen noch Dateien, nennt die Meldung die Grenze von 24 Stunden. Fehlt der
 Entwurf einer noch offenen Seite, weil er ersetzt wurde oder abgelaufen ist,
 überträgt erneutes Senden die Dateien in einem neuen Entwurf. Nimmt der
 Server eine Datei nicht an, nennt das Dateifeld Datei und Grund ohne
 Scannerdetails.
 
-Der Bucket `general` ist im ausgelieferten Stand nicht versioniert, der Object
-Store vergibt dort keine Version. `storage_version_id` darf deshalb bei einer
-sauberen Anlage fehlen; leer darf sie nicht sein. Die Identität bilden Bucket,
+Der Bucket `general` ist erst seit dem 30. Dezember 2026 versioniert.
+`storage_version_id` darf deshalb bei einer älteren sauberen Anlage fehlen; leer
+darf sie nicht sein. Die Identität bilden Bucket,
 eindeutiger Schlüssel, Größe und SHA-256, die jeder Leseweg prüft. Bis zur
 Migration `20261222103003` verlangte die Datenbank eine Version und wies damit
 jede saubere Anlage ab.
+
+Nachtrag 30. Dezember 2026 (ungeprüfter Entwurf): Das Portal prüft Größe und Dateityp und legt eine
+Anlage ungeprüft (`PENDING`) an; auf Viren prüft der Worker und trägt das Ergebnis ein
+(`DOC-UPLOAD-JOURNAL-001`). Absenden ist schon vorher möglich. Bis dahin zeigen Kanzlei und Portal
+„Virenprüfung läuft“; herunterladen und übernehmen lässt sich die Anlage erst danach. Eine
+befallene oder unterwegs veränderte Anlage wird blockiert, auch wenn die Nachricht schon
+abgesendet ist.
 
 Die DB-Funktion `app.notify_portal_inbox_activity` ist ein enger, write-only
 Pfad für interne Benachrichtigungen. Titel, Link und Ressourcenart werden in der
@@ -347,8 +363,10 @@ Datenbank abgeleitet; ein Portalakteur kann keine freien Notification-Inhalte
 einschleusen. Die sichere Funktion
 `app.portal_inbox_attachment_receipts` liefert für Portalquittungen nur
 ungefährliche Metadaten und abgelehnte Reason-Codes. `getPortalInboxThreadTx`
-übernimmt ausschließlich `REJECTED` mit gesperrtem Download in das Portal-DTO;
-die Basistabelle bleibt für abgelehnte und blockierte Downloads geschlossen.
+zeigt damit jede Anlage der eigenen Nachricht: ungeprüfte und nicht bestandene mit dem
+Prüfstand, abgelehnte mit dem Grund, jeweils ohne Download. Wird die Prüfung fertig,
+während die Seite lädt, erscheint die Anlage als geprüft. Die Basistabelle bleibt für
+ungeprüfte, abgelehnte und blockierte Dateien geschlossen.
 Wer über eine neue Nachricht des Mandanten informiert wird, bestimmt
 `app.portal_inbox_recipients` in der Datenbank (Nachtrag 28. Dezember 2026, ungeprüfter
 Entwurf): die zugewiesene Person, sonst die Hauptbearbeiter, jeweils mit
@@ -356,6 +374,14 @@ Entwurf): die zugewiesene Person, sonst die Hauptbearbeiter, jeweils mit
 ADMIN/PARTNER. Der Kontakt liest dafür weder Rechte noch Rollen; die Auswahl ist unverändert.
 Namen von Kanzleipersonen im Verlauf löst `server/portal/staff.ts` auf, die Zuweisung zeigt
 das Portal nicht.
+
+Nachtrag 29. Dezember 2026 (ungeprüfter Entwurf): Zum mandantenweit sichtbaren Verlauf gehören
+auch seine Anlagen. `loadPortalAttachment` liefert eine geprüfte Anlage deshalb jedem aktiven
+Kontakt des Mandanten, nicht nur der einreichenden Person; ob die Sendung abgesendet ist, prüft
+die Policy der Anlage. Bis dahin verband die Abfrage zusätzlich den Entwurf, den nur sein eigener
+Kontakt lesen darf, und der angezeigte Link anderer Kontakte endete mit „nicht gefunden“. Eine
+übernommene Anlage bietet das Portal nur an, solange das Dokument freigegeben und nicht gelöscht
+ist (`DOC-PORTAL-SHARING-001`); sonst steht sie ohne Link als nicht herunterladbar im Verlauf.
 
 ### Rückfragen aus taxone (Nachtrag 18. Dezember 2026, E3)
 
@@ -404,8 +430,8 @@ ein allgemeines Legal-Hold-Modell ist bewusst noch nicht implementiert.
 Ein Orphan-Journal ohne bekannte Storage-Version wird nicht mit einem bloßen
 Delete-Marker als physisch gelöscht quittiert. Der gemeinsame Cleanup muss
 zuerst genau eine Hash-/Größen-identische Objektversion recovern und deren ID
-dauerhaft am Journal binden. In einem nicht versionierten Bucket ist das die
-Null-Version des Object Stores mit der ID `null`. Fehlende oder mehrdeutige
+dauerhaft am Journal binden. Bei Dateien aus der Zeit, als `general` nicht versioniert
+war, ist das die Null-Version des Object Stores mit der ID `null`. Fehlende oder mehrdeutige
 Versionsnachweise bleiben als wiederholbarer Fehler offen und erzeugen keinen
 Löschabschluss.
 
@@ -456,15 +482,16 @@ und die Serialisierung einer parallelen Annahme gegen Ablehnung. Diese
 Nachweise bestätigen keine fachliche
 Bearbeitung, gesetzliche Aufbewahrung oder Kanzleifreigabe.
 
-Vier DB-Suiten führen die echten Actions und Dienste als `taxtronik_app` gegen
-PostgreSQL aus: neues Anliegen und Antwort mit Anlagen, Warten auf eine laufende
+Vier DB-Suiten führen die echten Actions und Dienste gegen PostgreSQL aus, die der Kanzlei als
+`taxtronik_app`, die des Portals als `taxtronik_portal`: neues Anliegen und Antwort mit Anlagen, Warten auf eine laufende
 Kanzleiaktion, Verwerfen nach dem Erledigen und Ersetzen verlassener Entwürfe im
-Kontakt-Kontext (`portal-flow-db.test.ts`); Antworten, Erledigen, Wiederöffnen und Rückgabe in
+Kontakt-Kontext, dazu der Abruf einer Anlage durch die einreichende Person, einen anderen Kontakt
+desselben Mandanten und einen fremden (`portal-flow-db.test.ts`); Antworten, Erledigen, Wiederöffnen und Rückgabe in
 den Teamkorb nach Konto-, Rollen- und Rechteentzug
 (`staff-assignment-db.test.ts`); Übernahme je Schutzstufe und Fortsetzen einer
-unterbrochenen Übernahme (`accept-attachment-db.test.ts`); abgelehnter E-Mail-Hinweis samt Journal, Hinweis
+unterbrochenen Übernahme sowie Link und Abruf der übernommenen Anlage vor und nach dem Entzug der
+Portalfreigabe (`accept-attachment-db.test.ts`); abgelehnter E-Mail-Hinweis samt Journal, Hinweis
 und Wiederholung (`client-notification-db.test.ts`). Object Store und Mailserver
-sind darin ersetzt; der Speicherersatz vergibt für `general` wie ausgeliefert
-keine Version. `18-portal-inbox.spec.ts` sendet Anlagen über den echten Scanner
+sind darin ersetzt, der Abschluss durch den Worker ist nachgestellt. `18-portal-inbox.spec.ts` sendet Anlagen über den echten Scanner
 und Object Store. `portal-inbox-cleanup-db.test.ts` belegt den Ablauf von
 Entwürfen zu erledigten Verläufen und die Trennung der Kanzleien im Fehlerfall.

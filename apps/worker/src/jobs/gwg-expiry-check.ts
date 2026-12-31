@@ -18,11 +18,8 @@
 // nicht mehr. Eine gescheiterte Prüfung oder Kanzlei hält die übrigen nicht
 // auf; der Lauf scheitert danach (tenant-run.ts).
 //
-// Portal-Sessions des deaktivierten Mandanten (B7): Die Deaktivierung setzt in
-// derselben Transaktion einen Widerrufsmarker am Mandanten; erst ein
-// bestätigter Redis-Widerruf löscht ihn. Jeder Lauf, auch die BullMQ-
-// Wiederholung eines fehlgeschlagenen, holt offene Marker vor allen anderen
-// Schritten nach (packages/db/src/portal-session-revocation.ts).
+// Die Portalsitzungen des deaktivierten Mandanten beendet die Datenbank mit der
+// Deaktivierung (app.end_portal_sessions, ACCESS-TENANT-RLS-001).
 //
 // Empfänger (F-10, ACCESS-NOTIFICATION-RECIPIENT-001): Zuständige zählen nur,
 // solange sie aktiv sind und den Mandanten aktuell sehen dürfen; bleibt niemand,
@@ -48,13 +45,7 @@ import { type NotificationKind } from '@prisma/client';
 import { withSystemContext, type TxClient } from '@taxtronik/db';
 import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
-import {
-  clearPortalSessionRevocationPendingTx,
-  listPendingPortalSessionRevocations,
-  markPortalSessionRevocationPendingTx,
-  type PendingPortalSessionRevocation,
-} from '@taxtronik/db/portal-session-revocation';
-import { advanceSessionRevocation } from '@taxtronik/crypto';
+import { lockGwgCheckLifecycleTx } from '@taxtronik/gwg/check-lifecycle';
 import {
   GWG_EXPIRY_NOTIFICATION_KIND,
   gwgCheckDaysLeft,
@@ -405,17 +396,18 @@ async function warnBeforeExpiry(
 
 /**
  * Stufe 3: Check auf EXPIRED, Mandant deaktivieren und Hinweis, alles in einer
- * Transaktion samt Audit (RF-8). Der Portal-Session-Widerruf folgt nach dem
- * Commit; dafür liefert die Funktion den Widerrufsmarker (B7).
+ * Transaktion samt Audit (RF-8). Liefert die Zahl der Empfänger des Hinweises.
  */
 async function expireCheck(
   tenantId: string,
   check: ExpiringCheck,
   now: Date,
   daysLeft: number,
-): Promise<{ recipients: number; pendingRevocation: PendingPortalSessionRevocation | null }> {
-  const unchanged = { recipients: 0, pendingRevocation: null };
+): Promise<number> {
   return withSystemContext(tenantId, async (tx) => {
+    // Vor Prüfung und Mandant wie jeder Statuswechsel: Beginnt zugleich eine neue Prüfung,
+    // hielten sich sonst beide Vorgänge gegenseitig fest.
+    await lockGwgCheckLifecycleTx(tx, { tenantId, clientId: check.clientId });
     const clientBefore = await tx.client.findUnique({
       where: { id: check.clientId },
       select: { allowActive: true, mandateEndedAt: true, anonymizedAt: true },
@@ -425,7 +417,7 @@ async function expireCheck(
       data: { status: 'EXPIRED' },
     });
     // Ein anderer Vorgang hat den Status bereits fortgeschrieben.
-    if (checkRes.count === 0) return unchanged;
+    if (checkRes.count === 0) return 0;
     await evidence.record(tx, {
       tenantId,
       actorType: 'SYSTEM',
@@ -457,7 +449,7 @@ async function expireCheck(
         tenantId,
         resources: [{ resourceType: 'gwg_check', resourceId: check.id }],
       });
-      return unchanged;
+      return 0;
     }
     const clientRes = await tx.client.updateMany({
       where: { id: check.clientId, allowActive: true },
@@ -467,13 +459,7 @@ async function expireCheck(
       where: { id: check.clientId },
       select: { allowActive: true },
     });
-    let pendingRevocation: PendingPortalSessionRevocation | null = null;
     if (clientBefore?.allowActive === true && clientAfter?.allowActive === false) {
-      // B7: Widerrufsmarker in derselben Transaktion wie die Deaktivierung.
-      pendingRevocation = await markPortalSessionRevocationPendingTx(tx, {
-        tenantId,
-        clientId: check.clientId,
-      });
       await evidence.record(tx, {
         tenantId,
         actorType: 'SYSTEM',
@@ -495,21 +481,13 @@ async function expireCheck(
       kinds: STAGE_WARNING_KINDS,
     });
     const mandateOver = clientBefore !== null && isMandateOver(clientBefore);
-    const recipients = mandateOver
-      ? 0
-      : await notifyStageTx(tx, tenantId, check, 'STAGE3', daysLeft);
-    return { recipients, pendingRevocation };
+    return mandateOver ? 0 : notifyStageTx(tx, tenantId, check, 'STAGE3', daysLeft);
   });
 }
 
 export const gwgExpiryWorker = createWorker<ChecksJob>(
   JOB_QUEUES.gwgExpiry.name,
   async (job) => {
-    // B7: Offene Portal-Session-Widerrufe früherer Läufe zuerst nachholen, auch
-    // in der Wiederholung eines fehlgeschlagenen Laufs und für Tenants, die
-    // unten mangels ADMIN/PARTNER übersprungen werden.
-    let portalRevocationFailures = await catchUpPendingPortalRevocations(job.data.tenantId);
-
     // S-01: Die mandantenübergreifende Tenant-Liste (nur IDs) liest der Owner-Client.
     const tenantIds = job.data.tenantId
       ? [job.data.tenantId]
@@ -545,17 +523,7 @@ export const gwgExpiryWorker = createWorker<ChecksJob>(
           else stage2 += recipients;
           return;
         }
-        const expired = await expireCheck(tenantId, check, now, daysLeft);
-        stage3 += expired.recipients;
-        // GwG-Schranke (§ 11 GwG): bestehende Portal-Sessions aller Kontakte
-        // sofort beenden — sonst bliebe ein eingeloggter Kontakt bis zum
-        // JWT-Ablauf (24 h) handlungsfähig. Nach dem Commit (Redis ist nicht
-        // transaktional); nur beim tatsächlichen Übergang (der Check ist
-        // danach EXPIRED und kein Kandidat mehr). B7: Scheitert der Widerruf,
-        // bleibt der Marker aus der Transaktion für das Nachholen stehen.
-        if (expired.pendingRevocation) {
-          portalRevocationFailures += await revokePendingPortalSessions(expired.pendingRevocation);
-        }
+        stage3 += await expireCheck(tenantId, check, now, daysLeft);
       };
       for (const check of candidates) {
         await run.step(
@@ -656,14 +624,6 @@ export const gwgExpiryWorker = createWorker<ChecksJob>(
       'gwg-expiry: done',
     );
     run.throwIfFailed();
-    // Fail-closed (R-02): Ein nicht bestätigter Widerruf darf den Lauf nicht als
-    // erfolgreich abschließen. Alle Tenants sind zu diesem Zeitpunkt bearbeitet;
-    // der Fehler macht den Lauf in Queue-Status und Logs sichtbar.
-    if (portalRevocationFailures > 0) {
-      throw new Error(
-        `gwg-expiry: ${portalRevocationFailures} Portal-Session-Widerruf(e) nicht bestätigt`,
-      );
-    }
     return { stage1, stage2, stage3, idDocReminders, idDocRequests, deletionDueNotices };
   },
   { connection, concurrency: 1 },
@@ -672,87 +632,6 @@ export const gwgExpiryWorker = createWorker<ChecksJob>(
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-// Portal-Session-Widerruf (S11) — derselbe Kern wie die Web-App
-// (`advanceSessionRevocation` aus @taxtronik/crypto, R-02): Key-Schema
-// `revoke:portal:<contactId>`, monotones Lua-Skript (ein älterer Zeitstempel
-// schiebt den Cutoff nie zurück, ACCESS-TENANT-RLS-001) und fail-closed. Der
-// Worker schreibt über seine BullMQ-Redis-Verbindung (gleiche REDIS_URL, kein
-// Key-Prefix). Vorher: eigene Kopie per `SET … EX`, Fehler nur geloggt.
-//
-// Ein Fehlschlag wird gezählt und lässt den Lauf nach allen Tenants
-// fehlschlagen. Die Deaktivierung bleibt committed: Der Session-Callback in
-// apps/web/src/server/auth/portal.ts prüft client.allowActive zusätzlich bei
-// jedem Request (Defense in Depth). Der Widerrufsmarker (B7) sorgt dafür, dass
-// der Widerruf trotzdem nachgeholt wird, bevor eine Reaktivierung vorher
-// ausgestellte Sessions wieder gültig machen könnte.
-async function revokePortalSessions(contactIds: string[]): Promise<number> {
-  let failed = 0;
-  for (const contactId of contactIds) {
-    try {
-      await advanceSessionRevocation(connection, 'portal', contactId);
-    } catch (e) {
-      failed += 1;
-      const cause = (e as Error).cause as Error | undefined;
-      log.error(
-        { contactId, err: (cause ?? (e as Error)).message },
-        'gwg-expiry: Portal-Session-Widerruf nicht bestätigt (fail-closed)',
-      );
-    }
-  }
-  return failed;
-}
-
-// B7: Erst ein bestätigter Widerruf aller aktiven Kontakte löscht den Marker
-// der Deaktivierung (Compare-and-Set auf den gelesenen Wert). Scheitert der
-// Widerruf, die Kontaktabfrage oder das Löschen, bleibt der Marker stehen und
-// der Fehlschlag zählt: Der Lauf scheitert am Ende, die BullMQ-Wiederholung und
-// jeder spätere Lauf holen den Widerruf zuerst nach. Der Cutoff ist der
-// Zeitpunkt des Widerrufs, nicht der Deaktivierung, und erfasst damit sicher
-// jede vor dem Commit ausgestellte Session; wer sich nach einer zwischen-
-// zeitlichen Reaktivierung angemeldet hat, meldet sich einmal neu an.
-async function revokePendingPortalSessions(
-  pending: PendingPortalSessionRevocation,
-): Promise<number> {
-  try {
-    // S-01: Kontakte und Marker über die App-Rolle im SYSTEM-Kontext des Tenants.
-    const contacts = await withSystemContext(pending.tenantId, (tx) =>
-      tx.clientContact.findMany({
-        where: { tenantId: pending.tenantId, clientId: pending.clientId, active: true },
-        select: { id: true },
-      }),
-    );
-    const failed = await revokePortalSessions(contacts.map((c) => c.id));
-    if (failed > 0) return failed;
-    await withSystemContext(pending.tenantId, (tx) =>
-      clearPortalSessionRevocationPendingTx(tx, pending),
-    );
-    return 0;
-  } catch (e) {
-    log.error(
-      { tenantId: pending.tenantId, clientId: pending.clientId, err: (e as Error).message },
-      'gwg-expiry: Portal-Session-Widerruf nicht abgeschlossen, Marker bleibt (fail-closed)',
-    );
-    return 1;
-  }
-}
-
-async function catchUpPendingPortalRevocations(tenantId: string | undefined): Promise<number> {
-  // S-01: Offene Widerrufsmarker aller Tenants (nur IDs und Zeitpunkt) liest der
-  // Owner-Client; der Widerruf je Marker läuft danach über die App-Rolle.
-  const pending = await listPendingPortalSessionRevocations(prismaOwner, tenantId);
-  let failed = 0;
-  for (const entry of pending) {
-    failed += await revokePendingPortalSessions(entry);
-  }
-  if (pending.length > 0) {
-    log.info(
-      { pending: pending.length, failed },
-      'gwg-expiry: ausstehende Portal-Session-Widerrufe nachgeholt',
-    );
-  }
-  return failed;
-}
 
 function titleForStage(stage: GwgExpiryStage, daysLeft: number, clientName: string): string {
   if (stage === 'STAGE3') {

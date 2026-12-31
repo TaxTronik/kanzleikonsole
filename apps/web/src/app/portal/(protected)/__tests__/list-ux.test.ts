@@ -32,7 +32,9 @@ vi.mock('@/server/auth/portal', () => ({
     user: { tenantId: 'tenant-1', contactId: 'contact-1', clientId: CLIENT },
   })),
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn(async () => ({})) }));
+vi.mock('@/server/settings/portal-module-page', () => ({
+  requirePortalModulePage: vi.fn(async () => ({})),
+}));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: vi.fn(async (_ctx: unknown, fn: (tx: unknown) => unknown) =>
     fn({
@@ -207,7 +209,14 @@ describe('Portal-Listen UX und Zugriffsscope', () => {
       mimeType,
       classification: 'GENERAL',
       createdAt: new Date('2026-01-02T10:00:00Z'),
-      versions: [{ sizeBytes: 10n, mimeType: versionMime }],
+      versions: [
+        {
+          sizeBytes: 10n,
+          mimeType: versionMime,
+          scanStatus: 'CLEAN',
+          scanCompletedAt: new Date('2026-01-02T10:01:00Z'),
+        },
+      ],
     });
     h.document.count.mockResolvedValue(3);
     h.document.findMany.mockResolvedValue([

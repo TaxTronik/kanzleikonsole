@@ -1,6 +1,8 @@
 // Fachkatalog: PORTAL-INBOX-SUBMISSION-001 (ungepruefter Entwurf),
 // ACCESS-SEARCH-SCOPE-001 (ungepruefter Entwurf).
 
+import type { DocumentVersionReadiness } from '@taxtronik/db/document-version-ready';
+
 export const INBOX_PAGE_SIZE = 25;
 export const INBOX_STAFF_PAGE_SIZE = 50;
 export const INBOX_SEARCH_MAX_LENGTH = 120;
@@ -31,6 +33,11 @@ export const INBOX_TOPIC_LABELS: Readonly<Record<InboxTopic, string>> = {
   APPOINTMENT: 'Termin',
   OTHER: 'Sonstiges',
 };
+
+export function inboxScanState(status: 'PENDING' | 'CLEAN' | 'BLOCKED'): DocumentVersionReadiness {
+  if (status === 'CLEAN') return 'ready';
+  return status === 'PENDING' ? 'scan_pending' : 'scan_rejected';
+}
 
 export function isAllowedInboxMime(value: string | null | undefined): value is string {
   return Boolean(value && INBOX_ALLOWED_MIME_TYPES.has(value.toLowerCase()));

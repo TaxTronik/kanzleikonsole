@@ -134,7 +134,7 @@ Unter PGlite scheitern 111, 108, 27, 19 und 0 Tests auch ohne die Änderungen, v
 ## Übernommene offene Punkte
 
 - [ ] [Vertragsanpassung](2026-12-26-vertragsanpassung.md#offen): gemeinsames Ausrollen und Bedienprobe der Dialoge.
-- [ ] [Nachprüfung](2026-12-26-nachpruefung.md): `backup-files`, `backup-full` und `backup-offsite` mit echtem Docker.
+- [ ] [Nachprüfung](2026-12-26-nachpruefung.md): `backup-files`, `backup-full` und `backup-offsite` mit echtem Docker. **Nachtrag 31. Dezember 2026:** `backup-full` ist [geprüft](2026-12-31-umstieg-und-rueckweg.md#vollsicherung-mit-age), die beiden anderen nicht.
 - [ ] [Vollprüfung vom 1. Oktober](2026-10-01-vollpruefung.md): Ein harter Abbruch kann Restore-Laufdateien oder eine Drill-Datenbank zurücklassen.
 - [ ] [Vollprüfung vom 21. Dezember](2026-12-21-vollpruefung.md): M2 (Dokumente vertraulicher Analysen in der allgemeinen Liste) und M89 (Timer ohne Mandantenzugriff beenden) sind vorläufig umgesetzt und warten auf eine Entscheidung. Die Ausnahme zu M89 steht jetzt ausdrücklich in `mandantenzugriff.ausnahmen.ts`. Früher importierte BWA mit falschen Werten werden nicht umgerechnet.
 - [ ] Fachliche Freigabe: Alle 97 Regeln sind ungeprüft.

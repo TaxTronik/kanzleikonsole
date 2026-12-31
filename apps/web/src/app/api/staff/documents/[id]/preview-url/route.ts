@@ -4,8 +4,15 @@ import { canAccessClientTx } from '@/server/auth/rbac';
 import { staffAuth } from '@/server/auth/staff';
 import { documentPreviewResponse, loadDocumentDelivery } from '@/server/documents/delivery';
 import { isUuid } from '@/lib/uuid';
+import { mitDateiCsp } from '@/lib/datei-csp';
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+type RouteContext = { params: Promise<{ id: string }> };
+
+export async function GET(req: NextRequest, context: RouteContext) {
+  return mitDateiCsp(await vorschau(req, context));
+}
+
+async function vorschau(req: NextRequest, { params }: RouteContext): Promise<Response> {
   const session = await staffAuth();
   if (!session?.user) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });

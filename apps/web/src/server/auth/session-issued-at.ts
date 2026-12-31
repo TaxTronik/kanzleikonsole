@@ -1,4 +1,4 @@
-import { SessionRevocationUnavailableError } from '@taxtronik/crypto';
+import { SessionRevocationUnavailableError } from '@taxtronik/crypto/session-revocation';
 import { getRedis } from '@/server/redis';
 
 /**
@@ -17,7 +17,7 @@ export async function newSessionIssueTime(): Promise<Required<SessionIssueTime>>
   if (!redis) throw new SessionRevocationUnavailableError();
   try {
     // Redis TIME liefert Sekunden und Mikrosekunden. Dieselbe Uhr setzt
-    // im atomaren Widerrufsskript den Cutoff für Web und Worker.
+    // im atomaren Widerrufsskript den Cutoff.
     const time = await redis.time();
     if (!Array.isArray(time) || time.length !== 2) throw new Error('Invalid Redis time');
     const [seconds, micros] = time;

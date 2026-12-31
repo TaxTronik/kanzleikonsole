@@ -153,7 +153,7 @@ function Zeile({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
-/** Ungeklärte Anlagen aus Portal-Meldungen je Mandant (kk-tcms-s10nach, kanzleikonsole). */
+/** Ungeklärte Anlagen aus Portal-Meldungen je Mandant (kanzleikonsole). */
 export interface UngeklaerteJeMandant {
   mandantId: string;
   anzahl: number;
@@ -607,7 +607,7 @@ function Ereignisse({ korb, mandant, namen }: Teil & { namen: TcmsNamen }) {
 }
 
 /**
- * Ungeklärte Anlagen aus Portal-Meldungen (kk-tcms-s10nach): Daten der
+ * Ungeklärte Anlagen aus Portal-Meldungen: Daten der
  * kanzleikonsole, nicht des Dienstes. Sie bleiben gebunden, bis jemand sie im
  * Ereigniseingang des Mandanten klärt.
  */

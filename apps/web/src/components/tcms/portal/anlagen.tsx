@@ -10,7 +10,12 @@
 
 import type { ReactNode } from 'react';
 import { Lock, Trash2 } from 'lucide-react';
-import { NachweisListe, nachweisAnzeigename, type Nachweis } from '../durchfuehrung/nachweis-liste';
+import {
+  NachweisListe,
+  nachweisAnzeigename,
+  type Nachweis,
+  type NachweisZustand,
+} from '../durchfuehrung/nachweis-liste';
 import { TcmsAktionsKnopf, type TcmsFormAktion } from '../ereignisse/aktionen';
 import { TcmsText } from '@/components/tcms/text';
 
@@ -23,12 +28,15 @@ export function AnlagenKarte({
   nachweisText,
   ausgeblendet,
   namen,
+  abgleich,
   dateinamen,
   abruf,
   entfernen,
   upload,
 }: {
   anlagen: readonly AnlageZeile[];
+  /** Abgleich mit der eigenen Ablage, samt Stand der Virenprüfung. */
+  abgleich: ReadonlyMap<string, NachweisZustand>;
   /** Dateinamen aus der eigenen Ablage (für den Mandanten freigegebene Dokumente, RT3B-K-04). */
   dateinamen?: ReadonlyMap<string, string>;
   mindestAnlagen: number;
@@ -52,6 +60,7 @@ export function AnlagenKarte({
       anforderung={nachweisText}
       ausgeblendet={ausgeblendet}
       namen={namen}
+      abgleich={abgleich}
       dateinamen={dateinamen}
       abrufHref={abruf}
       aenderbarBis="Übermitteln"

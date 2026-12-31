@@ -12,12 +12,8 @@ import { z } from 'zod';
 import { env } from '@taxtronik/config';
 import { getClientIp, checkStaffExportLimit } from '@/server/rate-limit';
 import { staffAuth } from '@/server/auth/staff';
-import {
-  requireSubsumtionAccess,
-  canWriteClientTx,
-  ForbiddenError,
-  UnauthorizedError,
-} from '@/server/auth/rbac';
+import { requireSubsumtionAccess } from '@/server/auth/staff-gate';
+import { canWriteClientTx, ForbiddenError, UnauthorizedError } from '@/server/auth/rbac';
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
 import { bytesResponseBody, sanitizeFilenameForHeader } from '@taxtronik/storage';
 import { evidenceService } from '@/server/container';

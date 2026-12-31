@@ -32,8 +32,8 @@ export function assertSeparateShadowDatabase(shadowUrl: string, sourceUrls: stri
   return shadow;
 }
 
-/** Prisma resets public only; custom app functions otherwise survive a second run. */
-export async function resetShadowAppSchema(shadowUrl: string, sourceUrls: string[]): Promise<void> {
+/** Prisma resets public only; the schemas app and portal otherwise survive a second run. */
+export async function resetShadowSchemas(shadowUrl: string, sourceUrls: string[]): Promise<void> {
   const expectedDatabase = assertSeparateShadowDatabase(shadowUrl, sourceUrls);
   // A pooler can map a source URL's database alias to the actual shadow name.
   // Resolve every protected source before opening the destructive connection.
@@ -67,7 +67,7 @@ export async function resetShadowAppSchema(shadowUrl: string, sourceUrls: string
     }
     // Constant SQL, only after URL and live database identity checks. All
     // dependent public objects are rebuilt by the subsequent Prisma reset.
-    await client.query('DROP SCHEMA IF EXISTS app CASCADE');
+    await client.query('DROP SCHEMA IF EXISTS app, portal CASCADE');
   } finally {
     await client.end();
   }

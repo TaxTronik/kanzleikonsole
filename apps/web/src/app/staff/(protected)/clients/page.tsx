@@ -15,7 +15,6 @@ import { QuickRequestDialog } from '@/components/quick-request-dialog';
 import { FilterForm } from '@/components/filter-form';
 import { countsBy, idsOf } from '@/server/db/counts-by';
 import { createQuickRequestAction } from '@/app/staff/(protected)/clients/[id]/requests/actions';
-import { readRequestCreationOptionsTx } from '@/server/request-creation-options';
 import {
   CLIENT_KIND_LABELS,
   CLIENT_KIND_OPTIONS,
@@ -41,7 +40,7 @@ export default async function ClientsPage({
   const { sort, dir, kind, mine } = sp;
   const requestedPage = parseListPage(params.page);
 
-  const { clients, counts, totalCount, page, requestCreationOptions } = await withTenantContext(
+  const { clients, counts, totalCount, page } = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
     async (tx) => {
       // Zugriffsmodell (vertraulich-Flag / RESTRICTED): gesperrte Mandanten
@@ -70,15 +69,23 @@ export default async function ClientsPage({
       // Zähler nur für die Zeilen dieser Seite (countsBy).
       const seite = { clientId: { in: idsOf(clients) } };
       const _count = { _all: true } as const;
-      const [documents, contacts, gwgChecks, gwgInvites, poas, requests] = await Promise.all([
+      const [documents, contacts] = await Promise.all([
         // Wie Cockpit und CSV-Export: Papierkorb (soft-gelöscht) zählt nicht mit.
         tx.document.groupBy({ by: ['clientId'], where: { ...seite, deletedAt: null }, _count }),
         tx.clientContact.groupBy({ by: ['clientId'], where: { ...seite, active: true }, _count }),
-        tx.gwgCheck.groupBy({ by: ['clientId'], where: seite, _count }),
-        tx.gwgOnboardingInvite.groupBy({ by: ['clientId'], where: seite, _count }),
-        tx.powerOfAttorney.groupBy({ by: ['clientId'], where: seite, _count }),
-        tx.request.groupBy({ by: ['clientId'], where: seite, _count }),
       ]);
+      // Die übrigen Zahlen entscheiden nur über den Stand eines offenen Onboardings.
+      const offen = clients.filter((client) => !client.onboardingCompletedAt);
+      const imOnboarding = { clientId: { in: idsOf(offen) } };
+      const [gwgChecks, gwgInvites, poas, requests] =
+        offen.length === 0
+          ? [[], [], [], []]
+          : await Promise.all([
+              tx.gwgCheck.groupBy({ by: ['clientId'], where: imOnboarding, _count }),
+              tx.gwgOnboardingInvite.groupBy({ by: ['clientId'], where: imOnboarding, _count }),
+              tx.powerOfAttorney.groupBy({ by: ['clientId'], where: imOnboarding, _count }),
+              tx.request.groupBy({ by: ['clientId'], where: imOnboarding, _count }),
+            ]);
       return {
         clients,
         counts: {
@@ -91,13 +98,10 @@ export default async function ClientsPage({
         },
         page,
         totalCount,
-        requestCreationOptions: await readRequestCreationOptionsTx(tx),
       };
     },
     { isolationLevel: 'RepeatableRead' },
   );
-  const { requestTemplates, requestFormTemplates, templatesLimited, formTemplatesLimited } =
-    requestCreationOptions;
 
   const baseQs = new URLSearchParams();
   if (sp.q) baseQs.set('q', sp.q);
@@ -128,10 +132,6 @@ export default async function ClientsPage({
           <QuickRequestDialog
             createAction={createQuickRequestAction}
             requestId={randomUUID()}
-            templates={requestTemplates}
-            formTemplates={requestFormTemplates}
-            templatesLimited={templatesLimited}
-            formTemplatesLimited={formTemplatesLimited}
             buttonClassName="btn-secondary"
           />
           <a

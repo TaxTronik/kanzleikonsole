@@ -52,8 +52,8 @@ const wordDatei = async ({ owner, tenantId, vertraulich, personen }: Kanzlei) =>
       versions: {
         create: {
           versionNo: 1,
-          storageBucket: 'standard',
-          storageKey: `tenants/${tenantId}/${randomUUID()}`,
+          storageBucket: 'general',
+          storageKey: `tenants/${tenantId}/none/${randomUUID()}`,
           sha256: createHash('sha256').update(randomUUID()).digest(),
           sizeBytes: 1n,
           scanStatus: 'CLEAN',

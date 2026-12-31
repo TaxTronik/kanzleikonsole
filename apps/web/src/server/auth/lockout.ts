@@ -30,10 +30,10 @@
 // laufend ausschöpft — aber keine 30-min-Sperre mehr auslösen.
 // =============================================================================
 
-import type { PrismaClient } from '@prisma/client';
 import { log } from '@/server/logger';
 import { getRedis } from '@/server/redis';
 import { ipRateLimitKey } from '@/server/rate-limit/ip-key';
+import { withStaffAccount, type StaffAccountRef } from './staff-context';
 
 export const MAX_FAILED_LOGIN_ATTEMPTS = 5;
 export const LOCK_DURATION_MS = 30 * 60 * 1000;
@@ -89,24 +89,26 @@ async function resetDistinctFailIps(userId: string): Promise<void> {
  * S-03: Ohne bekannte IP wird nur gezählt, nie gesperrt (siehe Kopfkommentar).
  * Der Count-Fallback bleibt allein für Redis-Ausfälle MIT bekannter IP.
  *
- * Wird mit `prismaOwner` (BYPASSRLS) aufgerufen, weil der Login-Flow
- * vor dem RLS-Context läuft.
+ * Zähler und Sperre stehen für sich: Scheitert danach der Eintrag im
+ * Prüfprotokoll, gelten sie trotzdem.
  *
  * RF-12: gibt zurück, ob DIESER Fehlversuch das Konto gesperrt hat — die
  * Call-Sites schreiben darauf basierend auth.login.lockout in die Audit-Chain
  * (siehe login-audit.ts). Bestehende Aufrufer dürfen das Ergebnis ignorieren.
  */
 export async function recordFailedLogin(
-  prismaOwner: PrismaClient,
-  staffUserId: string,
+  account: StaffAccountRef,
   ip: string | null = null,
 ): Promise<{ locked: boolean }> {
+  const { staffUserId } = account;
   // Erst inkrementieren, dann lesen — atomar pro Statement.
-  const updated = await prismaOwner.staffUser.update({
-    where: { id: staffUserId },
-    data: { failedLoginCount: { increment: 1 } },
-    select: { failedLoginCount: true },
-  });
+  const updated = await withStaffAccount(account, (tx) =>
+    tx.staffUser.update({
+      where: { id: staffUserId },
+      data: { failedLoginCount: { increment: 1 } },
+      select: { failedLoginCount: true },
+    }),
+  );
 
   // S-03: Ohne vertrauenswürdige Client-IP lässt sich ein verteilter Angriff
   // nicht von einem einzelnen anonymen Angreifer unterscheiden. Keine Sperre;
@@ -126,13 +128,15 @@ export async function recordFailedLogin(
       : updated.failedLoginCount >= MAX_FAILED_LOGIN_ATTEMPTS;
 
   if (shouldLock) {
-    await prismaOwner.staffUser.update({
-      where: { id: staffUserId },
-      data: {
-        lockedUntil: new Date(Date.now() + LOCK_DURATION_MS),
-        failedLoginCount: 0,
-      },
-    });
+    await withStaffAccount(account, (tx) =>
+      tx.staffUser.update({
+        where: { id: staffUserId },
+        data: {
+          lockedUntil: new Date(Date.now() + LOCK_DURATION_MS),
+          failedLoginCount: 0,
+        },
+      }),
+    );
     await resetDistinctFailIps(staffUserId);
     return { locked: true };
   }
@@ -143,14 +147,14 @@ export async function recordFailedLogin(
  * Setzt den Fehlversuchszähler bei erfolgreichem Passwort-Check zurück.
  * `lockedUntil` wird NICHT zurückgesetzt — eine aktive Sperre läuft regulär aus.
  */
-export async function resetFailedLogin(
-  prismaOwner: PrismaClient,
-  staffUserId: string,
-): Promise<void> {
-  await prismaOwner.staffUser.update({
-    where: { id: staffUserId },
-    data: { failedLoginCount: 0 },
-  });
+export async function resetFailedLogin(account: StaffAccountRef): Promise<void> {
+  const { staffUserId } = account;
+  await withStaffAccount(account, (tx) =>
+    tx.staffUser.update({
+      where: { id: staffUserId },
+      data: { failedLoginCount: 0 },
+    }),
+  );
   // L-4: Auch das Distinct-IP-Set zurücksetzen, sonst summieren sich IPs aus
   // legitimen Mehrfach-Logins (Office + Home + Mobil) über die Zeit auf.
   await resetDistinctFailIps(staffUserId);

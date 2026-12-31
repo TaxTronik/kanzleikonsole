@@ -25,7 +25,7 @@
 //
 //   anlegen   in der Commit-Transaktion der Ablage, bevor die Meldung den
 //             Dienst erreicht (Ereignis-ID noch leer), mit dem
-//             Idempotenzschlüssel des Meldevorgangs (kk-tcms-s10nach).
+//             Idempotenzschlüssel des Meldevorgangs.
 //   zuordnen  nach Annahme der Meldung: Ereignis-ID setzen (höchstens einmal;
 //             über den Schlüssel, server/tcms/portal/meldevorgang.ts).
 //   freigeben nach eindeutiger Ablehnung der Meldung bzw. wenn die Meldung
@@ -49,7 +49,11 @@ import {
 } from '@taxtronik/tcms-contract';
 import { isUuid } from '@/lib/uuid';
 import { ActionError } from '@/server/actions/action-error';
-import { isDocumentVersionReady } from '@/server/documents/delivery-readiness';
+import {
+  documentVersionReadiness,
+  isDocumentVersionReady,
+  type DocumentVersionReadiness,
+} from '@/server/documents/delivery-readiness';
 import { filenameWithExtension } from '@/server/storage/preview-mime';
 import { tcmsTextBereinigen } from '@/server/tcms/zeichen';
 import { NACHWEIS_AUSGESCHLOSSEN } from './sperre';
@@ -161,7 +165,10 @@ export async function nachweisQuelleTx(
     },
   });
   const version = dokument?.versions[0];
-  if (!dokument || !version || !isDocumentVersionReady(version)) {
+  if (!dokument || !version) throw new NachweisDokumentUnzulaessig();
+  // Ein Kontakt bindet nur, was er eben hochgeladen hat; die Prüfung des Workers folgt.
+  const stand = documentVersionReadiness(version);
+  if (stand !== 'ready' && !(stand === 'scan_pending' && isContactTransaction(tx))) {
     throw new NachweisDokumentUnzulaessig();
   }
   const mime = documentVersionMime(dokument, version);
@@ -180,7 +187,7 @@ export async function nachweisQuelleTx(
 /**
  * Legt die offene Verknüpfung VOR dem Dienstaufruf an und liefert den Verweis
  * für `nachweisAnhaengen`. Der Datenbank-Trigger prüft erneut (neueste
- * saubere Version, Mandant, SHA-256).
+ * Version, Virenprüfung, Mandant, SHA-256).
  */
 export async function nachweisVerknuepfenTx(
   tx: TxClient,
@@ -205,13 +212,24 @@ export async function nachweisVerknuepfenTx(
   return { verknuepfungId: id, verweis: quelle.verweis };
 }
 
+/**
+ * Kontext für das, was das Tax-CMS bereits angenommen, abgelehnt oder entfernt hat. Die
+ * Aktion hat den Zugriff auf den Mandanten vor dem Dienstaufruf geprüft. Wird er der
+ * Person währenddessen entzogen, träfe ihr eigener Kontext keine Zeile, und das Dokument
+ * bliebe gesperrt bzw. ohne Nachweis-ID, bis jemand die Durchführung öffnet (abgleich.ts).
+ * Die handelnde Person steht weiter als Akteur im Kontext. Kontakte schreiben im eigenen.
+ */
+function nachfuehrKontext(ctx: TenantContext): TenantContext {
+  return ctx.actorType === 'STAFF' ? { ...ctx, actorType: 'SYSTEM' } : ctx;
+}
+
 /** Annahme durch den Dienst: Nachweis-ID an der offenen Verknüpfung setzen (eigene Transaktion). */
 export async function nachweisVerknuepfungBestaetigen(
   ctx: TenantContext,
   verknuepfungId: string,
   nachweisId: string,
 ): Promise<boolean> {
-  const { count } = await withTenantContext(ctx, (tx) =>
+  const { count } = await withTenantContext(nachfuehrKontext(ctx), (tx) =>
     tx.tcmsDocumentReference.updateMany({
       where: {
         id: verknuepfungId,
@@ -246,7 +264,7 @@ export async function nachweisVerknuepfungFreigeben(
           tcmsExecutionId: ziel.durchfuehrungId,
           tcmsEvidenceId: ziel.nachweisId,
         };
-  const { count } = await withTenantContext(ctx, (tx) =>
+  const { count } = await withTenantContext(nachfuehrKontext(ctx), (tx) =>
     tx.tcmsDocumentReference.updateMany({
       where: { tenantId: ctx.tenantId, tcmsSubject: 'EXECUTION', releasedAt: null, ...filter },
       data: { releasedAt: new Date(), releasedBy: ctx.actorId, releaseReason: grund },
@@ -264,7 +282,7 @@ export async function nachweisVerknuepfungFreigeben(
  * (`created_by` = Kontakt der Sitzung). Aufruf in der Commit-Transaktion der
  * Ablage; Version und SHA-256 aus der gespeicherten neuesten Version, der
  * Trigger prüft erneut. `schluessel`: Idempotenzschlüssel des Meldevorgangs
- * (kk-tcms-s10nach, server/tcms/portal/meldevorgang.ts), unveränderlich.
+ * (server/tcms/portal/meldevorgang.ts), unveränderlich.
  */
 export async function meldungsAnlageVerknuepfenTx(
   tx: TxClient,
@@ -307,7 +325,7 @@ export async function meldungsAnlagenFreigeben(
     'verknuepfungIds' in ziel
       ? { id: { in: [...ziel.verknuepfungIds] } }
       : { clientId: ziel.mandantId, tcmsEventId: ziel.ereignisId };
-  const { count } = await withTenantContext(ctx, (tx) =>
+  const { count } = await withTenantContext(nachfuehrKontext(ctx), (tx) =>
     tx.tcmsDocumentReference.updateMany({
       where: { tenantId: ctx.tenantId, tcmsSubject: 'EVENT', releasedAt: null, ...filter },
       data: { releasedAt: new Date(), releasedBy: ctx.actorId, releaseReason: grund },
@@ -364,7 +382,8 @@ export async function nachweisDokumenteTx(
 }
 
 /** Abgleich eines Nachweises mit der Ablage (nur Anzeige; die Route prüft selbst). */
-export type NachweisAbgleich = 'OK' | 'ABWEICHUNG' | 'FEHLT';
+export type NachweisAbgleich =
+  'OK' | 'ABWEICHUNG' | 'FEHLT' | Exclude<DocumentVersionReadiness, 'ready'>;
 
 /** Stand der Nachweise in der eigenen Ablage: Abgleich und Dateiname je Nachweis-ID. */
 export interface NachweisAblageStand {
@@ -433,7 +452,9 @@ export async function nachweisAblageStandTx(
       );
     }
     const version = dokument?.versions[0];
-    if (!version || !isDocumentVersionReady(version)) abgleich.set(n.id, 'FEHLT');
+    const stand = version && documentVersionReadiness(version);
+    if (!version || !stand) abgleich.set(n.id, 'FEHLT');
+    else if (stand !== 'ready') abgleich.set(n.id, stand);
     else if (
       Buffer.from(version.sha256).toString('hex') !== n.sha256.toLowerCase() ||
       Number(version.sizeBytes) !== n.groesse

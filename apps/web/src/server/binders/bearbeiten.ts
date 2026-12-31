@@ -16,8 +16,12 @@ type Pendelordner = Prisma.PendingBinderGetPayload<{ select: typeof SELECT }>;
 export const PENDELORDNER: Datensatzart<Pendelordner> = {
   modul: 'binders',
   unbekannt: 'Pendelordner nicht gefunden.',
-  laden: (tx, { tenantId }, id) =>
-    tx.pendingBinder.findUnique({ where: { id, tenantId }, select: SELECT }),
+  // Gesperrt: Ein gleichzeitiger zweiter Aufruf sieht den Stand des ersten.
+  laden: async (tx, { tenantId }, id) => {
+    await tx.$queryRaw`SELECT id FROM pending_binder
+      WHERE id = ${id}::uuid AND tenant_id = ${tenantId}::uuid FOR NO KEY UPDATE`;
+    return tx.pendingBinder.findUnique({ where: { id, tenantId }, select: SELECT });
+  },
   mandant: ({ clientId }) => clientId,
   seiten: [],
 };
@@ -37,7 +41,7 @@ export async function legeOrdnerAnTx(
     data: {
       tenantId: g.tenantId,
       clientId,
-      label: label.trim(),
+      label,
       contents: data.contents?.trim() || null,
       expectedReturnAt: data.expectedReturnAt ? new Date(data.expectedReturnAt) : null,
       createdByStaff: g.staffId,
@@ -65,6 +69,7 @@ export async function setzeOrdnerstatusTx(
   { g, id, satz }: Vorgang<Pendelordner>,
   { status }: { status: PendingBinderStatus },
 ): Promise<Aenderung> {
+  if (satz.status === status) return { protokoll: { ohne: 'Stand unverändert.' } };
   const zeitpunkt = ZEITPUNKT[status];
   await tx.pendingBinder.update({
     where: { id },

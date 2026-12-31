@@ -84,6 +84,11 @@ export const CONTACT_EXPORT_EXCLUSIONS = {
     reason:
       'Meldungen führt das TCMS. Hier steht nur ein verschlüsselter Zwischenstand der Zustellung; Auskunft zum Inhalt gibt die Kanzlei aus dem TCMS.',
   },
+  portalSessions: {
+    data: 'Sitzungen am Portal',
+    reason:
+      'Hash eines Zugangsgeheimnisses, höchstens 24 Stunden gespeichert. Der Zeitpunkt der letzten Anmeldung ist enthalten.',
+  },
   payroll: {
     data: 'Lohnerfassung: Arbeitgeberzugänge und Bearbeitungsstände',
     reason:
@@ -156,6 +161,7 @@ export const CONTACT_DATA_REGISTER: Record<string, ContactDataDecision> = {
   'client_contact.created_at': { included: 'contact.createdAt' },
   'client_contact.email': { included: 'contact.email' },
   'client_contact.full_name': { included: 'contact.fullName' },
+  'client_contact.ical_token_hash': { excluded: 'calendarFeed' },
   'client_contact.ical_token_version': { excluded: 'calendarFeed' },
   'client_contact.id': { included: 'contact.id' },
   'client_contact.last_login_at': { included: 'contact.lastLoginAt' },
@@ -175,6 +181,8 @@ export const CONTACT_DATA_REGISTER: Record<string, ContactDataDecision> = {
     included: 'interactions.formSubmissionRevisions',
   },
   'gwg_onboarding_invite.invite_email': { excluded: 'gwg' },
+  'login_link_request.contact_id': { included: 'interactions.loginLinkRequests' },
+  'login_link_request.email': { included: 'interactions.loginLinkRequests' },
   'magic_link.contact_id': { included: 'interactions.magicLinks' },
   'magic_link.email': { included: 'interactions.magicLinks' },
   'payroll_employer_grant.contact_id': { excluded: 'payroll' },
@@ -184,6 +192,8 @@ export const CONTACT_DATA_REGISTER: Record<string, ContactDataDecision> = {
   'portal_inbox_read.contact_id': { excluded: 'readMarkers' },
   'portal_inbox_thread.created_by_contact_id': { included: 'interactions.portalThreads' },
   'portal_inbox_upload_batch.created_by_contact_id': { excluded: 'uploadDrafts' },
+  'portal_session.contact_id': { excluded: 'portalSessions' },
+  'portal_session.origin_contact_id': { excluded: 'portalSessions' },
   'power_of_attorney.signer_contact_id': { included: 'interactions.powersOfAttorney' },
   'power_of_attorney.signer_email': { included: 'interactions.powersOfAttorney' },
   'request_response.author_type': { included: 'interactions.requestResponses' },
@@ -466,6 +476,11 @@ export async function buildDsgvoContactExport(
   // Kontakts haben (Upload via Portal, Antwort mit Anhang etc.) — das
   // ist die einzige zuverlässige Verknüpfung „Kontakt ↔ Dokument" im
   // Schema (Document.ownerStaffId zeigt auf Staff, nicht Contact).
+  //
+  // Ein Ereignis ist aber kein Beleg für Zugriff: Es nennt nur eine Kennung und entsteht
+  // unter der Kennung der handelnden Person. Titel gibt es deshalb nur zu Dokumenten des
+  // eigenen Mandanten, die dieser Kontakt selbst öffnen darf (Policies document_contact_select
+  // und document_mandate_artifact_scope).
   const auditDocs = await tx.auditLog.findMany({
     where: {
       tenantId,
@@ -476,15 +491,23 @@ export async function buildDsgvoContactExport(
     select: { resourceId: true },
     distinct: ['resourceId'],
   });
-  const docIds = auditDocs
-    .map((a) => a.resourceId)
-    .filter((id): id is string => typeof id === 'string');
-  const documents = docIds.length
-    ? await tx.document.findMany({
-        where: { id: { in: docIds } },
-        select: { id: true, title: true, classification: true, createdAt: true },
-      })
-    : [];
+  // Verglichen wird hier, nicht in der Abfrage: Die Ressource wählt das Portal frei. Ein Eintrag
+  // ohne UUID oder sehr viele Einträge ließen sie abbrechen, und löschen lässt sich keiner.
+  const acted = new Set(auditDocs.map((entry) => entry.resourceId));
+  const visible = await tx.document.findMany({
+    where: {
+      clientId: contact.clientId,
+      requiresPayrollAccess: false,
+      hasMandateArtifact: false,
+      OR: [
+        { sharedWithClientAt: { not: null } },
+        { formSubmissionId: { not: null } },
+        { origin: 'PORTAL_ASSISTANCE' },
+      ],
+    },
+    select: { id: true, title: true, classification: true, createdAt: true },
+  });
+  const documents = visible.filter(({ id }) => acted.has(id));
   const magicLinks = await tx.magicLink.findMany({
     where: {
       tenantId,
@@ -497,6 +520,11 @@ export async function buildDsgvoContactExport(
       consumedAt: true,
       createdAt: true,
     },
+  });
+  // Höchstens die Anforderung der letzten Minuten; der Worker löscht erledigte Aufträge.
+  const loginLinkRequests = await tx.loginLinkRequest.findMany({
+    where: { tenantId, OR: [{ contactId: input.contactId }, { email: contact.email }] },
+    select: { id: true, email: true, status: true, createdAt: true },
   });
 
   // Art. 15/20: weitere Datenklassen mit Personenbezug des Antragstellers.
@@ -679,6 +707,7 @@ export async function buildDsgvoContactExport(
       // Mandantenakte mit Daten Dritter.
       documentsActedOnByContact: documents,
       magicLinks,
+      loginLinkRequests,
       powersOfAttorney,
       appointmentRequests,
       formSubmissions,

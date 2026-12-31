@@ -44,12 +44,22 @@ code_refs:
   - apps/web/src/app/gwg-onboarding/wizard-steps.tsx
   - apps/web/src/app/staff/(protected)/admin/privacy/page.tsx
   - apps/web/src/app/staff/(protected)/admin/privacy/consent-options-editor.tsx
+  - apps/web/src/app/staff/(protected)/admin/privacy/config-form.tsx
   - apps/web/src/app/staff/(protected)/admin/privacy/actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/privacy/actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/privacy/consent-editor.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/privacy/page.tsx
   - apps/web/src/app/portal/(protected)/settings/actions.ts
+  - apps/web/src/server/gwg-onboarding/submission-transaction.ts
+  - packages/db/prisma/migrations/20261230234900_kontakt_nur_eigene_angaben/migration.sql
+  - packages/db/prisma/migrations/20261231610000_portal_widerruft_nur/migration.sql
+  - packages/db/prisma/sql/functions/app.set_client_consent_time().sql
+  - packages/db/prisma/migrations/20261231210200_gwg_gast_einladung/migration.sql
+  - packages/db/prisma/migrations/20261231210400_gwg_gast_einreichung/migration.sql
+  - packages/db/prisma/sql/functions/app.gwg_guest_privacy().sql
+  - packages/db/prisma/sql/functions/app.gwg_guest_save_consent(public.gwg_onboarding_invite,jsonb).sql
 test_refs:
+  - apps/e2e/tests/33-zurueck.spec.ts
   - apps/web/src/server/privacy/__tests__/consent.test.ts
   - apps/web/src/server/privacy/__tests__/consent-catalog.test.ts
   - apps/web/src/server/privacy/__tests__/consent-display.test.ts
@@ -63,6 +73,12 @@ test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-editor.test.tsx
   - apps/web/src/app/portal/(protected)/settings/__tests__/actions.test.ts
+  - apps/web/src/app/portal/(protected)/settings/__tests__/einstellungen-db.test.ts
+  - packages/db/src/__tests__/angriff-portal-spalten.test.ts
+  - packages/db/src/__tests__/angriff-portal-einwilligung.test.ts
+  - packages/db/src/__tests__/gwg-gasteinreichung.test.ts
+  - packages/db/src/__tests__/gwg-gastzugang.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/submission-transaction.test.ts
 feature_refs:
   - docs/anwenderdoku/administration.md
 related_rules:
@@ -193,13 +209,25 @@ Die Kanzleierfassung sendet den Nachweis mit, dessen Auswahl sie anzeigt. Beim
 Speichern sperrt `consent-lock.ts` die Einwilligungen des Mandanten bis zum Ende
 der Transaktion und vergleicht den jüngsten Stand: Nach einem Widerruf oder einer
 anderen Änderung weist die Aktion das Formular ab. Derselbe Lock gilt für
-Widerruf, Mandantenportal und Onboarding. Nach dem Widerruf zeigt der Editor die
-Auswahl des neuen Stands. Fehlt in einer angefangenen Zeile für Dritte oder
+Widerruf, Mandantenportal und Onboarding. Welcher Stand der jüngste ist, bestimmt die
+Datenbank: Sie setzt den Zeitpunkt jeder Erklärung beim Eintragen selbst. Eine vordatierte
+Erklärung aus dem Portal überdauert deshalb keinen Widerruf, der nach ihr eingetragen wird.
+Nach dem Widerruf zeigt der Editor die Auswahl des neuen Stands. Nach „Zurück“ oder Neuladen
+zeigt die Kanzleierfassung den gespeicherten Stand; bis zur Behebung vom 30.12.2026 konnten
+die Kreuze in Chromium von der Auswahl abweichen, die gespeichert wird. Fehlt in einer
+angefangenen Zeile für Dritte oder
 Spezialdienstleister eine Pflichtangabe, nennt die Meldung sie.
 
 Die Verwaltung des Katalogs sendet die Revision mit, aus der ihre Eingaben stammen.
 Hat inzwischen jemand anderes den Katalog gespeichert, weist die Aktion das Speichern
 ab, auch wenn die Seite zwischendurch neu geladen wurde.
+
+Ungeprüfter Entwurf (29. Dezember 2026): Im öffentlichen Onboarding liest der Portalprozess
+Hinweisangaben, Katalog und Dienstleister nur noch über `app.gwg_guest_privacy`, also nur bei
+offener Einladung und ohne andere Einstellungen der Kanzlei. Er rendert den Hinweis und löst die
+Auswahl auf wie bisher. Die Datenbank speichert die Einwilligung in derselben Transaktion wie
+die Einreichung und nur, wenn sich die Grundlage der Anzeige seither nicht geändert hat; sonst
+nimmt sie die ganze Einreichung zurück. Den gespeicherten Wortlaut liefert der Portalprozess.
 
 Die Oberfläche kennzeichnet die bereits serverseitig verlangte Kenntnisnahme
 als „Zwingend“. Die Kanzlei kann diese Anforderung nicht abschalten.
@@ -223,7 +251,16 @@ erhalten. Ohne widerrufbare Auswahl entsteht kein neuer Stand. Einen Stand,
 den nicht der angemeldete Portal-Kontakt abgegeben hat, widerruft die Action
 nicht, sondern verweist dafür an die Kanzlei. Die getrennte Einstellung für
 E-Mail-Benachrichtigungen speichert `saveNotificationSettingAction` mit
-eigenem Audit-Eintrag, ohne einen Einwilligungsstand zu ändern.
+eigenem Audit-Eintrag, ohne einen Einwilligungsstand zu ändern. Beides läuft mit der
+Datenbankrolle des Portals (`ACCESS-TENANT-RLS-001`); die Datenbank nimmt eine Erklärung nur
+im Namen des angemeldeten Kontakts an.
+
+Ungeprüfter Entwurf (30. Dezember 2026): Dieselben Grenzen zieht jetzt die Datenbank
+(`app.set_client_consent_time`). Von einem angemeldeten Kontakt nimmt sie nur den vollständigen
+Widerruf des jüngsten Standes an, den er selbst abgegeben hat, mit dessen Hinweistext und Fassung.
+Vorher konnte ein übernommener Portalprozess eine Erteilung mit erfundenem Hinweistext eintragen.
+Erteilen lässt sich eine Einwilligung weiter in der Kanzlei und im Onboarding. Der leere Stand steht
+dafür auch in der Funktion: Ein neuer Kommunikations- oder Marketingkanal braucht eine Migration.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -266,11 +303,16 @@ und Marketingauswahl sowie bei ausschließlich erforderlicher OTHER-Bestätigung
 geöffnetes Formular keine Einwilligung neu erteilt, dass Speichern und Widerruf
 auf einen laufenden Schreibvorgang desselben Mandanten warten und dass leere
 Zeilen das Speichern nicht verhindern.
-`consent-editor.test.tsx` belegt die Auswahl nach dem Widerruf in der Oberfläche.
+`consent-editor.test.tsx` belegt die Auswahl nach dem Widerruf in der Oberfläche,
+`33-zurueck.spec.ts` im Browser, dass sie nach „Zurück“ zeigt, was gespeichert wird.
 `consent-options-db.test.tsx` belegt gegen PostgreSQL, dass eine ältere Ansicht der
 Verwaltung einen neueren Katalog nicht überschreibt.
 
 Die Action-Tests des Portals belegen den Widerruf ausschließlich freiwilliger
 Auswahlen aus einem gemischten Stand samt auditierter Anzahl, keinen neuen
 Stand bei ausschließlich verpflichtenden Bestätigungen und keinen Widerruf
-eines Stands, den ein anderer Kontakt abgegeben hat.
+eines Stands, den ein anderer Kontakt abgegeben hat. `einstellungen-db.test.ts`
+führt den Widerruf mit der Portalrolle aus, auch für einen alten Stand mit
+fehlenden Angaben. `angriff-portal-einwilligung.test.ts` versucht als
+übernommener Portalprozess Erteilung, erfundenen Hinweistext, geänderte
+Bestätigungen, Freitexte und den Widerruf eines fremden Standes.

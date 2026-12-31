@@ -19,7 +19,7 @@ vi.mock('@/server/tcms/aktion', () => ({
     return { ok: true };
   }),
 }));
-// kk-tcms-s11: Empfängerin einer Risikoakzeptanz = Kontakt mit aktivem Portalzugang.
+// Empfängerin einer Risikoakzeptanz = Kontakt mit aktivem Portalzugang.
 vi.mock('@/server/tcms/personen', () => ({ freigabeEmpfaengerTx: h.kontakte }));
 
 import {

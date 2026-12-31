@@ -80,10 +80,10 @@ export const anforderungen: KontrollbuchQuelle<Row, Prisma.RequestWhereInput, bo
     const basis: Prisma.RequestWhereInput = { dueAt: { not: null } };
     const fenster = k.nurOffene ? offen : { OR: [offen, erledigt] };
     return {
-      fenster: { ...basis, ...fenster, ...k.visibleClient },
-      offen: { ...basis, ...offen, ...k.visibleClient },
+      fenster: k.sichtbar({ ...basis, ...fenster }),
+      offen: k.sichtbar({ ...basis, ...offen }),
       offenVorbehalt: null,
-      erledigt: k.nurOffene ? null : { ...basis, ...erledigt, ...k.visibleClient },
+      erledigt: k.nurOffene ? null : k.sichtbar({ ...basis, ...erledigt }),
       erledigtVorbehalt: null,
     };
   },

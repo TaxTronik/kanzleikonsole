@@ -59,6 +59,9 @@ test_refs:
   - apps/web/src/server/dsgvo/__tests__/export-download.test.ts
   - apps/web/src/server/dsgvo/__tests__/export-status.test.ts
   - apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/actions.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-auskunft.test.ts
+  - packages/db/src/__tests__/dsgvo-export-dokumente.test.ts
+  - packages/db/src/__tests__/angriff-personal-protokoll.test.ts
 feature_refs:
   - docs/compliance/dsgvo-konzept.md
 related_rules:
@@ -111,7 +114,13 @@ aller Daten, die eine Person nur indirekt identifizieren können.
 
 Namensgleiche Personen können bei Telefonnotizen zu Falschtreffern führen;
 abweichende Schreibweisen können Treffer auslassen. Dokumente erscheinen nur
-mit Metadaten, nicht mit ihren Dateiinhalten. Freitexte, historische Importe,
+mit Metadaten, nicht mit ihren Dateiinhalten, und nur, wenn der Kontakt sie im
+Portal selbst öffnen darf (ungeprüfter Entwurf, 29. Dezember 2026), also nie mit
+Lohnkennzeichen oder aus einer Übergabeakte, auch nicht nach einer Freigabe: Ein
+Protokolleintrag nennt eine Kennung, belegt aber keinen Zugriff. Zieht die
+Kanzlei eine Freigabe zurück, fehlt der Titel in der Dokumentliste; der Eintrag
+im Protokollteil bleibt. Nennt ein Eintrag gar keine Dokumentkennung, entsteht
+das Paket trotzdem (ungeprüfter Entwurf, 30. Dezember 2026). Freitexte, historische Importe,
 gelöste Verknüpfungen, externe Dienste, Empfängerinformationen,
 Rechtsgrundlagen und konkrete Löschfristen können zusätzliche manuelle Arbeit
 verlangen. Portabilität und Auskunft haben zudem unterschiedliche sachliche
@@ -150,7 +159,8 @@ Gesprächen), Bekanntgaben und Feedback (`clientInteractions`), eigene
 Formularfassungen, Vorgänge der Ausfüllhilfen mit den eigenen
 Bearbeitungsständen, weitere Datenschutzanfragen,
 Übergabehinweise, eigene BWA-Planungen, an die Person versandte
-Workflow-E-Mails und ihre Darstellungseinstellungen. Speicherorte, Prüfsummen
+Workflow-E-Mails, ihre Darstellungseinstellungen und offene Aufträge für einen
+Anmeldelink (`loginLinkRequests`: Adresse, Stand, Zeitpunkt). Speicherorte, Prüfsummen
 der Anhänge und Kennungen der antwortenden Mitarbeitenden stehen nicht darin.
 
 Audit-Einträge bleiben Teil des Pakets (`auditTrail`), auch solche von
@@ -178,7 +188,8 @@ Auskunfts- oder Portabilitätsantrag über genau diesen Kontakt) und stößt den
 Job an; einen synchronen Pfad für kleine Pakete gibt es nicht, weil die
 frühere Erzeugung keine Größenschwelle kannte. Der Worker baut das Paket als
 App-Rolle im SYSTEM-Kontext des Tenants (RLS) mit demselben Code wie bisher,
-legt die Bytes im Object Store ab und bindet im selben Abschluss wie bisher
+legt die Bytes im Object Store ab (seit dem 30. Dezember 2026 im Bucket
+`staff-private`, den das Portal nicht erreicht) und bindet im selben Abschluss wie bisher
 den Hash am Antrag, setzt eine frühere Prüfung zurück, schreibt
 `dsgvo.export.contact` im Namen der anfordernden Person und setzt den
 Auftrag auf Fertig. Fehler enden als Fehlgeschlagen mit Meldung. Ein Auftrag,

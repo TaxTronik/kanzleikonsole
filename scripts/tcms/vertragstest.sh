@@ -12,6 +12,9 @@
 # Die Images enthalten keinen Seed; er läuft im Build-Stage `bau` desselben
 # Dockerfiles, der tsx und die Abhängigkeiten mitbringt.
 #
+# Der Dienst kennt zwei Aufrufer mit je eigenem Token und Schlüssel: `kanzlei`
+# (KANZLEI und SYSTEM) und `portal` (nur MANDANT). Die Suite prüft beide.
+#
 # Die TCMS-Images lesen ihre Werte aus Umgebungsvariablen. Die Wegwerfwerte
 # dieses Laufs stehen in Dateien (--env-file), nie in einer Kommandozeile.
 # Container, Netz und Images tragen das Präfix TCMS_VERTRAG_PRAEFIX (Standard
@@ -70,9 +73,21 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 const [tmp, host, port] = process.argv.slice(2);
 const zufall = () => randomBytes(32).toString('hex');
-const [su, owner, app, token] = [zufall(), zufall(), zufall(), zufall()];
-const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+const [su, owner, app] = [zufall(), zufall(), zufall()];
 const base64 = (key, type) => key.export({ format: 'der', type }).toString('base64');
+const zugang = (aufrufer, kid, arten) => {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const token = zufall();
+  return {
+    kid,
+    token,
+    privat: base64(privateKey, 'pkcs8'),
+    tokenEintrag: `${aufrufer}:${token}`,
+    schluesselEintrag: `${aufrufer}:${kid}:${arten}=${base64(publicKey, 'spki')}`,
+  };
+};
+const kanzlei = zugang('kanzlei', 'kk-vertrag', 'KANZLEI+SYSTEM');
+const portal = zugang('portal', 'kk-vertrag-portal', 'MANDANT');
 const url = (rolle, passwort) => `postgresql://${rolle}:${passwort}@${host}:5432/tcms`;
 const dateien = {
   db: { POSTGRES_USER: 'tcms', POSTGRES_DB: 'tcms', POSTGRES_PASSWORD: su },
@@ -86,16 +101,19 @@ const dateien = {
   seed: { DATABASE_OWNER_URL: url('tcms_owner', owner), TCMS_DEMO_TODAY: '2026-10-16' },
   api: {
     DATABASE_URL: url('tcms_app', app),
-    TCMS_SERVICE_TOKENS: token,
-    TCMS_ACTOR_PUBLIC_KEYS: `kk-vertrag=${base64(publicKey, 'spki')}`,
+    TCMS_SERVICE_TOKENS: `${kanzlei.tokenEintrag},${portal.tokenEintrag}`,
+    TCMS_ACTOR_PUBLIC_KEYS: `${kanzlei.schluesselEintrag},${portal.schluesselEintrag}`,
     TCMS_CODE_SCHLUESSEL: zufall(),
   },
   konsole: {
     TCMS_CONTRACT_TESTS: '1',
     TCMS_URL: `http://127.0.0.1:${port}`,
-    TCMS_SERVICE_TOKEN: token,
-    TCMS_ACTOR_KEY_ID: 'kk-vertrag',
-    TCMS_ACTOR_PRIVATE_KEY: base64(privateKey, 'pkcs8'),
+    TCMS_SERVICE_TOKEN: kanzlei.token,
+    TCMS_ACTOR_KEY_ID: kanzlei.kid,
+    TCMS_ACTOR_PRIVATE_KEY: kanzlei.privat,
+    TCMS_VERTRAG_PORTAL_TOKEN: portal.token,
+    TCMS_VERTRAG_PORTAL_KID: portal.kid,
+    TCMS_VERTRAG_PORTAL_SCHLUESSEL: portal.privat,
   },
 };
 for (const [name, werte] of Object.entries(dateien)) {

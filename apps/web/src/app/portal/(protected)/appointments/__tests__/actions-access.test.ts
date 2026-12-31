@@ -115,6 +115,7 @@ describe('Portal-Terminanfrage: serverseitige Zielprüfung', () => {
         clientId: CLIENT_ID,
         preferredStaffId: STAFF_ID,
       }),
+      select: { id: true },
     });
     expect(h.recipients).toHaveBeenCalledWith(
       tx,
@@ -141,6 +142,7 @@ describe('Portal-Terminanfrage: serverseitige Zielprüfung', () => {
 
     expect(tx.appointmentRequest.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ notes }),
+      select: { id: true },
     });
   });
 

@@ -62,7 +62,7 @@ vi.mock('@/components/fibu/zustand', () => ({
     <p data-fibu-zustand={zustand.art}>Hinweis</p>
   ),
 }));
-vi.mock('@/server/fibu/seite', () => ({
+vi.mock('@/server/fibu/portal-seite', () => ({
   fibuPortalSeite: async () => h.seite,
   fibuTenantLesen: (_seite: unknown, fn: (tx: unknown) => unknown) => fn({}),
   fibuLesenOptional: h.auszugskonto,

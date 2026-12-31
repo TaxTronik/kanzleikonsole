@@ -25,17 +25,14 @@ vi.mock('@/server/auth/staff', () => ({
 import { deleteTimeEntryAction, startTimerAction, stopTimerAction } from '../actions';
 import TimeTrackingPage from '../page';
 
-// Beendbar und neutral bleibt der Eintrag auch, wenn die Datenbank den Mandanten oder
-// zusätzlich den Eintrag verbirgt.
+// Den Mandanten verbirgt die Datenbank, den eigenen Eintrag nicht. Beendbar und neutral
+// bleibt er auch, wenn sie ihn zusätzlich verbirgt: Die Person liest und beendet ihn über
+// eigene Funktionen.
 dbSuite.each([
-  ['nichts', []],
-  ['den Mandanten', ['client'] as const],
-  ['Mandant und Eintrag', ['client', 'time_entry'] as const],
-])('Laufender Timer auf gesperrtem Mandanten, die Datenbank verbirgt %s', (_was, verborgen) => {
-  const [grenze, eintragGrenze] = verborgen;
-  if (grenze) mandantengrenze(...verborgen);
-  // Was die Datenbank verbirgt, meldet die Anwendung als nicht vorhanden.
-  const GESPERRT = grenze ? 'Mandant nicht gefunden.' : 'Kein Zugriff auf diesen Mandanten.';
+  ['lesbar', false],
+  ['verborgen', true],
+])('Laufender Timer auf gesperrtem Mandanten, der Eintrag ist %s', (_was, eintragVerborgen) => {
+  if (eintragVerborgen) mandantengrenze('time_entry');
 
   let owner!: PrismaClient;
   let app!: PrismaClient;
@@ -60,7 +57,8 @@ dbSuite.each([
     });
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     const suffix = randomUUID();
     tenantId = (
       await owner.tenant.create({ data: { slug: `zeit-${suffix}`, name: 'Kanzlei Beispiel' } })
@@ -149,7 +147,7 @@ dbSuite.each([
     expect((await eintraege()).every((eintrag) => eintrag.endedAt !== null)).toBe(true);
     expect(await startTimerAction(null, form({ description: 'Weiter', clientId }))).toMatchObject({
       ok: false,
-      error: GESPERRT,
+      error: 'Mandant nicht gefunden.',
     });
   });
 
@@ -228,7 +226,7 @@ dbSuite.each([
   it('lässt auf dem gesperrten Mandanten keinen neuen Timer zu und beendet dann auch nichts', async () => {
     expect(
       await startTimerAction(null, form({ description: 'Weiter prüfen', clientId })),
-    ).toMatchObject({ ok: false, error: GESPERRT });
+    ).toMatchObject({ ok: false, error: 'Mandant nicht gefunden.' });
     const zeilen = await eintraege();
     expect(zeilen).toHaveLength(1);
     expect(zeilen[0]!.endedAt).toBeNull();
@@ -239,7 +237,9 @@ dbSuite.each([
     await stopTimerAction(null, form());
     expect(await deleteTimeEntryAction(null, form({ id: eintrag!.id }))).toMatchObject({
       ok: false,
-      error: eintragGrenze ? 'Zeiteintrag nicht gefunden.' : 'Kein Zugriff auf diesen Mandanten.',
+      error: eintragVerborgen
+        ? 'Zeiteintrag nicht gefunden.'
+        : 'Kein Zugriff auf diesen Mandanten.',
     });
     expect(await eintraege()).toHaveLength(1);
   });

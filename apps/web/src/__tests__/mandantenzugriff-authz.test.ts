@@ -2,8 +2,8 @@
 // Bestandsprüfung zu ACCESS-CLIENT-MODE-001: Prüfungen des Mandantenzugriffs in
 // Server Actions, Route-Handlern und Bausteinen.
 //
-// RLS trennt nur Kanzleien. Ob die angemeldete Person den Mandanten sehen darf,
-// entscheidet allein der Aufruf von assertClientAccessTx und Verwandten.
+// Gesperrte Mandanten verbirgt auch die Datenbank. Die verständliche Ablehnung, bevor
+// etwas geschieht, liefert der Aufruf von assertClientAccessTx und Verwandten.
 //   1. mandantenzugriff.bestand.txt nennt jeden solchen Aufruf je Funktion.
 //      Entfällt einer oder kommt einer dazu, schlägt der Vergleich fehl.
 //   2. Jeder Einstieg, der Modelle mit Mandantenbezug berührt oder zur Mandantenakte
@@ -24,7 +24,7 @@
 // Sitzung. Er sieht auch nicht: Seiten ohne Prüfung, rohes SQL, Mandantendaten über
 // `include` eines anderen Modells, Namensraum- und dynamische Importe, `'use server'`
 // innerhalb einer Funktion, eine Prüfung, die als lokale Variable vorliegt oder anders
-// heißt als HELFER, und Pakete außer db, gwg und tax.
+// heißt als HELFER, und Pakete außer db, gwg, tax und crypto.
 // =============================================================================
 
 import { readdirSync } from 'node:fs';
@@ -45,6 +45,7 @@ import {
   funktionen,
   Projekt,
   SRC_DIR,
+  ZUGANG,
   type Datei,
   type Fundort,
   type Ruf,
@@ -77,7 +78,7 @@ const BEGLEITEND = new Set([
   ...aus('@taxtronik/db/risk-analysis.ts', 'requireWritableRiskAnalysisTx'),
   // Prüfen den Zugriff der Personen in der Datenbank.
   ...aus('server/portal/staff.ts', 'portalStaffOptionsTx'),
-  ...aus('server/notifications/client-recipients.ts', 'resolveClientEventRecipientsTx'),
+  ...aus('@taxtronik/db/client-notification-recipients.ts', 'resolveClientEventRecipientsTx'),
 ]);
 
 /** Funktionen dieser Namen zählen als Prüfung, wenn sie eine der obigen erreichen. */
@@ -95,7 +96,7 @@ const GATES = new Set([
   ...aus('server/n8n/callback-auth.ts', 'authenticateN8nCallback', 'runReservedN8nCallback'),
   ...aus('server/n8n/legacy-access.ts', 'legacyN8nCallbackDisabledResponse'),
   ...aus('server/n8n/verify.ts', 'verifyN8nSignature', 'runReservedN8nRequest'),
-  ...aus('server/auth/token-hash.ts', 'hashToken'),
+  ...aus('@taxtronik/crypto/token-hash.ts', 'hashToken'),
   ...aus('server/rate-limit/index.ts', 'checkIpOrGlobalLimit'),
   ...aus('app/staff/(auth)/login/actions.ts', 'checkPasswordAction'),
   ...aus('server/auth/staff-login.ts', 'completeStaffLogin'),
@@ -107,7 +108,9 @@ const istGrund = (id: string): boolean => ZUGRIFF.has(id) || BEGLEITEND.has(id);
 /** Nicht betreten: Prüfungen selbst sowie Konto, Einstellungen und Hinweise ohne Mandantenakte. */
 const endet = (id: string): boolean =>
   istGrund(id) ||
-  /^(?:server\/(?:auth\/(?!rbac|client-)|settings\/)|@taxtronik\/db\/notification\.ts)/.test(id);
+  /^(?:server\/(?:auth\/(?!rbac|client-|staff-gate)|settings\/)|@taxtronik\/db\/notification\.ts)/.test(
+    id,
+  );
 
 const HINWEIS = `Der Bestand der Prüfungen des Mandantenzugriffs (ACCESS-CLIENT-MODE-001) hat sich geändert.
 Je Zeile Datei::Funktion und Prüfung; "-" ist entfallen, "+" ist neu.
@@ -167,38 +170,45 @@ const reichtWeiter = (n: ts.Node, kind: ts.Node): boolean =>
 const SAMMELT = /^Promise\.all$|\.(?:forEach|map)$/;
 const rufname = (n: ts.CallExpression): string => n.expression.getText();
 
-function fehlgebrauch({ ziel, ruf }: Ruf): string[] {
+/** `asynchron`: Die gerufene Prüfung liefert ein Promise. */
+function fehlgebrauch(ruf: ts.CallExpression, name: string, asynchron: boolean): string[] {
   let n: ts.Node = ruf.parent;
   for (let kind: ts.Node = ruf; reichtWeiter(n, kind); n = n.parent) kind = n;
   const gewartet = ts.isAwaitExpression(n) || ts.isReturnStatement(n) || ts.isArrowFunction(n);
-  if (istAsync(ziel.knoten) && !gewartet) return ['ohne await'];
+  if (asynchron && !gewartet) return ['ohne await'];
   while (ts.isAwaitExpression(n) || ts.isParenthesizedExpression(n)) n = n.parent;
-  const verworfen = ts.isExpressionStatement(n) && !WIRFT.test(nameVon(ziel.id));
+  const verworfen = ts.isExpressionStatement(n) && !WIRFT.test(name);
   return verworfen ? ['Ergebnis verworfen'] : [];
 }
 
 function werteAus(projekt: Projekt, dateien: readonly Datei[]) {
   const auswertung = new Auswertung(projekt, endet);
   const erreicht = (f: Fundort): Fundort[] => [...auswertung.erreicht(f).values()];
+  const amZugang = (f: Fundort): boolean =>
+    !endet(f.id) && auswertung.merkmale(f).zugaenge.length > 0;
   const istPruefung = (ziel: Fundort, stelle: string): boolean =>
     istGrund(ziel.id) ||
     (istSonstigeRoute(stelle) && GATES.has(ziel.id)) ||
-    (HELFER.test(nameVon(ziel.id)) && erreicht(ziel).some(({ id }) => istGrund(id)));
+    (HELFER.test(nameVon(ziel.id)) && erreicht(ziel).some((f) => istGrund(f.id) || amZugang(f)));
 
   const anzahl = new Map<string, number>();
   const falsch: string[] = [];
   for (const f of dateien.flatMap(funktionen)) {
-    const { rufe, leitung } = auswertung.merkmale(f);
+    const { rufe, zugaenge, leitung } = auswertung.merkmale(f);
     const pruefungen = rufe.filter(({ ziel }) => istPruefung(ziel, f.id));
     for (const zeile of [
       ...pruefungen.map(beschreibe),
+      ...zugaenge.map(() => ZUGANG),
       ...Array.from({ length: leitung }, () => 'requireAdmin'),
       ...(istSonstigeRoute(f.id) ? abbrueche(f.knoten) : []),
     ]) {
       anzahl.set(`${f.id} ${zeile}`, (anzahl.get(`${f.id} ${zeile}`) ?? 0) + 1);
     }
-    for (const p of pruefungen) {
-      falsch.push(...fehlgebrauch(p).map((was) => `${f.id} ${nameVon(p.ziel.id)}: ${was}`));
+    for (const [ruf, name, asynchron] of [
+      ...pruefungen.map((p) => [p.ruf, nameVon(p.ziel.id), istAsync(p.ziel.knoten)] as const),
+      ...zugaenge.map((ruf) => [ruf, ZUGANG, true] as const),
+    ]) {
+      falsch.push(...fehlgebrauch(ruf, name, asynchron).map((was) => `${f.id} ${name}: ${was}`));
     }
   }
 
@@ -322,7 +332,9 @@ describe('Mandantenzugriff in Server Actions, Route-Handlern und Bausteinen', ()
   });
 
   it('jede Datei mit Zugriffsfällen lädt die ersetzte Umgebung zuerst', () => {
-    // Ein früher geladenes Modul behielte den echten Object Store oder Virenscan.
+    // Ein früher geladenes Modul behielte den echten Object Store oder Virenscan. Der
+    // Prozesswechsel muss selbst vor @taxtronik/db stehen und lädt nur dieses.
+    const VORWEG = /^(node:|vitest$|@taxtronik\/db\/testing\/zwei-prozesse$)/;
     const zuSpaet = readdirSync(FAELLE_DIR)
       .filter((name) => name.endsWith('-db.test.ts'))
       .filter((name) => {
@@ -331,7 +343,7 @@ describe('Mandantenzugriff in Server Actions, Route-Handlern und Bausteinen', ()
           .quelle.statements.filter(ts.isImportDeclaration)
           .filter((i) => i.importClause?.phaseModifier !== ts.SyntaxKind.TypeKeyword)
           .map((i) => (i.moduleSpecifier as ts.StringLiteral).text);
-        return importe.find((quelle) => !/^(node:|vitest$)/.test(quelle)) !== './pruefe';
+        return importe.find((quelle) => !VORWEG.test(quelle)) !== './pruefe';
       });
     expect(zuSpaet).toEqual([]);
   });
@@ -388,6 +400,22 @@ describe('Mandantenzugriff in Server Actions, Route-Handlern und Bausteinen', ()
       `${datei}::falsch canAccessClientTx: ohne await`,
       `${datei}::je canAccessClientTx: ohne await`,
     ]);
+  });
+
+  it('Gegenprobe Ablauf beider Oberflächen: Prüfung am übergebenen Zugang', () => {
+    const { bestand, falsch } = probe(
+      'server/probe/service.ts',
+      `export async function lesen(access, tx, id) {
+        const g = await access.guard({ module: 'forms' });
+        // await g.assertClientTx(tx, id);
+        await g.assertClientTx(tx, id);
+        g.assertClientTx(tx, id);
+        return g.assertClientTx;
+      }`,
+    );
+    const stelle = 'server/probe/service.ts::lesen';
+    expect(bestand).toEqual([`${stelle} assertClientTx (2x)`]);
+    expect(falsch).toEqual([`${stelle} assertClientTx: ohne await`]);
   });
 
   it('Gegenprobe Route: neuer Handler ohne Gate, auch ohne Funktionsdeklaration', () => {

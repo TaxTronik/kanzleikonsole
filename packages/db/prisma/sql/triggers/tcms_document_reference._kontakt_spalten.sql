@@ -1,0 +1,1 @@
+CREATE TRIGGER _kontakt_spalten BEFORE UPDATE ON public.tcms_document_reference FOR EACH ROW EXECUTE FUNCTION app.guard_kontakt_spalten('tcms_evidence_id', 'tcms_event_id', 'released_at', 'released_by', 'release_reason');

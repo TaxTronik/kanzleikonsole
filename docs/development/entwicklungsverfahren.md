@@ -48,6 +48,24 @@ aktueller Einarbeitungs- und Übergabepfad in
   Workflows. Jedes Update durchläuft dieselben CI-Gates wie andere Änderungen.
   Die Repositories der Dienste (tcms, eric-bridge) bringen nur ihre Regeln mit;
   derselbe Lauf bearbeitet sie, sobald sie in `RENOVATE_WEITERE_REPOS` stehen.
+- **Kanzlei und Portal in der Entwicklung:** `pnpm dev` bedient beide Oberflächen in
+  einem Prozess unter `localhost:3000` und verbindet sich als `taxtronik_app`. In
+  Produktion sind es zwei Prozesse mit zwei Datenbankrollen
+  ([ADR 0027](../adr/0027-portal-eigener-prozess.md)). Portalcode vor dem Commit mit der
+  Portalrolle prüfen: über die DB-Suiten mit
+  `@taxtronik/db/testing/portalprozess` oder von Hand mit einem zweiten Server unter eigener
+  Adresse. `scripts/setup.sh` legt das Passwort der Rolle in der `.env` an.
+
+  ```bash
+  TAXTRONIK_PROZESS=portal \
+  DATABASE_APP_URL="postgresql://taxtronik_portal:<TAXTRONIK_PORTAL_PASSWORD>@localhost:5432/taxtronik?schema=public" \
+  NEXTAUTH_URL=http://127.0.0.1:3001 PORTAL_PUBLIC_URL=http://127.0.0.1:3001 \
+    pnpm --filter @taxtronik/web exec next dev --port 3001
+  ```
+
+  Der Browserlauf der CI startet dagegen den Produktionsbuild als zwei Server
+  (`apps/e2e/README.md`).
+
 - **Programmierstandards werden maschinell erzwungen**, nicht nur empfohlen:
   TypeScript strict (`tsconfig.base.json`), ESLint (`eslint.config.mjs`),
   Prettier (`.prettierrc`), EditorConfig und shellcheck (`.shellcheckrc`) für
@@ -101,7 +119,10 @@ Jede Änderung — Feature, Fehlerbehebung, Härtung — folgt demselben Weg:
    Erstellungszeitpunkt und muss lexikografisch hinter der jüngsten vorhandenen
    Migration liegen. Historische, bereits applizierte Migrationen werden auch
    bei unglücklicher Benennung niemals umbenannt oder nachträglich geändert.
-   Ledger-, Line-Ending-, Deploy- und Drift-Prüfungen sind vor Freigabe Pflicht.
+   `pnpm guard:migrationen` vergleicht dafür jede Migration der Vergleichsbasis
+   (PR- oder Push-Basis, sonst `origin/main`) mit dem Arbeitsstand; ohne erreichbare
+   Basis scheitert der Guard. Ledger-, Line-Ending-, Deploy- und Drift-Prüfungen sind
+   vor Freigabe Pflicht.
    Funktionen, Trigger und RLS-Policies werden in ihrer
    [kanonischen Quelldatei](kanonische-sql-quellen.md) geändert; die Migration
    entsteht daraus mit `pnpm db:sql:migration`, und `pnpm db:sql:check` hält
@@ -135,7 +156,7 @@ CI-Pipeline (`.forgejo/workflows/ci.yml`), läuft bei Pull Requests, Pushes auf
 
 | Gate               | Inhalt                                                                                                                                                                                                                                                                                           |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `quality`          | Format-Baseline, Dokumentationslinks, Fachkatalog (`fachkatalog:check`, `fachkatalog:diff`), Guards (u. a. reale DATEV-Kennungen in Testdaten, gepinnte Images und Actions, Turbo-Pipeline, CI-Caches, Verdrahtung der DB-Suiten), Migrations-Ledger-Tests                                       |
+| `quality`          | Format-Baseline, Dokumentationslinks, Fachkatalog (`fachkatalog:check`, `fachkatalog:diff`), Guards (u. a. reale DATEV-Kennungen in Testdaten, gepinnte Images und Actions, Turbo-Pipeline, CI-Caches, Verdrahtung der DB-Suiten, veröffentlichte Migrationen), Migrations-Ledger-Tests          |
 | `lint`             | ESLint mit Komplexitäts-Baseline sowie `guard:paranoid-e2e`, `guard:complexity` und `guard:tcms-contract` (`pnpm lint`)                                                                                                                                                                          |
 | `typecheck`        | `pnpm typecheck` aller Pakete mit Turbo-Cache                                                                                                                                                                                                                                                    |
 | `unit-tests`       | vollständige Unit-/Komponententests aller Pakete (außer DB-gebundenen)                                                                                                                                                                                                                           |

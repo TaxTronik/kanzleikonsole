@@ -27,8 +27,8 @@ const AUDIT_BRUCH_TEXTE: Readonly<Record<string, string>> = Object.freeze({
 /**
  * Hinweis aus RT3B: Die Prüfung setzt eine abgebrochene Kette bis zu 50-mal
  * fort, je Aufruf mit bis zu 10 s (Zeitlimit des Clients) – zusammen mehr als
- * das Zeitlimit des Proxys für Seiten und Server-Aktionen (nginx 60 s,
- * infra/nginx). Gesamtbudget der Prüfung: Ein weiterer Aufruf beginnt nur,
+ * das Zeitlimit des Proxys für Seiten und Server-Aktionen (nginx als
+ * Vorgabe 60 s). Gesamtbudget der Prüfung: Ein weiterer Aufruf beginnt nur,
  * wenn er samt seinem Zeitlimit noch hineinpasst; danach meldet die Aktion
  * „nicht abgeschlossen“ und die Person setzt die Prüfung an der erreichten
  * Stelle fort (`AuditFortsetzung`).
@@ -68,7 +68,7 @@ export function auditBruchText(grund: string | null | undefined): string {
 }
 
 // -----------------------------------------------------------------------------
-// Maskierte Einträge (TCMS s11, Vendoring bfdfdd2; kk-tcms-s11 Punkt 7). Der
+// Maskierte Einträge (TCMS s11, Vendoring bfdfdd2). Der
 // Dienst liefert Einträge zu vertraulichen Feststellungen und ihren Maßnahmen
 // an Nicht-Beteiligte als `maskiert: true` – nur Position, Zeit, Ereignisart,
 // Objekt, Programm, Mandant, Akteursart und „vertraulich“, ohne Namen,

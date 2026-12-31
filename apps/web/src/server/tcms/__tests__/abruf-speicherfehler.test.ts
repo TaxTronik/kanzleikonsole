@@ -32,16 +32,26 @@ vi.mock('@/server/documents/delivery', async (original) => ({
 }));
 vi.mock('@/server/tcms/route', async (original) => {
   const { DEMO } = await import('@/__tests__/tcms-fixtures');
-  const basis = { ok: true, akteur: {}, mandantId: DEMO.talwind };
   return {
     ...(await original<typeof import('@/server/tcms/route')>()),
     tcmsMandantRoute: async () => ({
-      ...basis,
+      ok: true,
+      akteur: {},
+      mandantId: DEMO.talwind,
       art: 'MANDANT',
       session: { user: { tenantId: DEMO.tenant, staffId: DEMO.leon } },
     }),
+    tcmsRouteLesen: h.lesen,
+  };
+});
+vi.mock('@/server/tcms/portal-route', async (original) => {
+  const { DEMO } = await import('@/__tests__/tcms-fixtures');
+  return {
+    ...(await original<typeof import('@/server/tcms/portal-route')>()),
     tcmsPortalRoute: async () => ({
-      ...basis,
+      ok: true,
+      akteur: {},
+      mandantId: DEMO.talwind,
       art: 'PORTAL',
       session: { user: { tenantId: DEMO.tenant, contactId: DEMO.murat, clientId: DEMO.talwind } },
     }),

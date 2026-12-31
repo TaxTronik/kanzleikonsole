@@ -11,7 +11,8 @@
 //
 // Schutzstufen-Logik (iter55: Stufe statt roher Klassifikation). Die Stufe
 // steuert Bucket + Object-Lock + Aufbewahrung:
-//   Rang 0: NONE  → kein Lock
+//   Rang 0: NONE  → kein Lock; Unterlagen nur für die Kanzlei (STAFF_PRIVATE,
+//                   PERSONNEL) im Bucket staff-private, alle anderen in general
 //   Rang 1: GWG   → gwg-Bucket, GOVERNANCE; fachliche Löschung über Queue
 //   Rang 2: GOBD  → gobd-Bucket, COMPLIANCE 6/8/10 J. je Datei-Typ
 //
@@ -21,10 +22,11 @@
 //    verlängertem Lock als weitere Version hinzu; der Lock der bestehenden
 //    geschützten Versionen steigt auf dasselbe Ende.
 //  - gleicher GOBD-Rang, kürzere Frist → blockiert (bestehender Lock bleibt).
-//  - sonst gleicher Rang → reine Metadatenänderung. Trägt ein bereits
-//    geschütztes Dokument noch ungeschützte Versionen (früher sicherte die
-//    Höherstufung nur die neueste), holt jede Umklassifizierung sie nach, auch
-//    die erneute Wahl desselben Typs.
+//  - sonst gleicher Rang → reine Metadatenänderung. Liegt eine ungeschützte
+//    Version nicht im Bucket des Ziels (Wechsel zwischen general und
+//    staff-private; geschütztes Dokument, dessen Höherstufung früher nur die
+//    neueste Version sicherte), zieht sie um, auch bei erneuter Wahl desselben
+//    Typs.
 //  - neuer Rang  <  alter Rang → BLOCKIERT (angewandte Aufbewahrung ist
 //    nicht entfernbar; Bytes sind ohnehin Object-Lock-gehalten).
 //
@@ -42,6 +44,7 @@ import type { DocumentVersion } from '@prisma/client';
 import { withTenantContext, type TxClient } from '@taxtronik/db';
 import {
   fetchVerifiedObjectBytes,
+  getBucketForTier,
   deleteObject,
   deleteObjectVersion,
   classificationToTier,
@@ -53,6 +56,7 @@ import {
   type ProtectionTier,
 } from '@taxtronik/storage';
 import { documentVersionMime } from '@taxtronik/db/document-version-mime';
+import { documentVersionReadiness } from '@taxtronik/db/document-version-ready';
 import { evidenceService } from '@/server/container';
 import { prismaBytes } from '@/server/db/prisma-bytes';
 import { carrierClassification } from '@/server/storage/document-type';
@@ -82,6 +86,7 @@ import {
   istFibuAusgeschlossen,
   istFibuGebundenTx,
 } from '@/server/fibu/sperre';
+import { compensateStorageCommit } from '@/server/documents/storage-compensation';
 import { storageReadError } from '@/server/storage/storage-failure';
 
 type StaffActor = Pick<StaffCtx, 'tenantId' | 'staffId'>;
@@ -124,6 +129,7 @@ const VERSION_SELECT = {
   sizeBytes: true,
   immutable: true,
   scanStatus: true,
+  scanCompletedAt: true,
   mimeType: true,
 } as const;
 
@@ -237,21 +243,27 @@ export type RetagStep =
 
 /** Entscheidung vor jedem Write: unverändert, Metadaten, Re-Store oder Ablehnung. */
 export function retagStep(plan: RetagPlan): RetagStep {
-  if (plan.versions.some((version) => version.scanStatus !== 'CLEAN')) {
+  const readiness = plan.versions.map(documentVersionReadiness);
+  if (readiness.includes('scan_rejected')) {
+    return { kind: 'REJECT', error: 'Eine Version hat die Virenprüfung nicht bestanden.' };
+  }
+  if (readiness.includes('scan_pending')) {
     return {
       kind: 'REJECT',
-      error: 'Dokument-Upload ist noch nicht abgeschlossen. Bitte zuerst den Upload fortsetzen.',
+      error: 'Upload oder Virenprüfung einer Version ist noch nicht abgeschlossen.',
     };
   }
-  // DOC-VERSION-IMMUTABILITY-001: Die Höherstufung sichert jede Version.
-  const unprotected: RetagCopy[] =
-    plan.newTier === 'NONE'
-      ? []
-      : plan.versions
-          .filter((version) => !version.immutable)
-          .map((source) => ({ kind: 'REPLACE', source }));
+  // DOC-VERSION-IMMUTABILITY-001: Die Höherstufung sichert jede Version. Ohne Schutzstufe zieht
+  // um, was nicht im Bucket der neuen Klassifikation liegt (DOC-OBJECT-LOCK-001).
+  const bucket = getBucketForTier(plan.newTier, plan.newClassification);
+  const moves: RetagCopy[] = plan.versions
+    .filter(
+      (version) =>
+        !version.immutable && (plan.newTier !== 'NONE' || version.storageBucket !== bucket),
+    )
+    .map((source) => ({ kind: 'REPLACE', source }));
   if (plan.newTypeId && plan.newTypeId === plan.oldTypeId) {
-    return unprotected.length > 0 ? { kind: 'RESTORE', copies: unprotected } : { kind: 'NOOP' };
+    return moves.length > 0 ? { kind: 'RESTORE', copies: moves } : { kind: 'NOOP' };
   }
 
   switch (
@@ -286,15 +298,11 @@ export function retagStep(plan: RetagPlan): RetagStep {
           `läuft bereits ${plan.oldRetentionYears} Jahre. Bitte Klassifikation beibehalten.`,
       };
     case 'METADATA_ONLY':
-      return unprotected.length > 0
-        ? { kind: 'RESTORE', copies: unprotected }
-        : { kind: 'METADATA_ONLY' };
+      return moves.length > 0 ? { kind: 'RESTORE', copies: moves } : { kind: 'METADATA_ONLY' };
     default:
       return {
         kind: 'RESTORE',
-        copies: plan.latest.immutable
-          ? [...unprotected, { kind: 'APPEND', source: plan.latest }]
-          : unprotected,
+        copies: plan.latest.immutable ? [...moves, { kind: 'APPEND', source: plan.latest }] : moves,
       };
   }
 }
@@ -352,6 +360,7 @@ const versionIdentity = (version: Omit<RetagVersion, 'sha256' | 'sizeBytes' | 'm
     version.storageVersionId,
     version.immutable,
     version.scanStatus,
+    version.scanCompletedAt,
   ]);
 
 /**
@@ -454,7 +463,7 @@ async function lockRetagDocument(
   }
 }
 
-/** Gleiche Stufe → reine Metadatenänderung (Bucket/Lock bleiben). */
+/** Gleiche Stufe und gleicher Bucket → reine Metadatenänderung. */
 export async function applyMetadataRetagTx(
   tx: TxClient,
   { tenantId, staffId }: StaffActor,
@@ -542,7 +551,7 @@ async function extendProtectedVersions(
   }
 }
 
-/** Die alten ungeschützten Objekte gescheiterter Löschungen meldet das Betriebslog. */
+/** Was sich nicht sofort löschen lässt, holt storage-orphan-cleanup nach. */
 async function removeReplacedObjects(
   tenantId: string,
   documentId: string,
@@ -568,13 +577,27 @@ async function removeReplacedObjects(
         },
         'document-retag: altes ungeschütztes Objekt konnte nicht entfernt werden',
       );
+      await compensateStorageCommit({
+        tenantId,
+        source: 'staff.document.retag',
+        commit: {
+          targetBucket: source.storageBucket,
+          targetKey: source.storageKey,
+          storageVersionId: source.storageVersionId,
+          sha256: Buffer.from(source.sha256),
+          sizeBytes: source.sizeBytes,
+          immutable: false,
+          retentionUntil: null,
+        },
+        cause: cleanupError,
+      });
     }
   }
 }
 
 /**
- * Höherstufung → Re-Store: Bytes holen und tier-getrieben mit Object-Lock +
- * Retention neu schreiben. Storage AUSSERHALB der DB-Tx.
+ * Höherstufung oder Bucketwechsel → Re-Store: Bytes holen und tier-getrieben mit
+ * Object-Lock + Retention neu schreiben. Storage AUSSERHALB der DB-Tx.
  * K-06 / DOC-UPLOAD-JOURNAL-001: dieselbe Dokumentprüfung vor und nach dem
  * Write; die Speicherabsichten stehen vor dem ersten PUT im Journal und werden
  * mit dem Versionsbezug atomar abgeschlossen. Alle Versionen oder keine.
@@ -638,8 +661,8 @@ export async function restoreRetagDocument(
           retentionYears: plan.newRetentionYears,
           storageBucket: files[0]!.commit.targetBucket,
           appendedVersion: copies.some((copy) => copy.kind === 'APPEND'),
-          // Versionen, die mit dieser Umklassifizierung ihren Löschschutz erhielten.
-          securedVersions: copies
+          // Versionen, die ihren Löschschutz erhielten oder nur den Bucket wechselten.
+          [plan.newTier === 'NONE' ? 'movedVersions' : 'securedVersions']: copies
             .filter((copy) => copy.kind === 'REPLACE')
             .map((copy) => copy.source.versionNo),
         },
@@ -720,7 +743,7 @@ export type RetagDocumentsResult =
 
 /**
  * P-18: Umklassifizierung einer Auswahl. Reine Metadatenänderungen laufen in
- * einer Transaktion; Höherstufungen brauchen je Dokument den journal-first
+ * einer Transaktion; Höherstufungen und Bucketwechsel brauchen je Dokument den journal-first
  * Re-Store (K-06) zwischen Vor- und Nachprüfung und laufen nacheinander.
  * `startedAt` ist der Beginn der Action: das Re-Store-Budget gilt je Aufruf.
  */

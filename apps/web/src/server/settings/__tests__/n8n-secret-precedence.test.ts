@@ -18,7 +18,7 @@ const h = vi.hoisted(() => {
     env: {
       NODE_ENV: 'test',
       NEXTAUTH_URL: 'http://localhost:3000',
-      AUTH_SECRET: 'unit-test-auth-secret-with-at-least-32-chars',
+      SECRET_BOX_KEY: 'unit-test-secret-box-key-with-at-least-32-chars',
       N8N_HMAC_SECRET: '',
       N8N_WEBHOOK_BASE_URL: '',
     },

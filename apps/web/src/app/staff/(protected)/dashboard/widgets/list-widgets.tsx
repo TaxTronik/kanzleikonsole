@@ -14,7 +14,12 @@ import { GWG_EXPIRY_WINDOW_MS } from '@/lib/consts';
 import { recentVisibleAuditTx } from '@/server/audit/client-scope';
 import { actionLabel, resourceLabel } from '@/server/audit/labels';
 import { PhoneNoteRow } from '../phone-note-check';
-import { clientAccessFilter, optionalClientAccessFilter } from '@/server/auth/client-access-filter';
+import type { Prisma } from '@prisma/client';
+import {
+  clientAccessFilter,
+  optionalClientAccessFilter,
+  withClientAccess,
+} from '@/server/auth/client-access-filter';
 import {
   ListShell,
   MoreLink,
@@ -104,11 +109,10 @@ export async function RecentActivity({ tx, clientAccess }: RenderCtx): Promise<R
 
 export async function UpcomingRequests({ tx, clientAccess }: RenderCtx): Promise<ReactNode> {
   const rows = await tx.request.findMany({
-    where: {
-      status: { in: ['OPEN', 'IN_PROGRESS'] },
-      dueAt: { not: null },
-      ...clientAccessFilter(clientAccess),
-    },
+    where: withClientAccess<Prisma.RequestWhereInput>(
+      { status: { in: ['OPEN', 'IN_PROGRESS'] }, dueAt: { not: null } },
+      clientAccess,
+    ),
     orderBy: { dueAt: 'asc' },
     take: WIDGET_ROWS + 1,
     include: { client: { select: { id: true, name: true } } },
@@ -196,7 +200,7 @@ export async function GwgExpiring({ tx, clientAccess }: RenderCtx): Promise<Reac
 
 export async function UnreviewedNotices({ tx, clientAccess }: RenderCtx): Promise<ReactNode> {
   const items = await tx.taxNotice.findMany({
-    where: { status: 'NEU', ...clientAccessFilter(clientAccess) },
+    where: withClientAccess({ status: 'NEU' as const }, clientAccess),
     // Ohne Grenze: Eine mandantenübergreifende Bescheidliste gibt es nicht.
     orderBy: { createdAt: 'desc' },
     include: { client: { select: { id: true, name: true } } },
@@ -236,10 +240,10 @@ export async function UnreviewedNotices({ tx, clientAccess }: RenderCtx): Promis
 
 export async function TaxDeadlines({ tx, clientAccess }: RenderCtx): Promise<ReactNode> {
   const rows = await tx.taxDeadline.findMany({
-    where: {
-      status: { in: ['PLANNED', 'REMINDED', 'IN_PROGRESS', 'OVERDUE'] },
-      ...clientAccessFilter(clientAccess),
-    },
+    where: withClientAccess<Prisma.TaxDeadlineWhereInput>(
+      { status: { in: ['PLANNED', 'REMINDED', 'IN_PROGRESS', 'OVERDUE'] } },
+      clientAccess,
+    ),
     orderBy: { dueDate: 'asc' },
     take: WIDGET_ROWS + 1,
     include: { client: { select: { id: true, name: true } } },

@@ -48,9 +48,11 @@ test_refs:
   - apps/web/src/server/invoicing/__tests__/invoice-concurrency-db.test.ts
   - scripts/tests/db-suites-ci.test.mjs
   - apps/web/src/server/invoicing/__tests__/rechnungsversand-db.test.tsx
+  - packages/db/src/__tests__/migrationsabbrueche.test.ts
   - packages/db/src/__tests__/festschreibung-spalten.test.ts
   - packages/db/src/__tests__/festschreibung-regeln.test.ts
   - apps/web/src/__tests__/regelgleichstand-db.test.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 feature_refs:
   - FEATURES.md
   - docs/anwenderdoku/rechnungen.md
@@ -62,7 +64,6 @@ tags:
   - festschreibung
   - rechnung
   - storno
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # INV-LIFECYCLE-FREEZE-001 — Rechnungsinhalt nach Verlassen des Entwurfs festschreiben
@@ -164,7 +165,8 @@ Dokument, Version und Verweis eines Archivbelegs entstehen in einer Transaktion.
 Verweist eine ausgestellte Rechnung trotzdem auf ein Dokument ohne Version,
 bricht der Abruf mit einer Meldung ab. Bis zum 28.12.2026 erzeugte
 `archive.ts` dann einen neuen Beleg und tauschte den Verweis aus. Die Migration
-`20261228130100` bricht ab, solange es solche Verweise gibt.
+`20261228130100` bricht ab, solange es solche Verweise gibt; die Meldung nennt die Spalte, das
+Betriebshandbuch („Abgebrochene Migration“) Suche und Abhilfe.
 
 Der Rechnungstyp gehört zu den festgeschriebenen Feldern. Ein Rechnungstyp, den
 eine versendete, bezahlte oder stornierte Rechnung trägt, lässt sich deshalb

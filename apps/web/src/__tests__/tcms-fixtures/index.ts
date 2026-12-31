@@ -35,7 +35,7 @@
 //   - audit-anna.json (Bereich D): erste Seite mit `vor` (neueste zuerst), limit 5;
 //     seit TCMS s11 (Vendoring bfdfdd2) je Eintrag `maskiert: false` ergänzt –
 //     so antwortet der Dienst, solange keine Feststellung vertraulich ist.
-//   - audit-anna-vertraulich.json (kk-tcms-s11): Live-Antwort des Dienstes
+//   - audit-anna-vertraulich.json: Live-Antwort des Dienstes
 //     (bfdfdd2, frischer Demo-Seed) an Anna Muster ohne Mandantenbezug, nachdem
 //     sie F-2026-006 als vertraulich markiert hat: Position 32 maskiert, die
 //     Hashes ab der ersten maskierten Position und `kopf.hash` null.

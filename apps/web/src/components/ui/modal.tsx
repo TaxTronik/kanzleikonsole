@@ -203,11 +203,16 @@ export function Modal({
   const modal = (
     // Der Backdrop ist nur eine zusätzliche Zeiger-Abkürzung. Escape und der
     // benannte Schließen-Button stellen die vollständige Tastaturbedienung her.
+    // Er rollt, wenn der Dialog höher ist als das Fenster. `m-auto` am Panel zentriert
+    // dann nicht über den oberen Rand hinaus, anders als `items-center`.
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions
     <div
-      className={`modal-backdrop fixed inset-0 z-[130] flex items-center justify-center ${backdropClassName}`}
+      className={`modal-backdrop fixed inset-0 z-[130] flex overflow-y-auto overscroll-contain ${backdropClassName}`}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !closeDisabled) onClose();
+        const { clientWidth, offsetWidth } = event.currentTarget;
+        // Rechts von clientWidth liegt die Bildlaufleiste, nicht der Hintergrund.
+        const onScrollbar = offsetWidth > clientWidth && event.clientX >= clientWidth;
+        if (event.target === event.currentTarget && !closeDisabled && !onScrollbar) onClose();
       }}
       // React reicht Ereignisse durch Portale an den auslösenden Baum weiter: Ein
       // Formular im Dialog darf das Formular dahinter nicht mit absenden.
@@ -219,7 +224,7 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`${panelClassName ?? `w-full ${maxWidth} card p-6`} relative z-[1]`}
+        className={`${panelClassName ?? `w-full ${maxWidth} card p-6`} relative z-[1] m-auto`}
       >
         <span id={titleId} className="sr-only">
           {title}

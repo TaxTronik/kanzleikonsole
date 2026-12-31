@@ -326,13 +326,17 @@ function envErgebnis(befehl: string | undefined, args: string[]): string {
 //   switched  : app/worker nutzen neu; alt wird nach der Wartezeit entfernt
 //
 // Der letzte Zustand traegt den Zeitpunkt, ab dem die Wartezeit laeuft.
+// Token und Schluessel gehoeren einem Aufrufer des Dienstes. Die Datei nennt nur
+// das Portal: Ohne Angabe ist es die Kanzlei, so auch in jedem Zustand aus der
+// Zeit, als es nur ihren Zugang gab.
 // `beginnen` ist auch aus prepared erlaubt: Dort ist noch nichts veroeffentlicht.
 interface Kennungen {
   alt: string;
   neu: string;
   begonnen: string;
 }
-type DienstRotation = Kennungen & { art: 'token' | 'key' } & (
+export type Aufrufer = 'kanzlei' | 'portal';
+type DienstRotation = Kennungen & { art: 'token' | 'key'; aufrufer: Aufrufer } & (
     { phase: 'prepared' | 'published' } | { phase: 'switched'; seit: string }
   );
 type CodeRotation = Kennungen & { art: 'code-key' } & (
@@ -347,6 +351,7 @@ const KENNUNG = {
   'code-key': /^csk:[0-9a-f]{16}$/,
 } as const;
 const EPOCHE = /^[0-9]{10}$/;
+const istAufrufer = (wert: string): wert is Aufrufer => wert === 'kanzlei' || wert === 'portal';
 
 const familieVon = (art: Rotation['art']): Familie => (art === 'code-key' ? 'code-key' : 'dienst');
 
@@ -368,11 +373,13 @@ export function rotationWeiter(stand: Rotation, jetzt: string): Rotation {
 }
 
 const seit = (stand: Rotation): string => ('seit' in stand ? stand.seit : '');
+const aufrufer = (stand: Rotation): string => ('aufrufer' in stand ? stand.aufrufer : '-');
 
 function rotationText(stand: Rotation): string {
   return [
     'format=1',
     `kind=${stand.art}`,
+    ...(aufrufer(stand) === 'portal' ? ['caller=portal'] : []),
     `phase=${stand.phase}`,
     `old_id=${stand.alt}`,
     `new_id=${stand.neu}`,
@@ -404,6 +411,9 @@ function rotationFelder(datei: string, familie: Familie): Map<string, string> {
     if (treffer.length !== 1) throw new Ablehnung(`beschaedigt (${feld})`);
     felder.set(feld, (treffer[0] ?? '').slice(feld.length + 1));
   }
+  const rufer = zeilen.filter((zeile) => zeile.startsWith('caller='));
+  if (rufer.length > 1) throw new Ablehnung('beschaedigt (caller)');
+  felder.set('caller', rufer[0]?.slice('caller='.length) ?? 'kanzlei');
   return felder;
 }
 
@@ -419,9 +429,11 @@ function rotationAusFeldern(felder: Map<string, string>, familie: Familie): Rota
     if (phase === 'prepared') return { ...basis, art, phase };
     return phase === 'published' && zeit ? { ...basis, art, phase, seit: zeit } : null;
   }
-  if (art !== 'token' && art !== 'key') return null;
-  if (phase === 'prepared' || phase === 'published') return { ...basis, art, phase };
-  return phase === 'switched' && zeit ? { ...basis, art, phase, seit: zeit } : null;
+  const rufer = wert('caller');
+  if ((art !== 'token' && art !== 'key') || !istAufrufer(rufer)) return null;
+  const dienst = { ...basis, art, aufrufer: rufer } as const;
+  if (phase === 'prepared' || phase === 'published') return { ...dienst, phase };
+  return phase === 'switched' && zeit ? { ...dienst, phase, seit: zeit } : null;
 }
 
 function kennungenGueltig({ alt, neu, begonnen }: Kennungen, familie: Familie): boolean {
@@ -443,7 +455,7 @@ function rotationSpeichern(datei: string, stand: Rotation, nurNeu = false): Rota
 }
 
 export function rotationBeginnen(datei: string, args: (string | undefined)[]): Rotation {
-  const [art, alt = '', neu = '', begonnen = ''] = args;
+  const [art, alt = '', neu = '', begonnen = '', rufer = 'kanzlei'] = args;
   if (art !== 'token' && art !== 'key' && art !== 'code-key') {
     throw new Fehler(`rotation: unbekannte Art ${art ?? '(fehlt)'}`);
   }
@@ -451,11 +463,17 @@ export function rotationBeginnen(datei: string, args: (string | undefined)[]): R
   if (!kennungenGueltig({ alt, neu, begonnen }, familie)) {
     throw new Fehler('rotation: Kennungen oder Zeitpunkt ungueltig.');
   }
-  const stand: Rotation = { art, alt, neu, begonnen, phase: 'prepared' };
+  if (!istAufrufer(rufer)) throw new Fehler('rotation: unbekannter Aufrufer.');
+  const basis = { alt, neu, begonnen, phase: 'prepared' } as const;
+  const stand: Rotation =
+    art === 'code-key' ? { ...basis, art } : { ...basis, art, aufrufer: rufer };
   if (!lstatSync(datei, { throwIfNoEntry: false })) return rotationSpeichern(datei, stand, true);
   const bisher = rotationLesen(datei, familie);
   if (bisher.phase !== 'prepared')
     throw new Ablehnung(`noch nicht abgeschlossen (Phase ${bisher.phase})`);
+  if (aufrufer(bisher) !== aufrufer(stand)) {
+    throw new Ablehnung(`fuer einen anderen Aufrufer vorbereitet (${aufrufer(bisher)})`);
+  }
   return rotationSpeichern(datei, stand);
 }
 
@@ -470,7 +488,15 @@ function rotationBefehl(befehl: string | undefined, args: string[]): string {
   const [datei, ...rest] = args;
   if (!datei) throw new Fehler('rotation: Datei fehlt.');
   const ausgabe = (stand: Rotation) =>
-    [stand.art, stand.phase, stand.alt, stand.neu, stand.begonnen, seit(stand)].join(' ');
+    [
+      stand.art,
+      stand.phase,
+      stand.alt,
+      stand.neu,
+      stand.begonnen,
+      aufrufer(stand),
+      seit(stand),
+    ].join(' ');
   if (befehl === 'beginnen') return ausgabe(rotationBeginnen(datei, rest));
   const familie = pruefeFamilie(rest[0]);
   switch (befehl) {

@@ -55,6 +55,7 @@ code_refs:
   - apps/web/src/server/settings/access-policy.ts
   - apps/web/src/app/staff/(protected)/admin/settings/modules-actions.ts
   - apps/web/src/server/auth/rbac.ts
+  - apps/web/src/server/auth/staff-gate.ts
   - apps/web/src/app/staff/(protected)/invoices/new/page.tsx
   - apps/web/src/app/api/staff/clients/[id]/subsumtion/[analysisId]/export/route.ts
   - apps/web/src/server/auth/client-page-access.ts
@@ -122,11 +123,43 @@ code_refs:
   - apps/web/src/app/portal/(protected)/appointments/page.tsx
   - packages/db/prisma/migrations/20261228180000_pruefkonten_und_suchpfad/migration.sql
   - packages/db/prisma/migrations/20261228180100_zugriffsumfang_je_anweisung/migration.sql
+  - packages/db/prisma/migrations/20261230120000_zugriffsliste_schneller/migration.sql
+  - packages/db/prisma/migrations/20261230233000_zugriffsumfang_guenstiger/migration.sql
+  - packages/db/prisma/rollback/20261230233000_zugriffsumfang_guenstiger.sql
+  - packages/db/prisma/migrations/20261230233100_posteingang_mail_je_anweisung/migration.sql
+  - packages/db/prisma/rollback/20261230233100_posteingang_mail_je_anweisung.sql
+  - packages/db/prisma/migrations/20261230233200_eigene_mandanten_als_menge/migration.sql
+  - packages/db/prisma/rollback/20261230233200_eigene_mandanten_als_menge.sql
+  - packages/db/prisma/migrations/20261230233400_zustaendigkeit_anlage_als_menge/migration.sql
+  - packages/db/prisma/rollback/20261230233400_zustaendigkeit_anlage_als_menge.sql
+  - apps/web/src/server/settings/layout-settings.ts
   - packages/db/prisma/migrations/20261228180200_policies_je_anweisung/migration.sql
-  - packages/db/prisma/rollback/20261228180200_policies_je_anweisung.sql
+  - packages/db/prisma/migrations/20261229100000_mandantengrenze_hilfen/migration.sql
+  - packages/db/prisma/migrations/20261229100100_mandantengrenze_akte/migration.sql
+  - packages/db/prisma/migrations/20261229100200_mandantengrenze_dokumente/migration.sql
+  - packages/db/prisma/migrations/20261229100300_mandantengrenze_vorgaenge/migration.sql
+  - packages/db/prisma/migrations/20261229100400_mandantengrenze_steuern_rechnungen/migration.sql
+  - packages/db/prisma/migrations/20261229100500_mandantengrenze_gwg_risiko/migration.sql
+  - packages/db/prisma/migrations/20261229100600_mandantengrenze_postausgang/migration.sql
+  - packages/db/prisma/rollback/20261229100000_mandantengrenze_hilfen.sql
+  - packages/db/prisma/rollback/20261229100100_mandantengrenze_akte.sql
+  - packages/db/prisma/rollback/20261229100200_mandantengrenze_dokumente.sql
+  - packages/db/prisma/rollback/20261229100300_mandantengrenze_vorgaenge.sql
+  - packages/db/prisma/rollback/20261229100400_mandantengrenze_steuern_rechnungen.sql
+  - packages/db/prisma/rollback/20261229100500_mandantengrenze_gwg_risiko.sql
+  - packages/db/prisma/rollback/20261229100600_mandantengrenze_postausgang.sql
+  - packages/db/src/testing/schutzklassen.ts
+  - packages/db/prisma/migrations/20261229200300_personal_rechte_einstellungen/migration.sql
   - packages/db/scripts/client-access-comparison.ts
+  - packages/db/scripts/client-access-rules.ts
+  - packages/db/prisma/migrations/20261230200000_mandatsstruktur_zugriff/migration.sql
+  - packages/db/prisma/migrations/20261230234600_auskunft_nur_zugaengliches/migration.sql
+  - packages/db/prisma/migrations/20261230234700_verweise_nur_sichtbare/migration.sql
 test_refs:
+  - packages/db/src/__tests__/personal-und-kanzlei-rls.test.ts
   - apps/web/src/__tests__/zugriffsfaelle/dokumente-routen-db.test.ts
+  - apps/web/src/__tests__/zugriffsfaelle/kommunikation-dokumente-db.test.ts
+  - apps/web/src/server/documents/__tests__/retag-db.test.ts
   - apps/web/src/__tests__/zugriffsfaelle/gwg-akte-db.test.ts
   - apps/web/src/__tests__/zugriffsfaelle/workflows-ablauf-db.test.ts
   - apps/web/src/server/settings/__tests__/settings-atomicity-db.test.ts
@@ -134,6 +167,8 @@ test_refs:
   - apps/web/src/server/settings/__tests__/access-policy.test.ts
   - apps/web/src/server/settings/__tests__/access-policy.property.test.ts
   - apps/web/src/server/auth/__tests__/rbac.test.ts
+  - apps/web/src/server/auth/__tests__/client-access-filter.test.ts
+  - apps/web/src/server/auth/__tests__/client-access-filter-db.test.ts
   - apps/web/src/app/staff/(protected)/invoices/new/__tests__/page.test.tsx
   - apps/web/src/server/auth/__tests__/invoice-selection-db.test.tsx
   - apps/web/src/app/staff/(protected)/dashboard/__tests__/my-work-basket.test.tsx
@@ -175,10 +210,25 @@ test_refs:
   - apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts
   - apps/web/src/app/portal/(protected)/appointments/__tests__/actions-access.test.ts
   - packages/db/src/__tests__/pruefkonten-zugriff.test.ts
-  - packages/db/src/__tests__/policies-je-anweisung.test.ts
   - apps/web/src/__tests__/policy-zugriffsfunktionen.test.ts
   - packages/db/src/__tests__/client-access-comparison.test.ts
+  - packages/db/src/__tests__/client-access-rules.test.ts
+  - packages/db/src/__tests__/mandantengrenze-verschieben.test.ts
+  - packages/db/src/__tests__/mandantengrenze-ruecknahme.test.ts
   - apps/e2e/tests/32-vertraulicher-mandant.spec.ts
+  - apps/web/src/server/workflows/__tests__/schritt-ausfuehrung-db.test.ts
+  - apps/web/src/server/risk/__tests__/research-versandvermerk-db.test.ts
+  - packages/db/src/__tests__/mandatsstruktur-zugriff.test.ts
+  - packages/db/src/__tests__/angriff-personal-funktionen.test.ts
+  - packages/db/src/__tests__/angriff-personal-verweise.test.ts
+  - packages/db/src/__tests__/angriff-personal-meldungen.test.ts
+  - packages/db/src/__tests__/sichtbare-verweise.test.ts
+  - apps/web/src/server/settings/__tests__/layout-settings.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/__tests__/anweisungen-db.test.tsx
+  - packages/db/src/__tests__/kennungslisten.test.ts
+  - packages/db/src/__tests__/orakel-parameter.test.ts
+  - packages/db/src/__tests__/auskunft-gegen-policy.test.ts
+  - packages/db/src/__tests__/dsgvo-export-dokumente.test.ts
 feature_refs:
   - FEATURES.md
   - docs/development/module/zugriffsschutz.md
@@ -266,7 +316,8 @@ Workflow-Abhängigkeiten bewusst, jeweils mit Vorgang, Schritt und Ansprechpartn
 in der Meldung, wenn eine neue Verbindung einen Kreis schlösse, in der
 Bereitschaftsanzeige und im Hinweis zu einer wieder geöffneten Vorleistung
 (WORKFLOW-DEPENDENCY-001; Entscheidungen der Kanzlei vom 28. Dezember 2026,
-ungeprüfter Entwurf).
+ungeprüfter Entwurf). Hält eine Verbindung zu einem gesperrten Mandanten das Jahr des
+eigenen Vorgangs fest, sagt die Meldung nur das, ohne Namen.
 
 Das Formular der Verwaltungsdaten ersetzt alle Felder zugleich, auch die
 Vertraulich-Markierung. Es sendet deshalb den Stand mit, aus dem es vorbelegt
@@ -421,8 +472,98 @@ aus `app.client_scope_list()`, also den vertraulichen ohne eigene Zuständigkeit
 Prüferkonten ist der Umfang leer. Wer welchen Mandanten sieht, hat sich dadurch nicht
 geändert.
 
+Seit dem 30. Dezember 2026 bestimmt `app.client_scope_list()` im Modus OPEN die
+vertraulichen Mandanten direkt und nicht mehr über die Liste aller eigenen
+(`20261230120000_zugriffsliste_schneller`). Das Ergebnis ist dasselbe;
+`regelgleichstand-db.test.ts` vergleicht es weiter mit der Anwendung. Mit
+`20261230233000_zugriffsumfang_guenstiger` lesen die Funktionen beide Listen ganz aus dem
+Index und ihren Kontext selbst; auch das ändert das Ergebnis nicht.
+
+Im Modus RESTRICTED fragen die Policies von 18 Tabellen, die Listen über viele Mandanten
+lesen, die eigenen Mandanten als Menge ab (`app.own_client_id_set()`,
+`20261230233200_eigene_mandanten_als_menge` und
+`20261230233400_zustaendigkeit_anlage_als_menge`) statt sie je Zeile der Reihe nach zu vergleichen.
+Die Funktion liefert dieselben Mandanten wie die Liste; `regelgleichstand-db.test.ts` prüft
+beide Formen an denselben Fällen.
+
 Beide Fassungen und die Funktionen für Einzelrechte und Hinweisempfänger verlangen die
 Kontoart `STAFF`.
+
+### Mandantenfilter der Übersichten (Nachtrag, ungeprüfter Entwurf)
+
+Die Anwendung filtert Übersichten zusätzlich zu den Policies. Seit dem 30. Dezember 2026
+nennt dieser Filter die Mandanten in aller Regel mit ihrer ID: im Modus RESTRICTED die
+eigenen, im Modus OPEN die vertraulichen ohne eigene Zuständigkeit. Die gesperrten kommen
+aus der Regel der Anwendung und aus `app.client_scope_list()` in einer Abfrage zusammen; so sperrt der Filter
+auch dann, wenn eine der beiden Quellen nichts meldet. Bei mehr als 1.000 Einträgen und bei
+abweichendem Umfang der Datenbank bleibt es beim Filter über die Zuständigkeiten. Die
+eigenen Mandanten nennt jede Zeile der Liste einmal, auch bei mehreren Zuständigkeiten. Die Liste
+entsteht mit jeder Anfrage neu. `client-access-filter-db.test.ts` prüft beide Formen ohne die
+Policies an denselben Fällen.
+
+Für einen einzelnen Mandanten fragt die Anwendung im Modus RESTRICTED nur noch die eigene
+Zuordnung in dieser Kanzlei (`canAccessClientTx`). Ihr Fremdschlüssel belegt, dass es den
+Mandanten dort gibt; das Ergebnis ist dasselbe wie mit der vorherigen Abfrage des Mandanten.
+Die letzten Ereignisse der Startseite schneiden die genannten Mandanten vor der Abfrage mit
+der ID-Liste. Es bleibt dabei, dass jeder genannte Mandant sichtbar sein muss.
+
+### Eine Prüfung je Seitenaufruf (Nachtrag, ungeprüfter Entwurf)
+
+Beim Aufbau einer Seite liest die Anwendung das Zugriffsmodell einmal
+(`server/settings/layout-settings.ts`), und der Seiten-Guard entscheidet einmal über den
+Mandanten (`canAccessClient`). Kopf, Blöcke und Dokumente der Mandantenakte übernehmen
+dieses Urteil (`canViewClientTx`). Es gilt für eine Person, einen Mandanten und eine
+Anfrage; die nächste Anfrage prüft neu. Actions und Routen prüfen immer selbst. Die
+Policies lesen Zugriffsmodell und Zuständigkeiten unabhängig davon bei jeder Anweisung.
+
+### Mandantengrenze in der Datenbank (Nachtrag 29. Dezember 2026, ungeprüfter Entwurf)
+
+Die Datenbank wendet diese Regel jetzt auf jede Tabelle mit Mandantendaten an, beim Lesen
+und beim Schreiben. `packages/db/src/testing/schutzklassen.ts` nennt die Tabellen und die
+Rechte je Personengruppe.
+
+- Zeilen eines gesperrten Mandanten sieht eine Person nicht. Anlegen lässt sich dort nichts,
+  und keine Zeile lässt sich dorthin verschieben.
+- Kindzeilen ohne eigene Mandanten-ID (Positionen, Versionen, Kommentare, Markierungen)
+  folgen ihrer Elternzeile. Personenverbindungen, Schrittabhängigkeiten und Knoten einer
+  Mandatsstruktur berühren zwei Mandanten; verlangt sind beide.
+- Zuständigkeiten ändern nur Leitung und Systemprozesse: Sie bestimmen den Zugriff.
+  Datenauskünfte und Anmeldelinks liest ebenfalls nur die Leitung.
+- Den eigenen Zeiteintrag sieht eine Person auch, wenn sie den Mandanten nicht mehr öffnen
+  darf. Beenden kann sie ihn mit `app.time_entry_stop_own`.
+- Die Dokumentenverwaltung meldet Dokumente, Ordner und Workflow-Schritte eines gesperrten
+  Mandanten wie unbekannte: „nicht gefunden“. Bis dahin hieß es „Kein Zugriff“, was ihr
+  Vorhandensein verriet.
+
+Zeilen ohne Mandant regelt jede Tabelle für sich (von der Kanzlei noch zu bestätigen):
+
+| Tabelle                                      | Ohne Mandant sichtbar für          |
+| -------------------------------------------- | ---------------------------------- |
+| Termine, Dokumente, Ordner, Telefonnotizen   | alle aktiven Mitarbeitenden        |
+| Interne Aufgaben                             | Ersteller, Zugewiesene und Leitung |
+| Zeiteinträge                                 | die Person selbst und Leitung      |
+| Risikoanalysen und Recherchen ohne Zuordnung | Leitung                            |
+
+Systemprozesse sehen alle diese Zeilen. Was Kontakte sehen, steht bei
+`ACCESS-TENANT-RLS-001`.
+
+Ungeprüfter Entwurf (29. Dezember 2026): Datenbankfunktionen, die RLS umgehen, antworten zu
+einem gesperrten Mandanten wie zu einem unbekannten. Wer einen Mandanten betreut, erfährt
+nur, wer ihn selbst öffnen darf (`app.staff_client_access_pairs`); Hinweise, Titelsuche und
+GwG-Vernichtung prüfen die fragende Person, bevor sie suchen.
+
+Dasselbe gilt für Verweise: Eine eigene Zeile lässt sich nicht auf einen Vorgang eines
+gesperrten Mandanten richten, etwa ein Storno auf dessen Rechnung oder eine Anforderung auf
+dessen Arbeitsschritt (Trigger `_verweis_sichtbar`, ACCESS-TENANT-RLS-001). Bis dahin verriet
+die Antwort, ob es den Vorgang gibt, und der Verweis belegte dort einen eindeutigen Platz.
+
+Ungeprüfter Entwurf (29. Dezember 2026): Den Zugriffsmodus (`tenant_setting`, Schlüssel
+`access`) und die Rollen, von denen der Umfang abhängt, ändert auch in der Datenbank nur
+die Leitung. Bis dahin prüfte das allein die Anwendung.
+
+Ungeprüfter Entwurf (29. Dezember 2026): Hat eine Person mit Zugriff etwas nach außen
+gegeben (Mail eines Workflow-Schritts, Auftrag an n8n), verbucht der Systemprozess den
+Ausgang. Entfällt der Zugriff währenddessen, bliebe er sonst unvermerkt.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -484,8 +625,18 @@ Bis zum 28. Dezember 2026 schloss die Datenbank Prüferkonten (`FIBU_AUDITOR`) b
 Mandantenzugriff nicht aus, anders als die Anwendung (Befund SP-01). Eine Staff-Sitzung,
 mit der ein Prüferkonto das hätte nutzen können, gab es nicht.
 
-Für die meisten Tabellen trennt die Datenbank nur nach Kanzlei; den Mandanten prüft dort
-allein die Anwendung. `schutzklassen.ts` nennt die betroffenen Tabellen.
+Bis zum 29. Dezember 2026 trennte die Datenbank die meisten Mandantentabellen nur nach
+Kanzlei; den Mandanten prüfte dort allein die Anwendung. Fehlte in einer Abfrage die
+Bedingung, lieferte die Datenbank auch vertrauliche Mandanten.
+
+Policies kennen keine Spalten: Wer einen Mandanten sieht, liest die ganze Zeile.
+
+`app.client_scope_list()` nennt Personal im Modus OPEN die Kennungen der vertraulichen
+Mandanten, die es nicht öffnen darf, und damit deren Zahl. Die Policies rufen die Funktion mit
+den Rechten der anfragenden Person auf; ausnutzen lässt sich das nur mit eigenen
+Datenbankbefehlen, nicht über die Anwendung. Namen und Inhalte bleiben verborgen. Sie ist
+die einzige Funktion dieser Art: `kennungslisten.test.ts` ruft jede Funktion ohne Parameter, die
+Kennungen nennt, als jede Person auf und vergleicht mit dem, was die Person lesen darf.
 
 ## Fachliche Prüffragen
 
@@ -610,18 +761,25 @@ enthalten.
 Kontoart und Zuständigkeit mit den TypeScript-Fassungen, der Datenbankfunktion und dem
 Umfang, den die Policies verwenden. `pruefkonten-zugriff.test.ts` stellt jeder
 Zugriffsfunktion dieselbe Person als Mitarbeitende und als Prüferkonto vor.
-`policies-je-anweisung.test.ts` vergleicht für 35 Tabellen Lesen, Anlegen, Ändern,
-Verschieben und Löschen mit dem Stand vor der Umstellung, dazu Zeilen ohne Mandant und
-Mandanten, die dieselbe Anweisung erst anlegt. `policy-zugriffsfunktionen.test.ts` meldet
-Policies, die eine Zugriffsfunktion ohne begründete Ausnahme je Zeile aufrufen.
+`policy-zugriffsfunktionen.test.ts` meldet Policies, die eine Zugriffsfunktion ohne
+begründete Ausnahme je Zeile aufrufen. `personal-und-kanzlei-rls.test.ts` prüft, dass nur die
+Leitung den Zugriffsmodus ändert.
 `schutzklassen.test.ts` misst dieselbe Regel an den Tabellen: in den Modi OPEN und RESTRICTED,
-mit Vertretung und fachlicher Zuordnung, Prüferkonto und gesperrtem Konto. Was die Datenbank
-heute noch zeigt, steht dort als Abweichung.
+mit Vertretung und fachlicher Zuordnung, Prüferkonto und gesperrtem Konto. Zeigt die Datenbank
+mehr, steht es dort als Abweichung; derzeit gibt es keine.
+`mandantengrenze-verschieben.test.ts` setzt an jeder Mandantentabelle den Mandanten oder die
+Elternzeile auf einen gesperrten; ablehnen muss die Policy selbst.
+`mandantengrenze-ruecknahme.test.ts` führt die Policies zurück und wieder vorwärts.
 
-`pnpm verify:client-access` vergleicht in einer Installation je Person, was die Datenbank an
-jeder Tabelle mit Mandantenbezug zeigt, mit der Regel der Anwendung und mit einem früheren
-Stand. `client-access-comparison.test.ts` prüft den Befehl an einer passenden, einer zu weiten
-und einer zu engen Policy.
+`./taxtronik werkzeug client-access` vergleicht in einer Installation je Person, was die Datenbank an
+jeder Tabelle mit Mandantenbezug zeigt, mit dem Soll und mit einem früheren Stand. Das Soll
+verbindet die Regel der Anwendung (`filterStaffAccessClientsTx`) mit den Ausnahmen in
+`packages/db/scripts/client-access-rules.ts`: Zeilen, die trotz zugänglichem Mandanten
+verborgen bleiben, etwa Rechnungsentwürfe im Portal oder interne Zeiten anderer, und eigene
+Zeiten, die ohne Zugriff auf den Mandanten sichtbar bleiben. Jede Ausnahme nennt die Regel
+oder Codestelle, aus der sie folgt. `client-access-comparison.test.ts` belegt, dass die Policies
+in OPEN und RESTRICTED damit übereinstimmen, dass an jeder Tabelle eine offene und eine
+geschlossene Policy auffällt und dass jede Ausnahme an einer offenen Policy als Grund erscheint.
 
 `32-vertraulicher-mandant.spec.ts` prüft im Browser, dass Listen, Suche, Akte und Adressen
 einen vertraulichen Mandanten einer nicht zuständigen Mitarbeiterin nicht zeigen.

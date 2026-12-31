@@ -1,6 +1,7 @@
 import { withTenantContext } from '@taxtronik/db';
 import { canStaffReviewGwgTx } from '@/server/gwg/professional-review';
 import { findCleanGwgEvidenceDocumentsTx } from '@/server/gwg/evidence-documents';
+import { isPrivacyConfigComplete, readPrivacyConfigTx } from '@/server/privacy/notice';
 import { isDestroyedGwgInvite } from '@/server/gwg-onboarding/invite-availability';
 import { loadMailDeliveryTx } from '@/server/mail/delivery-status';
 
@@ -113,6 +114,7 @@ export async function loadGwgPageData({
       contacts,
       canVerify,
       checkHistory,
+      privacyComplete: isPrivacyConfigComplete(await readPrivacyConfigTx(tx, tenantId)),
     };
   });
 }

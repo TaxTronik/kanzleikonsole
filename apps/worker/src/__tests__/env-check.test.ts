@@ -1,7 +1,7 @@
 // =============================================================================
-// B-05 (a): Konfigurationsprüfung im Worker-Image. Sie prüft web und worker
-// mit dem Schema aus @taxtronik/config, meldet jeden Befund als eigene
-// doctor-Zeile und endet nur bei Fehlern mit Exit 1 (Warnungen: Exit 0).
+// B-05 (a): Konfigurationsprüfung im Worker-Image. Sie prüft web, portal und
+// worker mit dem Schema aus @taxtronik/config, meldet jeden Befund als eigene
+// doctor-Zeile und endet bei Fehlern mit Exit 1.
 // =============================================================================
 
 import { describe, expect, it } from 'vitest';
@@ -16,7 +16,9 @@ const WORKER_ENV: NodeJS.ProcessEnv = {
   DATABASE_APP_URL: 'postgresql://taxtronik_app:pw@postgres:5432/taxtronik?schema=public',
   DATABASE_DRILL_URL: 'postgresql://taxtronik_drill:pw@postgres:5432/postgres?schema=public',
   REDIS_URL: 'redis://redis:6379',
+  REDIS_PORTAL_URL: 'redis://redis-portal:6379',
   AUTH_SECRET: STARK,
+  SECRET_BOX_KEY: `box-${STARK}`,
   PORTAL_PUBLIC_URL: 'https://mandanten.example.de',
   NEXTAUTH_URL: 'https://kanzlei.example.de',
   S3_ENDPOINT: 'http://seaweedfs:8333',
@@ -28,14 +30,32 @@ const WORKER_ENV: NodeJS.ProcessEnv = {
   N8N_LEGACY_CALLBACKS_ENABLED: 'false',
 };
 
-// Wie der app-Container: zusätzlich die Web-Auth-Werte.
+// Wie der Kanzlei-Container: ohne Owner- und Drill-Verbindung, dafür Web-Auth.
 const WEB_ENV: NodeJS.ProcessEnv = {
   ...WORKER_ENV,
+  TAXTRONIK_PROZESS: 'kanzlei',
+  DATABASE_URL: undefined,
+  DATABASE_DRILL_URL: undefined,
+  REDIS_PORTAL_URL: undefined,
   NEXTAUTH_TRUST_HOST: 'true',
   TRUST_PROXY_REQUIRED: 'true',
   TRUST_PROXY_HOPS: '1',
   STAFF_COOKIE_DOMAIN: 'kanzlei.example.de',
   PORTAL_COOKIE_DOMAIN: 'mandanten.example.de',
+};
+
+const PORTAL_ENV: NodeJS.ProcessEnv = {
+  NODE_ENV: 'production',
+  TAXTRONIK_PROZESS: 'portal',
+  DATABASE_APP_URL: 'postgresql://taxtronik_portal:pw@postgres:5432/taxtronik?schema=public',
+  REDIS_URL: 'redis://redis-portal:6379',
+  AUTH_SECRET: `portal-${STARK}`,
+  NEXTAUTH_URL: 'https://mandanten.example.de',
+  PORTAL_PUBLIC_URL: 'https://mandanten.example.de',
+  NEXTAUTH_TRUST_HOST: 'true',
+  S3_ENDPOINT: 'http://seaweedfs:8333',
+  S3_ACCESS_KEY: 'portal-access-key',
+  S3_SECRET_KEY: 'portal-storage-secret-with-at-least-32-chars',
 };
 
 function run(args: string[], source: NodeJS.ProcessEnv): { code: number; lines: string[] } {
@@ -45,9 +65,10 @@ function run(args: string[], source: NodeJS.ProcessEnv): { code: number; lines: 
 }
 
 describe('env-check', () => {
-  it('prüft ohne Angabe web und worker, sonst genau die genannten Profile', () => {
-    expect(parseEnvCheckProfiles([])).toEqual(['web', 'worker']);
+  it('prüft genau die genannten Profile; ohne Angabe ist der Aufruf falsch', () => {
+    expect(() => parseEnvCheckProfiles([])).toThrow('Profil fehlt');
     expect(parseEnvCheckProfiles(['--profile', 'worker'])).toEqual(['worker']);
+    expect(parseEnvCheckProfiles(['--profile', 'portal'])).toEqual(['portal']);
     expect(parseEnvCheckProfiles(['--profile', 'worker', '--profile', 'web'])).toEqual([
       'worker',
       'web',
@@ -58,13 +79,16 @@ describe('env-check', () => {
   });
 
   it('bestätigt eine gültige Produktionskonfiguration mit Exit 0', () => {
-    const result = run([], WEB_ENV);
-
-    expect(result.code).toBe(0);
-    expect(result.lines).toEqual([
-      envCheckRow('OK', 'web', 'Schema und Pruefungen der App bestanden'),
-      envCheckRow('OK', 'worker', 'Schema und Pruefungen der App bestanden'),
-    ]);
+    for (const [profile, source] of [
+      ['web', WEB_ENV],
+      ['portal', PORTAL_ENV],
+      ['worker', WORKER_ENV],
+    ] as const) {
+      expect(run(['--profile', profile], source)).toEqual({
+        code: 0,
+        lines: [envCheckRow('OK', profile, 'Schema und Pruefungen der App bestanden')],
+      });
+    }
   });
 
   it('meldet alle Fehler eines Profils als FEHLT-Zeilen und endet mit Exit 1', () => {
@@ -93,21 +117,26 @@ describe('env-check', () => {
     ]);
   });
 
-  it('meldet Warnungen als WARN-Zeilen, ohne den Exit-Code zu ändern', () => {
-    const result = run(['--profile', 'web'], { ...WEB_ENV, PORTAL_COOKIE_DOMAIN: '' });
+  it('meldet Geheimnisse der Kanzlei im Portal-Container', () => {
+    const result = run(['--profile', 'portal'], {
+      ...PORTAL_ENV,
+      SECRET_BOX_KEY: STARK,
+      SMTP_PASSWORD: 'x',
+    });
 
-    expect(result.code).toBe(0);
-    expect(result.lines[0]).toMatch(
-      /^ {2}WARN {5}SCHEMA_WEB {13}\[config\] WARNUNG: STAFF_COOKIE_DOMAIN\/PORTAL_COOKIE_DOMAIN/,
-    );
-    expect(result.lines[1]).toBe(
-      envCheckRow('OK', 'web', 'Schema und Pruefungen der App bestanden'),
-    );
+    expect(result.code).toBe(1);
+    expect(result.lines).toEqual([
+      envCheckRow(
+        'FEHLT',
+        'portal',
+        '[config] SECRET_BOX_KEY, SMTP_PASSWORD darf hier nicht gesetzt sein: Der Portalprozess kennt keine Zugänge und Geheimnisse der Kanzlei.',
+      ),
+    ]);
   });
 
   it('prüft jedes Profil mit seinen eigenen Teilen', () => {
     // Web-Auth-Werte fehlen im worker-Container; nur das Web-Profil verlangt sie.
-    const result = run([], { ...WORKER_ENV });
+    const result = run(['--profile', 'web', '--profile', 'worker'], { ...WORKER_ENV });
 
     expect(result.code).toBe(1);
     expect(result.lines).toContain(
@@ -157,7 +186,7 @@ describe('env-check', () => {
 
     expect(result.code).toBe(2);
     expect(result.lines).toEqual([
-      '[env-check] Nutzung: env-check.js [--profile web|worker]... (unbekannt: --profile n8n)',
+      '[env-check] Nutzung: env-check.js --profile web|portal|worker (unbekannt: --profile n8n)',
     ]);
   });
 });

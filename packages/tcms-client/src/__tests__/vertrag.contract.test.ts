@@ -8,19 +8,28 @@
 // Kanzlei-Endpunkt, manipulierter Body, Replay). Das Größenlimit prüft ein
 // lokaler Testserver.
 //
+// Kanzlei und Portal haben beim Dienst je eigenes Token und eigenen Schlüssel.
+// Die Suite ruft als Kontakt des Mandanten nur mit dem Zugang des Portals auf
+// und prüft, dass keiner der beiden Schlüssel fremde Akteursarten bestätigt.
+//
 // Mit Docker, wie der CI-Job tcms-vertrag:
 //   bash scripts/tcms/vertragstest.sh <tcms-checkout>
 // Ohne Docker (eigene TCMS-Kopie, nur lesen; Pfade wie in der Entwicklungsumgebung):
 //   git -C /home/claude/tcms worktree add --detach /home/claude/wt/tcms-kkct main
 //   cd /home/claude/wt/tcms-kkct && pnpm install --frozen-lockfile && pnpm db:generate
 //   bash /home/claude/work/tcms-mkdb.sh tcms_kkct /home/claude/wt/tcms-kkct
-//   node scripts/akteur-schluessel.mjs > <sicherer Ort>   # kid, SPKI, PKCS#8 – nie loggen
-//   TCMS_SERVICE_TOKENS=<token> TCMS_ACTOR_PUBLIC_KEYS=<kid>=<spki> \
+//   # je Aufrufer ein Paar: Eintrag der Schlüsselliste, kid, PKCS#8 – nie loggen
+//   node scripts/akteur-schluessel.mjs --aufrufer kanzlei --arten KANZLEI+SYSTEM > <sicherer Ort>
+//   node scripts/akteur-schluessel.mjs --aufrufer portal --arten MANDANT > <sicherer Ort>
+//   TCMS_SERVICE_TOKENS=kanzlei:<token>,portal:<token> \
+//     TCMS_ACTOR_PUBLIC_KEYS=<Eintrag kanzlei>,<Eintrag portal> \
 //     DATABASE_URL=postgresql://tcms_app:…@127.0.0.1:55432/tcms_kkct \
 //     HOST=127.0.0.1 PORT=<frei> pnpm api
 // Dann in packages/tcms-client:
 //   TCMS_CONTRACT_TESTS=1 TCMS_URL=http://127.0.0.1:<port> TCMS_SERVICE_TOKEN=<token> \
-//     TCMS_ACTOR_PRIVATE_KEY=<pkcs8> TCMS_ACTOR_KEY_ID=<kid> pnpm test:contract
+//     TCMS_ACTOR_PRIVATE_KEY=<pkcs8> TCMS_ACTOR_KEY_ID=<kid> \
+//     TCMS_VERTRAG_PORTAL_TOKEN=<token> TCMS_VERTRAG_PORTAL_SCHLUESSEL=<pkcs8> \
+//     TCMS_VERTRAG_PORTAL_KID=<kid> pnpm test:contract
 // Ausführlich: docs/development/tcms-anbindung.md, Abschnitt 6.
 // =============================================================================
 
@@ -40,13 +49,14 @@ import {
 } from '@taxtronik/tcms-contract';
 import { afterAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import type { FetchImpl } from '@taxtronik/http-utils/dienst-client';
+import { NUR_SYSTEMAKTEUR, type FetchImpl } from '@taxtronik/http-utils/dienst-client';
 import vertragsstand from '@taxtronik/tcms-contract/vertragsstand';
 import { PERSONEN_AKTEURE, type TcmsAkteurAngaben } from '../client';
 import {
   TcmsFehler,
   TcmsNichtAuthentifiziert,
   TcmsNichtGefunden,
+  TcmsNichtZugelassen,
   TcmsProtokollFehler,
   TcmsUngueltig,
 } from '../fehler';
@@ -81,6 +91,12 @@ const PORTAL: TcmsAkteurAngaben = {
   nam: 'Jana Beispiel',
   cli: { id: TALWIND, bt: false, hb: false },
 };
+const SYSTEM: TcmsAkteurAngaben = {
+  tnt: DEMO_TENANT,
+  sub: randomUUID(),
+  knd: 'SYSTEM',
+  nam: 'Kanzleikonsole (Systemakteur)',
+};
 
 async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
   try {
@@ -96,11 +112,24 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
   const config = (
     enabled ? getTcmsConfig({ ...process.env, TCMS_DEPLOYMENT: 'external' }) : null
   ) as TcmsConfig;
+  /** Zugang des Portals: dieselben Werte wie oben, für den Aufrufer `portal`. */
+  const portalConfig = (
+    enabled
+      ? getTcmsConfig({
+          ...process.env,
+          TCMS_DEPLOYMENT: 'external',
+          TCMS_SERVICE_TOKEN: process.env['TCMS_VERTRAG_PORTAL_TOKEN'],
+          TCMS_ACTOR_PRIVATE_KEY: process.env['TCMS_VERTRAG_PORTAL_SCHLUESSEL'],
+          TCMS_ACTOR_KEY_ID: process.env['TCMS_VERTRAG_PORTAL_KID'],
+        })
+      : null
+  ) as TcmsConfig;
   const keinRetry = { retries: 0, baseDelayMs: 0 };
   const akteurArten = PERSONEN_AKTEURE;
-  const client = enabled
-    ? new ProbeClient({ config, akteurArten, wiederholung: keinRetry })
-    : (null as never);
+  const clientMit = (zugang: TcmsConfig, arten = akteurArten) =>
+    new ProbeClient({ config: zugang, akteurArten: arten, wiederholung: keinRetry });
+  const client = enabled ? clientMit(config) : (null as never);
+  const portal = enabled ? clientMit(portalConfig) : (null as never);
   const kontext = (akteur: TcmsAkteurAngaben, mandantId = TALWIND, c: ProbeClient = client) =>
     c.aufruf({
       methode: 'GET',
@@ -167,7 +196,7 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
   });
 
   it('Portal-Akteur auf Portal-Endpunkt des eigenen Mandanten', async () => {
-    const { daten } = await client.aufruf({
+    const { daten } = await portal.aufruf({
       methode: 'GET',
       pfad: '/v1/mandanten/:mandantId/portal/uebersicht',
       params: { mandantId: TALWIND },
@@ -191,14 +220,16 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
     );
     let erfolgreich = 0;
     for (const e of kandidaten) {
+      const imPortal = e.portal && e.pfad.includes('/portal/');
       try {
-        await client.rufe(e, {
+        await (imPortal ? portal : client).rufe(e, {
           params: { mandantId: TALWIND },
-          akteur: e.portal && e.pfad.includes('/portal/') ? PORTAL : mitMandant(TALWIND),
+          akteur: imPortal ? PORTAL : mitMandant(TALWIND),
         });
         erfolgreich += 1;
       } catch (error) {
         expect(error, e.name).not.toBeInstanceOf(TcmsProtokollFehler);
+        expect(error, e.name).not.toBeInstanceOf(TcmsNichtZugelassen);
         expect(error, e.name).toBeInstanceOf(TcmsFehler);
       }
     }
@@ -311,7 +342,48 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
   });
 
   it('negativ: Portal-Akteur auf Kanzlei-Endpunkt → 404', async () => {
-    expect(await fehlerVon(kontext(PORTAL))).toBeInstanceOf(TcmsNichtGefunden);
+    expect(await fehlerVon(kontext(PORTAL, TALWIND, portal))).toBeInstanceOf(TcmsNichtGefunden);
+  });
+
+  describe('Zugang je Aufrufer (TCMS-DIENST-001)', () => {
+    const offeneNachrichten = (zugang: TcmsConfig) =>
+      clientMit(zugang, NUR_SYSTEMAKTEUR).rufe(ENDPUNKTE.nachrichtenOffenLesen, {
+        params: {},
+        query: {},
+        akteur: SYSTEM,
+      });
+    const abgewiesen = async (aufruf: Promise<unknown>) => {
+      const f = await fehlerVon(aufruf);
+      expect(f).toBeInstanceOf(TcmsNichtZugelassen);
+      expect(f).toMatchObject({ status: 403, code: 'ZUGANG_NICHT_ZUGELASSEN' });
+      expect(f.requestId).toMatch(/^[0-9a-f-]{36}$/);
+    };
+
+    it('der Schlüssel der Kanzlei bestätigt den Systemakteur', async () => {
+      expect((await offeneNachrichten(config)).status).toBe(200);
+    });
+
+    it('der Schlüssel des Portals bestätigt weder Kanzleipersonen noch den Systemakteur', async () => {
+      await abgewiesen(kontext(mitMandant(TALWIND), TALWIND, portal));
+      await abgewiesen(offeneNachrichten(portalConfig));
+    });
+
+    it('der Schlüssel der Kanzlei bestätigt keine Kontakte des Mandanten', async () => {
+      await abgewiesen(kontext(PORTAL, TALWIND, client));
+    });
+
+    it('Token und Schlüssel verschiedener Aufrufer taugen nicht miteinander', async () => {
+      const mitToken = (zugang: TcmsConfig, serviceToken: string) =>
+        clientMit({ ...zugang, serviceToken });
+      await abgewiesen(
+        kontext(mitMandant(TALWIND), TALWIND, mitToken(config, portalConfig.serviceToken)),
+      );
+      await abgewiesen(kontext(PORTAL, TALWIND, mitToken(portalConfig, config.serviceToken)));
+    });
+
+    it('das Token des Portals öffnet keinen Endpunkt ohne Akteur', async () => {
+      await abgewiesen(portal.health());
+    });
   });
 
   it('negativ: Body nach der Signatur verändert → 401', async () => {
@@ -451,6 +523,7 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
     it.each([
       [
         'Kanzlei',
+        client,
         'K-EC-13',
         leon,
         ENDPUNKTE.durchfuehrungLesen,
@@ -460,6 +533,7 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
       ],
       [
         'Portal',
+        portal,
         'K-EC-02',
         murat,
         ENDPUNKTE.portalAufgabeLesen,
@@ -469,14 +543,14 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
       ],
     ] as const)(
       '%s reicht nur den vollständig gesehenen Stand ein',
-      async (_kanal, code, akteur, lesen, speichern, anhaengen, einreichen) => {
+      async (_kanal, zugang, code, akteur, lesen, speichern, anhaengen, einreichen) => {
         const params = await neuerNachtrag(client, code, TALWIND, leon);
         const ziel = { params, akteur };
-        const { daten: aufgabe } = await client.rufe(lesen, ziel);
+        const { daten: aufgabe } = await zugang.rufe(lesen, ziel);
         expect(aufgabe.rechte.bearbeiten.erlaubt).toBe(true);
-        await ergaenzeTestnachweise(client, ziel, aufgabe.pruefung.mindestNachweise, anhaengen);
+        await ergaenzeTestnachweise(zugang, ziel, aufgabe.pruefung.mindestNachweise, anhaengen);
         // Die erste Anlage beginnt eine geplante Aufgabe und initialisiert die Schritte.
-        const { daten: vorSpeichern } = await client.rufe(lesen, ziel);
+        const { daten: vorSpeichern } = await zugang.rufe(lesen, ziel);
         const eingabe = {
           schritte: vorSpeichern.schritte.map(() => ({ erledigt: true, kommentar: '' })),
           werte: vorSpeichern.kontrolle.kennzahlen
@@ -484,12 +558,12 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
             .map((k) => ({ key: k.key, wert: k.sollEur ?? 0, erklaert: false, bemerkung: '' })),
           ergebnis: 'OHNE_BEFUND' as const,
         };
-        const { daten: erster } = await client.rufe(speichern, {
+        const { daten: erster } = await zugang.rufe(speichern, {
           ...ziel,
           body: { ...eingabe, bisher: vorSpeichern.inhalt, ergebnisKommentar: 'Erster Stand.' },
         });
         expect(erster.pruefung.maengel).toEqual([]);
-        const { daten: neuer } = await client.rufe(speichern, {
+        const { daten: neuer } = await zugang.rufe(speichern, {
           ...ziel,
           body: { ...eingabe, bisher: erster.inhalt, ergebnisKommentar: 'Ergänzter Stand.' },
         });
@@ -497,15 +571,15 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
         expect(neuer.inhalt).not.toBe(erster.inhalt);
 
         await expect(
-          client.rufe(einreichen, { ...ziel, body: { bisher: erster.inhalt } }),
+          zugang.rufe(einreichen, { ...ziel, body: { bisher: erster.inhalt } }),
         ).rejects.toMatchObject({ status: 409, code: 'KONFLIKT' });
-        const { daten: aktuell } = await client.rufe(lesen, ziel);
+        const { daten: aktuell } = await zugang.rufe(lesen, ziel);
         expect(aktuell).toMatchObject({
           status: 'IN_DURCHFUEHRUNG',
           inhalt: neuer.inhalt,
           ergebnisKommentar: 'Ergänzter Stand.',
         });
-        const erfolg = await client.rufe(einreichen, {
+        const erfolg = await zugang.rufe(einreichen, {
           ...ziel,
           body: { bisher: aktuell.inhalt },
         });

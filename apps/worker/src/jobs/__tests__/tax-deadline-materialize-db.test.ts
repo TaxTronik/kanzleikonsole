@@ -53,8 +53,8 @@ vi.mock('../../mail', () => ({
     };
   },
 }));
-vi.mock('@taxtronik/db', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@taxtronik/db')>();
+vi.mock('@taxtronik/db/owner-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@taxtronik/db/owner-client')>();
   const { guardOwnerClient } = await import('../../__tests__/app-role-db');
   return { ...actual, prismaOwner: guardOwnerClient(actual.prismaOwner, []) };
 });
@@ -98,7 +98,11 @@ dbSuite('S-01 tax-deadline-materialize via the app role', () => {
   }
 
   beforeAll(async () => {
-    owner = (await vi.importActual<typeof import('@taxtronik/db')>('@taxtronik/db')).prismaOwner;
+    owner = (
+      await vi.importActual<typeof import('@taxtronik/db/owner-client')>(
+        '@taxtronik/db/owner-client',
+      )
+    ).prismaOwner;
     expect(await assertAppRoleConnection(prisma)).toBe('taxtronik_app');
     await scheduledClient(a, 'tax-materialize-a');
     await scheduledClient(b, 'tax-materialize-b');
@@ -237,7 +241,7 @@ dbSuite('S-01 tax-deadline-materialize via the app role', () => {
         owner.client.update({ where: { id: mandanten[fall] }, data });
       await setze('beendet', { mandateEndedAt: gestern });
       await setze('gesperrt', { allowActive: false });
-      await setze('anonymisiert', { anonymizedAt: gestern });
+      await setze('anonymisiert', { allowActive: false, anonymizedAt: gestern });
       mail.calls.length = 0;
       await processors.get('tax-deadline-materialize')!({ data: { tenantId: c.tenant } });
     });

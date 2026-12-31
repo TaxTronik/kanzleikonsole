@@ -23,8 +23,15 @@ const CLAIM_STALE_MS = 30 * 60_000;
 // Ein verlorenes COMMIT-ACK ist zunaechst mehrdeutig. Der Abstand stellt
 // sicher, dass die urspruengliche DB-Transaktion beendet ist, bevor wir ihren
 // dauerhaft sichtbaren Zustand auf einer frischen Owner-Verbindung bewerten.
-const RECONCILIATION_GRACE_MS = 30 * 60_000;
+export const RECONCILIATION_GRACE_MS = 30 * 60_000;
 const BATCH_SIZE = 100;
+/**
+ * In der GwG-Selbstauskunft vor der Einreichung zurückgezogene Dateien (app.gwg_guest_discard).
+ * Sie gehören nicht zu den Nachweisen; ihre technische Sperre (GOVERNANCE) hebt der Lauf auf.
+ */
+const OHNE_NACHWEISFRIST = 'portal.gwg.discard';
+/** Der Objektspeicher fasst doppelte Schrägstriche zusammen: Andere Schreibweise, selbe Datei. */
+const NICHT_KANONISCH = /\/\/|\/\.{1,2}(\/|$)/;
 
 /** Fehlertext für das Orphan-Journal, auf die gespeicherte Länge begrenzt. */
 function journalError(error: unknown): string {
@@ -48,14 +55,21 @@ function dueWhere(now: Date) {
 interface StorageIdentityCandidate {
   id: string;
   tenantId: string;
+  source: string;
   storageBucket: string;
   storageKey: string;
   storageVersionId: string;
 }
 
-/** Dauerhafter Bezug auf eine Speicheridentität: Dokumentversion oder Risikoanalyse. */
+/** Dauerhafter Bezug auf eine Speicheridentität; jede Tabelle mit Speicherort zählt. */
 interface PersistedReference {
-  kind: 'document_version' | 'risk_analysis';
+  kind:
+    | 'document_version'
+    | 'risk_analysis'
+    | 'payroll_attachment'
+    | 'portal_inbox_attachment'
+    | 'dsgvo_export'
+    | 'audit_archive';
   id: string;
   tenantId: string;
 }
@@ -91,7 +105,35 @@ async function findPersistedReference(
     },
     select: { id: true, tenantId: true },
   });
-  return analysis ? { kind: 'risk_analysis', id: analysis.id, tenantId: analysis.tenantId } : null;
+  if (analysis) return { kind: 'risk_analysis', id: analysis.id, tenantId: analysis.tenantId };
+  return findStagedReference(candidate);
+}
+
+/**
+ * Anlagen und Pakete tragen ihren Speicherort ohne Dokumentversion. Anhänge der eingehenden
+ * E-Mails fehlen hier: Ihre Schlüssel beginnen nicht mit `tenants/`, und einen solchen
+ * Kandidaten schließt der Lauf als Vorfall ab, ohne zu löschen.
+ */
+async function findStagedReference(
+  candidate: StorageIdentityCandidate,
+): Promise<PersistedReference | null> {
+  const where = { storageBucket: candidate.storageBucket, storageKey: candidate.storageKey };
+  const select = { id: true, tenantId: true } as const;
+  const payroll = await prismaOwner.payrollAttachment.findFirst({ where, select });
+  if (payroll) return { kind: 'payroll_attachment', ...payroll };
+  // Der Posteingang merkt seine Zwischenablage vor, solange die Zeile noch steht
+  // (portal-inbox-cleanup): übernommen, abgelehnt oder als Entwurf abgelaufen.
+  if (!candidate.source.startsWith('portal-inbox-')) {
+    const inbox = await prismaOwner.portalInboxAttachment.findFirst({ where, select });
+    if (inbox) return { kind: 'portal_inbox_attachment', ...inbox };
+  }
+  const paket = await prismaOwner.dsgvoExport.findFirst({
+    where: { ...where, objectDeletedAt: null },
+    select,
+  });
+  if (paket) return { kind: 'dsgvo_export', ...paket };
+  const archive = await prismaOwner.auditArchive.findFirst({ where, select });
+  return archive ? { kind: 'audit_archive', ...archive, id: String(archive.id) } : null;
 }
 
 async function settlePersistedReference(
@@ -156,6 +198,7 @@ async function findDueCandidates(now: Date, retryLater: readonly string[]) {
     select: {
       id: true,
       tenantId: true,
+      source: true,
       storageBucket: true,
       storageKey: true,
       storageVersionId: true,
@@ -185,7 +228,10 @@ type Outcome = Settlement | 'failed' | 'claim-lost';
  */
 async function settleClaimedCandidate(candidate: Candidate, claimedAt: Date): Promise<Settlement> {
   const expectedTenantPrefix = `tenants/${candidate.tenantId}/`;
-  if (!candidate.storageKey.startsWith(expectedTenantPrefix)) {
+  if (
+    !candidate.storageKey.startsWith(expectedTenantPrefix) ||
+    NICHT_KANONISCH.test(candidate.storageKey)
+  ) {
     const updated = await prismaOwner.storageOrphan.updateMany({
       where: { id: candidate.id, cleanedAt: null, cleanupClaimedAt: claimedAt },
       data: {
@@ -240,7 +286,7 @@ async function settleClaimedCandidate(candidate: Candidate, claimedAt: Date): Pr
     });
     if (!recovered && candidate.intent) return settleAbsentIntent(candidate, claimedAt);
     if (!recovered) throw new Error('STORAGE_ORPHAN_VERSION_NOT_RECOVERED');
-    // `general` ist nicht versioniert: Dort bindet das Journal die Nullversion.
+    // Aus der Zeit, als `general` nicht versioniert war: Dort bindet das Journal die Nullversion.
     storageVersionId = recovered.storageVersionId ?? NULL_VERSION_ID;
     const bound = await prismaOwner.storageOrphan.updateMany({
       where: {
@@ -272,7 +318,9 @@ async function settleClaimedCandidate(candidate: Candidate, claimedAt: Date): Pr
     }
   }
 
-  await deleteObjectVersion(candidate.storageBucket, candidate.storageKey, storageVersionId);
+  await deleteObjectVersion(candidate.storageBucket, candidate.storageKey, storageVersionId, {
+    bypassGovernanceRetention: candidate.source === OHNE_NACHWEISFRIST,
+  });
   const updated = await prismaOwner.storageOrphan.updateMany({
     where: { id: candidate.id, cleanedAt: null, cleanupClaimedAt: claimedAt },
     data: {

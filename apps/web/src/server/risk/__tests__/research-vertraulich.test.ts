@@ -16,7 +16,6 @@ vi.mock('@taxtronik/db', () => ({
   withTenantContext: m.withTenantContext,
   withSystemContext: vi.fn(),
 }));
-vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: {} }));
 vi.mock('@/server/n8n/outbox', () => ({ enqueueN8nEvent: vi.fn() }));
 vi.mock('@/server/n8n/callback-receipts', () => ({
   claimN8nCallbackReceipt: vi.fn(),

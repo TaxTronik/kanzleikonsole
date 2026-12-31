@@ -14,7 +14,6 @@
 
 import type { TxClient } from '@taxtronik/db';
 import type { TenantContext } from '@taxtronik/db';
-import { withTenantContext } from '@taxtronik/db';
 import { readTenantSettingValue, writeTenantSettingValue } from '@taxtronik/db/tenant-settings';
 import {
   ALL_CLIENT_BLOCKS,
@@ -24,6 +23,7 @@ import {
   type ClientGridItem,
   type ClientLayoutConfig,
 } from './client-layout-shared';
+import { readLayoutSettingsSource, SETTING_KEY_CLIENT_LAYOUT as KEY } from './layout-settings';
 
 export {
   ALL_CLIENT_BLOCKS,
@@ -32,8 +32,6 @@ export {
   DEFAULT_CLIENT_LAYOUT,
 } from './client-layout-shared';
 export type { ClientBlockKey, ClientGridItem, ClientLayoutConfig } from './client-layout-shared';
-
-const KEY = 'client_detail.layout';
 
 /**
  * Gespeicherte Form. `hidden` nennt die bewusst entfernten Blöcke; ein Block,
@@ -113,12 +111,18 @@ export async function readClientLayoutTx(
   tx: TxClient,
   tenantId: string,
 ): Promise<ClientLayoutConfig> {
-  const value = await readTenantSettingValue(tx, tenantId, KEY);
+  return clientLayoutFromSetting(await readTenantSettingValue(tx, tenantId, KEY));
+}
+
+function clientLayoutFromSetting(value: unknown): ClientLayoutConfig {
   return value === undefined ? DEFAULT_CLIENT_LAYOUT : fromStored(value);
 }
 
-export async function readClientLayout(ctx: TenantContext): Promise<ClientLayoutConfig> {
-  return withTenantContext(ctx, (tx) => readClientLayoutTx(tx, ctx.tenantId));
+/** Anordnung für eine Person der Kanzlei; je Anfrage mit den Layout-Einstellungen gelesen. */
+export async function readClientLayout(
+  ctx: TenantContext & { actorType: 'STAFF' },
+): Promise<ClientLayoutConfig> {
+  return clientLayoutFromSetting((await readLayoutSettingsSource(ctx)).clientLayout);
 }
 
 /**

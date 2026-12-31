@@ -54,7 +54,6 @@ code_refs:
   - apps/web/src/lib/gwg/identity-mrz.ts
   - apps/web/src/lib/gwg/identity-viewport.ts
   - apps/web/src/server/gwg/identity-source.ts
-  - apps/web/src/server/gwg-onboarding/identity-persistence.ts
   - apps/web/src/app/gwg-onboarding/actions.ts
   - apps/web/src/app/api/staff/gwg/identity-source/route.ts
   - apps/web/scripts/prepare-identity-assets.mjs
@@ -66,6 +65,8 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/person-general-form.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/natural-client-general.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/identity-subjects-context.tsx
+  - apps/web/src/server/gwg-onboarding/submission-transaction.ts
+  - packages/db/prisma/sql/functions/app.gwg_guest_save_identity(public.gwg_onboarding_invite,uuid,public.gwg_id_document[],jsonb,uuid,jsonb).sql
 test_refs:
   - apps/web/src/app/gwg-onboarding/__tests__/identity-manual-entry.test.tsx
   - apps/e2e/tests/16-identity-local.spec.ts
@@ -83,9 +84,9 @@ test_refs:
   - apps/web/src/lib/gwg/__tests__/identity-suggestions.test.ts
   - apps/web/src/components/gwg/__tests__/identity-suggestion-choices.test.tsx
   - apps/web/src/app/gwg-onboarding/__tests__/identity-applied.test.tsx
-  - apps/web/src/server/gwg-onboarding/__tests__/identity-persistence.test.ts
   - apps/web/src/server/gwg-onboarding/__tests__/submission-validation.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
+  - packages/db/src/__tests__/gwg-gast-ausweise.test.ts
 feature_refs:
   - docs/development/gwg-erfassung-steuerdaten.md
 related_rules:

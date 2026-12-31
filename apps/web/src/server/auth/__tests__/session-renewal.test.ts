@@ -1,5 +1,6 @@
-// Fachkatalog: ACCESS-TENANT-RLS-001, CLIENT-MANDATE-LIFECYCLE-001.
-// Exercise the real Auth.js HTTP session action and JWT codec across renewal.
+// Fachkatalog: ACCESS-TENANT-RLS-001.
+// Exercise the real Auth.js HTTP session action and JWT codec across renewal. The portal renews
+// nothing; its sessions live in the database (portal-anmeldung-db.test.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Auth } from '@auth/core';
 import type { NextAuthConfig } from 'next-auth';
@@ -7,7 +8,7 @@ import { encode as legacyEncode, type JWT } from 'next-auth/jwt';
 import { NextRequest } from 'next/server';
 
 const h = vi.hoisted(() => ({
-  configs: {} as Record<'staff' | 'portal', NextAuthConfig>,
+  config: null as unknown as NextAuthConfig,
   cookie: '',
   cutoff: null as string | null,
   redisOffsetMs: 0,
@@ -15,7 +16,6 @@ const h = vi.hoisted(() => ({
   accountActive: true,
   dbFailure: false,
   authRevision: 0,
-  mandateEndedAt: null as Date | null,
   checkPasswordAction: vi.fn(),
   completeStaffLogin: vi.fn(),
 }));
@@ -31,7 +31,7 @@ vi.mock('next/headers', () => ({
 }));
 vi.mock('next-auth', () => ({
   default: (config: NextAuthConfig) => {
-    h.configs[config.basePath?.endsWith('staff') ? 'staff' : 'portal'] = config;
+    h.config = config;
     return { handlers: {}, signIn: vi.fn(), signOut: vi.fn() };
   },
 }));
@@ -43,7 +43,6 @@ vi.mock('@taxtronik/config', () => ({
     NODE_ENV: 'test',
   },
 }));
-vi.mock('../magic-link', () => ({ verifyMagicLink: vi.fn() }));
 vi.mock('@/app/staff/(auth)/login/actions', () => ({
   checkPasswordAction: h.checkPasswordAction,
 }));
@@ -69,7 +68,7 @@ vi.mock('@/server/rate-limit', () => ({
 }));
 vi.mock('@/server/redis', () => ({
   getRedis: () => ({
-    eval: async () => {
+    eval_ro: async () => {
       if (h.redisFailure) throw new Error('fixture Redis unavailable');
       // Persönlicher und globaler Stichtag (revoke:all), dann die Redis-Uhr.
       return [h.cutoff, null, Date.now() + h.redisOffsetMs];
@@ -85,55 +84,31 @@ vi.mock('@/server/redis', () => ({
     },
   }),
 }));
-vi.mock('@/server/db/prisma-owner', () => ({
-  prismaOwner: {
-    tenant: { findFirst: async () => ({ id: 'tenant' }) },
-    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({}),
-    staffUser: {
-      findFirst: async () => ({
-        id: 'staff',
-        email: 'staff@example.test',
-        fullName: 'Fixture',
-        authRevision: h.authRevision,
-        roles: [{ role: 'EMPLOYEE' }],
-        permissions: [],
-      }),
-      findUnique: async () => {
-        if (h.dbFailure) throw new Error('fixture DB unavailable');
-        return {
-          active: h.accountActive,
-          tenantId: 'tenant',
-          authRevision: h.authRevision,
-          hardwareOnlyEnabledAt: null,
-          roles: [{ role: 'EMPLOYEE' }],
-          permissions: [],
-        };
+vi.mock('@taxtronik/db/tenant-context', async () =>
+  (await import('./anmelde-kontext')).anmeldeKontext({
+    tx: {
+      staffUser: {
+        findUnique: async () => {
+          if (h.dbFailure) throw new Error('fixture DB unavailable');
+          return {
+            active: h.accountActive,
+            tenantId: 'tenant',
+            authRevision: h.authRevision,
+            hardwareOnlyEnabledAt: null,
+            roles: [{ role: 'EMPLOYEE' }],
+            permissions: [],
+          };
+        },
       },
     },
-    clientContact: {
-      findUnique: async () => {
-        if (h.dbFailure) throw new Error('fixture DB unavailable');
-        return {
-          active: h.accountActive,
-          tenantId: 'tenant',
-          clientId: 'client',
-          email: 'contact@example.test',
-          client: { allowActive: true, anonymizedAt: null, mandateEndedAt: h.mandateEndedAt },
-        };
-      },
-    },
-  },
-}));
+  }),
+);
 
 import { staffAuth } from '../staff';
-import { portalAuth } from '../portal';
-import { writePortalSession } from '../portal-session';
 import { POST as staffPasswordPost } from '@/app/staff/(auth)/login/password/route';
 import { STAFF_SESSION_COOKIE } from '../session-cookie';
 
 const NOW = new Date('2026-09-06T12:00:00Z');
-type Surface = 'staff' | 'portal';
-const readSession = { staff: staffAuth, portal: portalAuth };
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -144,7 +119,6 @@ beforeEach(() => {
   h.dbFailure = false;
   h.accountActive = true;
   h.authRevision = 0;
-  h.mandateEndedAt = null;
   h.cookie = '';
   h.checkPasswordAction.mockResolvedValue({ ok: true, devSkip: true, loginTicket: 't'.repeat(43) });
   h.completeStaffLogin.mockResolvedValue({
@@ -168,12 +142,11 @@ afterEach(() => vi.useRealTimers());
  * Anmeldeanker oder nach einer früheren gleitenden Erneuerung).
  */
 async function issueCookie(
-  surface: Surface,
   extra: JWT = {},
   ageMs = 60_000,
   issuer: 'current' | 'legacy' = 'current',
 ) {
-  const config = h.configs[surface];
+  const { config } = h;
   vi.setSystemTime(new Date(NOW.getTime() - ageMs));
   const encode = issuer === 'legacy' ? legacyEncode : config.jwt!.encode!;
   h.cookie = await encode({
@@ -182,31 +155,22 @@ async function issueCookie(
     maxAge: 86_400,
     token: {
       sessionIssuedAt: Math.floor(Date.now() / 1000),
-      sub: surface,
+      sub: 'staff',
       tenantId: 'tenant',
       fullName: 'Fixture',
-      ...(surface === 'staff'
-        ? {
-            staffId: 'staff',
-            roles: ['EMPLOYEE'],
-            permissions: [],
-            authMethod: 'totp',
-            authRevision: 0,
-          }
-        : {
-            contactId: 'contact',
-            sessionOriginContactId: 'contact',
-            clientId: 'client',
-            email: 'contact@example.test',
-          }),
+      staffId: 'staff',
+      roles: ['EMPLOYEE'],
+      permissions: [],
+      authMethod: 'totp',
+      authRevision: 0,
       ...extra,
     },
   });
   vi.setSystemTime(NOW);
 }
 
-async function decodeCookie(surface: Surface) {
-  const config = h.configs[surface];
+async function decodeCookie() {
+  const { config } = h;
   return config.jwt!.decode!({
     token: h.cookie,
     secret: config.secret!,
@@ -214,8 +178,8 @@ async function decodeCookie(surface: Surface) {
   });
 }
 
-async function renew(surface: Surface) {
-  const config = h.configs[surface];
+async function renew() {
+  const { config } = h;
   const name = config.cookies!.sessionToken!.name!;
   const response = await Auth(
     new Request(`http://localhost:3000${config.basePath}/session`, {
@@ -233,166 +197,140 @@ async function renew(surface: Surface) {
   return response.json();
 }
 
-describe.each<Surface>(['portal', 'staff'])('%s session renewal', (surface) => {
+describe('staff session renewal', () => {
   it('accepts a directly issued login cookie and preserves its revocation time after renewal', async () => {
     // ACCESS-TENANT-RLS-001: Abmeldung und erneute Anmeldung in derselben Sekunde.
     const loginMs = NOW.getTime() + 501;
     h.redisOffsetMs = 750;
     vi.setSystemTime(new Date(loginMs - h.redisOffsetMs));
     h.cutoff = String(loginMs - 1);
-    if (surface === 'staff') {
-      const response = await staffPasswordPost(
-        new NextRequest('http://localhost:3000/staff/login/password', {
-          method: 'POST',
-          body: new URLSearchParams({
-            email: 'staff@example.test',
-            password: 'synthetic-password',
-          }),
+    const response = await staffPasswordPost(
+      new NextRequest('http://localhost:3000/staff/login/password', {
+        method: 'POST',
+        body: new URLSearchParams({
+          email: 'staff@example.test',
+          password: 'synthetic-password',
         }),
-      );
-      expect(response.status).toBe(303);
-      h.cookie = response.cookies.get(STAFF_SESSION_COOKIE)!.value;
-    } else {
-      await writePortalSession({
-        id: 'contact',
-        tenantId: 'tenant',
-        clientId: 'client',
-        email: 'contact@example.test',
-        fullName: 'Fixture',
-      });
-    }
+      }),
+    );
+    expect(response.status).toBe(303);
+    h.cookie = response.cookies.get(STAFF_SESSION_COOKIE)!.value;
 
-    expect(await readSession[surface]()).not.toBeNull();
-    expect(await decodeCookie(surface)).toMatchObject({ sessionIssuedAtMs: loginMs });
+    expect(await staffAuth()).not.toBeNull();
+    expect(await decodeCookie()).toMatchObject({ sessionIssuedAtMs: loginMs });
     vi.setSystemTime(new Date(NOW.getTime() + 60_000));
-    expect(await renew(surface)).not.toBeNull();
-    expect(await decodeCookie(surface)).toMatchObject({ sessionIssuedAtMs: loginMs });
+    expect(await renew()).not.toBeNull();
+    expect(await decodeCookie()).toMatchObject({ sessionIssuedAtMs: loginMs });
     h.cutoff = String(loginMs);
-    expect(await readSession[surface]()).toBeNull();
-    expect(await renew(surface)).toBeNull();
+    expect(await staffAuth()).toBeNull();
+    expect(await renew()).toBeNull();
     expect(h.cookie).toBe('');
   });
 
   it('deletes a revoked unexpired cookie instead of renewing it', async () => {
-    await issueCookie(surface);
+    await issueCookie();
     h.cutoff = String(NOW.getTime() - 30_000);
-    expect(await readSession[surface]()).toBeNull();
-    expect(await renew(surface)).toBeNull();
+    expect(await staffAuth()).toBeNull();
+    expect(await renew()).toBeNull();
     expect(h.cookie).toBe('');
-    expect(await readSession[surface]()).toBeNull();
+    expect(await staffAuth()).toBeNull();
   });
 
   it('preserves the initial issue time when a healthy cookie is renewed', async () => {
-    await issueCookie(surface);
-    expect(await renew(surface)).not.toBeNull();
+    await issueCookie();
+    expect(await renew()).not.toBeNull();
     h.cutoff = String(NOW.getTime() - 30_000);
-    expect(await readSession[surface]()).toBeNull();
-    expect(await renew(surface)).toBeNull();
+    expect(await staffAuth()).toBeNull();
+    expect(await renew()).toBeNull();
   });
 
   it('retains a valid session across repeated refreshes', async () => {
-    await issueCookie(surface);
-    expect(await renew(surface)).not.toBeNull();
+    await issueCookie();
+    expect(await renew()).not.toBeNull();
     vi.setSystemTime(new Date(NOW.getTime() + 10_000));
-    expect(await renew(surface)).not.toBeNull();
-    expect(await readSession[surface]()).not.toBeNull();
+    expect(await renew()).not.toBeNull();
+    expect(await staffAuth()).not.toBeNull();
   });
 
   it.each([null, String(NOW.getTime() - 120_000)])(
     'requires a new login for legacy cookies even when iat follows the cutoff %s',
     async (cutoff) => {
-      await issueCookie(surface, { sessionIssuedAt: undefined }, 60_000, 'legacy');
+      await issueCookie({ sessionIssuedAt: undefined }, 60_000, 'legacy');
       h.cutoff = cutoff;
-      expect(await readSession[surface]()).toBeNull();
-      expect(await renew(surface)).toBeNull();
+      expect(await staffAuth()).toBeNull();
+      expect(await renew()).toBeNull();
       expect(h.cookie).toBe('');
     },
   );
 
   it('does not issue a replacement when Redis cannot establish the current state', async () => {
-    await issueCookie(surface);
+    await issueCookie();
     h.redisFailure = true;
-    expect(await renew(surface)).toBeNull();
+    expect(await renew()).toBeNull();
     expect(h.cookie).toBe('');
   });
 
   it.each(['inactive', 'database'] as const)(
     'does not renew an %s account state',
     async (reason) => {
-      await issueCookie(surface);
+      await issueCookie();
       h.accountActive = reason !== 'inactive';
       h.dbFailure = reason === 'database';
-      expect(await renew(surface)).toBeNull();
+      expect(await renew()).toBeNull();
       expect(h.cookie).toBe('');
     },
   );
 
   it('rejects malformed original issue times without falling back to a newer iat', async () => {
-    await issueCookie(surface, { sessionIssuedAt: 'invalid' }, 60_000, 'legacy');
-    expect(await renew(surface)).toBeNull();
+    await issueCookie({ sessionIssuedAt: 'invalid' }, 60_000, 'legacy');
+    expect(await renew()).toBeNull();
   });
 
   it.each(['invalid', NOW.getTime() - 1_000, NOW.getTime() + 1])(
     'rejects a malformed, inconsistent or future millisecond login anchor %s',
     async (sessionIssuedAtMs) => {
-      await issueCookie(surface, { sessionIssuedAtMs }, 0, 'legacy');
-      expect(await readSession[surface]()).toBeNull();
-      expect(await renew(surface)).toBeNull();
+      await issueCookie({ sessionIssuedAtMs }, 0, 'legacy');
+      expect(await staffAuth()).toBeNull();
+      expect(await renew()).toBeNull();
     },
   );
 
   it('clears expired cookies', async () => {
-    await issueCookie(surface, {}, 2 * 86_400_000);
-    expect(await renew(surface)).toBeNull();
+    await issueCookie({}, 2 * 86_400_000);
+    expect(await renew()).toBeNull();
     expect(h.cookie).toBe('');
   });
 
   // S-05 (a): absolute Laufzeit von 24 h ab der ursprünglichen Anmeldung.
   it('does not extend a renewal at 23 h beyond the original login + 24 h', async () => {
-    await issueCookie(surface, {}, 23 * 3_600_000);
+    await issueCookie({}, 23 * 3_600_000);
     const loginAt = Math.floor(NOW.getTime() / 1000) - 23 * 3_600;
 
-    const session = await renew(surface);
+    const session = await renew();
     expect(session).not.toBeNull();
     expect(session.expires).toBe(new Date((loginAt + 86_400) * 1000).toISOString());
-    await expect(decodeCookie(surface)).resolves.toMatchObject({
+    await expect(decodeCookie()).resolves.toMatchObject({
       sessionIssuedAt: loginAt,
       exp: loginAt + 86_400,
     });
 
     vi.setSystemTime(new Date((loginAt + 86_400 + 1) * 1000));
-    expect(await readSession[surface]()).toBeNull();
-    expect(await renew(surface)).toBeNull();
+    expect(await staffAuth()).toBeNull();
+    expect(await renew()).toBeNull();
     expect(h.cookie).toBe('');
   });
 
   it('rejects a cookie 24 h after login even if a former renewal extended its exp', async () => {
     const loginAt = Math.floor(NOW.getTime() / 1000) - 86_400 - 60;
-    await issueCookie(surface, { sessionIssuedAt: loginAt }, 60_000, 'legacy');
-    expect(await readSession[surface]()).toBeNull();
-    expect(await renew(surface)).toBeNull();
+    await issueCookie({ sessionIssuedAt: loginAt }, 60_000, 'legacy');
+    expect(await staffAuth()).toBeNull();
+    expect(await renew()).toBeNull();
     expect(h.cookie).toBe('');
   });
 });
 
 it('does not renew a staff cookie with an obsolete authentication revision', async () => {
-  await issueCookie('staff');
+  await issueCookie();
   h.authRevision = 1;
-  expect(await renew('staff')).toBeNull();
+  expect(await renew()).toBeNull();
 });
-
-it('does not renew a portal cookie after mandate termination', async () => {
-  await issueCookie('portal');
-  h.mandateEndedAt = new Date(NOW.getTime() - 30_000);
-  expect(await renew('portal')).toBeNull();
-});
-
-it.each([undefined, null, ''])(
-  'requires a new portal login without a valid original contact %s',
-  async (sessionOriginContactId) => {
-    await issueCookie('portal', { sessionOriginContactId });
-    expect(await portalAuth()).toBeNull();
-    expect(await renew('portal')).toBeNull();
-    expect(h.cookie).toBe('');
-  },
-);

@@ -139,6 +139,10 @@ it('verlangt nach dem Speichern für jeden Prüfstand eine neue Bestätigung', a
   const geprueft = () =>
     vorbereitung.getByLabelText<HTMLInputElement>(/^Empfänger, jede ausgewählte Fassung/);
   const beendigung = () => screen.getByLabelText<HTMLInputElement>(/abschließend geprüft/);
+  // Auch nach „Zurück“ setzt der Browser keine alte Bestätigung ein (33-zurueck.spec.ts).
+  for (const { form } of [beendigung(), geprueft()]) {
+    expect(form!.getAttribute('autocomplete')).toBe('off');
+  }
   fireEvent.click(beendigung());
   fireEvent.click(geprueft());
   fireEvent.change(empfaenger(), { target: { value: ' Beispiel KG, Markt 2 ' } });

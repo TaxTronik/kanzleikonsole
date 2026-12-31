@@ -24,12 +24,8 @@
 // =============================================================================
 
 import { randomUUID } from 'node:crypto';
-import {
-  TsaAnchorError,
-  type AnchorLatestResult,
-  type EvidenceService,
-  type EvidenceTx,
-} from './service';
+import { TsaAnchorError, type AnchorLatestResult, type EvidenceService } from './service';
+import type { EvidenceTx } from './recorder';
 
 /** Lease-Dauer: 10-s-Timeout der TSA-Anfrage plus Reserve. */
 export const ANCHOR_LEASE_TTL_MS = 30_000;

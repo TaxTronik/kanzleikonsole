@@ -96,6 +96,7 @@ model Tenant {
   kbAttachments                  KbAttachment[]
   kbCategories                   KbCategory[]
   magicLinks                     MagicLink[]
+  loginLinkRequests              LoginLinkRequest[]
   n8nConnection                  N8nConnection?
   n8nCallbackReceipts            N8nCallbackReceipt[]
   n8nDeliveries                  N8nDelivery[]
@@ -108,6 +109,8 @@ model Tenant {
   pendingBinders                 PendingBinder[]
   phoneNotes                     PhoneNote[]
   poas                           PowerOfAttorney[]
+  poaSigningCodes                PoaSigningCode[]
+  portalSessions                 PortalSession[]
   requests                       Request[]
   requestTemplates               RequestTemplate[]
   riskAnalyses                   RiskAnalysis[]
@@ -486,7 +489,7 @@ model TcmsDocumentReference {
   /// Ereignis im Tax-CMS (nur EVENT); null, bis der Dienst die Meldung angenommen hat.
   tcmsEventId       String?         @map("tcms_event_id")
   /// Idempotenzschlüssel des Meldevorgangs (nur EVENT, unveränderlich; Verbindung
-  /// zu TcmsPortalReport, kk-tcms-s10nach, Migration 20261020200200).
+  /// zu TcmsPortalReport, Migration 20261020200200).
   tcmsReportKey     String?         @map("tcms_report_key") @db.Uuid
   createdBy         String          @map("created_by") @db.Uuid
   createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -517,7 +520,8 @@ model TcmsDocumentReference {
 /// Umklassifizierung in einen ausgeschlossenen Rahmen und Mandantenwechsel des
 /// Dokuments (Trigger, Marker „in fibu verknüpft“). Bezug und Inhalt
 /// unveränderlich, fibuAngenommenAm höchstens einmal, Freigabe endgültig und
-/// nur mit Grund; nie gelöscht (Migration 20261216190000). Partielle
+/// nur mit Grund; nie gelöscht (Migration 20261216190000) außer mit ihrem
+/// Dokument in der GwG-Pflichtvernichtung (20261231350000). Partielle
 /// eindeutige Indizes (nicht in Prisma abbildbar): eine Bindung je Abholung und
 /// Tenant (fibu_document_reference_abholung_key), eine offene je Version und
 /// Zweck eines Belegs (fibu_document_reference_open_beleg_key).
@@ -588,7 +592,7 @@ model FibuDocumentReference {
   @@map("fibu_document_reference")
 }
 
-/// kk-tcms-s10nach (TCMS-NACHWEIS-001): Meldevorgang einer Ereignismeldung aus
+/// TCMS-NACHWEIS-001: Meldevorgang einer Ereignismeldung aus
 /// dem Portal mit Idempotenzschlüssel (TCMS s10). Vor dem Ablegen der Anlagen
 /// angelegt (noch nicht gesendet), vor dem ersten Senden mit Sendezeitpunkt und
 /// dem zur Wiederholung nötigen Inhalt – nur verschlüsselt (Secret-Box,
@@ -766,6 +770,7 @@ model InboundMessage {
   attachments   InboundAttachment[]
 
   @@unique([mailboxId, uidValidity, uid])
+  @@index([receivedAt(sort: Desc), id])
   @@map("inbound_message")
 }
 
@@ -788,8 +793,10 @@ model InboundAttachment {
   error      String?
   createdAt  DateTime       @default(now()) @map("created_at")
   message    InboundMessage @relation(fields: [messageId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  document   Document?      @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "inbound_attachment_document_fkey")
 
   @@unique([messageId, part])
+  @@index([documentId], map: "inbound_attachment_document_idx")
   @@map("inbound_attachment")
 }
 
@@ -842,9 +849,9 @@ model StaffUser {
   accessibleDisplayContrast       String                       @default("strong") @map("accessible_display_contrast")
   accessibleDisplayReduceMotion   Boolean                      @default(true) @map("accessible_display_reduce_motion")
   taxNewsNotify                   Boolean                      @default(false) @map("tax_news_notify")
-  /// Benachrichtigungs-Modus fuer Wiedervorlagen-Aktivitaet (Chat, Uploads,
-  /// Nachfassen). Zuweisungen, Faelligkeiten und @-Erwaehnungen kommen IMMER
-  /// durch — die sind Arbeitsauftrag bzw. gezielte Ansprache, kein Rauschen.
+  /// Benachrichtigungs-Modus fuer Wiedervorlagen-Aktivitaet (Chat, Uploads).
+  /// Zuweisungen, Faelligkeiten und @-Erwaehnungen kommen IMMER durch — die sind
+  /// Arbeitsauftrag bzw. gezielte Ansprache, kein Rauschen.
   reminderNotifyMode              ReminderNotifyMode           @default(ALL) @map("reminder_notify_mode")
   failedLoginCount                Int                          @default(0) @map("failed_login_count")
   appointmentsCreated             Appointment[]                @relation("appointment_creator")
@@ -879,6 +886,10 @@ model StaffUser {
   portalInboxThreadsAssigned      PortalInboxThread[]          @relation("PortalInboxAssignedStaff")
   portalInboxThreadsResolved      PortalInboxThread[]          @relation("PortalInboxResolvedByStaff")
   portalInboxAttachmentsDecided   PortalInboxAttachment[]      @relation("PortalInboxAttachmentDecidedByStaff")
+  phoneNotesForwarded             PhoneNote[]                  @relation("PhoneNoteForwardTo")
+  riskMarkings                    RiskMarking[]
+  workflowItemsAssigned           WorkflowItem[]
+  workflowMemberships             WorkflowInstanceMember[]
 
   @@unique([tenantId, email])
   @@unique([tenantId, id])
@@ -1299,11 +1310,52 @@ model PowerOfAttorney {
   client                   Client      @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "power_of_attorney_client_id_fkey")
   tenant                   Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   vdbRecords               VdbRecord[]
+  signingCodes             PoaSigningCode[]
+  document                 Document?   @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "power_of_attorney_document_fkey")
+  signerContact            ClientContact? @relation(fields: [signerContactId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "power_of_attorney_signer_contact_fkey")
 
   @@index([tenantId, clientId])
   @@index([tenantId, status])
   @@index([signingTokenHash])
+  @@index([documentId], map: "power_of_attorney_document_idx")
   @@map("power_of_attorney")
+}
+
+/// POA-SIGNING-CONFIRMATION-001: eine Zeile je angefordertem Bestätigungscode. Geschlossen für
+/// jede Anwendungsrolle; Portal und Worker erreichen sie nur über app.poa_signing_*. Der Code
+/// steht nirgends, sein Hash und die Zähler liegen an der Vollmacht. attempt*: gezählte
+/// Eingaben zu diesem Code und ihre Transaktion.
+model PoaSigningCode {
+  id                  String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId            String               @map("tenant_id") @db.Uuid
+  poaId               String               @map("poa_id") @db.Uuid
+  tokenHash           String               @map("token_hash")
+  codeSalt            String               @default(dbgenerated("gen_random_uuid()")) @map("code_salt") @db.Uuid
+  status              PoaSigningCodeStatus @default(REQUESTED)
+  requestedAt         DateTime             @map("requested_at") @db.Timestamptz(6)
+  issuedAt            DateTime?            @map("issued_at") @db.Timestamptz(6)
+  finishedAt          DateTime?            @map("finished_at") @db.Timestamptz(6)
+  attemptHashes       String[]             @default([]) @map("attempt_hashes")
+  attemptTransactions BigInt[]             @default([]) @map("attempt_transactions")
+  poa                 PowerOfAttorney      @relation(fields: [poaId], references: [id], onDelete: Cascade)
+  tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tokenHash, requestedAt])
+  @@index([tenantId])
+  @@index([poaId])
+  @@map("poa_signing_code")
+}
+
+/// Stand eines angeforderten Bestätigungscodes. UNCERTAIN: Der Mailserver hat die Annahme weder
+/// bestätigt noch abgelehnt; der Code gilt.
+enum PoaSigningCodeStatus {
+  REQUESTED
+  SENDING
+  SENT
+  UNCERTAIN
+  FAILED
+
+  @@map("poa_signing_code_status")
 }
 
 /// Review-Befund F-08: Versandauftrag einer Mandanten-Mail, geschrieben im
@@ -1323,6 +1375,8 @@ model MailOutbox {
   secretVarsEnc       String?          @map("secret_vars_enc")
   status              MailOutboxStatus @default(QUEUED)
   attemptCount        Int              @default(0) @map("attempt_count")
+  /// Bisher eingeplante Wartezeit auf die Virenprüfung des Anhangs (MAIL-OUTBOX-001).
+  scanWaitMinutes     Int              @default(0) @map("scan_wait_minutes")
   nextAttemptAt       DateTime?        @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
   lastAttemptAt       DateTime?        @map("last_attempt_at") @db.Timestamptz(6)
   acceptedAt          DateTime?        @map("accepted_at") @db.Timestamptz(6)
@@ -1343,7 +1397,7 @@ model MailOutbox {
 
 model N8nOutbox {
   id          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenantId    String?         @map("tenant_id") @db.Uuid
+  tenantId    String          @map("tenant_id") @db.Uuid
   event       String
   payload     Json
   occurredAt  DateTime        @default(now()) @map("occurred_at")
@@ -1353,13 +1407,13 @@ model N8nOutbox {
   deliveredAt DateTime?       @map("delivered_at")
   createdAt   DateTime        @default(now()) @map("created_at")
   updatedAt   DateTime        @updatedAt @map("updated_at")
-  dedupeKey   String?         @unique(map: "n8n_outbox_dedupe_key_uq") @map("dedupe_key") @db.VarChar(200)
-  tenant      Tenant?         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  dedupeKey   String?         @map("dedupe_key") @db.VarChar(200)
+  tenant      Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   deliveries  N8nDelivery[]
 
+  @@unique([tenantId, dedupeKey], map: "n8n_outbox_tenant_dedupe_key_uq")
   @@index([status, createdAt])
   @@index([status, updatedAt], map: "n8n_outbox_status_updated_idx")
-  @@index([tenantId])
   @@map("n8n_outbox")
 }
 
@@ -1475,7 +1529,7 @@ model N8nEventSubscription {
 /// eingeplante Events nicht unbemerkt an ein anderes Ziel umleiten.
 model N8nDelivery {
   id                   String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenantId             String?             @map("tenant_id") @db.Uuid
+  tenantId             String              @map("tenant_id") @db.Uuid
   outboxId             String              @map("outbox_id") @db.Uuid
   endpointId           String?             @map("endpoint_id") @db.Uuid
   connectionIdSnapshot String?             @map("connection_id_snapshot") @db.Uuid
@@ -1493,7 +1547,7 @@ model N8nDelivery {
   deliveredAt          DateTime?           @map("delivered_at") @db.Timestamptz(6)
   createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
-  tenant               Tenant?             @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "n8n_delivery_tenant_fkey")
+  tenant               Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "n8n_delivery_tenant_fkey")
   outbox               N8nOutbox           @relation(fields: [outboxId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "n8n_delivery_outbox_fkey")
   endpoint             N8nWebhookEndpoint? @relation(fields: [endpointId, tenantId], references: [id, tenantId], onDelete: SetNull, onUpdate: NoAction, map: "n8n_delivery_endpoint_fkey")
 
@@ -1624,10 +1678,12 @@ model Invoice {
   stbvvQuoteExports   StbvvQuoteExport[]
 
   @@unique([tenantId, number])
+  // Ziel des Fremdschlüssels von time_entry; trägt auch die Suche nach Mandant.
+  @@unique([tenantId, clientId, id])
   @@index([tenantId, status])
-  @@index([tenantId, clientId])
   @@index([tenantId, dueDate])
   @@index([tenantId, categoryId], map: "invoice_tenant_category_idx")
+  @@index([tenantId, issueDate(sort: Desc), id(sort: Desc)], map: "invoice_tenant_issue_date_idx")
   @@index([tenantId, documentId])
   // iter100: FK-Index auf die Storno-Verkettung (von iter100-Migration angelegt).
   @@index([stornoOfId], map: "invoice_storno_of_idx")
@@ -1713,7 +1769,9 @@ model TimeEntry {
   invoiceId   String?   @map("invoice_id") @db.Uuid
   /// Nie beschrieben; bleibt für den Rollback stehen und wird nicht mehr gelesen.
   hourlyRate  Decimal?  @map("hourly_rate") @db.Decimal(10, 2)
-  invoice     Invoice?  @relation(fields: [invoiceId], references: [id])
+  // Migration: ON DELETE SET NULL nur für invoice_id; ohne Mandant keine Rechnung (CHECK
+  // time_entry_invoice_needs_client).
+  invoice     Invoice?  @relation(fields: [tenantId, clientId, invoiceId], references: [tenantId, clientId, id], onDelete: SetNull, onUpdate: NoAction, map: "time_entry_invoice_id_fkey")
   staff       StaffUser @relation(fields: [staffId], references: [id], onDelete: Cascade)
   tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   // Ohne Mandant zählt der Eintrag als interne Zeit. SetNull machte aus Mandantenzeit
@@ -1862,10 +1920,12 @@ model DsgvoRequest {
   updatedAt        DateTime           @updatedAt @map("updated_at")
   tenant           Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   exports          DsgvoExport[]
+  resultDocument   Document?          @relation(fields: [resultDocumentId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "dsgvo_request_result_document_fkey")
 
   @@index([tenantId, status])
   @@index([tenantId, type])
   @@index([tenantId, dueDate])
+  @@index([resultDocumentId], map: "dsgvo_request_result_document_idx")
   @@map("dsgvo_request")
 }
 
@@ -1896,6 +1956,7 @@ model DsgvoExport {
   updatedAt        DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   request          DsgvoRequest      @relation(fields: [requestId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  contact          ClientContact     @relation(fields: [contactId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "dsgvo_export_contact_fkey")
 
   @@index([requestId, requestedAt])
   @@index([tenantId, status])
@@ -1927,6 +1988,8 @@ model BackupRecord {
 // Multi-Tenant-Hosting müsste hier (a) tenantId nachgezogen werden ODER (b) ein
 // klares Trust-Modell „Tenants teilen sich Feed-Caches gutgläubig" dokumentiert
 // werden. Bis dahin: KEIN Multi-Tenant-Deploy ohne diesen Pfad anzufassen.
+// RLS: Lesen darf jedes aktive Personal, anlegen nur, wer `source` als eigenen
+// aktiven Feed führt; ändern und löschen über die App-Rolle niemand.
 model TaxNewsItem {
   id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   source      String
@@ -2245,8 +2308,8 @@ model Client {
   // Mandant bleibt aber auf Admin/Partner + die zugeordneten Berufsträger/
   // Hauptbearbeiter beschränkt (Konflikt-/Geheimhaltungsfälle). Nur Admin/Partner
   // setzt das Flag. Siehe canAccessClient (rbac.ts) + access-policy.ts.
-  // Der Teilindex client_confidential_idx (tenant_id, nur vertrauliche) steht nur in der
-  // Migration 20261228180100.
+  // Der Teilindex client_confidential_scope_idx (tenant_id, id; nur vertrauliche) steht nur
+  // in der Migration 20261230233000, ebenso client_responsibility_scope_idx.
   vertraulich              Boolean                     @default(false) @map("vertraulich")
   // Mandatsende (GwG § 8 Abs. 4): die 5-Jahres-Aufbewahrungsfrist für GwG-Belege
   // beginnt mit dem Schluss des Kalenderjahres, in dem die Geschäftsbeziehung
@@ -2264,12 +2327,6 @@ model Client {
   // JURPERS/PERSGES. Die Gesellschaft bleibt bestehen; nur die nach Fristablauf
   // nicht mehr erforderlichen Signer-/Snapshotdaten werden redigiert.
   poaSignerDataRedactedAt  DateTime?                   @map("poa_signer_data_redacted_at") @db.Timestamptz(6)
-  /// B7 (GWG-REVERIFICATION-VALIDITY-001): Deaktivierung durch gwg-expiry-check,
-  /// deren Portal-Session-Widerruf noch nicht bestätigt ist; NULL = nichts offen.
-  /// Setzen, Abarbeiten und Compare-and-Set-Löschen nur über
-  /// packages/db/src/portal-session-revocation.ts. Der Teilindex
-  /// client_portal_session_revocation_pending_idx steht nur in der Migration 20261007100300.
-  portalSessionRevocationPendingAt DateTime? @map("portal_session_revocation_pending_at") @db.Timestamptz(3)
   appointments             Appointment[]
   appointmentRequests      AppointmentRequest[]
   clientConsents           ClientConsent[]
@@ -2325,6 +2382,7 @@ model Client {
   @@unique([tenantId, id], map: "client_tenant_id_id_key")
   @@index([tenantId, onboardingCompletedAt], map: "client_tenant_onboarding_completed_idx")
   @@index([tenantId, priority], map: "client_tenant_priority_idx")
+  @@index([tenantId, name, id], map: "client_tenant_name_idx")
   // iter71: pg_trgm-GIN für die globale Suche (ILIKE '%q%' index-gestützt)
   @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "client_name_trgm_idx")
   @@index([datevNo(ops: raw("gin_trgm_ops"))], type: Gin, map: "client_datev_no_trgm_idx")
@@ -2339,7 +2397,7 @@ model Client {
 /// Interne Aufgabe/Wiedervorlage. `clientId` ist optional: eine Aufgabe muss
 /// keinen Mandantenbezug haben (Kanzlei-Interna). Zuständige liegen in
 /// `assignees` (mehrere möglich — EINE Aufgabe, wer abhakt, erledigt sie für
-/// alle); `predecessor` verkettet Nachfragen zur vorigen Wiedervorlage.
+/// alle); `predecessor` zeigt frühere Nachfragen, neue Ketten entstehen nicht mehr.
 model ClientReminder {
   id                  String                    @id(map: "client_reminder_pk") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenantId            String                    @map("tenant_id") @db.Uuid
@@ -2354,7 +2412,7 @@ model ClientReminder {
   // ("bumpen"), ohne die Wiedervorlage neu anzulegen. Gleiche Skala wie bei
   // Anforderungen, damit die Uebersichten dieselben Labels/Farben nutzen.
   priority            RequestPriority           @default(NORMAL)
-  /// Vorgänger in der Kette (Nachfrage/Folgeauftrag). SET NULL, damit das
+  /// Vorgänger in einer früheren Nachfragekette. SET NULL, damit das
   /// Löschen einer alten Stufe die Folgestufe nicht mitreisst.
   predecessorId       String?                   @map("predecessor_id") @db.Uuid
   /// Optionale Herkunft: eine Telefonnotiz kann bewusst mehrere eigenständige
@@ -2443,7 +2501,7 @@ model ClientReminderAssignee {
 }
 
 /// Wortmeldung an einer Wiedervorlage — kurze Rückfragen ohne neue Frist.
-/// Für einen echten Folgeauftrag gibt es stattdessen die Kette (predecessorId).
+/// Ein echter Folgeauftrag ist ein eigenes Ticket mit Verweis (client_reminder_reference).
 model ClientReminderNote {
   id         String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenantId   String         @map("tenant_id") @db.Uuid
@@ -2522,15 +2580,23 @@ model ClientContact {
   // Inkrementieren widerruft alle ausgegebenen Feed-URLs NUR dieses Kontakts —
   // vorher ging Revocation nur global über AUTH_SECRET-Rotation.
   icalTokenVersion              Int                         @default(1) @map("ical_token_version")
+  /// Hash der Abo-Adresse, die der Kontakt zuletzt gesehen hat, mit ihrer Version. Nur
+  /// app.portal_calendar_register und app.portal_calendar verwenden ihn.
+  icalTokenHash                 Bytes?                      @map("ical_token_hash")
   appointmentRequests           AppointmentRequest[]
   client                        Client                      @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "client_contact_client_id_fkey")
   tenant                        Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   masterChangeRequests          ClientMasterChangeRequest[]
   magicLinks                    MagicLink[]
+  loginLinkRequests             LoginLinkRequest[]
+  portalSessions                PortalSession[]
+  portalSessionsOpened          PortalSession[]             @relation("PortalSessionOrigin")
   portalInboxThreadsCreated     PortalInboxThread[]         @relation("PortalInboxCreatedByContact")
   portalInboxUploadBatches      PortalInboxUploadBatch[]
   portalInboxReads              PortalInboxRead[]
   tcmsPortalReports             TcmsPortalReport[]
+  dsgvoExports                  DsgvoExport[]
+  powersOfAttorney              PowerOfAttorney[]
 
   @@unique([tenantId, clientId, email])
   @@index([tenantId, email], map: "client_contact_tenant_email_idx")
@@ -2542,17 +2608,69 @@ model MagicLink {
   tenantId   String         @map("tenant_id") @db.Uuid
   contactId  String?        @map("contact_id") @db.Uuid
   email      String         @db.Citext
-  tokenHash  String         @map("token_hash")
+  tokenHash  String         @unique @map("token_hash")
   expiresAt  DateTime       @map("expires_at")
   consumedAt DateTime?      @map("consumed_at")
   createdAt  DateTime       @default(now()) @map("created_at")
   contact    ClientContact? @relation(fields: [contactId], references: [id], onDelete: Cascade)
   tenant     Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
-  @@index([tokenHash])
   @@index([contactId])
   @@index([tenantId, email])
   @@map("magic_link")
+}
+
+/// Sitzung am Mandantenportal (ACCESS-TENANT-RLS-001). Die Datenbank stellt sie beim Einlösen
+/// des Anmeldelinks aus und kennt nur den Hash des Geheimnisses im Cookie. Keine
+/// Anwendungsrolle erreicht die Tabelle; gelesen und geändert wird sie nur über Funktionen.
+model PortalSession {
+  secretHash      Bytes         @id @map("secret_hash")
+  tenantId        String        @map("tenant_id") @db.Uuid
+  contactId       String        @map("contact_id") @db.Uuid
+  /// Der Kontakt, der den Anmeldelink eingelöst hat; contactId folgt dem Profilwechsel.
+  originContactId String        @map("origin_contact_id") @db.Uuid
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt       DateTime      @map("expires_at") @db.Timestamptz(3)
+  tenant          Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contact         ClientContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  originContact   ClientContact @relation("PortalSessionOrigin", fields: [originContactId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([contactId])
+  @@index([originContactId])
+  @@map("portal_session")
+}
+
+/// Auftrag an den Worker, einen Anmeldelink zu versenden. Eine Zeile je Adresse und Kanzlei:
+/// Sie ist zugleich die Grenze von einem Link je Minute.
+model LoginLinkRequest {
+  id        String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String                 @map("tenant_id") @db.Uuid
+  email     String                 @db.Citext
+  /// Nur bei Aufträgen der Kanzlei: Der Link öffnet dann genau diesen Zugang.
+  contactId String?                @map("contact_id") @db.Uuid
+  returnTo  String?                @map("return_to")
+  withoutIp Boolean                @default(false) @map("without_ip")
+  status    LoginLinkRequestStatus @default(QUEUED)
+  createdAt DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  startedAt DateTime?              @map("started_at") @db.Timestamptz(3)
+  contact   ClientContact?         @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  tenant    Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, email])
+  @@index([contactId])
+  @@index([status, createdAt])
+  @@map("login_link_request")
+}
+
+enum LoginLinkRequestStatus {
+  QUEUED
+  SENDING
+  SENT
+  NOT_ELIGIBLE
+  FAILED
+
+  @@map("login_link_request_status")
 }
 
 model Document {
@@ -2657,6 +2775,9 @@ model Document {
   portalInboxSourceAttachment PortalInboxAttachment?
   tcmsReferences              TcmsDocumentReference[]
   fibuReferences              FibuDocumentReference[]
+  dsgvoResults                DsgvoRequest[]
+  inboundAttachments          InboundAttachment[]
+  powersOfAttorney            PowerOfAttorney[]
 
   @@index([tenantId, clientId])
   @@index([tenantId, classification])
@@ -2960,7 +3081,7 @@ model FibuAbholung {
   @@map("fibu_abholung")
 }
 
-/// RT3D-K-01 (kk-tcms-fix5, TCMS-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001):
+/// RT3D-K-01 (TCMS-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001):
 /// Verlängerter Object-Lock je Objektversion eines GwG-Belegs mit Verweis des
 /// Tax-CMS (Worker-Job gwg-object-lock-extend). `retainUntil`: zuletzt
 /// nachgelesenes Lock-Ende (NULL: nie bestätigt); offen ist eine Version, solange
@@ -3034,7 +3155,8 @@ model Request {
 
   @@unique([workflowItemId], map: "request_workflow_item_unique")
   @@index([tenantId, clientId])
-  @@index([tenantId, status])
+  /// Mit Mandant: Zählungen je Status prüfen die Policy ohne Blick in die Tabelle.
+  @@index([tenantId, status, clientId])
   @@index([tenantId, dueAt])
   // request_unerledigt_idx und request_abschluss_ohne_status_idx sind Teilindizes
   // für das Fristenkontrollbuch (nur in der Migration).
@@ -3257,6 +3379,7 @@ model RiskMarking {
   originatedReminders ClientReminder[]      @relation("ReminderRiskOrigin")
   researchRequests    RiskResearchRequest[]
   researchResults     RiskResearchResult[]
+  verantwortlich      StaffUser?            @relation(fields: [verantwortlichId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "risk_marking_verantwortlich_fkey")
 
   @@unique([tenantId, id], map: "risk_marking_tenant_id_id_key")
   @@index([tenantId, analysisId])
@@ -3355,10 +3478,11 @@ model PhoneNote {
   staff_user     StaffUser?       @relation(fields: [doneByStaff], references: [id], onUpdate: NoAction)
   tenant         Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   reminders      ClientReminder[] @relation("PhoneNoteReminders")
+  forwardTo      StaffUser?       @relation("PhoneNoteForwardTo", fields: [forwardToStaff], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "phone_note_forward_to_staff_fkey")
 
   @@index([tenantId, clientId])
   @@index([tenantId, forwardToStaff, readAt])
-  @@index([tenantId, doneAt], map: "phone_note_tenant_done_idx")
+  @@index([tenantId, doneAt, clientId])
   @@index([tenantId, doneByStaff])
   @@map("phone_note")
 }
@@ -3454,7 +3578,8 @@ model TaxDeadline {
   request                              Request?                      @relation("TaxDeadlineRequestPointer", fields: [requestId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "tax_deadline_request_fk")
 
   @@unique([tenantId, clientId, kind, period])
-  @@index([tenantId, dueDate])
+  /// Monatsansicht samt Policy-Spalte aus dem Index.
+  @@index([tenantId, dueDate, status, kind, period, clientId], map: "tax_deadline_monat_idx")
   @@index([tenantId, status, dueDate])
   // tax_deadline_unerledigt_idx und tax_deadline_abschluss_ohne_status_idx sind Teilindizes
   // für das Fristenkontrollbuch (nur in der Migration).
@@ -3947,6 +4072,7 @@ model WorkflowInstanceMember {
   addedAt    DateTime         @default(now()) @map("added_at") @db.Timestamptz(6)
   addedBy    String           @map("added_by") @db.Uuid
   instance   WorkflowInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "wf_instance_member_instance_fk")
+  staff      StaffUser        @relation(fields: [staffId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "wf_instance_member_staff_fk")
 
   @@id([instanceId, staffId], map: "wf_instance_member_pk")
   @@index([staffId], map: "wf_instance_member_staff_idx")
@@ -3982,9 +4108,11 @@ model WorkflowItem {
   n8nDispatch          WorkflowN8nDispatch?
   dependenciesBefore   WorkflowDependency[]     @relation("workflow_dependency_before")
   dependenciesAfter    WorkflowDependency[]     @relation("workflow_dependency_after")
+  assignee             StaffUser?               @relation(fields: [assigneeStaffId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "workflow_item_assignee_staff_fkey")
 
   @@index([instanceId, position])
   @@index([assigneeStaffId, doneAt])
+  @@index([doneAt, dueDate])
   @@index([skillId])
   @@map("workflow_item")
 }
@@ -4342,6 +4470,7 @@ model FormSubmission {
   tenantId             String                   @map("tenant_id") @db.Uuid
   templateId           String                   @map("template_id") @db.Uuid
   clientId             String                   @map("client_id") @db.Uuid
+  /// Ohne Fremdschlüssel: Nach dem Löschen der Anforderung bleibt die Kennung als Sperre stehen.
   requestId            String?                  @map("request_id") @db.Uuid
   status               FormSubmissionStatus     @default(PENDING)
   name                 String
@@ -4834,6 +4963,9 @@ enum MailOutboxKind {
   DIRECT
   /// Template-Mail an alle bestätigten Kontakte mit Benachrichtigungen (Auflösung beim Versand).
   CLIENT_CONTACTS
+  /// Hinweis an die Betreuung des Mandanten; der Worker macht daraus je Person einen
+  /// DIRECT-Auftrag.
+  CLIENT_STAFF
 
   @@map("mail_outbox_kind")
 }
@@ -4944,6 +5076,8 @@ enum BackupStatus {
 
 enum NotificationKind {
   PORTAL_INBOX_ACTIVITY
+  /// Der Worker hat eine Datei aus dem Portal abgewiesen (Virenfund, abweichend, verloren).
+  UPLOAD_REJECTED
   WORKFLOW_PREREQUISITE_REOPENED
   SCREENING_REVIEW
   REQUEST_RESPONDED
@@ -4990,7 +5124,7 @@ enum NotificationKind {
   TCMS_EREIGNIS_GEMELDET
   /// TCMS Stufe 4: Mitteilung des Tax-CMS nicht zustellbar (einmal je Mitteilung an Admins).
   TCMS_ZUSTELLUNG_GESCHEITERT
-  /// RT3D-K-01 (kk-tcms-fix5): Object-Lock gebundener GwG-Belege nicht verlängert
+  /// RT3D-K-01: Object-Lock gebundener GwG-Belege nicht verlängert
   /// (Rückstand des Wartungsjobs gwg-object-lock-extend, B14).
   SYSTEM_GWG_OBJECT_LOCK_BACKLOG
 
@@ -5064,7 +5198,7 @@ enum PortalInboxAttachmentDecision {
 
 /// Wie viel Wiedervorlagen-Aktivitaet eine Person erreichen soll.
 enum ReminderNotifyMode {
-  /// Alles: Chat, Uploads, Nachfassen an eigenen Aufgaben.
+  /// Alles: Chat und Uploads an eigenen Aufgaben.
   ALL
   /// Nur @-Erwaehnungen (plus Zuweisung/Faelligkeit, die immer kommen).
   MENTIONS_ONLY

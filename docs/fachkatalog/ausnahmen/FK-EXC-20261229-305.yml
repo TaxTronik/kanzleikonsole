@@ -1,0 +1,15 @@
+id: FK-EXC-20261229-305
+date: '2026-12-29'
+paths:
+  - packages/db/prisma/migrations/20261230233600_steuertermine_monat_index/migration.sql
+  - packages/db/prisma/schema.prisma
+rule_ids:
+  - TAX-CONTROL-STATUS-001
+reason: >-
+  Der Index für die Monatsansicht der Steuertermine enthält zusätzlich Status, Art, Zeitraum und
+  Mandanten-ID, damit die Zählung je Tag ohne Tabellenzugriff auskommt. Termine, Status und
+  Zählweise sind unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/list-data-db.test.ts
+  - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/page-render.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

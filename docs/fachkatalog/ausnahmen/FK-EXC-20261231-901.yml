@@ -1,0 +1,16 @@
+id: FK-EXC-20261231-901
+date: '2026-12-31'
+paths:
+  - scripts/ops/dienst.sh
+rule_ids:
+  - FIBU-DIENST-001
+  - TCMS-DIENST-001
+reason: >-
+  doctor prüft beim Mandantenportal das Netz, das die Compose-Dateien ihm zu Tax-CMS und
+  fibu geben. Netze, Zugänge und Dienste sind gleich geblieben. Die Anzeige prüfen
+  ops-fibu.test.sh und ops-tcms.test.sh unter scripts/tests. Keine fachliche Freigabe.
+tests:
+  - scripts/tests/fibu-compose.test.mjs
+  - scripts/tests/netztrennung-compose.test.mjs
+  - scripts/tests/tcms-compose.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -2,7 +2,7 @@
 import type { Metadata } from 'next';
 import { HelpView } from '@taxone/ui';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite } from '@/server/fibu/portal-seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { markWelcomeSeen, restartOnboarding } from '../_aktionen/stammdaten';
 import { TaxoneAnsicht } from '../_components/ansicht';

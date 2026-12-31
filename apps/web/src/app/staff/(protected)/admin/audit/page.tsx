@@ -70,7 +70,7 @@ export default async function AuditLogPage({
         pollVerify={pollVerify}
         checkpointCreated={sp.checkpoint === 'created'}
       />
-      <AuditFilters sp={sp} filters={filters} resourceTypeRows={data.resourceTypeRows} />
+      <AuditFilters sp={sp} filters={filters} />
       <AuditEntries
         entries={data.entries}
         totalCount={data.totalCount}

@@ -4,6 +4,10 @@ import type { StaffSession } from '@/server/auth/staff';
 import { ActionError, assertClientAccessTx } from '@/server/auth/rbac';
 import { evidenceService } from '@/server/container';
 
+/** Nennt den Mandanten nicht; Namen gibt es nur bei gesperrten Vorleistungen (WORKFLOW-DEPENDENCY-001). */
+const HIDDEN_CONNECTION =
+  ' Mindestens eine führt zu einem Schritt eines Mandanten, den Sie nicht öffnen dürfen. Partner oder Admin können sie sehen und entfernen.';
+
 export async function assignWorkflowYearTx(
   tx: TxClient,
   session: StaffSession,
@@ -23,11 +27,22 @@ export async function assignWorkflowYearTx(
   if (workflow.assessmentYear !== expectedYear)
     throw new ActionError('Das Veranlagungsjahr wurde inzwischen geändert. Bitte neu laden.');
   if (workflow.assessmentYear === year) return;
-  const [connections] = await tx.$queryRaw<[{ linked: boolean }]>`
-    SELECT app.workflow_instance_linked(${instanceId}::uuid) AS linked`;
+  // Die Datenbank zeigt eine Verbindung auch dann, wenn nur eines ihrer Enden zugänglich ist.
+  const [connections] = await tx.$queryRaw<[{ linked: boolean; removable: boolean }]>`
+    SELECT app.workflow_instance_linked(${instanceId}::uuid) AS linked,
+           COALESCE(bool_and(other.id IS NOT NULL), FALSE) AS removable
+      FROM workflow_item item
+      JOIN workflow_dependency dependency
+        ON item.id IN (dependency.predecessor_item_id, dependency.successor_item_id)
+      LEFT JOIN workflow_item other
+        ON other.id IN (dependency.predecessor_item_id, dependency.successor_item_id)
+       AND other.id <> item.id
+     WHERE item.instance_id = ${instanceId}::uuid`;
   if (connections.linked)
     throw new ActionError(
-      'Vor einer Änderung des Jahres alle Verbindungen dieses Workflows ausdrücklich entfernen.',
+      `Vor einer Änderung des Jahres alle Verbindungen dieses Workflows ausdrücklich entfernen.${
+        connections.removable ? '' : HIDDEN_CONNECTION
+      }`,
     );
   await tx.workflowInstance.update({ where: { id: instanceId }, data: { assessmentYear: year } });
   await evidenceService.record(tx, {

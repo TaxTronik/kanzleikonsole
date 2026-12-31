@@ -24,7 +24,7 @@ vi.mock('@/server/logger', () => ({
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => m.session }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: async () => m.session }));
 vi.mock('@/server/settings/module-page', () => ({
-  requireModulePage: async () => ({ taxNotices: false, appointments: true }),
+  requireStaffModulePage: async () => ({ taxNotices: false, appointments: true }),
 }));
 vi.mock('@/server/mail/outbox', async (original) => ({
   ...(await original<typeof import('@/server/mail/outbox')>()),
@@ -50,7 +50,7 @@ dbSuite('Überholter Termindialog (PostgreSQL)', () => {
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
-    owner = db.prismaOwner;
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({
         data: { slug: `termindialog-${randomUUID()}`, name: 'Kanzlei Beispiel' },

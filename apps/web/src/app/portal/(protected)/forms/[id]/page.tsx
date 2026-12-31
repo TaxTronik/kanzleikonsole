@@ -8,11 +8,12 @@ import { ArrowLeft } from 'lucide-react';
 import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requirePortalModulePage } from '@/server/settings/portal-module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { renderSafeMarkdown } from '@/server/markdown';
 import { PortalFormFiller } from './filler';
 import { answersRevision } from '@/server/forms/answers-revision';
+import { formFileStatesTx } from '@/server/forms/file-states';
 import { frozenFormSchema } from '@/server/forms/schema-snapshot';
 import { portalPage } from '@/components/portal-page';
 import { FormRevisionHistory } from '@/components/form-revision-history';
@@ -21,7 +22,7 @@ import { notFoundUnlessUuid } from '@/lib/page-uuid';
 async function PortalFormFillerPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await portalAuth();
   if (!session?.user) redirect(await loginPath('portal'));
-  await requireModulePage('portal', 'forms');
+  await requirePortalModulePage('forms');
   const { id } = await params;
   notFoundUnlessUuid(id);
   const { tenantId, contactId, clientId } = session.user;
@@ -36,8 +37,26 @@ async function PortalFormFillerPage({ params }: { params: Promise<{ id: string }
     async (tx) => {
       const submission = await tx.formSubmission.findUnique({
         where: { id },
-        include: {
-          revisions: { include: { files: true }, orderBy: { sequence: 'desc' } },
+        select: {
+          id: true,
+          clientId: true,
+          requestId: true,
+          status: true,
+          name: true,
+          answers: true,
+          schemaSnapshot: true,
+          submittedAt: true,
+          revisions: {
+            orderBy: { sequence: 'desc' },
+            select: {
+              id: true,
+              sequence: true,
+              submittedAt: true,
+              schemaSnapshot: true,
+              answers: true,
+              files: true,
+            },
+          },
           requests: {
             where: { tenantId, clientId },
             select: { id: true, status: true },
@@ -51,6 +70,7 @@ async function PortalFormFillerPage({ params }: { params: Promise<{ id: string }
         : submission.requests;
       return {
         ...submission,
+        fileStates: await formFileStatesTx(tx, submission.id),
         linkedRequests,
         linkedRequestMissing: Boolean(submission.requestId && linkedRequests.length !== 1),
       };
@@ -109,6 +129,7 @@ async function PortalFormFillerPage({ params }: { params: Promise<{ id: string }
           submitted={submitted}
           requestClosed={requestClosed}
           initialAnswers={(sub.answers as Record<string, unknown>) ?? {}}
+          fileStates={sub.fileStates}
           revision={answersRevision(
             formSchema.fields,
             (sub.answers as Record<string, unknown>) ?? {},

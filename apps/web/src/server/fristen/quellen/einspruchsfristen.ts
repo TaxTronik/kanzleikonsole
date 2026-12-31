@@ -93,33 +93,31 @@ export const einspruchsfristen: Quelle = {
     const basis: Prisma.TaxNoticeWhereInput = { appealDeadline: { not: null } };
     const fenster = k.nurOffene ? offen : { OR: [offen, erledigt] };
     return {
-      fenster: { ...basis, ...fenster, ...k.visibleClient },
+      fenster: k.sichtbar({ ...basis, ...fenster }),
       // Verspätet dokumentierte Einlegungen entscheidet erst toEintrag; ohne sie
       // ist jede Zeile des offenen Zweigs sicher offen.
-      offen: {
+      offen: k.sichtbar({
         ...basis,
         ...offen,
         ...(lateIds.length ? { id: { notIn: lateIds } } : {}),
-        ...k.visibleClient,
-      },
+      }),
       offenVorbehalt: lateIds.length
-        ? { ...basis, ...offen, id: { in: lateIds }, ...k.visibleClient }
+        ? k.sichtbar({ ...basis, ...offen, id: { in: lateIds } })
         : null,
       // Dokumentierte Disposition ohne fristgerechte Einlegung schließt
       // unabhängig vom Einlegungstag; sicher erledigt, seitenweise geladen.
       erledigt: k.nurOffene
         ? null
-        : {
+        : k.sichtbar({
             ...basis,
             ...rueckschau,
             AND: [ohneFristgerechteEinlegung, dispositionVorhanden(vorab.ohneBegruendung)],
-            ...k.visibleClient,
-          },
+          }),
       // Ob eine laut Vorabfrage fristgerechte Einlegung die Frist wahrt,
       // entscheidet toEintrag (wie bei offenVorbehalt); vollständig geladen.
       erledigtVorbehalt: k.nurOffene
         ? null
-        : { ...basis, ...rueckschau, ...fristgerechtEingelegt, ...k.visibleClient },
+        : k.sichtbar({ ...basis, ...rueckschau, ...fristgerechtEingelegt }),
     };
   },
   query: (tx, where, seite) =>

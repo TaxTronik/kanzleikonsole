@@ -20,8 +20,6 @@
 // =============================================================================
 
 import { revalidatePath } from 'next/cache';
-// Subpath statt Barrel: hält owner-client (verlangt DATABASE_URL beim Import) aus
-// reinen Unit-Tests heraus, die dieses Modul transitiv ziehen (wie rbac.ts).
 import { withTenantContext } from '@taxtronik/db/tenant-context';
 import type { TenantContext, TenantTransactionOptions, TxClient } from '@taxtronik/db';
 import { staffAuth, type StaffCtx } from '@/server/auth/staff';
@@ -35,6 +33,7 @@ import {
 import { decideStaffGuard } from './staff-action-policy';
 import { createActionRunner, mapActionError } from './action-runner';
 import type { ActionResult } from './types';
+import { bedient, NICHT_IN_DIESEM_PROZESS } from '@/lib/prozess';
 import type { StepUpAction } from '@/lib/step-up-catalog';
 import {
   assertModuleEnabled,
@@ -89,10 +88,11 @@ export type WithStaffOptions = StaffGuardOptions & {
 };
 
 /**
- * Auth-Gate für Staff-Actions: prüft Session (+ optional Admin) und liefert
+ * Auth-Gate für Staff-Actions: prüft Prozess und Session (+ optional Admin) und liefert
  * Session + Tenant-Kontext. Discriminated Union → Caller: `if (!g.ok) return g;`.
  */
 export async function staffActionGuard(opts: StaffGuardOptions = {}): Promise<StaffGuardResult> {
+  if (!bedient('kanzlei')) return { ok: false, error: NICHT_IN_DIESEM_PROZESS };
   const session = await staffAuth();
   const denied = decideStaffGuard({
     hasUser: !!session?.user,

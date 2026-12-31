@@ -2,6 +2,7 @@
 // User-Walkthrough: Klickt sich wie Steuerberater & Mandant durch die App
 // =============================================================================
 import { test, expect } from '@playwright/test';
+import { portalUrl } from './helpers/adressen';
 import { loginAsAdmin, ADMIN_EMAIL } from './helpers/auth';
 import {
   expectPortalDashboardReady,
@@ -222,7 +223,7 @@ test.describe.serial('Staff: Admin & Konfiguration', () => {
 // ===========================================================================
 test.describe.serial('Portal: Mandanten-Login & Features', () => {
   test('Portal-Login-Seite öffentlich', async ({ page }) => {
-    await page.goto('/portal/login');
+    await page.goto(portalUrl('/portal/login'));
     await expect(page.getByText(/Mandantenportal/i)).toBeVisible();
     await expect(page.getByLabel('E-Mail-Adresse')).toBeVisible();
   });
@@ -238,44 +239,44 @@ test.describe.serial('Portal: Mandanten-Login & Features', () => {
 
   test('Portal: Dokumente', async ({ page }) => {
     await loginAsMandant(page, page.request);
-    await page.goto('/portal/documents');
+    await page.goto(portalUrl('/portal/documents'));
     await expect(page).toHaveURL(/\/portal\/documents/);
     await expect(page.getByRole('heading', { name: /Dokumente/i })).toBeVisible({ timeout: 5000 });
   });
 
   test('Portal: Anforderungen', async ({ page }) => {
     await loginAsMandant(page, page.request);
-    await page.goto('/portal/requests');
+    await page.goto(portalUrl('/portal/requests'));
     await expect(page.getByText(/Anforderung|Anfrage/i).first()).toBeVisible({ timeout: 5000 });
   });
 
   test('Portal: Formulare', async ({ page }) => {
     await loginAsMandant(page, page.request);
-    await page.goto('/portal/forms');
+    await page.goto(portalUrl('/portal/forms'));
     await expect(page.getByText(/Formular/i).first()).toBeVisible({ timeout: 5000 });
   });
 
   test('Portal: Rechnungen', async ({ page }) => {
     await loginAsMandant(page, page.request);
-    await page.goto('/portal/invoices');
+    await page.goto(portalUrl('/portal/invoices'));
     await expect(page.getByText(/Rechnung|Zahlung/i).first()).toBeVisible({ timeout: 5000 });
   });
 
   test('Portal: Termine', async ({ page }) => {
     await loginAsMandant(page, page.request);
-    await page.goto('/portal/appointments');
+    await page.goto(portalUrl('/portal/appointments'));
     await expect(page.getByText(/Termin|Appointment/i).first()).toBeVisible({ timeout: 5000 });
   });
 
   test('Portal: Stammdaten', async ({ page }) => {
     await loginAsMandant(page, page.request);
-    await page.goto('/portal/stammdaten');
+    await page.goto(portalUrl('/portal/stammdaten'));
     await expect(page.getByText(/Stammdaten|Änderung/i).first()).toBeVisible({ timeout: 5000 });
   });
 
   test('Portal: Einstellungen', async ({ page }) => {
     await loginAsMandant(page, page.request);
-    await page.goto('/portal/settings');
+    await page.goto(portalUrl('/portal/settings'));
     await expect(page.getByText(/Einstellung|Benachrichtigung/i).first()).toBeVisible({
       timeout: 5000,
     });
@@ -287,7 +288,7 @@ test.describe.serial('Portal: Mandanten-Login & Features', () => {
 // ===========================================================================
 test.describe('Öffentliche Seiten & Cross-Cutting', () => {
   test('GwG-Onboarding (öffentlich)', async ({ page }) => {
-    await page.goto('/gwg-onboarding');
+    await page.goto(portalUrl('/gwg-onboarding'));
     await expect(page.locator('body')).toBeVisible();
   });
 

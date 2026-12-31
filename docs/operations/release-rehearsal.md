@@ -61,9 +61,10 @@ cd taxtronik
 Erwartung:
 
 - `doctor` endet ohne `FEHLT`.
-- App/Worker/n8n starten.
+- Kanzlei, Portal, Worker und n8n starten.
 - Admin-Account wird provisioniert.
 - Login und TOTP-Einrichtung funktionieren.
+- `/portal/login` antwortet unter der Portaladresse, unter der Kanzleiadresse mit 404.
 - SMTP-Test-Mail kommt an.
 
 ## Schritt 4: Betriebs-Surface prüfen

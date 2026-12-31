@@ -9,7 +9,6 @@ vi.mock('@/server/rate-limit', () => ({ getClientIp: () => '127.0.0.1' }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn() } }));
 vi.mock('@taxtronik/storage', () => ({
   MAX_UPLOAD_BYTES: 25 * 1024 * 1024,
-  streamObject: vi.fn(),
   fetchObjectBytes: vi.fn(),
   sanitizeFilenameForHeader: (value: string) => value,
 }));
@@ -45,18 +44,19 @@ function fixture() {
   let savedDocument: Record<string, unknown> = {};
   let savedVersion: Record<string, unknown> = {};
   const tx = {
+    $queryRaw: vi.fn(async () => []),
     document: {
       create: vi.fn(async ({ data }) => (savedDocument = { id: 'document-1', ...data })),
       findFirst: vi.fn(async () => ({ ...savedDocument, versions: [savedVersion] })),
     },
     documentVersion: {
       create: vi.fn(async ({ data }) => (savedVersion = { id: 'version-1', ...data })),
-      updateMany: vi.fn(async ({ where, data }) => {
-        if (!Object.entries(where).every(([key, value]) => savedVersion[key] === value))
-          return { count: 0 };
-        Object.assign(savedVersion, data);
-        return { count: 1 };
-      }),
+      findFirst: vi.fn(async ({ where }) =>
+        Object.entries(where).every(([key, value]) => savedVersion[key] === value)
+          ? savedVersion
+          : null,
+      ),
+      update: vi.fn(async ({ data }) => Object.assign(savedVersion, data)),
     },
     powerOfAttorney: { findFirst: vi.fn(async () => null) },
   };

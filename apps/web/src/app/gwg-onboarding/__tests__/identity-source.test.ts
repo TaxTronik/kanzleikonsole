@@ -1,46 +1,20 @@
+// Fachkatalog: GWG-SELF-ONBOARDING-001, GWG-IDENTIFICATION-EVIDENCE-001
+// Welche Datei zum Formular gehört und das Protokoll dazu prüft `gwg-gast-dateien.test.ts`.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { guestDb } from './gast-datenbank';
 
 const m = vi.hoisted(() => ({
-  findInvite: vi.fn(),
-  expireInvite: vi.fn(),
-  currentInvite: vi.fn(),
-  withSystemContext: vi.fn(),
-  revalidateInvite: vi.fn(),
   ipLimit: vi.fn(),
   tokenLimit: vi.fn(),
-  loadSource: vi.fn(),
   readBytes: vi.fn(),
-  audit: vi.fn(),
   logError: vi.fn(),
 }));
 vi.mock('next/headers', () => ({ headers: vi.fn(async () => new Headers()) }));
-vi.mock('@taxtronik/storage', () => ({
-  prepareBytesCommitWithTier: vi.fn(),
-  commitPreparedBytes: vi.fn(),
-  deleteObjectVersion: vi.fn(),
-  recoverPreparedBytesCommit: vi.fn(),
-  MAX_UPLOAD_BYTES: 25 * 1024 * 1024,
-}));
-vi.mock('@taxtronik/db', () => ({ withSystemContext: m.withSystemContext }));
-vi.mock('@/server/container', () => ({ evidenceService: { record: m.audit } }));
-vi.mock('@/server/documents/upload-helpers', () => ({
-  createPendingDocumentWithVersion: vi.fn(),
-  finalizePendingDocumentVersion: vi.fn(),
-}));
-vi.mock('@/server/gwg-onboarding/invite-lifecycle', () => ({
-  revalidateOpenGwgInviteRevisionTx: m.revalidateInvite,
-  claimCurrentGwgInviteSubmitTx: vi.fn(),
-}));
-vi.mock('@/server/gwg/document-folders', () => ({
-  ensureGwgRootFolderTx: vi.fn(),
-  ensureGwgPersonFolderTx: vi.fn(),
-}));
+vi.mock('@taxtronik/storage', () => ({ MAX_UPLOAD_BYTES: 25 * 1024 * 1024 }));
+vi.mock('@taxtronik/db/tenant-context', () => import('./gast-datenbank'));
 vi.mock('@/server/auth/rbac', async () => ({
   // F-03: echtes Fehler-Mapping statt Nachbau (toActionError, Fehlerklassen).
   ...(await import('@/server/actions/to-action-error')),
-}));
-vi.mock('@/server/db/prisma-owner', () => ({
-  prismaOwner: { gwgOnboardingInvite: { findFirst: m.findInvite, updateMany: m.expireInvite } },
 }));
 vi.mock('@/server/rate-limit', () => ({
   checkRateLimit: m.tokenLimit,
@@ -49,218 +23,130 @@ vi.mock('@/server/rate-limit', () => ({
 }));
 vi.mock('@/server/gwg/identity-source', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/server/gwg/identity-source')>()),
-  loadIdentitySourceTx: m.loadSource,
   readIdentitySourceBytes: m.readBytes,
 }));
 vi.mock('@/server/logger', () => ({ log: { error: m.logError, warn: vi.fn() } }));
-vi.mock('@/server/notifications/service', () => ({ notifyMany: vi.fn() }));
 
 import { loadOnboardingIdentitySourceAction } from '../actions';
 import { GENERIC_TOKEN_ERROR, hashInviteToken } from '@/server/gwg-onboarding/service';
 import { IdentitySourceStorageError } from '@/server/gwg/identity-source';
 
 const DOCUMENT_ID = '11111111-1111-4111-8111-111111111111';
-const OTHER_UPLOAD_ID = '22222222-2222-4222-8222-222222222222';
 const TOKEN = 'valid-secret-invitation-token';
 const input = { token: TOKEN, documentId: DOCUMENT_ID };
-const tx = { gwgOnboardingInvite: { findFirst: m.currentInvite } };
 const unavailable = {
   ok: false,
   error:
     'Die Datei ist nicht verfügbar. Bitte manuell weiterarbeiten oder die Einladung neu laden.',
 };
-function invite() {
-  return {
-    id: 'invite-1',
-    tenantId: 'tenant-from-token',
-    clientId: 'client-from-token',
-    status: 'STARTED',
-    expiresAt: new Date('2099-01-01T00:00:00Z'),
-    uploadedDocuments: [{ id: DOCUMENT_ID }],
-  };
-}
+const source = {
+  documentId: DOCUMENT_ID,
+  title: 'Ausweis',
+  mimeType: 'image/png',
+  versionId: 'current-version',
+  bucket: 'gwg',
+  key: 'datei',
+  storageVersionId: 'fassung',
+  sha256: '07'.repeat(32),
+  sizeBytes: '8',
+  pdfPageCount: null,
+};
+
 beforeEach(() => {
   vi.resetAllMocks();
   m.ipLimit.mockResolvedValue({ ok: true });
   m.tokenLimit.mockResolvedValue({ ok: true });
-  m.findInvite.mockResolvedValue(invite());
-  m.expireInvite.mockResolvedValue({ count: 1 });
-  m.withSystemContext.mockImplementation(
-    async (_tenant: string, work: (value: typeof tx) => unknown) => work(tx),
-  );
-  m.revalidateInvite.mockResolvedValue(true);
-  m.currentInvite.mockResolvedValue({
-    uploadedDocuments: [{ id: DOCUMENT_ID }],
-    gwgCheck: { idDocuments: [] },
-  });
-  m.loadSource.mockResolvedValue({
-    documentId: DOCUMENT_ID,
-    mimeType: 'image/png',
-    version: { id: 'current-version' },
-  });
   m.readBytes.mockResolvedValue(Buffer.from('original'));
+  guestDb.reset();
+  guestDb.answer('gwg_guest_invite', {
+    inviteId: 'invite-1',
+    tenantId: 'tenant-1',
+    pendingDocumentIds: [],
+  });
+  guestDb.answer('gwg_guest_identity_source', source);
 });
 
 describe('GWG-SELF-ONBOARDING-001 / GWG-IDENTIFICATION-EVIDENCE-001: token-bound source access', () => {
-  it('revalidates before reading the current allowed IDs and scopes the source to the token tenant/client', async () => {
+  it('asks the database for this one document under the token and requests the audit entry', async () => {
     expect(await loadOnboardingIdentitySourceAction(input)).toEqual({
       ok: true,
       base64: Buffer.from('original').toString('base64'),
       mimeType: 'image/png',
       versionId: 'current-version',
     });
-    expect(m.findInvite).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { tokenHash: hashInviteToken(TOKEN) } }),
-    );
-    expect(m.withSystemContext).toHaveBeenCalledWith('tenant-from-token', expect.any(Function));
-    expect(m.revalidateInvite).toHaveBeenCalledWith(tx, {
-      tenantId: 'tenant-from-token',
-      clientId: 'client-from-token',
-      inviteId: 'invite-1',
-      tokenHash: hashInviteToken(TOKEN),
-      now: expect.any(Date),
-    });
-    expect(m.currentInvite).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: 'invite-1', tenantId: 'tenant-from-token', tokenHash: hashInviteToken(TOKEN) },
-      }),
-    );
-    // D-08: Uploads der Einladung nur über den Fremdschlüssel und nur finalisiert.
-    expect(m.currentInvite.mock.calls[0]![0].select).toEqual({
-      uploadedDocuments: {
-        where: { versions: { some: { scanStatus: 'CLEAN' } } },
-        select: { id: true },
+    expect(guestDb.calls).toEqual([
+      { hash: hashInviteToken(TOKEN), transaction: 1, name: 'gwg_guest_invite', values: [false] },
+      {
+        hash: hashInviteToken(TOKEN),
+        transaction: 1,
+        name: 'gwg_guest_identity_source',
+        values: [DOCUMENT_ID, true],
       },
-      // Abgelöste Nachweise gehören nicht mehr zum Formular.
-      gwgCheck: {
-        select: { idDocuments: { where: { supersededAt: null }, select: { documentId: true } } },
-      },
-    });
-    expect(m.revalidateInvite.mock.invocationCallOrder[0]).toBeLessThan(
-      m.currentInvite.mock.invocationCallOrder[0]!,
-    );
-    expect(m.currentInvite.mock.invocationCallOrder[0]).toBeLessThan(
-      m.loadSource.mock.invocationCallOrder[0]!,
-    );
-    expect(m.loadSource).toHaveBeenCalledWith(tx, {
-      tenantId: 'tenant-from-token',
-      clientId: 'client-from-token',
-      documentId: DOCUMENT_ID,
-    });
-    expect(m.audit).toHaveBeenCalledWith(
-      tx,
+    ]);
+    expect(m.readBytes).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
-        action: 'gwg.identity.source.view',
-        actorType: 'CLIENT_CONTACT',
-        actorId: null,
-        after: {
-          clientId: 'client-from-token',
-          inviteId: 'invite-1',
-          versionId: 'current-version',
-        },
+        version: expect.objectContaining({
+          storageBucket: 'gwg',
+          storageVersionId: 'fassung',
+          sha256: Buffer.alloc(32, 7),
+          sizeBytes: 8n,
+        }),
       }),
     );
   });
-  it('allows a currently bound original from the check even when it is not a new invite upload', async () => {
-    m.currentInvite.mockResolvedValue({
-      uploadedDocuments: [],
-      gwgCheck: { idDocuments: [{ documentId: DOCUMENT_ID }, { documentId: null }] },
-    });
-    expect(await loadOnboardingIdentitySourceAction(input)).toMatchObject({ ok: true });
-  });
-  it.each(['CANCELLED', 'EXPIRED', 'SUBMITTED'])(
-    'rejects a closed %s invite before entering the tenant transaction',
-    async (status) => {
-      m.findInvite.mockResolvedValue({ ...invite(), status });
-      expect(await loadOnboardingIdentitySourceAction(input)).toEqual(unavailable);
-      expect(m.withSystemContext).not.toHaveBeenCalled();
-      expect(m.readBytes).not.toHaveBeenCalled();
-    },
-  );
-  it('rejects a due invite with a status-bound expiry CAS', async () => {
-    m.findInvite.mockResolvedValue({ ...invite(), expiresAt: new Date('2000-01-01') });
+
+  it('rejects a closed invite before asking for a source and does not log it as an error', async () => {
+    guestDb.answer('gwg_guest_invite', null);
     expect(await loadOnboardingIdentitySourceAction(input)).toEqual(unavailable);
-    expect(m.expireInvite).toHaveBeenCalledWith({
-      where: {
-        id: 'invite-1',
-        status: { in: ['PENDING', 'STARTED'] },
-        expiresAt: { lte: expect.any(Date) },
-      },
-      data: { status: 'EXPIRED' },
-    });
+    expect(guestDb.names()).toEqual(['gwg_guest_invite']);
     expect(m.readBytes).not.toHaveBeenCalled();
+    expect(m.logError).not.toHaveBeenCalled();
   });
-  it('rejects a canceled, replaced or stale revision detected under the lifecycle lock', async () => {
-    m.revalidateInvite.mockResolvedValue(false);
+
+  it('says that the virus scan is still running before asking for a source', async () => {
+    guestDb.answer('gwg_guest_invite', { inviteId: 'invite-1', pendingDocumentIds: [DOCUMENT_ID] });
     expect(await loadOnboardingIdentitySourceAction(input)).toEqual({
       ok: false,
-      error: GENERIC_TOKEN_ERROR,
+      error: expect.stringMatching(/^Die Virenprüfung einer Datei läuft noch/),
     });
-    expect(m.currentInvite).not.toHaveBeenCalled();
-    expect(m.loadSource).not.toHaveBeenCalled();
+    expect(guestDb.names()).toEqual(['gwg_guest_invite']);
+    expect(m.readBytes).not.toHaveBeenCalled();
   });
-  it.each([
-    null,
-    { uploadedDocuments: [], gwgCheck: null },
-    {
-      uploadedDocuments: [{ id: OTHER_UPLOAD_ID }],
-      gwgCheck: { idDocuments: [{ documentId: null }] },
-    },
-  ])(
-    'rejects a foreign/unbound source using the current relation, not the earlier invite snapshot: %o',
-    async (current) => {
-      m.currentInvite.mockResolvedValue(current);
-      expect(await loadOnboardingIdentitySourceAction(input)).toEqual({
-        ok: false,
-        error: GENERIC_TOKEN_ERROR,
-      });
-      expect(m.loadSource).not.toHaveBeenCalled();
-      expect(m.readBytes).not.toHaveBeenCalled();
-    },
-  );
-  it('does not expose unavailable or unclean document contents', async () => {
-    m.loadSource.mockResolvedValue(null);
+
+  it('does not reveal why the database releases no source', async () => {
+    guestDb.answer('gwg_guest_identity_source', null);
     expect(await loadOnboardingIdentitySourceAction(input)).toEqual({
       ok: false,
       error: GENERIC_TOKEN_ERROR,
     });
     expect(m.readBytes).not.toHaveBeenCalled();
-    expect(m.audit).not.toHaveBeenCalled();
   });
+
   // Der Abruf wird wie im Kanzleibereich mit der Freigabe der Quelle
   // protokolliert; die Datei wird erst nach der Transaktion gelesen.
-  it('reads the file only after the transaction with permission, source and audit has ended', async () => {
-    const steps: string[] = [];
-    m.withSystemContext.mockImplementation(
-      async (_tenant: string, work: (value: typeof tx) => unknown) => {
-        const result = await work(tx);
-        steps.push('commit');
-        return result;
-      },
-    );
-    m.audit.mockImplementation(async () => void steps.push('audit'));
-    m.readBytes.mockImplementation(async () => {
-      steps.push('read');
-      return Buffer.from('original');
-    });
-    expect(await loadOnboardingIdentitySourceAction(input)).toMatchObject({ ok: true });
-    expect(steps).toEqual(['audit', 'commit', 'read']);
+  it('reads no file unless the transaction with permission and audit is committed', async () => {
+    guestDb.loseCommitOf(1);
+    expect(await loadOnboardingIdentitySourceAction(input)).toEqual(unavailable);
+    expect(guestDb.names()).toContain('gwg_guest_identity_source');
+    expect(m.readBytes).not.toHaveBeenCalled();
   });
-  it.each(['lookup', 'bytes'])(
-    'hides raw %s errors and audits only a source that was released',
-    async (failure) => {
-      if (failure === 'lookup')
-        m.findInvite.mockRejectedValue(new Error('database password / internal hostname'));
-      else m.readBytes.mockRejectedValue(new Error('object hash mismatch / secret storage key'));
-      expect(await loadOnboardingIdentitySourceAction(input)).toEqual(unavailable);
-      expect(m.audit).toHaveBeenCalledTimes(failure === 'lookup' ? 0 : 1);
-      // F-05: the raw cause stays in the server log only.
-      expect(m.logError).toHaveBeenCalledWith(
-        expect.objectContaining({ action: 'loadIdentitySource' }),
-        'gwg-onboarding: Ausweisquelle nicht geladen',
-      );
-    },
-  );
+
+  it.each(['lookup', 'bytes'])('hides raw %s errors', async (failure) => {
+    const raw = new Error('database password / internal hostname');
+    if (failure === 'lookup')
+      guestDb.answer('gwg_guest_invite', () => {
+        throw raw;
+      });
+    else m.readBytes.mockRejectedValue(raw);
+    expect(await loadOnboardingIdentitySourceAction(input)).toEqual(unavailable);
+    // F-05: the raw cause stays in the server log only.
+    expect(m.logError).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'loadIdentitySource', err: raw.message }),
+      'gwg-onboarding: Ausweisquelle nicht geladen',
+    );
+    expect(JSON.stringify(m.logError.mock.calls)).not.toContain(TOKEN);
+  });
+
   it('F-05 reports an unreadable object store as temporary, not as unavailable evidence', async () => {
     m.readBytes.mockRejectedValue(
       new IdentitySourceStorageError(new Error('connect ETIMEDOUT seaweedfs:8333')),
@@ -270,7 +156,6 @@ describe('GWG-SELF-ONBOARDING-001 / GWG-IDENTIFICATION-EVIDENCE-001: token-bound
       error:
         'Die Ausweisdatei kann gerade nicht geladen werden. Bitte versuchen Sie es in einigen Minuten erneut.',
     });
-    expect(m.audit).toHaveBeenCalledTimes(1);
     expect(m.logError).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'loadIdentitySource',
@@ -279,11 +164,7 @@ describe('GWG-SELF-ONBOARDING-001 / GWG-IDENTIFICATION-EVIDENCE-001: token-bound
       'gwg-onboarding: Ausweisdatei im Dokumentenspeicher nicht lesbar',
     );
   });
-  it('does not log a closed invitation as an error', async () => {
-    m.findInvite.mockResolvedValue({ ...invite(), status: 'SUBMITTED' });
-    expect(await loadOnboardingIdentitySourceAction(input)).toEqual(unavailable);
-    expect(m.logError).not.toHaveBeenCalled();
-  });
+
   it.each(['ip', 'token'])(
     'rate-limits %s requests before token lookup and storage access',
     async (limiter) => {
@@ -292,7 +173,7 @@ describe('GWG-SELF-ONBOARDING-001 / GWG-IDENTIFICATION-EVIDENCE-001: token-bound
         ok: false,
         error: 'Zu viele Abrufe. Bitte später erneut versuchen.',
       });
-      expect(m.findInvite).not.toHaveBeenCalled();
+      expect(guestDb.calls).toEqual([]);
       expect(m.readBytes).not.toHaveBeenCalled();
       if (limiter === 'ip') expect(m.tokenLimit).not.toHaveBeenCalled();
       else
@@ -302,6 +183,7 @@ describe('GWG-SELF-ONBOARDING-001 / GWG-IDENTIFICATION-EVIDENCE-001: token-bound
         );
     },
   );
+
   it('rejects malformed IDs/tokens before any rate or source IO', async () => {
     expect(
       await loadOnboardingIdentitySourceAction({ token: 'short', documentId: DOCUMENT_ID }),
@@ -310,6 +192,6 @@ describe('GWG-SELF-ONBOARDING-001 / GWG-IDENTIFICATION-EVIDENCE-001: token-bound
       await loadOnboardingIdentitySourceAction({ ...input, documentId: 'other-client/document' }),
     ).toEqual({ ok: false, error: GENERIC_TOKEN_ERROR });
     expect(m.ipLimit).not.toHaveBeenCalled();
-    expect(m.findInvite).not.toHaveBeenCalled();
+    expect(guestDb.calls).toEqual([]);
   });
 });

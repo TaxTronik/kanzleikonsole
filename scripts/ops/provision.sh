@@ -210,8 +210,8 @@ one_click_has_only_owned_containers() {
     name="$(docker inspect --format '{{.Name}}' "$id" 2>/dev/null || true)"
     name="${name#/}"
     case "$name" in
-      taxtronik-postgres|taxtronik-redis|taxtronik-seaweedfs|taxtronik-seaweedfs-init|taxtronik-clamav|\
-      taxtronik-app|taxtronik-backup-dir-init|taxtronik-worker|taxtronik-lesedienst|taxtronik-migrate|taxtronik-n8n|taxtronik-n8n-runner|\
+      taxtronik-postgres|taxtronik-redis|taxtronik-redis-portal|taxtronik-seaweedfs|taxtronik-seaweedfs-init|taxtronik-clamav|\
+      taxtronik-app|taxtronik-portal|taxtronik-backup-dir-init|taxtronik-worker|taxtronik-lesedienst|taxtronik-migrate|taxtronik-n8n|taxtronik-n8n-runner|\
       taxtronik-risk-layer|taxtronik-eric-bridge|taxtronik-traefik) ;;
       *) return 1 ;;
     esac
@@ -420,7 +420,8 @@ write_initial_setup_plan() {
     # nie ein Paar an. Zuletzt, damit der oeffentliche Teil erst erscheint, wenn
     # alles andere geschrieben ist.
     tcms_external_keypair_anlegen
-    dienst_print_public_key_entry tcms
+    dienst_portal_sichern tcms
+    dienst_print_eintraege tcms
   fi
 }
 
@@ -589,7 +590,7 @@ configure_initial_deployment_interactive() {
   esac
 
   while :; do
-    read -rp 'Kanzlei-/Mitarbeiterportal (vollstaendige Domain, z. B. portal.taxtronik.de): ' _SETUP_STAFF_HOST || true
+    read -rp 'Kanzlei-/Mitarbeiterportal (vollstaendige Domain, z. B. kanzlei.taxtronik.de): ' _SETUP_STAFF_HOST || true
     _SETUP_STAFF_HOST="${_SETUP_STAFF_HOST,,}"
     valid_public_fqdn "$_SETUP_STAFF_HOST" && break
     warn "Domain des Kanzlei-/Mitarbeiterportals ist ungueltig."

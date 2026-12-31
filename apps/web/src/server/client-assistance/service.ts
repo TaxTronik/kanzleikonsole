@@ -1,9 +1,8 @@
 import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { withTenantContext, type TxClient, type TenantContext } from '@taxtronik/db';
-import { staffActionGuard } from '@/server/actions/staff-action';
-import { portalActionGuard } from '@/server/actions/portal-action';
-import { assertClientAccessTx, ActionError } from '@/server/auth/rbac';
+import { ActionError } from '@/server/actions/action-error';
+import type { SurfaceAccess } from '@/server/actions/surface-access';
 import { evidenceService } from '@/server/container';
 import {
   CASE_DEFINITIONS,
@@ -13,10 +12,15 @@ import {
   type CaseField,
   CASE_KINDS,
 } from './definitions';
-import { assistanceSnapshotHash, buildAssistanceSnapshot, DOCX_VERSION_WHERE } from './snapshot';
+import {
+  assistanceSnapshotHash,
+  buildAssistanceSnapshot,
+  caseFields,
+  DOCX_VERSION_WHERE,
+} from './snapshot';
 import { checkPortalWriteLimit } from '@/server/rate-limit';
 
-export type Surface = 'staff' | 'portal';
+export type Surface = SurfaceAccess['surface'];
 export function assistanceDocumentWhere(surface: Surface, tenantId: string, clientId: string) {
   return {
     tenantId,
@@ -44,15 +48,11 @@ const inputSchema = z.object({
   sourceVersionId: z.union([z.uuid(), z.literal('')]).optional(),
 });
 type AssistanceInput = z.infer<typeof inputSchema>;
-export async function assistanceAccess(surface: Surface, kind: CaseKind, clientId: string) {
-  const guard =
-    surface === 'staff'
-      ? await staffActionGuard({ module: caseModule(kind) })
-      : await portalActionGuard({ module: caseModule(kind) });
+export async function assistanceAccess(access: SurfaceAccess, kind: CaseKind, clientId: string) {
+  const guard = await access.guard({ module: caseModule(kind) });
   if (!guard.ok) throw new ActionError(guard.error);
   const guardMutationTx = async (tx: TxClient) => {
-    if ('staffId' in guard) await assertClientAccessTx(tx, guard.session, clientId);
-    else if (guard.clientId !== clientId) throw new ActionError('Kein Zugriff.');
+    await guard.assertClientTx(tx, clientId);
     const client = await tx.client.findFirst({
       where: {
         id: clientId,
@@ -68,18 +68,18 @@ export async function assistanceAccess(surface: Surface, kind: CaseKind, clientI
   return { ctx: guard.ctx, guardMutationTx };
 }
 export async function withAssistance<T>(
-  surface: Surface,
+  access: SurfaceAccess,
   kind: CaseKind,
   clientId: string,
   fn: (tx: TxClient, ctx: TenantContext) => Promise<T>,
 ): Promise<T> {
-  const access = await assistanceAccess(surface, kind, clientId);
-  return withTenantContext(access.ctx, async (tx) => {
-    await access.guardMutationTx(tx);
-    return fn(tx, access.ctx);
+  const { ctx, guardMutationTx } = await assistanceAccess(access, kind, clientId);
+  return withTenantContext(ctx, async (tx) => {
+    await guardMutationTx(tx);
+    return fn(tx, ctx);
   });
 }
-async function recordRevisionTx(tx: TxClient, ctx: TenantContext, id: string) {
+export async function recordRevisionTx(tx: TxClient, ctx: TenantContext, id: string) {
   const item = await tx.clientAssistanceCase.findUniqueOrThrow({ where: { id } });
   const occurredAt = new Date();
   const snapshot = buildAssistanceSnapshot(item, occurredAt);
@@ -97,6 +97,7 @@ async function recordRevisionTx(tx: TxClient, ctx: TenantContext, id: string) {
       sourceVersionId: item.sourceDocumentVersionId,
       externalVersionId: item.externalDocumentVersionId,
     },
+    select: { id: true },
   });
 }
 
@@ -125,8 +126,18 @@ async function selectedAssistanceSourceHashTx(
   return Buffer.from(version.sha256).toString('hex');
 }
 
+/**
+ * Hält den Vorgang bis zum Ende der Transaktion fest, damit die danach gelesene Fassung gilt.
+ * Der Portalprozess darf `revision` im UPDATE nicht vergleichen (ACCESS-TENANT-RLS-001).
+ */
+async function lockAssistanceCaseTx(tx: TxClient, id: string): Promise<void> {
+  await tx.$queryRaw`
+    SELECT id FROM public.client_assistance_case WHERE id = ${id}::uuid FOR NO KEY UPDATE`;
+}
+
 async function previousAssistanceCaseTx(tx: TxClient, ctx: TenantContext, input: AssistanceInput) {
   if (!input.id) return null;
+  await lockAssistanceCaseTx(tx, input.id);
   const previous = await tx.clientAssistanceCase.findFirst({
     where: {
       id: input.id,
@@ -167,9 +178,7 @@ async function assertPreviousAssistanceSourceTx(
 }
 
 function assistanceFields(previous: AssistanceCase | null, input: AssistanceInput): CaseField[] {
-  return previous
-    ? (previous.schemaSnapshot as unknown as { fields: CaseField[] }).fields
-    : CASE_DEFINITIONS[input.kind].fields;
+  return previous ? caseFields(previous.schemaSnapshot) : CASE_DEFINITIONS[input.kind].fields;
 }
 
 function assistanceSourceId(
@@ -243,11 +252,11 @@ async function persistAssistanceCaseTx(
   data: ReturnType<typeof assistanceMutation>['data'],
 ): Promise<string> {
   if (previous) {
-    const updated = await tx.clientAssistanceCase.updateMany({
-      where: { id: previous.id, revision: input.expectedRevision },
+    await tx.clientAssistanceCase.update({
+      where: { id: previous.id },
       data,
+      select: { id: true },
     });
-    if (updated.count !== 1) throw new ActionError('Konkurrierende Änderung.');
     return previous.id;
   }
   const created = await tx.clientAssistanceCase.create({
@@ -259,13 +268,15 @@ async function persistAssistanceCaseTx(
       schemaSnapshot: JSON.parse(JSON.stringify(CASE_DEFINITIONS[input.kind])),
       ...data,
     },
+    select: { id: true },
   });
   return created.id;
 }
 
-export async function saveAssistance(surface: Surface, raw: unknown): Promise<{ id: string }> {
+export async function saveAssistance(access: SurfaceAccess, raw: unknown): Promise<{ id: string }> {
+  const { surface } = access;
   const input = inputSchema.parse(raw);
-  return withAssistance(surface, input.kind, input.clientId, async (tx, ctx) => {
+  return withAssistance(access, input.kind, input.clientId, async (tx, ctx) => {
     await assertAssistanceWriteLimit(surface, ctx.actorId);
     const sourceHash = await selectedAssistanceSourceHashTx(tx, surface, ctx, input);
     const previous = await previousAssistanceCaseTx(tx, ctx, input);
@@ -292,73 +303,6 @@ export async function saveAssistance(surface: Surface, raw: unknown): Promise<{ 
     return { id };
   });
 }
-export async function reviewAssistance(raw: unknown) {
-  const input = z
-    .object({
-      id: z.uuid(),
-      clientId: z.uuid(),
-      kind: z.enum(CASE_KINDS),
-      expectedRevision: z.number().int(),
-      decision: z.enum(['REVIEWED', 'RETURNED']),
-      note: z.string().trim().min(1).max(5000),
-    })
-    .parse(raw);
-  return withAssistance('staff', input.kind, input.clientId, async (tx, ctx) => {
-    const item = await tx.clientAssistanceCase.findFirst({
-      where: {
-        id: input.id,
-        clientId: input.clientId,
-        kind: input.kind,
-        revision: input.expectedRevision,
-      },
-    });
-    if (!item || !['SUBMITTED', 'REVIEWED'].includes(item.status))
-      throw new ActionError('Vorgang nicht zur Prüfung verfügbar.');
-    if (item.status === 'REVIEWED' && input.decision === 'REVIEWED')
-      throw new ActionError(
-        'Diese Fassung wurde bereits geprüft. Für Änderungen eine Korrektur anfordern.',
-      );
-    for (const versionId of [item.sourceDocumentVersionId, item.externalDocumentVersionId].filter(
-      (id): id is string => Boolean(id),
-    )) {
-      if (
-        !(await tx.documentVersion.findFirst({
-          where: {
-            id: versionId,
-            scanStatus: 'CLEAN',
-            scanCompletedAt: { not: null },
-            document: assistanceDocumentWhere('staff', ctx.tenantId, input.clientId),
-          },
-          select: { id: true },
-        }))
-      )
-        throw new ActionError('Eine gebundene Dokumentfassung ist nicht verfügbar.');
-    }
-    const revision = item.revision + 1;
-    const updated = await tx.clientAssistanceCase.updateMany({
-      where: { id: item.id, revision: item.revision },
-      data: {
-        status: input.decision,
-        reviewNote: input.note,
-        reviewedByStaff: ctx.actorId,
-        revision,
-      },
-    });
-    if (updated.count !== 1) throw new ActionError('Konkurrierende Änderung.');
-    await recordRevisionTx(tx, ctx, item.id);
-    await evidenceService.record(tx, {
-      tenantId: ctx.tenantId,
-      actorType: 'STAFF',
-      actorId: ctx.actorId,
-      action: 'client_assistance.reviewed',
-      resourceType: 'client_assistance_case',
-      resourceId: item.id,
-      after: { revision, decision: input.decision, note: input.note },
-    });
-    return { id: item.id };
-  });
-}
-
 // Exakter Stringvergleich wie zuvor, aber in konstanter Zeit, damit
 // Hashvergleiche einheitlich über timingSafeEqual laufen.
 function sameStoredHash(candidate: string, stored: string | null): boolean {
@@ -368,7 +312,8 @@ function sameStoredHash(candidate: string, stored: string | null): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export async function reimportAssistance(surface: Surface, raw: unknown) {
+export async function reimportAssistance(access: SurfaceAccess, raw: unknown) {
+  const { surface } = access;
   const input = z
     .object({
       id: z.uuid(),
@@ -379,9 +324,10 @@ export async function reimportAssistance(surface: Surface, raw: unknown) {
       confirmed: z.literal(true),
     })
     .parse(raw);
-  return withAssistance(surface, input.kind, input.clientId, async (tx, ctx) => {
+  return withAssistance(access, input.kind, input.clientId, async (tx, ctx) => {
     if (surface === 'portal' && !(await checkPortalWriteLimit(ctx.actorId!)).ok)
       throw new ActionError('Zu viele Änderungen. Bitte später erneut versuchen.');
+    await lockAssistanceCaseTx(tx, input.id);
     const item = await tx.clientAssistanceCase.findFirst({
       where: {
         id: input.id,
@@ -408,8 +354,8 @@ export async function reimportAssistance(surface: Surface, raw: unknown) {
     const hash = Buffer.from(version.sha256).toString('hex');
     if (sameStoredHash(hash, item.externalDocumentHash))
       throw new ActionError('Diese unveränderten Word-Inhalte sind bereits die aktuelle Fassung.');
-    const changed = await tx.clientAssistanceCase.updateMany({
-      where: { id: item.id, revision: input.expectedRevision },
+    await tx.clientAssistanceCase.update({
+      where: { id: item.id },
       data: {
         revision: item.revision + 1,
         status: 'SUBMITTED',
@@ -420,8 +366,8 @@ export async function reimportAssistance(surface: Surface, raw: unknown) {
         confirmedAt: new Date(),
         submittedByContact: surface === 'portal' ? ctx.actorId : item.submittedByContact,
       },
+      select: { id: true },
     });
-    if (changed.count !== 1) throw new ActionError('Konkurrierende Änderung. Bitte neu laden.');
     await recordRevisionTx(tx, ctx, item.id);
     await evidenceService.record(tx, {
       tenantId: ctx.tenantId,

@@ -299,7 +299,10 @@ export function analyzeMigrationLedger({ repository, ledgerRows, phase = 'after-
 
   for (const row of ledgerRows) {
     if (row.finished_at === null && row.rolled_back_at === null) {
-      errors.push(`unvollstaendige Migration: ${row.migration_name}`);
+      errors.push(
+        `unvollstaendige Migration: ${row.migration_name}; ob sie uebernommen wurde, ist unklar ` +
+          '(Grund oben). Ablauf: docs/operations/day-2-operations.md, Abschnitt "Abgebrochene Migration"',
+      );
       continue;
     }
     if (row.finished_at === null || row.rolled_back_at !== null) continue;

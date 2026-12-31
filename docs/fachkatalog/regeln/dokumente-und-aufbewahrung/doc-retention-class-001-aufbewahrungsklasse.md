@@ -54,8 +54,11 @@ code_refs:
   - apps/web/src/server/documents/retag.ts
   - apps/web/src/app/staff/(protected)/mailbox/actions.ts
   - packages/db/prisma/migrations/20260801003520_document_type_retention_years/migration.sql
+  - packages/db/prisma/migrations/20261230234900_kontakt_nur_eigene_angaben/migration.sql
+  - packages/db/prisma/migrations/20261231100250_trigger_ohne_geschlossene_tabellen/migration.sql
 test_refs:
   - packages/db/src/__tests__/tcms-gwg-aufbewahrung.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-dokumente.test.ts
   - packages/storage/src/__tests__/retention.test.ts
   - apps/web/src/app/api/staff/documents/commit/__tests__/route-toctou.test.ts
   - apps/web/src/server/inbox/__tests__/accept-attachment.test.ts
@@ -164,6 +167,15 @@ Schutzstufe über eine Carrier-Klassifikation. `service.ts` akzeptiert bei GOBD
 nur sechs, acht oder zehn Jahre, berechnet jahresende-basiert den Stichtag und
 verwendet für unbekannte GOBD-Klassifikationen zehn Jahre. Die Migration
 erzwingt konsistente Intervalle je Schutzstufe in der Datenbank.
+
+Legt der Portal-Prozess ein Dokument für einen Kontakt an, trägt es noch kein Ende der
+Aufbewahrung; die Policy `document_contact_insert` weist jede Angabe ab (30. Dezember 2026,
+ungeprüfter Entwurf). Der Worker setzt es zusammen mit dem Ergebnis der Virenprüfung und dem Lock
+am Objekt: acht Jahre bei einem Beleg, zehn bei einer Steuerunterlage, gerechnet vom Upload oder von
+der Fassung des Belegassistenten. Bei dessen Ausgaben folgt die Klasse aus der Art des Vorgangs
+(Verfahrensdokumentation Steuerunterlage, sonst Beleg); ein Dokument anderer Klasse bindet
+`app.guard_assistance_output` nicht. Ein Kontakt verkürzt oder verlängert die Aufbewahrung damit auch
+mit eigenem SQL nicht (`angriff-kontakt-dokumente.test.ts`, `upload-abschluss-db.test.ts`).
 
 ## Bekannte Abweichungen und Grenzen
 

@@ -29,12 +29,11 @@ export const internePrueftermine: KontrollbuchQuelle<Row, Prisma.TaxNoticeWhereI
   aktiv: (quellen) => quellen.taxNotices,
   where(k) {
     // Immer offen: kein Rückschau-Zweig, auch nicht ohne `nurOffene`.
-    const offen: Prisma.TaxNoticeWhereInput = {
+    const offen = k.sichtbar<Prisma.TaxNoticeWhereInput>({
       appealDeadline: null,
       internalRiskDeadline: { lte: k.horizont },
       deadlineCalculationStatus: { in: ['MANUAL_REVIEW', 'RISK_ONLY'] },
-      ...k.visibleClient,
-    };
+    });
     return { fenster: offen, offen, offenVorbehalt: null, erledigt: null, erledigtVorbehalt: null };
   },
   query: (tx, where, seite) =>

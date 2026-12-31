@@ -6,9 +6,8 @@
 // sendResearchToN8n: re-anonymisiert alle (ggf. editierten) Vorschaufelder noch
 //   einmal als Sicherheitsnetz, persistiert RiskResearchRequest (mit Mapping für die
 //   spätere De-Anonymisierung) und reiht das n8n-Event ein.
-// receiveResearchResult / receiveTenantResearchResult: Inbound von n8n —
-//   Korrelation → automatische Zuordnung + De-Anonymisierung; sonst NEU in der
-//   Ablage.
+// receiveTenantResearchResult: Inbound von n8n — Korrelation → automatische
+//   Zuordnung + De-Anonymisierung; sonst NEU in der Ablage.
 // assignResultToMarkingTx: Zuordnung von Hand (Vorschläge dafür: ./suggest).
 // =============================================================================
 
@@ -22,7 +21,6 @@ import {
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import { requireWritableRiskAnalysisTx } from '@taxtronik/db/risk-analysis';
 import { filterStaffAccessClientTx } from '@taxtronik/db/staff-client-access';
-import { prismaOwner } from '@/server/db/prisma-owner';
 import { enqueueN8nEvent, type N8nEnqueueResult } from '@/server/n8n/outbox';
 import {
   claimN8nCallbackReceipt,
@@ -379,8 +377,10 @@ export async function sendResearchToN8n(
   // darstellen. Der Auftrag bleibt als nachvollziehbare Historie erhalten,
   // bekommt aber einen ehrlichen FAILED-Status; die Action zeigt die konkrete
   // Setup-Ursache an. PENDING ist bereits durable und wird ggf. reconciled.
+  // Als Systemprozess: Über den Zugriff entschied die Transaktion oben. Entfiel er seither,
+  // scheiterte sonst dieser Vermerk und verdeckte die Ursache.
   if (delivery.status !== 'PENDING') {
-    await withTenantContext(ctx, (tx) =>
+    await withSystemContext(ctx.tenantId, (tx) =>
       tx.riskResearchRequest.update({
         where: { id: prepared.requestId },
         data: { status: 'FAILED' },
@@ -395,14 +395,12 @@ export async function sendResearchToN8n(
 
 export interface InboundResult {
   researchRequestId?: string | null;
-  tenantId?: string | null;
   title?: string | null;
   body: string;
   source?: string | null;
 }
 
 const RESEARCH_CORRELATION_SELECT = {
-  tenantId: true,
   markingId: true,
   title: true,
   mapping: true,
@@ -412,7 +410,6 @@ const RESEARCH_CORRELATION_SELECT = {
 } as const;
 
 interface ResearchCorrelation {
-  tenantId: string;
   markingId: string | null;
   title: string | null;
   mapping: unknown;
@@ -443,27 +440,6 @@ async function mayNotifyResearchRecipient(
 }
 
 /**
- * Nimmt ein n8n-Ergebnis über den Legacy-Callback entgegen (ohne
- * authentifizierten Tenant, ohne User-Session). Korrelation über
- * researchRequestId: automatische Zuordnung + De-Anonymisierung. Ohne
- * Korrelation: NEU in der Ablage (Tenant aus Payload).
- */
-export async function receiveResearchResult(
-  input: InboundResult,
-  callbackReceipt?: N8nCallbackReceiptKey,
-): Promise<{ resultId: string; duplicate: boolean } | null> {
-  // S-01: Der Legacy-Callback kennt den Tenant erst über die Korrelations-ID;
-  // diese mandantenübergreifende Auflösung liest der Owner-Client (BYPASSRLS).
-  const correlation = input.researchRequestId
-    ? await prismaOwner.riskResearchRequest.findUnique({
-        where: { id: input.researchRequestId },
-        select: RESEARCH_CORRELATION_SELECT,
-      })
-    : null;
-  return storeResearchResult(input, correlation, callbackReceipt);
-}
-
-/**
  * Nimmt ein n8n-Ergebnis für den bereits authentifizierten Tenant entgegen
  * (v1-Callback). S-01: Die Korrelation liest die App-Rolle im SYSTEM-Kontext
  * dieses Tenants; eine unbekannte oder tenantfremde Korrelations-ID ist nicht
@@ -485,15 +461,15 @@ export async function receiveTenantResearchResult(
     );
     if (!correlation) return null;
   }
-  return storeResearchResult({ ...input, tenantId }, correlation, callbackReceipt);
+  return storeResearchResult(tenantId, input, correlation, callbackReceipt);
 }
 
 async function storeResearchResult(
+  tenantId: string,
   input: InboundResult,
   correlation: ResearchCorrelation | null,
   callbackReceipt?: N8nCallbackReceiptKey,
 ): Promise<{ resultId: string; duplicate: boolean } | null> {
-  let tenantId = input.tenantId ?? null;
   let markingId: string | null = null;
   let body = input.body;
   let title = input.title ?? null;
@@ -503,7 +479,6 @@ async function storeResearchResult(
   let hrefAnalysisId: string | null = null;
 
   if (correlation) {
-    tenantId = correlation.tenantId;
     markingId = correlation.markingId;
     body = deanonymize(input.body, (correlation.mapping as Record<string, string>) ?? {});
     recipientStaffId = correlation.createdById;
@@ -514,14 +489,12 @@ async function storeResearchResult(
     if (!title && correlation.title) title = correlation.title;
   }
 
-  if (!tenantId) return null; // ohne Tenant nicht zuordenbar
-
   // Dieser Callback ist ein eigener mutierender Einstieg (ohne Staff-Session).
   // Deshalb muss er den tenantweiten Schalter selbst erzwingen; ein versteckter
   // Navigationspunkt oder der Action-Guard der Subsumtions-Seiten reicht hier
-  // nicht aus. `null` wird von beiden Callback-Routen als nicht zuordenbar
-  // abgelehnt, ohne Status oder Ergebnis zu persistieren. S-01: gelesen über
-  // die App-Rolle im SYSTEM-Kontext des Tenants.
+  // nicht aus. Bei `null` weist die Callback-Route das Ergebnis als nicht
+  // zuordenbar ab, ohne Status oder Ergebnis zu persistieren. S-01: gelesen
+  // über die App-Rolle im SYSTEM-Kontext des Tenants.
   const modules = await withSystemContext(tenantId, (tx) => readBooleanTenantModules(tx, tenantId));
   if (!modules.risk) return null;
 

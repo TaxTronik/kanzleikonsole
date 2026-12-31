@@ -10,8 +10,6 @@ export {
   DEFAULT_SEGMENT_LIMITS,
   TsaAnchorError,
   genesisCursor,
-  type AuditEventInput,
-  type RecordedEvent,
   type AnchorLatestOptions,
   type AnchorLatestResult,
   type VerificationResult,
@@ -21,6 +19,7 @@ export {
   type SegmentLimits,
   type SegmentOutcome,
 } from './service';
+export type { AuditEventInput, RecordedEvent } from './recorder';
 export {
   IMMEDIATE_ANCHOR_ACTIONS,
   tenantsDueForAnchoring,

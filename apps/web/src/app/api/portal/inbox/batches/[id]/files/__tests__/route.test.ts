@@ -1,15 +1,15 @@
 // Fachkatalog: PORTAL-INBOX-SUBMISSION-001, DOC-UPLOAD-JOURNAL-001
 // =============================================================================
 // F-03: Der Anlagen-Upload des Mandantenposteingangs ordnet Ablehnungen des
-// Storage-Pakets über Fehlerklasse und `reason` ein (UploadRejectedError,
-// StoredObjectError), nicht über den Meldungstext. Antworten und Statuscodes
+// Storage-Pakets über Fehlerklasse und `reason` ein (UploadRejectedError),
+// nicht über den Meldungstext. Antworten und Statuscodes
 // bleiben unverändert; ein Fremdfehler mit passendem Meldungspräfix wird nicht
 // mehr als Ablehnung ausgegeben.
 // =============================================================================
 
 import { NextRequest, NextResponse } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { StoredObjectError, UploadRejectedError } from '@taxtronik/storage/errors';
+import { UploadRejectedError } from '@taxtronik/storage/errors';
 
 const h = vi.hoisted(() => ({ stage: vi.fn(), logError: vi.fn() }));
 
@@ -38,14 +38,15 @@ vi.mock('@/server/documents/upload-helpers', () => ({
 vi.mock('@/server/logger', () => ({ log: { error: h.logError } }));
 // Echte Fehlerklassen des Staging-Moduls; nur der Upload selbst ist ersetzt.
 vi.mock('@taxtronik/db', () => ({ withTenantContext: vi.fn() }));
-vi.mock('@/server/documents/storage-compensation', () => ({ compensateStorageCommit: vi.fn() }));
+vi.mock('@/server/mail/kick', () => ({ kickJob: vi.fn() }));
 vi.mock('@/server/inbox/access', () => ({ assertActivePortalInboxIdentityTx: vi.fn() }));
 vi.mock('@/server/inbox/staging-upload', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/server/inbox/staging-upload')>()),
   stageInboxAttachment: h.stage,
 }));
 
-import { InboxUploadError, InboxUploadPolicyError } from '@/server/inbox/staging-upload';
+import { JournaledUploadError } from '@taxtronik/db/journaled-upload';
+import { InboxUploadPolicyError } from '@/server/inbox/staging-upload';
 import { POST } from '../route';
 
 const BATCH_ID = '11111111-1111-4111-8111-111111111111';
@@ -66,40 +67,26 @@ beforeEach(() => {
 describe('Posteingang-Upload: Fehlerabbildung nach Fehlerklasse (F-03)', () => {
   it.each([
     [
-      'infizierte Datei',
-      new InboxUploadError('prepare', new UploadRejectedError('INFECTED', 'infiziert')),
+      'verschlüsselte PDF',
+      new JournaledUploadError('prepare', new InboxUploadPolicyError('ENCRYPTED_PDF')),
       422,
       { error: 'file_blocked' },
     ],
     [
       'zu große Datei',
-      new InboxUploadError('prepare', new UploadRejectedError('TOO_LARGE', 'zu groß')),
+      new JournaledUploadError('prepare', new UploadRejectedError('TOO_LARGE', 'zu groß')),
       413,
       { error: 'upload_limit' },
     ],
     [
-      'zu großes Objekt beim Wiederaufnehmen',
-      new InboxUploadError(
-        'commit',
-        new StoredObjectError('TOO_LARGE', 'Objekt überschreitet das Limit.'),
-        'attachment-1',
-      ),
-      413,
-      { error: 'upload_limit', retryable: true, attachmentId: 'attachment-1' },
-    ],
-    [
-      'nicht verfügbarer Virenscan',
-      new InboxUploadError(
-        'commit',
-        new UploadRejectedError('SCAN_ERROR', 'ClamAV-Scan fehlgeschlagen.'),
-        'attachment-1',
-      ),
-      503,
-      { error: 'scan_unavailable', retryable: true, attachmentId: 'attachment-1' },
+      'geschlossener Entwurf',
+      new JournaledUploadError('commit', new InboxUploadPolicyError('BATCH_UNAVAILABLE')),
+      409,
+      { error: 'batch_unavailable' },
     ],
     [
       'Mengenlimit des Stapels',
-      new InboxUploadError('prepare', new InboxUploadPolicyError('LIMIT')),
+      new JournaledUploadError('prepare', new InboxUploadPolicyError('LIMIT')),
       413,
       { error: 'upload_limit' },
     ],
@@ -113,10 +100,10 @@ describe('Posteingang-Upload: Fehlerabbildung nach Fehlerklasse (F-03)', () => {
     expect(h.logError).not.toHaveBeenCalled();
   });
 
-  it.each(['TOO_LARGE: Fremdtext', 'INFECTED: Fremdtext', 'SCAN_ERROR: Fremdtext'])(
+  it.each(['TOO_LARGE: Fremdtext', 'INFECTED: Fremdtext'])(
     'ordnet einen Fremdfehler „%s“ nicht nach seinem Meldungstext ein',
     async (message) => {
-      h.stage.mockRejectedValueOnce(new InboxUploadError('prepare', new Error(message)));
+      h.stage.mockRejectedValueOnce(new JournaledUploadError('prepare', new Error(message)));
 
       const response = await upload();
 

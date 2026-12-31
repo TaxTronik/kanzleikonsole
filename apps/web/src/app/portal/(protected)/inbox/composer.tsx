@@ -28,8 +28,6 @@ type ComposerMode = { kind: 'new' } | { kind: 'reply'; threadId: string };
 
 interface UploadFailure {
   error?: string;
-  attachmentId?: string;
-  retryable?: boolean;
 }
 
 const UPLOAD_INTERRUPTED =
@@ -58,13 +56,11 @@ export function InboxComposer({
   const [files, setFiles] = useState<File[]>([]);
   const [batchId, setBatchId] = useState<string | null>(null);
   const uploadedIndexes = useRef(new Set<number>());
-  const resumeIds = useRef(new Map<number, string>());
 
   /** Danach überträgt das nächste Senden alle Dateien in einem neuen Entwurf. */
   function forgetDraft(): void {
     setBatchId(null);
     uploadedIndexes.current.clear();
-    resumeIds.current.clear();
   }
 
   async function discardDraft(): Promise<boolean> {
@@ -130,26 +126,19 @@ export function InboxComposer({
       setProgress(`Anlage ${index + 1} von ${files.length} wird sicher geprüft und übertragen.`);
       const body = new FormData();
       body.set('file', file);
-      const resumeId = resumeIds.current.get(index);
-      if (resumeId) body.set('resumeAttachmentId', resumeId);
       const response = await fetch(`/api/portal/inbox/batches/${activeBatchId}/files`, {
         method: 'POST',
         body,
       });
       const payload = (await response.json().catch(() => null)) as UploadFailure | null;
       if (!response.ok) {
-        if (payload?.error === 'batch_unavailable') {
-          forgetDraft();
-        } else if (payload?.retryable && payload.attachmentId) {
-          resumeIds.current.set(index, payload.attachmentId);
-        }
+        if (payload?.error === 'batch_unavailable') forgetDraft();
         const reason = uploadErrorText(response.status, payload, UPLOAD_INTERRUPTED);
         setResult(filesFailure(`${file.name}: ${reason}`, 'CONFLICT'));
         setProgress('');
         return false;
       }
       uploadedIndexes.current.add(index);
-      resumeIds.current.delete(index);
     }
     setProgress(files.length ? 'Alle Anlagen wurden geprüft und sicher entgegengenommen.' : '');
     return true;

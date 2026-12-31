@@ -89,6 +89,10 @@ async function createFixture(db: PgClient) {
      VALUES ($1, $2, $3, $4, 'Replay appointment', '[]'::jsonb)`,
     [requestId, tenantId, clientId, contactId],
   );
+  // Das Portal öffnet sich erst mit der Freigabe; die GwG-Schranke davor ist hier nicht Thema.
+  await db.query('SET LOCAL session_replication_role = replica');
+  await db.query('UPDATE public.client SET allow_active = true WHERE id = $1', [clientId]);
+  await db.query('SET LOCAL session_replication_role = origin');
   return { tenantId, clientId, staffId, contactId, requestId };
 }
 

@@ -20,6 +20,8 @@ describe('ActionForm', () => {
     expect(html).toContain('class="card p-6"');
     expect(html).toContain('name="period"');
     expect(html).not.toContain('role="alert"');
+    // Nach „Zurück“ setzt der Browser keine alten Eingaben ein (e2e: 33-zurueck.spec.ts).
+    expect(html).toContain('autoComplete="off"');
   });
 
   it('zeigt Fehler als Zusammenfassung mit Feldverknüpfung', () => {

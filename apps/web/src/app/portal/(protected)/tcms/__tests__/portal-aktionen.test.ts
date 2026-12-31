@@ -53,7 +53,7 @@ vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('next/navigation', () => ({ redirect: h.redirect }));
-vi.mock('@/server/tcms/aktion', () => ({
+vi.mock('@/server/tcms/portal-aktion', () => ({
   tcmsPortalAktion: vi.fn(async (spec: Record<string, unknown>) => {
     h.spec = spec;
     return h.ergebnis;
@@ -62,7 +62,6 @@ vi.mock('@/server/tcms/aktion', () => ({
 // Ablage-Modul mit echtem Dateifeld, aber ohne Dokumentenpipeline.
 vi.mock('@/server/actions/audit', () => ({}));
 vi.mock('@/server/documents/journaled-upload', () => ({}));
-vi.mock('@/server/documents/upload-helpers', () => ({}));
 vi.mock('@/server/rate-limit', () => ({}));
 vi.mock('@/server/settings/portal-features', () => ({}));
 vi.mock('@/server/tcms/portal/anlagen', async (original) => ({
@@ -71,7 +70,7 @@ vi.mock('@/server/tcms/portal/anlagen', async (original) => ({
   portalNachweisAblegen: h.nachweisAblegen,
   portalAblageKontext: h.kontext,
 }));
-// Verknüpfungen (TCMS-NACHWEIS-001) ohne Datenbank; Ablauf aus nachweis-aktion.ts echt.
+// Verknüpfungen (TCMS-NACHWEIS-001) ohne Datenbank; Ablauf aus nachweis-binden.ts echt.
 vi.mock('@/server/tcms/durchfuehrung/verweis', () => ({
   nachweisVerknuepfenTx: vi.fn(),
   nachweisVerknuepfungBestaetigen: h.bestaetigen,
@@ -79,7 +78,7 @@ vi.mock('@/server/tcms/durchfuehrung/verweis', () => ({
   meldungsAnlagenFreigeben: h.meldungFreigeben,
 }));
 vi.mock('@/server/tcms/kanzlei-personen', () => ({ zustaendigePersonenTx: h.ansprech }));
-// Meldevorgang (kk-tcms-s10nach) ohne Datenbank; Ablauf aus meldung.ts echt.
+// Meldevorgang ohne Datenbank; Ablauf aus meldung.ts echt.
 vi.mock('@/server/tcms/portal/meldevorgang', async (original) => ({
   ...(await original<typeof import('@/server/tcms/portal/meldevorgang')>()),
   meldevorgangBeanspruchen: h.beanspruchen,
@@ -196,7 +195,7 @@ beforeEach(() => {
     schluessel,
     token: 'lease-1',
   }));
-  // Markiert in eigener Lease (kk-tcms-fix4: `false` = Lease verloren, nicht senden).
+  // Markiert in eigener Lease (`false` = Lease verloren, nicht senden).
   h.gesendet.mockResolvedValue(true);
   h.nachfuehren.mockResolvedValue(true);
   h.nachweisAblegen.mockImplementation(async (_g, f: File) => ({
@@ -606,12 +605,11 @@ describe('portalAnlagenHochladenAction', () => {
       const verknuepft = { verknuepfungId: VERKNUEPFUNG, verweis: {} };
       h.nachweisAblegen
         .mockResolvedValueOnce(verknuepft)
-        .mockRejectedValueOnce(new UploadRejectedError('INFECTED', 'Eicar'))
+        .mockRejectedValueOnce(new UploadRejectedError('TOO_LARGE', 'zu groß'))
         .mockResolvedValueOnce(verknuepft);
       const { rufe, lauf } = await hochladen(() => ({ nachweis: { id: NACHWEIS } }));
       await expect(lauf).resolves.toEqual({
-        warnung:
-          '2 von 3 Dateien hochgeladen. Nicht hochgeladen: b.csv – Die Datei wurde vom Virenscanner abgewiesen.',
+        warnung: '2 von 3 Dateien hochgeladen. Nicht hochgeladen: b.csv – Die Datei ist zu groß.',
       });
       expect(namen(rufe)).toEqual([
         'portalAufgabeLesen',
@@ -647,9 +645,9 @@ describe('portalAnlagenHochladenAction', () => {
     });
 
     it('jede Datei abgewiesen: Fehler je Datei, kein Erfolg', async () => {
-      h.nachweisAblegen.mockRejectedValue(new UploadRejectedError('INFECTED', 'Eicar'));
+      h.nachweisAblegen.mockRejectedValue(new UploadRejectedError('TOO_LARGE', 'zu groß'));
       const { lauf } = await hochladen(() => ({ nachweis: { id: NACHWEIS } }));
-      const text = 'Die Datei wurde vom Virenscanner abgewiesen.';
+      const text = 'Die Datei ist zu groß.';
       await expect(lauf).resolves.toEqual({
         ok: false,
         error: `a.csv – ${text} b.csv – ${text} c.csv – ${text}`,
@@ -762,7 +760,7 @@ describe('portalEreignisMeldenAction', () => {
         anlagen: [expect.objectContaining({ dateiname: 'plan.csv', sha256: 'cd'.repeat(32) })],
         zusageAenderungen: true,
         benachrichtigen: { id: DEMO.leon, name: 'Leon Mustermann' },
-        // kk-tcms-s10nach: Idempotenzschlüssel des Formulars.
+        // Idempotenzschlüssel des Formulars.
         idempotenzSchluessel: SCHLUESSEL,
       },
     });

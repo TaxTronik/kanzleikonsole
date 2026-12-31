@@ -8,7 +8,7 @@ const h = vi.hoisted(() => ({ instanz: vi.fn() }));
 vi.mock('@/server/auth/client-page-access', () => ({
   requireClientPageAccess: async () => ({ user: { tenantId: 'tenant-1', staffId: 'staff-1' } }),
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn() }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: vi.fn() }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: (_ctx: unknown, run: (tx: unknown) => unknown) =>
     run({

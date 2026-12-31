@@ -143,7 +143,7 @@ cleanup() {
   local rc=$?
   rm -rf "$TMP" 2>/dev/null || true
   if [[ $TARGET_CREATED == 1 ]]; then
-    psql_db postgres -q -c "DROP DATABASE $TARGET_DB" || rc=1
+    psql_db postgres -q -c "DROP DATABASE $TARGET_DB WITH (FORCE)" || rc=1
   fi
   exit "$rc"
 }
@@ -158,9 +158,15 @@ count_rows() {
 # -----------------------------------------------------------------------------
 # 1./2. Ziel-DB frisch anlegen. Rollen sind cluster-global → schon vorhanden.
 # -----------------------------------------------------------------------------
+# Sie enthaelt gleich alle Daten: Hinein kommt nur die App-Rolle fuer Assertion B, keine
+# andere Rolle. template0, weil eine Sitzung an template1 das Anlegen verhinderte.
 info "Ziel-DB '$TARGET_DB' neu anlegen…"
-psql_db postgres -q -v VERBOSITY=verbose -c "CREATE DATABASE $TARGET_DB"
+psql_db postgres -q -v VERBOSITY=verbose \
+  -c "CREATE DATABASE $TARGET_DB TEMPLATE template0 ALLOW_CONNECTIONS false"
 TARGET_CREATED=1
+psql_db postgres -q -c "REVOKE ALL ON DATABASE $TARGET_DB FROM PUBLIC" \
+  -c "GRANT CONNECT ON DATABASE $TARGET_DB TO taxtronik_app" \
+  -c "ALTER DATABASE $TARGET_DB ALLOW_CONNECTIONS true"
 
 # -----------------------------------------------------------------------------
 # 3. Dump der Quelle erzeugen (echter runner-Code, lokaler Datei-Sink).
@@ -207,6 +213,11 @@ done
 # Audit-Tabellen und SECURITY-DEFINER-Funktionen nicht verloren gehen.
 # -----------------------------------------------------------------------------
 info "Assertion B: App-Rolle und sicherheitskritische ACLs prüfen…"
+
+fremde="$(psql_db "$TARGET_DB" -tA -c "SELECT string_agg(rolname, ', ') FROM pg_catalog.pg_roles
+  WHERE NOT rolsuper AND rolcanlogin AND rolname <> 'taxtronik_app'
+    AND pg_catalog.has_database_privilege(oid, '$TARGET_DB', 'CONNECT')")"
+[[ -z "$fremde" ]] || die "Die Kopie der Datenbank steht offen fuer: $fremde"
 
 ACL_STATE="$(psql_db "$TARGET_DB" -tA <<'SQL'
 SELECT concat_ws('|',

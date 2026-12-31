@@ -1,6 +1,6 @@
 // =============================================================================
 // Festschreibung Fakturierung (DB-Invariante, iter85) — Pflicht in CI
-// Fachkatalog: INV-LIFECYCLE-FREEZE-001
+// Fachkatalog: INV-LIFECYCLE-FREEZE-001, INV-TIME-ENTRY-CLAIM-001, ACCESS-TENANT-RLS-001
 //
 // GoB-Kern: Nach Verlassen von DRAFT sind die geschäftlichen Felder einer
 // Rechnung und ihre Positionen unveränderlich, Statusübergänge folgen einer
@@ -553,20 +553,47 @@ describeWithDatabase(
       await expect(owner.invoice.count({ where: { stornoOfId: originalId } })).resolves.toBe(1);
     });
 
-    it('Parallel-Abrechnung: invoiceId:null-Claim kann nur von einer Rechnung gewonnen werden', async () => {
-      const invoiceA = await makeInvoice();
-      const invoiceB = await makeInvoice();
-      const entry = await owner.timeEntry.create({
+    const makeTimeEntry = (data: { clientId: string | null; invoiceId?: string }) =>
+      owner.timeEntry.create({
         data: {
           tenantId,
           staffId,
-          clientId,
-          description: 'Parallel abrechenbar',
+          description: 'Beratung',
           startedAt: new Date('2026-06-01T08:00:00Z'),
           endedAt: new Date('2026-06-01T08:10:00Z'),
           billable: true,
+          ...data,
         },
       });
+
+    it('INV-TIME-ENTRY-CLAIM-001: Die Rechnung eines Zeiteintrags gehört zum selben Mandanten', async () => {
+      const invoiceId = await makeInvoice();
+      const other = await owner.client.create({
+        data: { tenantId, kind: 'NATPERS', name: 'Mandant Beispiel' },
+      });
+      const foreign = { sqlState: '23503', constraint: 'time_entry_invoice_id_fkey' };
+      const internal = { sqlState: '23514', meldung: 'time_entry_invoice_needs_client' };
+
+      await dbAbgewiesen(makeTimeEntry({ clientId: other.id, invoiceId }), foreign);
+      await dbAbgewiesen(makeTimeEntry({ clientId: null, invoiceId }), internal);
+      const { id } = await makeTimeEntry({ clientId, invoiceId });
+      const move = (target: string | null) =>
+        owner.timeEntry.update({ where: { id }, data: { clientId: target } });
+      await dbAbgewiesen(move(other.id), foreign);
+      await dbAbgewiesen(move(null), internal);
+
+      // Ein gelöschter Entwurf gibt die Zeit frei; der Mandant bleibt.
+      await owner.invoice.delete({ where: { id: invoiceId } });
+      await expect(owner.timeEntry.findUniqueOrThrow({ where: { id } })).resolves.toMatchObject({
+        clientId,
+        invoiceId: null,
+      });
+    });
+
+    it('Parallel-Abrechnung: invoiceId:null-Claim kann nur von einer Rechnung gewonnen werden', async () => {
+      const invoiceA = await makeInvoice();
+      const invoiceB = await makeInvoice();
+      const entry = await makeTimeEntry({ clientId });
 
       const claim = (invoiceId: string) =>
         owner.$transaction((tx) =>

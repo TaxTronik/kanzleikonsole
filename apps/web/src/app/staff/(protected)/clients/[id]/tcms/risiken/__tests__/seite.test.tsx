@@ -58,7 +58,7 @@ function seite(staffId: string = DEMO.anna) {
     session: { user: { tenantId: DEMO.tenant, staffId } },
     akteur: {},
     mandantId: DEMO.talwind,
-    mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH', datevNo: null },
+    mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH' },
     basis: BASIS,
   };
 }
@@ -368,7 +368,7 @@ describe('Risikoinventar – Detail', () => {
     expect(optionen).toEqual(['bitte wählen', 'Jana Beispiel (Geschäftsführerin)']);
   });
 
-  it('kk-tcms-s11: gesetzliche Vertretung ohne Portalzugang nicht wählbar, mit Hinweis; ohne jeden Zugang gesperrt', async () => {
+  it('gesetzliche Vertretung ohne Portalzugang nicht wählbar, mit Hinweis; ohne jeden Zugang gesperrt', async () => {
     kontext.kontaktRollen.push({
       kontaktId: DEMO.murat,
       rolle: 'GESETZLICHER_VERTRETER',
@@ -551,7 +551,7 @@ describe('Risikoinventar – Zustände', () => {
   });
 });
 
-// kk-tcms-qual (s9-Rest): Titel, Beschreibungen und Begründungen der Risiken
+// Titel, Beschreibungen und Begründungen der Risiken
 // mit Richtungsmarken bleiben isoliert (Inventar und Detail).
 describe('Risiken – Richtungsisolation', () => {
   it.each(['EC-UST-01', 'EC-UST-02', 'EC-VER-01'])('Inventar und Detail %s', async (code) => {

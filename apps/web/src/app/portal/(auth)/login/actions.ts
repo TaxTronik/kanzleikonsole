@@ -3,26 +3,19 @@
 import { z } from 'zod';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { ANMELDEGRENZEN } from '@/lib/anfragegrenzen';
+import { requireProzess } from '@/lib/prozess';
 import { DEFAULT_RETURN_TO, PORTAL_RETURN_TO_MAX, safeReturnTo } from '@/lib/return-to';
-import { antiTimingDelay, requestMagicLink, verifyMagicLink } from '@/server/auth/magic-link';
+import { requestMagicLink, verifyMagicLink } from '@/server/auth/magic-link';
 import { writePortalSession } from '@/server/auth/portal-session';
 import { checkMagicLinkEntryLimit } from '@/server/auth/magic-link-entry';
-import { prismaOwner } from '@/server/db/prisma-owner';
 import { checkIpOrGlobalLimit, emailRateLimitKey, getClientIp } from '@/server/rate-limit';
-import { parseFormData } from '@/server/actions/form-data';
+import { formularPasst, parseFormData } from '@/server/actions/form-data';
 
 const MAGIC_LINK_REQUEST_LIMIT = { max: 5, windowSec: 900 };
-/**
- * S-03: Ohne Client-IP deckelt diese Versandobergrenze die Login-Mails aller
- * Self-Service-Anfragen. 100 je 15 min entspricht der bisherigen globalen
- * Quote, zählt aber nur tatsächlich versendete Mails: Ausschöpfen verlangt
- * mindestens 20 verschiedene existierende Portal-Adressen (je Adresse höchstens
- * fünf Anfragen je 15 min) statt beliebiger Anfragen.
- */
-const MAGIC_LINK_MAIL_CEILING_WITHOUT_IP = { max: 100, windowSec: 900 };
 
 const RequestSchema = z.object({
-  email: z.string().email(),
+  email: z.string().email().max(320),
   tenantSlug: z.string().min(1).max(100).default('default'),
   // Rücksprungziel aus dem Proxy-Redirect (?returnTo=…); wird bis in die
   // Magic-Link-URL durchgereicht und überall via safeReturnTo geerdet.
@@ -31,6 +24,8 @@ const RequestSchema = z.object({
 
 export interface RequestLinkResult {
   ok: boolean;
+  /** Gerade läuft kein Versand; gilt für jede Adresse. */
+  delayed?: boolean;
   error?: string;
 }
 
@@ -38,7 +33,8 @@ export async function requestMagicLinkAction(
   _prev: RequestLinkResult | null,
   formData: FormData,
 ): Promise<RequestLinkResult> {
-  const parsed = parseFormData(RequestSchema, formData);
+  requireProzess('portal');
+  const parsed = parseFormData(RequestSchema, formData, { grenzen: ANMELDEGRENZEN });
   if (!parsed.ok) {
     return { ok: false, error: 'Bitte gültige E-Mail-Adresse eingeben.' };
   }
@@ -60,24 +56,14 @@ export async function requestMagicLinkAction(
     };
   }
 
-  const tenant = await prismaOwner.tenant.findFirst({
-    where: { slug: parsed.data.tenantSlug },
-  });
-  if (!tenant) {
-    // Anti-Enumeration: gleicher Erfolgshinweis und dasselbe Antwortfenster
-    // wie bei gültigem Tenant (requestMagicLink wartet es in jedem Zweig ab).
-    await antiTimingDelay();
-    return { ok: true };
-  }
-
   const returnTo = safeReturnTo('portal', parsed.data.returnTo);
-  await requestMagicLink({
-    tenantId: tenant.id,
+  const { delayed } = await requestMagicLink({
+    tenantSlug: parsed.data.tenantSlug,
     email: parsed.data.email,
     returnTo: returnTo === DEFAULT_RETURN_TO.portal ? undefined : returnTo,
-    ...(ip ? {} : { mailCeiling: MAGIC_LINK_MAIL_CEILING_WITHOUT_IP }),
+    withoutIp: !ip,
   });
-  return { ok: true };
+  return { ok: true, ...(delayed ? { delayed } : {}) };
 }
 
 export interface VerifyResult {
@@ -90,6 +76,7 @@ export async function verifyMagicLinkAction(
   token: string,
   contactId?: string,
 ): Promise<VerifyResult> {
+  requireProzess('portal');
   if (!token) return { ok: false, error: 'Token fehlt.' };
 
   const limit = await checkMagicLinkEntryLimit(await headers(), 'verify');
@@ -101,10 +88,10 @@ export async function verifyMagicLinkAction(
     };
   }
 
-  const result = await verifyMagicLink(token, contactId);
-  if (!result) return { ok: false, error: 'Link ungültig oder abgelaufen.' };
+  const secret = await verifyMagicLink(token, contactId);
+  if (!secret) return { ok: false, error: 'Link ungültig oder abgelaufen.' };
 
-  await writePortalSession(result.contact);
+  await writePortalSession(secret);
 
   return { ok: true };
 }
@@ -117,6 +104,8 @@ export async function verifyMagicLinkAction(
  * mehr vorab, und ein Doppel-Render der Server-Component ist harmlos.
  */
 export async function confirmMagicLinkAction(formData: FormData): Promise<void> {
+  requireProzess('portal');
+  if (!formularPasst(formData, ANMELDEGRENZEN)) redirect('/portal/login/verify?status=invalid');
   const token = String(formData.get('token') ?? '');
   const contactId = String(formData.get('contactId') ?? '') || undefined;
   const returnTo = safeReturnTo('portal', formData.get('returnTo'));

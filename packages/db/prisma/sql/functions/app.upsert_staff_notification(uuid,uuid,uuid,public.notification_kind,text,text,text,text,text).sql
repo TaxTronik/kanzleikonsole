@@ -35,27 +35,15 @@ BEGIN
       USING ERRCODE = 'invalid_parameter_value';
   END IF;
   IF NOT scope.resource_was_found THEN
-    RAISE EXCEPTION 'Bekannte Notification-Ressource existiert nicht im Tenant-Scope (%:%)',
+    -- Auch ein Vorgang ohne aktuellen Zugriff der auslösenden Person: Die Meldung
+    -- unterscheidet verborgen und unbekannt nicht.
+    RAISE EXCEPTION 'Notification-Ressource nicht vorhanden oder ohne Zugriff (%:%)',
       p_resource_type, p_resource_id
-      USING ERRCODE = 'foreign_key_violation';
+      USING ERRCODE = 'insufficient_privilege';
   END IF;
   IF p_client_id IS NOT NULL AND p_client_id IS DISTINCT FROM scope.resolved_client_id THEN
     RAISE EXCEPTION 'Notification.client_id widerspricht dem bekannten Fachobjekt'
       USING ERRCODE = 'foreign_key_violation';
-  END IF;
-
-  -- Auslösende Person: aktueller Zugriff wie in notification_insert und den
-  -- restriktiven Dokument-Policies.
-  IF NOT app.notification_recipient_has_access(p_tenant_id, actor_id, scope.resolved_client_id)
-     OR (
-       p_resource_type = 'document'
-       AND NOT (
-         app.document_payroll_scope_allowed(p_tenant_id, p_resource_id)
-         AND app.mandate_artifact_document_allowed(p_tenant_id, p_resource_id)
-       )
-     ) THEN
-    RAISE EXCEPTION 'Kein aktueller Zugriff auf den Mandanten des Hinweises'
-      USING ERRCODE = 'insufficient_privilege';
   END IF;
 
   -- Empfänger: immer eine Person dieser Kanzlei. FOR KEY SHARE hält das Konto bis

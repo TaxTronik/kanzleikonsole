@@ -9,6 +9,10 @@
 // Das deckt sowohl bereits konsumierte als auch nie konsumierte Rows ab —
 // nach 7 Tagen ist der Token in beiden Fällen wertlos.
 //
+// Ebenso die Anforderungen von Bestätigungscodes zu Vollmachten
+// (poa_signing_code): Ihr Link gilt höchstens 72 Stunden
+// (POA-SIGNING-CONFIRMATION-001), danach zählt sie niemand mehr.
+//
 // Idempotent: bei doppelter Ausführung pro Tag ist die zweite ein no-op.
 //
 // S-01: Mandantenübergreifende Wartung abgelaufener Tokens über den
@@ -30,7 +34,13 @@ export const magicLinkCleanupWorker = createWorker<ChecksJob>(
     const result = await prismaOwner.magicLink.deleteMany({
       where: { expiresAt: { lt: cutoff } },
     });
-    log.info({ deleted: result.count, cutoff: cutoff.toISOString() }, 'magic-link-cleanup');
+    const poaCodes = await prismaOwner.poaSigningCode.deleteMany({
+      where: { requestedAt: { lt: cutoff } },
+    });
+    log.info(
+      { deleted: result.count, poaCodes: poaCodes.count, cutoff: cutoff.toISOString() },
+      'magic-link-cleanup',
+    );
   },
   { connection },
 );

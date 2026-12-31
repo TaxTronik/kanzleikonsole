@@ -39,7 +39,7 @@ if (process.env['NODE_ENV'] === 'production') {
   console.error('[seed] FATAL: Dev-Seed darf NICHT in Produktion laufen.');
   console.error('[seed] NODE_ENV=production erkannt — Abbruch.');
   console.error('[seed] Für Production-Provisioning (Tenant + Admin, KEINE Demodaten):');
-  console.error('[seed]   TENANT_NAME=… ADMIN_EMAIL=… pnpm --filter @taxtronik/db provision');
+  console.error('[seed]   TENANT_NAME=… ADMIN_EMAIL=… ./taxtronik deploy');
   process.exit(1);
 }
 

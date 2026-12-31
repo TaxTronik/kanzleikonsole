@@ -1,12 +1,12 @@
 import { requireStaffPage } from '@/server/auth/staff-page';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { ContextEditor } from './editor';
 export default async function ContextPage() {
   const session = await requireStaffPage({ admin: true });
   const { tenantId, staffId } = session.user;
   const ctx = { tenantId, actorId: staffId, actorType: 'STAFF' as const };
-  await requireModulePage('staff', 'knowledgeContext');
+  await requireStaffModulePage('knowledgeContext');
   const { steps, templates, articles, unpublished } = await withTenantContext(ctx, async (tx) => {
     const [steps, templates, articles] = await Promise.all([
       tx.workflowStep.findMany({

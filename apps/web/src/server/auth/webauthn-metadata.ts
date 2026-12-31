@@ -9,7 +9,9 @@
 // owner-only Anker `fido_mds_trust_state` und legt die geprüften Einträge im
 // selben Datensatz ab (snapshot_*). Anmeldung, Registrierung und
 // Modus-Assertions lesen nur diesen gespeicherten Stand; kein Request
-// kontaktiert mds.fidoalliance.org.
+// kontaktiert mds.fidoalliance.org. Die Tabelle bleibt der App-Rolle entzogen:
+// Sie liest und bindet ihre Policy über app.fido_mds_state, app.fido_mds_entries
+// und app.fido_mds_claim_policy, ohne Kanzleikontext.
 //
 // Fail-closed: Fehlt ein Snapshot, ist er älter als eine Stunde (letzte
 // erfolgreiche Prüfung) oder hat sein BLOB das nextUpdate erreicht, ist der
@@ -26,9 +28,8 @@ import {
   type MetadataStatement,
 } from '@simplewebauthn/server';
 import { env } from '@taxtronik/config';
-import type { TxClient } from '@taxtronik/db';
+import { prisma, type TxClient } from '@taxtronik/db';
 import { readFidoMdsSnapshotEntries, readFidoMdsTrustState } from '@taxtronik/db/fido-mds-snapshot';
-import { prismaOwner } from '@/server/db/prisma-owner';
 import { log } from '@/server/logger';
 import { libraryAttestationStatement } from './webauthn-attestation';
 import { HardwareAccessUnavailableError, HardwareAccessVerificationError } from './webauthn-shared';
@@ -116,25 +117,10 @@ export function configuredHardwarePolicy(): HardwarePolicyBinding {
 }
 
 async function claimHardwarePolicyBinding(policy: HardwarePolicyBinding): Promise<void> {
-  const rows = await prismaOwner.$queryRaw<Array<{ policy_revision: bigint; policy_hash: string }>>`
-    INSERT INTO public."fido_mds_trust_state" (
-      "singleton", "blob_serial", "next_update", "verified_at",
-      "policy_revision", "policy_hash"
-    ) VALUES (
-      TRUE, 0, DATE '1970-01-01', TIMESTAMPTZ '1970-01-01 00:00:00+00',
-      ${policy.revision}, ${policy.hash}
-    )
-    ON CONFLICT ("singleton") DO UPDATE
-      SET "policy_revision" = EXCLUDED."policy_revision",
-          "policy_hash" = EXCLUDED."policy_hash"
-      WHERE public."fido_mds_trust_state"."policy_revision" < EXCLUDED."policy_revision"
-         OR (
-           public."fido_mds_trust_state"."policy_revision" = EXCLUDED."policy_revision"
-           AND public."fido_mds_trust_state"."policy_hash" = EXCLUDED."policy_hash"
-         )
-    RETURNING "policy_revision", "policy_hash"
+  const rows = await prisma.$queryRaw<Array<{ claimed: boolean }>>`
+    SELECT app.fido_mds_claim_policy(${policy.revision}, ${policy.hash}) AS "claimed"
   `;
-  if (rows[0]?.policy_revision !== policy.revision || rows[0]?.policy_hash !== policy.hash) {
+  if (rows[0]?.claimed !== true) {
     throw new Error('Die Hardware-Policy ist nicht neuer als der persistente Vertrauensstand');
   }
 }
@@ -297,7 +283,7 @@ function parseStoredNextUpdate(value: string): Date {
 }
 
 async function currentHardwareMetadataState(): Promise<StoredTrustState> {
-  const state = await readFidoMdsTrustState(prismaOwner);
+  const state = await readFidoMdsTrustState(prisma);
   if (!state) throw new Error('Der persistente FIDO-MDS-Vertrauensanker fehlt');
   return { ...state, nextUpdate: parseStoredNextUpdate(state.nextUpdate) };
 }
@@ -337,7 +323,7 @@ async function loadStoredHardwareMetadataSnapshot(
   policy: HardwarePolicyBinding,
 ): Promise<HardwareMetadataSnapshot> {
   // Nur die Einträge der freigegebenen Modelle, nicht der vollständige Stand.
-  const stored = await readFidoMdsSnapshotEntries(prismaOwner, {
+  const stored = await readFidoMdsSnapshotEntries(prisma, {
     blobSerial: state.blobSerial,
     aaguids: policy.aaguids,
   });

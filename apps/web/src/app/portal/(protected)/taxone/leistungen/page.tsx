@@ -4,7 +4,7 @@
 import type { Metadata } from 'next';
 import { CatalogView } from '@taxone/ui';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite } from '@/server/fibu/portal-seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { setCatalogPrice } from '../_aktionen/stammdaten';
 import { stoerung } from '../_components/seite';

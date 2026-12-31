@@ -130,7 +130,8 @@ dbSuite('Nachweis-Verknüpfungen (TCMS-NACHWEIS-001)', () => {
   const bezug = () => ({ tenantId, mandantId: mandant, staffId });
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     const neu = async (name: string) =>
       (await owner.tenant.create({ data: { slug: `tcms-nw-${randomUUID()}`, name } })).id;
     tenantId = await neu('TCMS Nachweise');

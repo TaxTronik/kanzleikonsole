@@ -22,6 +22,7 @@ import {
 export {
   DEFAULT_PRIVACY_CONFIG,
   isPrivacyConfigComplete,
+  PRIVACY_NOTICE_SETTING_KEY,
   PRIVACY_NOTICE_VERSION,
   readPrivacyConfigTx,
   renderPrivacyNotice,

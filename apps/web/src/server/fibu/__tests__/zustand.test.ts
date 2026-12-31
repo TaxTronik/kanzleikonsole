@@ -3,7 +3,7 @@
 // Texte des Dienstes erreichen weder Oberfläche noch Log; jeder Grund der
 // festen Listen des Vertrags hat einen festen Text; fremde Fehler bleiben
 // unberührt (zentrales Mapping, z. B. STEP_UP_REQUIRED).
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const log = vi.hoisted(() => ({ warn: vi.fn(), info: vi.fn(), error: vi.fn() }));
 vi.mock('@/server/logger', () => ({ log }));
@@ -22,6 +22,7 @@ import {
   FibuNichtBerechtigt,
   FibuNichtGefunden,
   FibuNichtVerfuegbar,
+  FibuNichtZugelassen,
   FibuProtokollFehler,
   FibuUngueltig,
   PERSONEN_AKTEURE,
@@ -80,6 +81,11 @@ describe('seitenZustandAus', () => {
     [
       new FibuNichtAuthentifiziert({ status: 401, requestId: 'kaputt mit leerzeichen' }),
       { art: 'NICHT_ERREICHBAR', requestId: null },
+    ],
+    [
+      // Zugang dieses Prozesses falsch eingerichtet: kein fehlendes Recht der Person.
+      new FibuNichtZugelassen({ status: 403, requestId: 'r-2' }),
+      { art: 'NICHT_ERREICHBAR', requestId: 'r-2' },
     ],
     [new FibuProtokollFehler('SCHEMA'), { art: 'NICHT_ERREICHBAR', requestId: null }],
     [new Error('fremd'), null],
@@ -329,6 +335,12 @@ describe('aktionsFehlerAus', () => {
     expect(
       aktionsFehlerAus(new FibuNichtVerfuegbar('TRANSPORT'), { schreibend: false }),
     ).toMatchObject({ error: FIBU_AKTION_TEXTE.nichtErreichbar });
+    // Kein fehlendes Recht der Person und keine erneute Anmeldung: Der Zugang ist falsch eingerichtet.
+    expect(abbilden(new FibuNichtZugelassen({ status: 403 }))).toEqual({
+      ok: false,
+      error: FIBU_AKTION_TEXTE.nichtErreichbar,
+      errorCode: 'INTERNAL_ERROR',
+    });
     expect(abbilden(new FibuNichtVerfuegbar('BREAKER'))).toMatchObject({
       error: FIBU_AKTION_TEXTE.nichtErreichbar,
     });
@@ -383,6 +395,7 @@ describe('aktionsFehlerAus', () => {
     // Das Portal übernimmt eine Frage nur dann als vielleicht angelegt.
     expect(ausgangOffen(ausgelastet)).toBe(false);
     expect(ausgangOffen(new FibuNichtVerfuegbar('STATUS', { status: 503 }))).toBe(true);
+    expect(ausgangOffen(new FibuNichtZugelassen({ status: 403 }))).toBe(false);
   });
 
   // fibu kann gespeichert haben, bevor ein Proxy seine Antwort ersetzt; Schreibaufrufe
@@ -443,6 +456,8 @@ describe('aktionsFehlerAus', () => {
 });
 
 describe('Protokoll', () => {
+  beforeEach(() => vi.clearAllMocks());
+
   it('enthält nur Klassifikation und requestId, nie Texte des Dienstes', () => {
     const fehler = new FibuKonflikt({
       status: 409,
@@ -470,5 +485,24 @@ describe('Protokoll', () => {
       fehler: 'FibuAkteurVerweigert',
       grund: 'KONTOART',
     });
+  });
+
+  it('meldet einen nicht zugelassenen Zugang als Störung (FIBU-DIENST-001)', () => {
+    protokolliereFibuFehler(
+      { komponente: 'fibu-seite', endpunkt: 'portalUebersichtLesen' },
+      new FibuNichtZugelassen({ status: 403, code: 'ZUGANG_NICHT_ZUGELASSEN', requestId: 'r-3' }),
+    );
+    expect(log.info).not.toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalledExactlyOnceWith(
+      {
+        component: 'fibu-seite',
+        endpunkt: 'portalUebersichtLesen',
+        fehler: 'FibuNichtZugelassen',
+        status: 403,
+        code: 'ZUGANG_NICHT_ZUGELASSEN',
+        fibuRequestId: 'r-3',
+      },
+      'fibu-Aufruf gestört',
+    );
   });
 });

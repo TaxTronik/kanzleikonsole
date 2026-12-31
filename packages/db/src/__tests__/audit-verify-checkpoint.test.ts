@@ -79,12 +79,12 @@ async function insertCheckpoint(
   `;
 }
 
-async function asStaffOf<T>(tenantId: string, work: (tx: TxClient) => Promise<T>): Promise<T> {
+async function asSystemOf<T>(tenantId: string, work: (tx: TxClient) => Promise<T>): Promise<T> {
   return app.$transaction(async (tx) => {
     await tx.$queryRaw`
       SELECT
         set_config('app.current_tenant_id', ${tenantId}, true),
-        set_config('app.current_actor_type', 'STAFF', true)
+        set_config('app.current_actor_type', 'SYSTEM', true)
     `;
     return work(tx);
   });
@@ -130,7 +130,7 @@ describeWithDatabase('Prüf-Checkpoint: Rechte und Mandantentrennung', () => {
   });
 
   it('liest im Tenant-Kontext nur den eigenen Checkpoint', async () => {
-    const visible = await asStaffOf(
+    const visible = await asSystemOf(
       tenantA,
       (tx) =>
         tx.$queryRaw<Array<{ tenant_id: string }>>`
@@ -160,7 +160,7 @@ describeWithDatabase('Prüf-Checkpoint: Rechte und Mandantentrennung', () => {
     ],
     ['DELETE', (tx: TxClient) => tx.$executeRaw`DELETE FROM audit_verify_checkpoint`],
   ])('verweigert der App-Rolle %s', async (_operation, write) => {
-    await dbAbgewiesen(asStaffOf(tenantA, write), /permission denied/i);
+    await dbAbgewiesen(asSystemOf(tenantA, write), /permission denied/i);
     const rows = await owner.$queryRaw<Array<{ audit_id: bigint }>>`
       SELECT audit_id FROM audit_verify_checkpoint WHERE tenant_id = ${tenantA}::uuid
     `;

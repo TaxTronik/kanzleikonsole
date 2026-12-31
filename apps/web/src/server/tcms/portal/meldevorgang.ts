@@ -1,7 +1,7 @@
 import 'server-only';
 
 // =============================================================================
-// Meldevorgang einer Ereignismeldung aus dem Portal (kk-tcms-s10nach, TCMS s10;
+// Meldevorgang einer Ereignismeldung aus dem Portal (TCMS s10;
 // TCMS-NACHWEIS-001). Das Tax-CMS nimmt je Person, Mandant und
 // Idempotenzschlüssel innerhalb von 24 h (echte Zeit, ab der ersten Annahme)
 // genau eine Meldung an und liefert bei einer Wiederholung mit gleichem
@@ -17,8 +17,8 @@ import 'server-only';
 //   - Vor dem ersten Senden speichert der Vorgang den zur Wiederholung nötigen
 //     Inhalt – exakt den gesendeten Body ohne Schlüssel, denn das Tax-CMS
 //     vergleicht den SHA-256 des Inhalts samt Namen der benachrichtigten
-//     Person – nur verschlüsselt (Secret-Box, an Tenant und Zeile gebunden,
-//     wie `secretVars` der Mail-Outbox; CHECK auf das Format).
+//     Person – nur verschlüsselt (meldungsinhalt.ts, an Tenant und Zeile
+//     gebunden; CHECK auf das Format).
 //   - Wiederholt wird nur mit demselben Schlüssel und Inhalt und nur durch
 //     dieselbe Person (der Schlüssel gilt im Tax-CMS nur für sie): beim
 //     erneuten Absenden des Formulars, beim nächsten Öffnen der Meldeseite
@@ -43,7 +43,7 @@ import 'server-only';
 // Kein Dienstaufruf innerhalb einer Transaktion; Nebenläufigkeit über eine
 // Lease je Vorgang mit Besitz (`lease_until` + `lease_token`).
 //
-// Nebenläufigkeit (RT3C-K-01, kk-tcms-fix4): Jeder Übergang entscheidet über
+// Nebenläufigkeit (RT3C-K-01): Jeder Übergang entscheidet über
 // den Zustand in der Bedingung seines schreibenden Statements (READ COMMITTED
 // prüft sie unter der Zeilensperre gegen die neueste Fassung), nie über einen
 // vorher gelesenen Wert:
@@ -67,21 +67,18 @@ import 'server-only';
 // =============================================================================
 
 import { randomUUID } from 'node:crypto';
+import type { Prisma } from '@prisma/client';
 import type { TenantContext, TxClient } from '@taxtronik/db';
 import { withTenantContext } from '@taxtronik/db/tenant-context';
 import { countsBy } from '@/server/db/counts-by';
 import { MELDUNG_WIEDERHOLUNG_FENSTER_MS, TcmsKonflikt } from '@taxtronik/tcms-client';
 import { ENDPUNKTE, PortalMeldungBodySchema } from '@taxtronik/tcms-contract';
-import {
-  decryptSecret,
-  encryptSecret,
-  SECRET_SLOTS,
-  secretSlotContext,
-} from '@/server/crypto/secret-box';
 import { audit } from '@/server/actions/audit';
 import { log } from '@/server/logger';
-import type { TcmsAktionsEingabe, TcmsDienst } from '@/server/tcms/aktion';
+import type { TcmsAktionsEingabe } from '@/server/tcms/portal-aktion';
+import type { TcmsDienst } from '@/server/tcms/aktion';
 import { tcmsLogFelder } from '@/server/tcms/zustand';
+import { inhaltEntschluesseln, inhaltVerschluesseln } from './meldungsinhalt';
 
 /** Body einer Meldung wie gesendet (mit Schlüssel). */
 export type MeldungBody = NonNullable<
@@ -115,10 +112,6 @@ export interface Meldevorgang {
   token: string;
 }
 
-function inhaltKontext(tenantId: string, id: string) {
-  return secretSlotContext(SECRET_SLOTS.tcmsPortalReportPayload, { tenantId, rowId: id });
-}
-
 function vorgangFilter(b: MeldevorgangBezug) {
   return { tenantId: b.tenantId, clientId: b.mandantId, contactId: b.kontaktId };
 }
@@ -128,6 +121,24 @@ function leaseFrei(jetzt: Date) {
   return { OR: [{ leaseUntil: null }, { leaseUntil: { lt: jetzt } }] };
 }
 
+/**
+ * Löscht genau den Vorgang, auf den die Bedingung zutrifft. Das bedingte UPDATE entscheidet und
+ * hält die Zeile gesperrt; danach löscht die Datenbankfunktion sie, denn der Portalprozess hat
+ * kein Löschrecht an der Tabelle (ACCESS-TENANT-RLS-001).
+ */
+async function vorgangLoeschenTx(
+  tx: TxClient,
+  bedingung: Prisma.TcmsPortalReportWhereInput & { id: string },
+): Promise<boolean> {
+  const { count } = await tx.tcmsPortalReport.updateMany({
+    where: bedingung,
+    data: { leaseUntil: null, leaseToken: null },
+  });
+  if (count !== 1) return false;
+  await tx.$queryRaw`SELECT app.portal_tcms_report_delete(${bedingung.id}::uuid)`;
+  return true;
+}
+
 /** Neue Lease mit eigenem Token (jede Beanspruchung). */
 function neueLease(jetzt: Date, dauerMs: number): { leaseUntil: Date; leaseToken: string } {
   return { leaseUntil: new Date(jetzt.getTime() + dauerMs), leaseToken: randomUUID() };
@@ -135,6 +146,25 @@ function neueLease(jetzt: Date, dauerMs: number): { leaseUntil: Date; leaseToken
 
 function fensterBeginn(jetzt: Date): Date {
   return new Date(jetzt.getTime() - MELDUNG_WIEDERHOLUNG_FENSTER_MS);
+}
+
+/** Beansprucht einen gesendeten Vorgang im Wiederholungsfenster; `null`, wenn er nicht frei ist. */
+async function gesendetenBeanspruchenTx(
+  tx: TxClient,
+  zeile: Prisma.TcmsPortalReportWhereInput & { id: string },
+  lease: ReturnType<typeof neueLease>,
+  jetzt: Date,
+): Promise<string | null> {
+  const { count } = await tx.tcmsPortalReport.updateMany({
+    where: { ...zeile, sentAt: { gt: fensterBeginn(jetzt) } },
+    data: lease,
+  });
+  if (count !== 1) return null;
+  const { payloadEnc } = await tx.tcmsPortalReport.findUniqueOrThrow({
+    where: { id: zeile.id },
+    select: { payloadEnc: true },
+  });
+  return payloadEnc;
 }
 
 /** Noch zu klären: nie gesendet oder gesendet und im Wiederholungsfenster. */
@@ -200,33 +230,32 @@ export async function meldevorgangBeanspruchen(
       // Nie gesendet: nach Ablauf der Lease auflösen und neu beginnen. Zuerst
       // bedingt löschen (noch ungesendet, Lease frei), nur bei Treffer frei:
       // Markiert der bisherige Besitzer gleichzeitig, trifft das Löschen nicht.
-      const { count } = await tx.tcmsPortalReport.deleteMany({
-        where: { id: vorhanden.id, ...vorgangFilter(b), sentAt: null, ...leaseFrei(jetzt) },
+      const geloescht = await vorgangLoeschenTx(tx, {
+        id: vorhanden.id,
+        ...vorgangFilter(b),
+        sentAt: null,
+        ...leaseFrei(jetzt),
       });
-      if (count !== 1) return { art: 'laeuft' };
+      if (!geloescht) return { art: 'laeuft' };
       await anlagenFreigebenTx(tx, ctx, b, schluessel, jetzt);
       return neuBeginnenTx(tx, b, schluessel, jetzt);
     }
     // Der Sendezeitpunkt ist unveränderlich (Guard): das Fenster aus dem Lesen gilt.
     if (!imFenster(vorhanden.sentAt, jetzt)) return { art: 'abgelaufen' };
     const lease = neueLease(jetzt, MELDUNG_WIEDERHOLUNG_LEASE_MS);
-    const [beansprucht] = await tx.tcmsPortalReport.updateManyAndReturn({
-      where: {
-        id: vorhanden.id,
-        ...vorgangFilter(b),
-        sentAt: { gt: fensterBeginn(jetzt) },
-        ...leaseFrei(jetzt),
-      },
-      data: lease,
-      select: { payloadEnc: true },
-    });
-    if (!beansprucht?.payloadEnc) return { art: 'laeuft' };
+    const payloadEnc = await gesendetenBeanspruchenTx(
+      tx,
+      { id: vorhanden.id, ...vorgangFilter(b), ...leaseFrei(jetzt) },
+      lease,
+      jetzt,
+    );
+    if (!payloadEnc) return { art: 'laeuft' };
     let inhalt: MeldungInhalt;
     try {
-      inhalt = inhaltLesen(b.tenantId, vorhanden.id, beansprucht.payloadEnc);
+      inhalt = inhaltLesen(b.tenantId, vorhanden.id, payloadEnc);
     } catch (fehler) {
-      // Nicht entschlüsselbar (Schlüsselbund ohne Re-Wrap): Lease läuft ab, die
-      // Klärung versucht es erneut; nach dem Fenster räumt der Worker auf.
+      // Nicht entschlüsselbar (Anmeldegeheimnis des Portals gewechselt): Lease läuft ab,
+      // die Klärung versucht es erneut; nach dem Fenster räumt der Worker auf.
       log.error(
         { component: 'tcms-meldung', err: (fehler as Error)?.name ?? 'unbekannt' },
         'tcms-meldung: Inhalt des Meldevorgangs nicht lesbar',
@@ -289,7 +318,7 @@ async function neuBeginnenTx(
  * umgeformt), damit die Wiederholung denselben Inhalt trägt.
  */
 function inhaltLesen(tenantId: string, id: string, payload: string): MeldungInhalt {
-  const roh: unknown = JSON.parse(decryptSecret(payload, inhaltKontext(tenantId, id)));
+  const roh: unknown = JSON.parse(inhaltEntschluesseln(tenantId, id, payload));
   InhaltSchema.parse(roh);
   return roh as MeldungInhalt;
 }
@@ -330,7 +359,7 @@ export async function meldevorgangGesendet(
 ): Promise<boolean> {
   // Prüfen, aber unverändert speichern: die Wiederholung sendet dieselben Werte.
   InhaltSchema.parse(inhalt);
-  const payloadEnc = encryptSecret(JSON.stringify(inhalt), inhaltKontext(b.tenantId, vorgang.id));
+  const payloadEnc = inhaltVerschluesseln(b.tenantId, vorgang.id, JSON.stringify(inhalt));
   const { count } = await withTenantContext(ctx, (tx) =>
     tx.tcmsPortalReport.updateMany({
       where: { id: vorgang.id, ...vorgangFilter(b), sentAt: null, leaseToken: vorgang.token },
@@ -398,19 +427,15 @@ export async function meldevorgangAbschliessen(
       }
       case 'ungeklaert': {
         // Mit der Klärung entfällt der Inhalt sofort; die Anlagen bleiben gebunden.
-        const { count } = await tx.tcmsPortalReport.deleteMany({
-          where: { ...eigen, sentAt: { not: null } },
-        });
-        return ohneAnlagen(count);
+        const wirksam = await vorgangLoeschenTx(tx, { ...eigen, sentAt: { not: null } });
+        return { wirksam, anlagen: 0 };
       }
       case 'angenommen': {
         // Das Ereignis existiert: jeder Versuch darf abschließen, aber nur
         // solange genau dieser Vorgang besteht – sonst gehören offene Anlagen
         // des Schlüssels womöglich schon einem späteren Vorgang.
-        const { count } = await tx.tcmsPortalReport.deleteMany({
-          where: { ...zeile, sentAt: { not: null } },
-        });
-        if (count !== 1) return { wirksam: false, anlagen: 0 };
+        const wirksam = await vorgangLoeschenTx(tx, { ...zeile, sentAt: { not: null } });
+        if (!wirksam) return { wirksam, anlagen: 0 };
         const { count: anlagen } = await tx.tcmsDocumentReference.updateMany({
           where: anlagenFilter(b, vorgang.schluessel),
           data: { tcmsEventId: ausgang.ereignisId },
@@ -419,10 +444,11 @@ export async function meldevorgangAbschliessen(
       }
       case 'abgelehnt':
       case 'nieGesendet': {
-        const { count } = await tx.tcmsPortalReport.deleteMany({
-          where: { ...eigen, sentAt: ausgang.art === 'nieGesendet' ? null : { not: null } },
+        const wirksam = await vorgangLoeschenTx(tx, {
+          ...eigen,
+          sentAt: ausgang.art === 'nieGesendet' ? null : { not: null },
         });
-        if (count !== 1) return { wirksam: false, anlagen: 0 };
+        if (!wirksam) return { wirksam, anlagen: 0 };
         return {
           wirksam: true,
           anlagen: await anlagenFreigebenTx(tx, ctx, b, vorgang.schluessel, jetzt),
@@ -550,12 +576,8 @@ async function faelligeBeanspruchen(
         if (count === 1) beansprucht.push({ vorgang, inhalt: null });
         continue;
       }
-      const [z] = await tx.tcmsPortalReport.updateManyAndReturn({
-        where: { ...zeile, sentAt: { gt: fensterBeginn(jetzt) } },
-        data: lease,
-        select: { payloadEnc: true },
-      });
-      if (z?.payloadEnc) beansprucht.push({ vorgang, inhalt: z.payloadEnc });
+      const inhalt = await gesendetenBeanspruchenTx(tx, zeile, lease, jetzt);
+      if (inhalt) beansprucht.push({ vorgang, inhalt });
     }
     return beansprucht;
   });
@@ -663,7 +685,7 @@ export async function offeneMeldungenKlaeren(
     try {
       inhalt = inhaltLesen(b.tenantId, v.id, verschluesselt);
     } catch (fehler) {
-      // Nicht entschlüsselbar (z. B. Schlüsselbund ohne Re-Wrap): offen lassen,
+      // Nicht entschlüsselbar (Anmeldegeheimnis des Portals gewechselt): offen lassen,
       // nach Ablauf des Fensters räumt der Worker auf.
       log.error(
         { component: 'tcms-meldung', err: (fehler as Error)?.name ?? 'unbekannt' },
@@ -816,8 +838,8 @@ export async function ungeklaerteAnlageZuordnen(
 }
 
 // ---------------------------------------------------------------------------
-// Ungeklärte Anlage ohne Ereignis freigeben (kk-tcms-s11 Punkt 3,
-// TCMS-NACHWEIS-001; Produktentscheidung Rey Koxha, 21.10.2026)
+// Ungeklärte Anlage ohne Ereignis freigeben
+// (TCMS-NACHWEIS-001; Produktentscheidung Rey Koxha, 21.10.2026)
 // ---------------------------------------------------------------------------
 
 /**

@@ -175,8 +175,8 @@ describeWithDatabase('document: Eingangsweg (K-T02, FIBU-NACHWEIS-001)', () => {
               versions: {
                 create: {
                   versionNo: 1,
-                  storageKey: `probe/${randomUUID()}`,
-                  storageBucket: 'probe',
+                  storageKey: `tenants/${tenantId}/none/${randomUUID()}`,
+                  storageBucket: 'general',
                   sha256: Buffer.alloc(32),
                   sizeBytes: 1n,
                   createdById: staffId,

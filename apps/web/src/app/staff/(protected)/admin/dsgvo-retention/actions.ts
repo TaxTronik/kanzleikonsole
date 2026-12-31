@@ -5,7 +5,6 @@ import { revalidatePath } from 'next/cache';
 import { withTenantContext } from '@taxtronik/db';
 import { lockClientRiskAnalysesTx } from '@taxtronik/db/risk-analysis';
 import { Prisma } from '@taxtronik/db/prisma-client';
-import { revokeAllSessions } from '@/server/auth/revocation';
 import { isClientAnonymizationDue } from '@/server/dsgvo/client-retention';
 import { anonymizeContactInTx, isAnonymizedContactEmail } from '@/server/dsgvo/anonymize-contact';
 import {
@@ -106,14 +105,6 @@ export async function confirmClientAnonymizationAction(input: {
         // evidence before the side-table redaction; acquiring risk locks only there
         // could deadlock with an archiver already holding Risk and awaiting Audit.
         await lockClientRiskAnalysesTx(tx, clientId);
-
-        // Redis-Widerruf vor jeder irreversiblen Anonymisierung bestaetigen. Ein
-        // spaeterer SQL-Fehler fuehrt damit hoechstens zu einem vorzeitigen Logout.
-        for (const contact of client.contacts) {
-          if (!isAnonymizedContactEmail(contact.email)) {
-            await revokeAllSessions('portal', contact.id);
-          }
-        }
 
         // 4. Stammdaten anonymisieren — Skelett bleibt (id, kind, Mandatsende,
         //    Vernichtungsvermerk). datevNo/addisonNo ebenfalls nullen: als

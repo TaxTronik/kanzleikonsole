@@ -62,9 +62,10 @@ vi.mock('@taxtronik/db/restore-security', () => ({
   applyCanonicalRoleSettings: vi.fn().mockResolvedValue([]),
   assertRestoreRolesPresent: vi.fn().mockResolvedValue(undefined),
   assertRestoreTargetSecurity: vi.fn().mockResolvedValue(undefined),
+  settleRestoredRoles: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock('@/server/db/prisma-owner', () => ({
+vi.mock('@taxtronik/db/owner-client', () => ({
   prismaOwner: { backupRecord: { findFirst: h.findFirst } },
 }));
 
@@ -77,6 +78,7 @@ import {
   applyCanonicalRoleSettings,
   assertRestoreRolesPresent,
   assertRestoreTargetSecurity,
+  settleRestoredRoles,
 } from '@taxtronik/db/restore-security';
 import { decideRestoreIntegrity, main, parseRestoreArgs } from '../restore';
 
@@ -138,7 +140,10 @@ beforeEach(() => {
     output += String(chunk);
     return true;
   });
-  h.hold.mockResolvedValue({ mails: 2, autoRequests: 0, n8nDeliveries: 0, n8nEvents: 0 });
+  h.hold.mockResolvedValue({
+    ...{ mails: 2, loginLinks: 0, signingCodes: 0 },
+    ...{ autoRequests: 0, n8nDeliveries: 0, n8nEvents: 0 },
+  });
   // pg_restore endet erfolgreich, sobald die Listener hängen.
   h.spawn.mockImplementation(() => {
     const child = Object.assign(new EventEmitter(), {
@@ -197,6 +202,16 @@ describe('restore --key: ohne verifizierbaren Hash kein pg_restore', () => {
     await runRestore('--key', KEY);
     expect(h.spawn).toHaveBeenCalledOnce();
     expect(output).toContain('Hash gegen BackupRecord verifiziert');
+  });
+
+  it('gibt die Sichten des Portals nach der Einspielung und vor der Rechteprüfung zurück', async () => {
+    stage(ONE, { [KEY]: DUMP_SHA });
+    await runRestore('--key', KEY);
+    const [zurueck] = vi.mocked(settleRestoredRoles).mock.invocationCallOrder;
+    expect(zurueck).toBeGreaterThan(h.spawn.mock.invocationCallOrder[0]!);
+    expect(zurueck).toBeLessThan(
+      vi.mocked(assertRestoreTargetSecurity).mock.invocationCallOrder[0]!,
+    );
   });
 
   it('hält wartenden Versand nach Einspielung und Rechteprüfung an und meldet ihn', async () => {

@@ -24,6 +24,7 @@ import {
   unsupportedTextResponse,
   type ArchiveRouteFailureCode,
 } from '@/server/invoicing/archive-failure';
+import { shareInvoiceDocumentTx } from '@/server/invoicing/document-share';
 import { UnsupportedPdfTextError } from '@/server/documents/pdf-fonts';
 import { storageFailureResponse } from '@/server/storage/storage-failure';
 import { readSellerInfo } from '@/server/settings/tenant-settings';
@@ -77,10 +78,7 @@ async function readArchivedXmlCopy(input: ArchiveXmlInput): Promise<ArchiveXmlSt
     const version = existing?.versions[0];
     if (!existing || !version) return { state: 'missing' as const };
     if (isInvoiceShareable(fresh) && !existing.sharedWithClientAt) {
-      await tx.document.updateMany({
-        where: { id: existing.id, sharedWithClientAt: null },
-        data: { sharedWithClientAt: new Date(), sharedByStaff: input.staffId },
-      });
+      await shareInvoiceDocumentTx(tx, existing.id, input.staffId);
     }
     return {
       state: 'ready' as const,

@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF analysis_id, feedback_contact_id, template_id ON public.workflow_instance FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('analysis_id', 'risk_analysis', 'feedback_contact_id', 'client_contact', 'template_id', 'workflow_template');

@@ -7,122 +7,66 @@
 // Mandanten, nie interne oder private Termine oder Notizen
 // (Fachkatalog: APPT-CLIENT-VISIBILITY-001).
 //
-// S-01: Vor dem Tenant-Kontext kennt die Route nur die Kontakt-ID aus dem
-// Token. Der Owner-Client löst daraus allein den Tenant auf; Kontakt, Mandant,
-// Modulschalter und Fristen liest die App-Rolle im SYSTEM-Kontext dieses Tenants
-// (withSystemContext, RLS). Die Termine liest sie im Kontext des Kontakts, damit
-// die Datenbank dieselbe Sichtgrenze zieht wie im Portal.
+// Die Signatur sortiert nur Unsinn aus. Ob die Adresse gilt, entscheidet die Datenbank: Sie
+// kennt den Hash der Adresse, die sie dem Kontakt in seiner Sitzung gezeigt hat, und gibt
+// dazu nur Termine und Fristen heraus (ACCESS-TENANT-RLS-001, app.portal_calendar).
 // =============================================================================
 
 import { type NextRequest } from 'next/server';
+import type { TaxScheduleKind } from '@prisma/client';
 import { SCHEDULE_LABELS } from '@taxtronik/tax';
-import { withSystemContext, withTenantContext } from '@taxtronik/db';
-import { leseInstanzNameTx } from '@taxtronik/db/instanz-name';
-import { prismaOwner } from '@/server/db/prisma-owner';
-import { readBooleanTenantModules } from '@taxtronik/db/tenant-modules';
+import { withEmptyContext } from '@taxtronik/db/tenant-context';
+import { instanzNameAusQuellen } from '@taxtronik/db/instanz-name';
 import { verifyIcalToken, buildIcs, type IcalEvent } from '@/server/ical/feed';
-import { CLIENT_VISIBLE_APPOINTMENT_KIND } from '@/lib/appointment-visibility';
+
+/** Zeile aus app.portal_calendar; Zeitpunkte als ISO-Text aus jsonb. */
+interface CalendarFeed {
+  clientName: string;
+  tenantName: string;
+  branding: unknown;
+  deadlines: { id: string; kind: TaxScheduleKind; period: string; dueDate: string }[];
+  appointments: {
+    id: string;
+    title: string;
+    location: string | null;
+    startsAt: string;
+    endsAt: string;
+  }[];
+}
 
 const notFound = () => new Response('Not Found', { status: 404 });
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  const verified = verifyIcalToken(token);
-  if (!verified) {
+  const contactId = verifyIcalToken(token);
+  if (!contactId) {
     return notFound();
   }
 
-  // S-01: Die mandantenübergreifende Auflösung Token → Tenant (nur die ID) liest der Owner-Client.
-  const resolved = await prismaOwner.clientContact.findFirst({
-    where: { id: verified.contactId, active: true },
-    select: { tenantId: true },
-  });
-  if (!resolved) {
-    return notFound();
-  }
-  const tenantId = resolved.tenantId;
-
-  const feed = await withSystemContext(tenantId, async (tx) => {
-    const contact = await tx.clientContact.findFirst({
-      where: { id: verified.contactId, tenantId, active: true },
-      select: {
-        clientId: true,
-        icalTokenVersion: true,
-        client: {
-          select: { name: true, allowActive: true, anonymizedAt: true, mandateEndedAt: true },
-        },
-      },
-    });
-    // Versions-Check (Audit 2026-06 Befund 3): Token trägt die Version, mit der
-    // er signiert wurde — stimmt sie nicht mehr mit dem DB-Stand überein, wurde
-    // der Feed für diesen Kontakt widerrufen. Gleiche 404 wie bei ungültigem
-    // Token (kein Orakel, ob ein Kontakt existiert).
-    if (
-      !contact ||
-      contact.icalTokenVersion !== verified.version ||
-      !contact.client.allowActive ||
-      contact.client.anonymizedAt !== null ||
-      contact.client.mandateEndedAt != null
-    ) {
-      return null;
-    }
-
-    const modules = await readBooleanTenantModules(tx, tenantId);
-    if (!modules.taxNotices && !modules.appointments) {
-      return null;
-    }
-
-    const lookback = new Date();
-    lookback.setDate(lookback.getDate() - 90);
-
-    const deadlines = modules.taxNotices
-      ? await tx.taxDeadline.findMany({
-          where: {
-            tenantId,
-            clientId: contact.clientId,
-            status: { notIn: ['DONE', 'SKIPPED'] },
-            dueDate: { gte: lookback },
-          },
-          select: { id: true, kind: true, period: true, dueDate: true },
-          orderBy: { dueDate: 'asc' },
-        })
-      : [];
-    return {
-      clientId: contact.clientId,
-      showAppointments: modules.appointments,
-      lookback,
-      clientName: contact.client.name,
-      instanzName: await leseInstanzNameTx(tx, tenantId),
-      deadlines,
-    };
-  });
+  // Eine widerrufene Adresse, ein geschlossener Zugang, ein unbekannter Kontakt und
+  // abgeschaltete Module sehen gleich aus (Audit 2026-06 Befund 3): kein Orakel, ob es
+  // einen Kontakt gibt.
+  const lookback = new Date();
+  lookback.setDate(lookback.getDate() - 90);
+  const [feed] = await withEmptyContext(
+    (tx) => tx.$queryRaw<CalendarFeed[]>`
+      SELECT client_name AS "clientName", tenant_name AS "tenantName", branding, deadlines,
+             appointments
+        FROM app.portal_calendar(
+          ${contactId}::uuid, ${token}, ${lookback.toISOString().slice(0, 10)}::date
+        )`,
+  );
   if (!feed) {
     return notFound();
   }
-  const { deadlines, instanzName } = feed;
-  const appointments = feed.showAppointments
-    ? await withTenantContext(
-        { tenantId, actorId: verified.contactId, actorType: 'CLIENT_CONTACT' },
-        (tx) =>
-          tx.appointment.findMany({
-            where: {
-              tenantId,
-              clientId: feed.clientId,
-              kind: CLIENT_VISIBLE_APPOINTMENT_KIND,
-              status: { not: 'CANCELLED' },
-              startsAt: { gte: feed.lookback },
-            },
-            select: { id: true, title: true, startsAt: true, endsAt: true, location: true },
-            orderBy: { startsAt: 'asc' },
-          }),
-      )
-    : [];
+  const { deadlines, appointments } = feed;
+  const instanzName = instanzNameAusQuellen(feed);
 
   const events: IcalEvent[] = [];
   for (const d of deadlines) {
     events.push({
       uid: `dl-${d.id}`,
-      start: d.dueDate,
+      start: new Date(d.dueDate),
       allDay: true,
       summary: `Frist: ${SCHEDULE_LABELS[d.kind] ?? d.kind} (${d.period})`,
       description: `Steuertermin von ${instanzName}.`,
@@ -131,8 +75,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ tok
   for (const a of appointments) {
     events.push({
       uid: `appt-${a.id}`,
-      start: a.startsAt,
-      end: a.endsAt,
+      start: new Date(a.startsAt),
+      end: new Date(a.endsAt),
       allDay: false,
       summary: a.title,
       description: a.location ? `Ort: ${a.location}` : null,

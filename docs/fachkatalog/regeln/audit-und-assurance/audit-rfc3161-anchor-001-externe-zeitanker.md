@@ -36,6 +36,7 @@ code_refs:
   - packages/http-utils/src/index.ts
   - packages/evidence/src/ports/rfc3161-http.ts
   - packages/evidence/src/service.ts
+  - packages/evidence/src/recorder.ts
   - packages/evidence/src/anchor-schedule.ts
   - packages/evidence/src/anchor-lease.ts
   - packages/db/prisma/migrations/20261004140100_audit_anchor_lease/migration.sql
@@ -123,27 +124,27 @@ Nachweis wird getrennt sichtbar.
 
 ## Entscheidungslogik
 
-| Prüfung                                                                                                                                      | Ergebnis                                                                                  |
-| -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| TSA-Status ist nicht erfolgreich                                                                                                             | Antwort ablehnen                                                                          |
-| Message-Imprint oder Algorithmus weicht ab                                                                                                   | Antwort ablehnen                                                                          |
-| CMS-Signatur oder Signer-Zertifikatsbindung scheitert                                                                                        | Antwort ablehnen                                                                          |
-| Vertrauenskette, Gültigkeitszeit oder exklusive Timestamping-EKU scheitert                                                                   | nicht als vertrauenswürdigen externen Anker werten                                        |
-| lokaler Adapter bei verlangter externer TSA                                                                                                  | lokalen Nachweis erhalten, Policy-Verstoß melden                                          |
-| TSA vorübergehend nicht erreichbar                                                                                                           | Fachschreiben nicht blockieren; Rückstand bzw. Fehlerzustand persistieren                 |
-| parallele Rolling-Anchor-Versuche                                                                                                            | nur einen Nachfolger der gespeicherten Ankerspitze zulassen                               |
-| offener Rechnungs- oder GwG-Eintrag (`invoice.*`, `gwg.*`, `stbvv.invoice.*`, `client.update.gwg_relevant`, `client.deactivate.gwg_expired`) | Kanzlei-Tenant ohne Mindestabstand sofort und vorrangig verankern                         |
-| Kanzlei-Tenant hat noch keinen Rolling Anchor                                                                                                | ohne Mindestabstand verankern                                                             |
-| letzter Anker jünger als 60 Sekunden, keine Rechnungs- oder GwG-Aktion offen                                                                 | in diesem Takt nicht verankern; der nächste fällige Anker bindet die offenen Einträge mit |
-| TSA-Backoff des Kanzlei-Tenants ist aktiv                                                                                                    | bis zum Ablauf der Wartezeit nicht verankern                                              |
-| anderer Lauf hält den gültigen Anker-Lease des Kanzlei-Tenants                                                                               | ohne TSA-Anfrage und ohne Änderung des Ankerstatus abbrechen                              |
-| Lease unmittelbar vor der TSA-Anfrage nicht mehr gültig                                                                                      | keine TSA-Anfrage, kein Insert                                                            |
-| Lease nach der TSA-Antwort abgelaufen oder übernommen                                                                                        | Token verwerfen, kein Insert                                                              |
-| TSA-Anfrage oder Prüfung der Antwort scheitert                                                                                               | Fehler persistieren und TSA-Backoff verlängern                                            |
-| Name der Zeitstempelstelle nicht oder nicht öffentlich auflösbar                                                                             | keine TSA-Anfrage; Fehler persistieren und TSA-Backoff verlängern                         |
-| Datenbank- oder Pool-Fehler beim Verankern                                                                                                   | kein TSA-Backoff, Ankerstatus unverändert; nächster Takt versucht erneut                  |
-| Eintrag einer Tagesversiegelung gehört nicht zum versiegelten UTC-Tag                                                                        | Siegelbefund melden, auch bei gültigem Token                                              |
-| gültiges Token mehr als 48 Stunden nach dem bestätigten Eintrag ausgestellt                                                                  | Anzahl und größten Abstand in CLI und Prüfseite ausweisen; kein Bruch                     |
+| Prüfung                                                                                                                                                                             | Ergebnis                                                                                  |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| TSA-Status ist nicht erfolgreich                                                                                                                                                    | Antwort ablehnen                                                                          |
+| Message-Imprint oder Algorithmus weicht ab                                                                                                                                          | Antwort ablehnen                                                                          |
+| CMS-Signatur oder Signer-Zertifikatsbindung scheitert                                                                                                                               | Antwort ablehnen                                                                          |
+| Vertrauenskette, Gültigkeitszeit oder exklusive Timestamping-EKU scheitert                                                                                                          | nicht als vertrauenswürdigen externen Anker werten                                        |
+| lokaler Adapter bei verlangter externer TSA                                                                                                                                         | lokalen Nachweis erhalten, Policy-Verstoß melden                                          |
+| TSA vorübergehend nicht erreichbar                                                                                                                                                  | Fachschreiben nicht blockieren; Rückstand bzw. Fehlerzustand persistieren                 |
+| parallele Rolling-Anchor-Versuche                                                                                                                                                   | nur einen Nachfolger der gespeicherten Ankerspitze zulassen                               |
+| offener Rechnungs- oder GwG-Eintrag der Kanzlei oder eines Systemprozesses (`invoice.*`, `gwg.*`, `stbvv.invoice.*`, `client.update.gwg_relevant`, `client.deactivate.gwg_expired`) | Kanzlei-Tenant ohne Mindestabstand sofort und vorrangig verankern                         |
+| Kanzlei-Tenant hat noch keinen Rolling Anchor                                                                                                                                       | ohne Mindestabstand verankern                                                             |
+| letzter Anker jünger als 60 Sekunden, keine Rechnungs- oder GwG-Aktion offen                                                                                                        | in diesem Takt nicht verankern; der nächste fällige Anker bindet die offenen Einträge mit |
+| TSA-Backoff des Kanzlei-Tenants ist aktiv                                                                                                                                           | bis zum Ablauf der Wartezeit nicht verankern                                              |
+| anderer Lauf hält den gültigen Anker-Lease des Kanzlei-Tenants                                                                                                                      | ohne TSA-Anfrage und ohne Änderung des Ankerstatus abbrechen                              |
+| Lease unmittelbar vor der TSA-Anfrage nicht mehr gültig                                                                                                                             | keine TSA-Anfrage, kein Insert                                                            |
+| Lease nach der TSA-Antwort abgelaufen oder übernommen                                                                                                                               | Token verwerfen, kein Insert                                                              |
+| TSA-Anfrage oder Prüfung der Antwort scheitert                                                                                                                                      | Fehler persistieren und TSA-Backoff verlängern                                            |
+| Name der Zeitstempelstelle nicht oder nicht öffentlich auflösbar                                                                                                                    | keine TSA-Anfrage; Fehler persistieren und TSA-Backoff verlängern                         |
+| Datenbank- oder Pool-Fehler beim Verankern                                                                                                                                          | kein TSA-Backoff, Ankerstatus unverändert; nächster Takt versucht erneut                  |
+| Eintrag einer Tagesversiegelung gehört nicht zum versiegelten UTC-Tag                                                                                                               | Siegelbefund melden, auch bei gültigem Token                                              |
+| gültiges Token mehr als 48 Stunden nach dem bestätigten Eintrag ausgestellt                                                                                                         | Anzahl und größten Abstand in CLI und Prüfseite ausweisen; kein Bruch                     |
 
 ## Ausnahmen und Grenzfälle
 
@@ -168,6 +169,12 @@ Dringlichkeitsmerkmal. Ein sofort verankerter Tenant bindet dabei auch alle
 übrigen offenen Einträge bis zur aktuellen Spitze. Der Mindestabstand bemisst
 sich am Speicherzeitpunkt des letzten Rolling Anchors, nicht an der TSA-Zeit.
 
+Ungeprüfter Entwurf (30. Dezember 2026): Sofort verankert werden nur Einträge der Kanzlei
+und der Systemprozesse. Einträge von Mandantenkontakten und Gästen, auch die Einreichung
+einer GwG-Einladung, warten den Mindestabstand ab. Ihre Aktion nennt der Portalprozess;
+ein übernommener könnte sonst mit jedem Eintrag eine Anfrage an die Zeitstempelstelle
+auslösen.
+
 ## Beispiele
 
 ### Normalfall
@@ -191,7 +198,7 @@ Tagesspitzen-Hash in Tagesversiegelungen. Die Worker führen Netzwerkaufrufe
 außerhalb der Fachtransaktion aus und persistieren Erfolg oder Rückstand
 explizit. Fehlt nach einem Lauf der Tagesversiegelung das Siegel einer Kanzlei,
 endet der Lauf als Fehler und wird wiederholt; bereits gesiegelte Tage bleiben
-unverändert. Der versiegelte Tag steht nicht im Token. Die Prüfung vergleicht ihn
+unverändert. Das Eintragen selbst (`recorder.ts`) kennt keinen Zeitstempeldienst. Der versiegelte Tag steht nicht im Token. Die Prüfung vergleicht ihn
 deshalb mit dem UTC-Tag des versiegelten Eintrags; so fällt ein umdatiertes oder
 für einen anderen Tag wiederverwendetes Siegel auf. Ein vorausdatiertes Siegel
 hält die Versiegelung der Tage davor nicht an.
@@ -304,6 +311,7 @@ Prüf-Checkpoint.
 - Ist der Mindestabstand von 60 Sekunden je Kanzlei-Tenant vertretbar, und
   genügt die sofortige Verankerung von Rechnungs- und GwG-Ereignissen, oder
   brauchen weitere Ereignisklassen einen Anker ohne Mindestabstand?
+- Dürfen GwG-Einreichungen über das Portal bis zu eine Minute auf den Anker warten?
 - Welche Sperr- und Langzeitvalidierungsnachweise müssen zusätzlich archiviert
   werden?
 - Ist die Bedeutung der TSA-Zeit gegenüber dem lokalen Ereigniszeitpunkt in

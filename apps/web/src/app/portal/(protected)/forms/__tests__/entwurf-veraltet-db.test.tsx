@@ -3,9 +3,10 @@
 //
 // Formular im Portal, das zwei Kontakte desselben Mandanten gleichzeitig offen
 // haben: echte Seite, echte Eingaben, echte Actions gegen PostgreSQL als Rolle
-// taxtronik_app. Entwurf und Abgabe ersetzen alle Antworten; die Angaben des
-// anderen Kontakts bleiben trotzdem stehen (Vollprüfung 2026-12-21, S2). Die Probe
-// verbirgt dem Kontakt die Formularvorlage: Es gilt nur der gespeicherte Stand.
+// taxtronik_portal. Entwurf und Abgabe ersetzen alle Antworten; die Angaben des
+// anderen Kontakts bleiben trotzdem stehen (Vollprüfung 2026-12-21, S2). Die
+// Formularvorlage ist der Rolle verschlossen: Es gilt nur der gespeicherte Stand.
+import '@taxtronik/db/testing/portalprozess';
 import { randomUUID } from 'node:crypto';
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
@@ -27,7 +28,7 @@ vi.mock('@/server/rate-limit', () => ({
   checkRateLimit: async () => ({ ok: true }),
   checkPortalWriteLimit: async () => ({ ok: true }),
 }));
-vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: async () => undefined }));
+vi.mock('@/server/n8n/portal-events', () => ({ meldePortalEreignis: async () => undefined }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/navigation', async (original) => ({
   ...(await original<typeof import('next/navigation')>()),
@@ -39,7 +40,6 @@ vi.mock('@/components/ui/modal', async (original) => ({
 }));
 
 import { ShownClientProvider } from '@/components/shown-client';
-import { portalprobeAn, portalprobeAus } from '@taxtronik/db/testing/portalrechte';
 import { workflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 import PortalFormPage from '../[id]/page';
 
@@ -60,11 +60,9 @@ dbSuite('Portal-Formular zweier Kontakte (PostgreSQL)', () => {
         email: kontakt.email,
       },
     };
-    await portalprobeAn();
   });
   afterEach(cleanup);
   afterAll(async () => {
-    await portalprobeAus();
     await f?.close();
   });
 
@@ -146,6 +144,23 @@ dbSuite('Portal-Formular zweier Kontakte (PostgreSQL)', () => {
         status: danach,
       }),
     );
+  });
+
+  // Ein abgegebenes Formular darf der Kontakt nicht mehr sperren; die Meldung nennt trotzdem die Abgabe.
+  it('nennt die Abgabe, wenn der andere Kontakt schon abgesendet hat', async () => {
+    const id = await formular();
+    const erika = await oeffnen(id);
+    const max = await oeffnen(id);
+    setze(max, 'Umsatz', '1.250,50');
+    await klick(max, 'Absenden');
+    await waitFor(async () => expect((await stand(id)).status).toBe('SUBMITTED'));
+
+    setze(erika, 'Adresse', 'Musterstraße 1');
+    await klick(erika, 'Entwurf speichern');
+    await waitFor(() =>
+      expect(erika.getByRole('alert').textContent).toContain('Formular wurde bereits übermittelt.'),
+    );
+    expect(await stand(id)).toEqual({ answers: { umsatz: 1250.5 }, status: 'SUBMITTED' });
   });
 
   it('führt den eigenen Stand im offenen Formular weiter', async () => {

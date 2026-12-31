@@ -41,7 +41,7 @@ const SEITE = {
   session: { user: { tenantId: DEMO.tenant, staffId: DEMO.anna } },
   akteur: {},
   mandantId: DEMO.talwind,
-  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH', datevNo: null },
+  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH' },
   basis: BASIS,
 };
 
@@ -200,7 +200,7 @@ describe('Prüfungsvorbereitung', () => {
   });
 });
 
-// kk-tcms-qual (s9-Rest): Gegenstand, Feststellungen und Lücken der
+// Gegenstand, Feststellungen und Lücken der
 // Prüfungsvorbereitung isoliert.
 describe('Prüfungsvorbereitung – Richtungsisolation', () => {
   it('Texte des Dienstes isoliert', async () => {

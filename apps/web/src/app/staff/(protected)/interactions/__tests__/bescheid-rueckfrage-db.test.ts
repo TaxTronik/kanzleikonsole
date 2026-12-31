@@ -43,7 +43,7 @@ dbSuite('Bescheid-Rückfrage gegen PostgreSQL', () => {
   let f!: WorkflowDbFixture;
   let contactId = '';
 
-  const bescheid = async () => {
+  const bescheid = async (scanCompletedAt: Date | null = new Date()) => {
     const document = await f.owner.document.create({
       data: {
         tenantId: f.tenantId,
@@ -57,12 +57,12 @@ dbSuite('Bescheid-Rückfrage gegen PostgreSQL', () => {
           create: {
             versionNo: 1,
             storageBucket: 'gobd',
-            storageKey: `tenants/${f.tenantId}/${randomUUID()}.pdf`,
+            storageKey: `tenants/${f.tenantId}/none/${randomUUID()}.pdf`,
             sha256: Buffer.alloc(32, 7),
             sizeBytes: 8n,
             createdById: f.staffId,
             scanStatus: 'CLEAN',
-            scanCompletedAt: new Date(),
+            scanCompletedAt,
           },
         },
       },
@@ -182,12 +182,16 @@ dbSuite('Bescheid-Rückfrage gegen PostgreSQL', () => {
     expect(m.kick).toHaveBeenCalledTimes(2);
   });
 
-  it('versendet nichts, wenn die Rückfrage abgewiesen wird', async () => {
-    const noticeId = await bescheid();
-    await f.owner.taxNotice.update({
-      where: { id: noticeId },
-      data: { document: { update: { sharedWithClientAt: null } } },
-    });
+  it.each([
+    ['nicht freigegeben', new Date()],
+    ['ohne abgeschlossene Virenprüfung', null],
+  ])('versendet nichts zu einem Bescheid, der %s ist', async (_, scanCompletedAt) => {
+    const noticeId = await bescheid(scanCompletedAt);
+    if (scanCompletedAt)
+      await f.owner.taxNotice.update({
+        where: { id: noticeId },
+        data: { document: { update: { sharedWithClientAt: null } } },
+      });
     const vorher = await f.owner.mailOutbox.count({ where: { tenantId: f.tenantId } });
 
     await expect(anfragen(noticeId)).resolves.toMatchObject({

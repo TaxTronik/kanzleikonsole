@@ -66,6 +66,7 @@ interface VersionRow {
   storageVersionId: string | null;
   immutable: boolean;
   scanStatus: string;
+  scanCompletedAt: Date | null;
 }
 interface TypeRow {
   id: string;
@@ -131,13 +132,14 @@ class FakeDb {
       __events: events,
       $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
         const sql = strings.join('?');
+        if (sql.includes('app.lock_research_shelf_links(')) {
+          this.trace.push(`lock:research:${(values[0] as string[]).join(',')}`);
+          return [];
+        }
+        if (sql.includes('app.release_research_shelf_link(')) return [{ count: 0 }];
         if (sql.includes('= ANY(')) {
           const ids = values[1] as string[];
-          const table = sql.includes('risk_research_result')
-            ? 'research'
-            : sql.includes('document_folder')
-              ? 'folder'
-              : 'document';
+          const table = sql.includes('document_folder') ? 'folder' : 'document';
           this.trace.push(`lock:${table}:${ids.join(',')}`);
           return ids.map((id) => ({ id }));
         }
@@ -156,6 +158,7 @@ class FakeDb {
                   clientId: doc.clientId,
                   deletedAt: doc.deletedAt,
                   gwgDestroyedAt: doc.gwgDestroyedAt,
+                  sharedWithClientAt: doc.sharedWithClientAt,
                 },
               ]
             : [];
@@ -243,7 +246,6 @@ class FakeDb {
           return { count: 1 };
         },
       },
-      riskResearchResult: { updateMany: async () => ({ count: 0 }) },
       documentType: {
         findFirst: async ({
           where,
@@ -301,6 +303,8 @@ vi.mock('@taxtronik/storage', async () => {
     commitPreparedBytes: storageJournal.commit,
     deleteObject: m.deleteObject,
     deleteObjectVersion: m.deleteObjectVersion,
+    getBucketForTier: (tier: string) =>
+      (({ NONE: 'general', GWG: 'gwg', GOBD: 'gobd' }) as Record<string, string>)[tier],
     classificationToTier: (classification: string) =>
       classification.startsWith('GOBD_')
         ? 'GOBD'
@@ -310,9 +314,9 @@ vi.mock('@taxtronik/storage', async () => {
     gobdRetentionYears: () => 10,
   };
 });
-vi.mock('@/server/db/prisma-owner', async () => {
+vi.mock('@taxtronik/db/tenant-context', async () => {
   const { storageJournal } = await import('@/server/documents/__tests__/storage-journal-fake');
-  return { prismaOwner: storageJournal.owner };
+  return storageJournal.tenantContext;
 });
 vi.mock('@/server/db/prisma-bytes', () => ({ prismaBytes: (value: unknown) => value }));
 vi.mock('@/server/container', () => ({
@@ -390,6 +394,7 @@ function doc(docId: string, overrides: Partial<DocRow> = {}): DocRow {
 
 function seed(docs: DocRow[], scanStatus: Record<string, string> = {}) {
   for (const row of docs) {
+    const status = scanStatus[row.id] ?? 'CLEAN';
     m.db.state.docs[row.id] = row;
     m.db.state.versions.push({
       id: `v-${row.id}`,
@@ -399,7 +404,8 @@ function seed(docs: DocRow[], scanStatus: Record<string, string> = {}) {
       storageKey: `key-${row.id}`,
       storageVersionId: null,
       immutable: false,
-      scanStatus: scanStatus[row.id] ?? 'CLEAN',
+      scanStatus: status,
+      scanCompletedAt: status === 'PENDING' ? null : new Date('2026-01-01T00:00:00Z'),
     });
   }
 }
@@ -729,8 +735,7 @@ describe('retagDocumentsAction', () => {
       rejected: [
         {
           id: C,
-          error:
-            'Dokument-Upload ist noch nicht abgeschlossen. Bitte zuerst den Upload fortsetzen.',
+          error: 'Upload oder Virenprüfung einer Version ist noch nicht abgeschlossen.',
         },
         { id: E, error: expect.stringContaining('Herabstufung nicht möglich') },
       ],

@@ -64,9 +64,14 @@ vi.mock('@/server/auth/staff', () => ({
   fibuAuditorAuth: async () => null,
 }));
 vi.mock('@/server/settings/module-page', () => ({
-  requireModulePage: vi.fn(async (oberflaeche: string, bereich: string) => {
-    m.reihenfolge.push(`requireModulePage:${oberflaeche}:${bereich}`);
-  }),
+  requireStaffModulePage: async (bereich: string) => {
+    m.reihenfolge.push(`requireStaffModulePage:${bereich}`);
+  },
+}));
+vi.mock('@/server/settings/portal-module-page', () => ({
+  requirePortalModulePage: async (bereich: string) => {
+    m.reihenfolge.push(`requirePortalModulePage:${bereich}`);
+  },
 }));
 vi.mock('@taxtronik/db/tenant-context', () => ({
   withTenantContext: vi.fn(async (_ctx: unknown, fn: (tx: unknown) => unknown) => {
@@ -132,13 +137,12 @@ import {
   fibuLesen,
   fibuLesenOptional,
   fibuMandantSeite,
-  fibuPortalSeite,
   fibuPrueferFreigaben,
   fibuPrueferSeite,
   type FibuMandantSeite,
-  type FibuPortalSeite,
   type FibuPrueferSeite,
 } from '../seite';
+import { fibuPortalSeite, type FibuPortalSeite } from '../portal-seite';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
 const STAFF = '22222222-2222-4222-8222-222222222222';
@@ -204,7 +208,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.reihenfolge.length = 0;
   m.konfiguriert = true;
-  m.tx.client.findFirst.mockResolvedValue({ id: MANDANT, name: 'Beispiel GmbH', datevNo: null });
+  m.tx.client.findFirst.mockResolvedValue({ id: MANDANT, name: 'Beispiel GmbH' });
   // app.fibu_auditor_clients: Die Konsole kennt nur MANDANT; ANONYM ist anonymisiert.
   m.tx.$queryRaw.mockImplementation(async (_sql: unknown, ids: string[]) =>
     ids.filter((id) => id === MANDANT).map((id) => ({ id, name: 'Beispiel GmbH' })),
@@ -237,7 +241,7 @@ describe('fibuMandantSeite', () => {
     });
     expect(m.reihenfolge).toEqual([
       `requireClientPageAccess:${MANDANT.toUpperCase()}`,
-      'requireModulePage:staff:fibu',
+      'requireStaffModulePage:fibu',
       'tx:start',
       'assertFibuAktivTx',
       'kanzleiAkteurTx',
@@ -283,7 +287,7 @@ describe('fibuKanzleiSeite und fibuPortalSeite', () => {
   it('Portal: Mandant nur aus der Sitzung', async () => {
     const seite = await fibuPortalSeite();
     expect(seite).toMatchObject({ ok: true, art: 'PORTAL', mandantId: MANDANT });
-    expect(m.reihenfolge.slice(0, 2)).toEqual(['portalAuth', 'requireModulePage:portal:fibu']);
+    expect(m.reihenfolge.slice(0, 2)).toEqual(['portalAuth', 'requirePortalModulePage:fibu']);
   });
 
   it('P15: ohne Sitzung zur Anmeldung, danach zurück zur aufgerufenen Seite', async () => {

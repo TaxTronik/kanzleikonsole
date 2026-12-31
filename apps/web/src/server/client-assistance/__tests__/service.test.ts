@@ -13,15 +13,15 @@ vi.mock('@taxtronik/db', () => ({
 }));
 vi.mock('@/server/actions/staff-action', () => ({ staffActionGuard: mocks.guard }));
 vi.mock('@/server/actions/portal-action', () => ({ portalActionGuard: mocks.guard }));
-vi.mock('@/server/auth/rbac', () => ({
-  ActionError: class extends Error {},
-  assertClientAccessTx: vi.fn(),
-}));
+vi.mock('@/server/auth/rbac', () => ({ assertClientAccessTx: vi.fn() }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: mocks.audit } }));
 vi.mock('@/server/rate-limit', () => ({
   checkPortalWriteLimit: vi.fn().mockResolvedValue({ ok: true }),
 }));
-import { reimportAssistance, saveAssistance, reviewAssistance } from '../service';
+import { portalAccess } from '@/server/actions/portal-access';
+import { staffAccess } from '@/server/actions/staff-access';
+import { reviewAssistance } from '../review';
+import { reimportAssistance, saveAssistance } from '../service';
 function fixture() {
   const current = {
     id: a,
@@ -47,13 +47,14 @@ function fixture() {
     submittedByContact: null,
   };
   const db = {
+    $queryRaw: vi.fn(),
     client: { findFirst: vi.fn().mockResolvedValue({ id: a }) },
     clientAssistanceCase: {
       findFirst: vi.fn().mockImplementation(() => ({ ...current })),
       findUniqueOrThrow: vi.fn().mockImplementation(() => ({ ...current })),
-      updateMany: vi.fn().mockImplementation(({ data }) => {
+      update: vi.fn().mockImplementation(({ data }) => {
         Object.assign(current, data);
-        return { count: 1 };
+        return { id: a };
       }),
     },
     documentVersion: {
@@ -84,8 +85,8 @@ describe('CLIENT-ASSISTANCE-001 external Word revisions', () => {
   };
   it('creates a real new submitted revision without rewriting structured answers or inheriting review', async () => {
     const { db } = fixture();
-    await reimportAssistance('staff', input);
-    expect(db.clientAssistanceCase.updateMany).toHaveBeenCalledWith(
+    await reimportAssistance(staffAccess, input);
+    expect(db.clientAssistanceCase.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           revision: 3,
@@ -96,7 +97,7 @@ describe('CLIENT-ASSISTANCE-001 external Word revisions', () => {
         }),
       }),
     );
-    expect(db.clientAssistanceCase.updateMany.mock.calls[0]![0].data).not.toHaveProperty('answers');
+    expect(db.clientAssistanceCase.update.mock.calls[0]![0].data).not.toHaveProperty('answers');
     expect(db.clientAssistanceRevision.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         revision: 3,
@@ -108,20 +109,21 @@ describe('CLIENT-ASSISTANCE-001 external Word revisions', () => {
         }),
         snapshotHash: expect.stringMatching(/^[a-f0-9]{64}$/),
       }),
+      select: { id: true },
     });
   });
   it('rejects re-importing Word content whose hash is already current', async () => {
     const { db, current } = fixture();
     current.externalDocumentHash = Buffer.alloc(32, 1).toString('hex') as never;
-    await expect(reimportAssistance('staff', input)).rejects.toThrow('bereits die aktuelle');
-    expect(db.clientAssistanceCase.updateMany).not.toHaveBeenCalled();
+    await expect(reimportAssistance(staffAccess, input)).rejects.toThrow('bereits die aktuelle');
+    expect(db.clientAssistanceCase.update).not.toHaveBeenCalled();
     expect(db.clientAssistanceRevision.create).not.toHaveBeenCalled();
   });
   it('accepts Word content whose hash differs from the stored one', async () => {
     const { db, current } = fixture();
     current.externalDocumentHash = Buffer.alloc(32, 2).toString('hex') as never;
-    await reimportAssistance('staff', input);
-    expect(db.clientAssistanceCase.updateMany).toHaveBeenCalledWith(
+    await reimportAssistance(staffAccess, input);
+    expect(db.clientAssistanceCase.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ externalDocumentHash: '01'.repeat(32) }),
       }),
@@ -130,14 +132,14 @@ describe('CLIENT-ASSISTANCE-001 external Word revisions', () => {
   it('rejects stale reimports before appending a revision', async () => {
     const { db } = fixture();
     db.clientAssistanceCase.findFirst.mockResolvedValue(null as never);
-    await expect(reimportAssistance('staff', input)).rejects.toThrow('geändert');
+    await expect(reimportAssistance(staffAccess, input)).rejects.toThrow('geändert');
     expect(db.clientAssistanceRevision.create).not.toHaveBeenCalled();
   });
   it('rejects an unavailable or cross-client Word version', async () => {
     const { db } = fixture();
     db.documentVersion.findFirst.mockResolvedValue(null);
-    await expect(reimportAssistance('staff', input)).rejects.toThrow('Word-Datei');
-    expect(db.clientAssistanceCase.updateMany).not.toHaveBeenCalled();
+    await expect(reimportAssistance(staffAccess, input)).rejects.toThrow('Word-Datei');
+    expect(db.clientAssistanceCase.update).not.toHaveBeenCalled();
     expect(db.documentVersion.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -153,7 +155,7 @@ describe('CLIENT-ASSISTANCE-001 external Word revisions', () => {
       clientId: a,
       ctx: { tenantId: a, actorId: b, actorType: 'CLIENT_CONTACT' },
     });
-    await reimportAssistance('portal', input);
+    await reimportAssistance(portalAccess, input);
     expect(db.documentVersion.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -163,7 +165,7 @@ describe('CLIENT-ASSISTANCE-001 external Word revisions', () => {
     );
     current.status = 'RETURNED';
     await expect(
-      saveAssistance('portal', {
+      saveAssistance(portalAccess, {
         id: a,
         clientId: a,
         kind: 'PROCEDURE',

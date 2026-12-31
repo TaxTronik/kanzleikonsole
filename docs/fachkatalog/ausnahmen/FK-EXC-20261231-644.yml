@@ -1,0 +1,15 @@
+id: FK-EXC-20261231-644
+date: '2026-12-31'
+paths:
+  - apps/web/src/server/dashboard/my-day.ts
+rule_ids:
+  - REMINDER-TICKET-001
+  - WORKFLOW-LIFECYCLE-001
+reason: >-
+  Mein Tag und der Arbeitskorb lesen zugewiesene und selbst angelegte Wiedervorlagen in zwei Abfragen
+  statt in einer und führen sie nach Fälligkeit zusammen. Zuständigkeit, Umfang, Reihenfolge und
+  Mandantenfilter bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/dashboard/__tests__/my-day.test.ts
+  - apps/web/src/server/work/__tests__/basket.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

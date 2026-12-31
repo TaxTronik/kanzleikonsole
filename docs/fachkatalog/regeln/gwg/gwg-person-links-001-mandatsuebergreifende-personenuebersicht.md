@@ -34,16 +34,18 @@ code_refs:
   - apps/web/src/server/gwg/control-list-model.ts
   - apps/web/src/server/gwg/control-list.ts
   - apps/web/src/server/gwg/reverification.ts
-  - apps/web/src/server/gwg-onboarding/submission-transaction.ts
   - apps/web/src/app/staff/(protected)/gwg/actions.ts
   - packages/gwg/src/check-lifecycle.ts
   - packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql
+  - packages/db/prisma/sql/functions/app.gwg_guest_replace_people(uuid,public.gwg_beneficial_owner[],public.gwg_representative[],jsonb).sql
 test_refs:
   - apps/web/src/server/gwg/__tests__/person-links.test.ts
   - apps/web/src/server/gwg/__tests__/control-list-model.test.ts
   - apps/web/src/server/gwg/__tests__/control-list.test.ts
   - apps/web/src/server/gwg/__tests__/snapshot-copy.test.ts
   - packages/db/src/__tests__/gwg-person-links.test.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
+  - packages/db/src/__tests__/gwg-gasteinreichung.test.ts
 feature_refs:
   - FEATURES.md
 related_rules:
@@ -57,7 +59,6 @@ tags:
   - personenverknuepfung
   - mandantenzugriff
   - keine-gemeinsamen-stammdaten
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # GWG-PERSON-LINKS-001 — Personen nur ausdrücklich und ohne gemeinsame Fachdaten mandatsübergreifend verbinden

@@ -45,8 +45,10 @@ vi.mock('@/server/mail/outbox', async (original) => ({
 }));
 vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: vi.fn() }));
 
-import { prisma, prismaOwner as owner } from '@taxtronik/db';
+import { prisma } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
+import { PRIVACY_NOTICE_SETTING_KEY } from '@taxtronik/db/privacy-notice';
 import { loadGwgPageData } from '../../[id]/gwg/gwg-page-data';
 import GwgPage from '../../[id]/gwg/page';
 import { sendInviteAction } from '../../[id]/gwg/invite-actions';
@@ -65,6 +67,7 @@ dbSuite('GwG-Einladung in der Mandatsanlage (PostgreSQL)', () => {
   beforeAll(async () => {
     f = await createInboxDbFixture(owner);
     h.session = staffSessionOf(f.tenantId, f.adminId, 'ADMIN');
+    await datenschutzangaben(ANGABEN);
   });
   afterEach(cleanup);
   afterAll(async () => {
@@ -74,6 +77,17 @@ dbSuite('GwG-Einladung in der Mandatsanlage (PostgreSQL)', () => {
     }
     await Promise.all([prisma.$disconnect(), owner.$disconnect()]);
   });
+
+  const ANGABEN = {
+    responsibleBody: 'Musterkanzlei, Musterstraße 1, 10115 Berlin',
+    supervisoryAuthority: 'Musteraufsicht, Berlin',
+    privacyContact: 'datenschutz@example.test',
+  };
+  async function datenschutzangaben(value: Partial<typeof ANGABEN> | null): Promise<void> {
+    const where = { tenantId: f.tenantId, key: PRIVACY_NOTICE_SETTING_KEY };
+    await owner.tenantSetting.deleteMany({ where });
+    if (value) await owner.tenantSetting.create({ data: { ...where, value } });
+  }
 
   async function mandant(status: Status | null): Promise<{ clientId: string }> {
     const { id: clientId } = await owner.client.create({
@@ -275,6 +289,61 @@ dbSuite('GwG-Einladung in der Mandatsanlage (PostgreSQL)', () => {
       expect(await einladungen(clientId)).toHaveLength(angeboten ? 1 : 0);
     },
   );
+
+  // Ohne diese Angaben bleibt das Formular für den Mandanten gesperrt (Erstinstallation 2026-12-31).
+  it.each([
+    ['fehlen', null, null],
+    ['unvollständig sind', { ...ANGABEN, supervisoryAuthority: ' ' }, 'DRAFT' as const],
+  ])('lädt nicht ein, solange die Datenschutzangaben %s', async (_f, angaben, status) => {
+    const { clientId } = await mandant(status);
+    expect(await serverNimmtAn(clientId)).toBe(true);
+    const vorher = await owner.gwgOnboardingInvite.findMany({ where: { clientId } });
+    const mails = () => owner.mailOutbox.count({ where: { tenantId: f.tenantId, clientId } });
+    const mailsVorher = await mails();
+    await datenschutzangaben(angaben);
+    try {
+      await oeffnen(clientId);
+      expect(sendeknopf()).toBeNull();
+      expect(screen.getByText(/Datenschutzangaben .*Administration → Datenschutz/)).toBeTruthy();
+      cleanup();
+      await gwgSeite(clientId);
+      expect(
+        screen.getByRole<HTMLButtonElement>('button', { name: '+ Einladung senden' }).disabled,
+      ).toBe(true);
+      expect(screen.getByText(/Datenschutzangaben .*Administration → Datenschutz/)).toBeTruthy();
+
+      const stand = await loadGwgPageData({ tenantId: f.tenantId, clientId, staffId: f.adminId });
+      const eingabe = { clientId, inviteName: 'Anna Muster', inviteEmail: 'anna@example.test' };
+      const abweisung = {
+        ok: false,
+        errorCode: 'CONFLICT',
+        error: expect.stringMatching(
+          /Datenschutzangaben .*keine Einladung versendet.*Administration → Datenschutz/,
+        ),
+      };
+      expect(
+        await sendInviteAction({
+          ...eingabe,
+          gwgCheckId: stand!.check?.id,
+          expectedLatestInviteId: stand!.latestInviteId,
+        }),
+      ).toMatchObject(abweisung);
+      expect(
+        await ziel(
+          onboardingSendGwgAction(
+            null,
+            formular({ ...eingabe, expectedLatestInviteId: stand!.latestInviteId ?? '' }),
+          ),
+        ),
+      ).toMatchObject(abweisung);
+      // Die frühere Einladung bleibt, wie sie war, und es geht keine Mail hinaus.
+      expect(await owner.gwgOnboardingInvite.findMany({ where: { clientId } })).toEqual(vorher);
+      expect(await mails()).toBe(mailsVorher);
+    } finally {
+      await datenschutzangaben(ANGABEN);
+    }
+    expect(await serverNimmtAn(clientId)).toBe(true);
+  });
 
   it.each([
     [

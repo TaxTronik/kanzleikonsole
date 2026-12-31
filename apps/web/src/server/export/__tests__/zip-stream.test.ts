@@ -327,47 +327,6 @@ describe('P-03: createZipStream', () => {
     await expectAllStreamSlotsFree();
   });
 
-  it('onReadError: Lesefehler oder Übergröße lassen nur diesen Eintrag aus', async () => {
-    const log: string[] = [];
-    const skipped: string[] = [];
-    let sent = false;
-    const failing = new ReadableStream<Uint8Array>(
-      {
-        pull(controller) {
-          if (sent) return controller.error(new Error('S3-Verbindung zurückgesetzt'));
-          sent = true;
-          controller.enqueue(new Uint8Array(10));
-        },
-      },
-      { highWaterMark: 0 },
-    );
-    const onSettled = vi.fn();
-    const chunks = await readAll(
-      createZipStream(
-        [
-          {
-            name: 'kaputt.bin',
-            data: failing,
-            onReadError: (error) => skipped.push(`kaputt: ${(error as Error).message}`),
-          },
-          {
-            name: 'zu-gross.bin',
-            data: source(1, 3 * CHUNK, log),
-            onReadError: (error) => skipped.push(`zu-gross: ${(error as Error).name}`),
-          },
-          { name: 'ok.bin', data: source(2, CHUNK, log) },
-        ],
-        { maxEntryBytes: 2 * CHUNK, maxSourceBytes: 3 * CHUNK, onSettled },
-      ),
-    );
-
-    expect(skipped).toEqual(['kaputt: S3-Verbindung zurückgesetzt', 'zu-gross: ZipStreamError']);
-    expect(log).toContain('cancel 1');
-    // Ausgelassene Bytes zählen nicht gegen die Summengrenze (3 × CHUNK).
-    expect(onSettled).toHaveBeenCalledExactlyOnceWith('completed', undefined);
-    expect(readZipLikeStreamReader(join(chunks)).map((entry) => entry.name)).toEqual(['ok.bin']);
-  });
-
   it.each([
     ['je Quelle (wie fetchObjectBytes)', { maxEntryBytes: 2 * CHUNK }, ZipStreamError],
     [
@@ -389,21 +348,6 @@ describe('P-03: createZipStream', () => {
     await expect(readAll(stream)).rejects.toBeInstanceOf(ErrorType);
     expect(onSettled).toHaveBeenCalledExactlyOnceWith('failed', expect.any(ErrorType));
     expect(log).toContain('cancel 1');
-  });
-
-  it('die Summengrenze bricht auch mit onReadError ab (früher 413)', async () => {
-    const log: string[] = [];
-    const onReadError = vi.fn();
-    const stream = createZipStream(
-      [
-        { name: 'a.bin', data: source(0, 2 * CHUNK, log), onReadError },
-        { name: 'b.bin', data: source(1, 2 * CHUNK, log), onReadError },
-      ],
-      { maxEntryBytes: MAX_ENTRY, maxSourceBytes: 3 * CHUNK },
-    );
-
-    await expect(readAll(stream)).rejects.toBeInstanceOf(ZipTooLargeError);
-    expect(onReadError).not.toHaveBeenCalled();
   });
 
   it('hängender Client: Leerlauf-Abbruch gibt den Slot frei', async () => {

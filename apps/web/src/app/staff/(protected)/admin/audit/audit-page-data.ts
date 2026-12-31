@@ -42,7 +42,6 @@ export async function loadAuditPageData(
     checkpointSetting,
     anchorStatusSetting,
     anchorSummaryRows,
-    resourceTypeRows,
     totalCount,
     localHead,
   ] = await withTenantContext({ tenantId, actorId: staffId, actorType: 'STAFF' }, async (tx) =>
@@ -76,13 +75,6 @@ export async function loadAuditPageData(
           WHERE l.tenant_id = ${tenantId}::uuid
             AND l.id > COALESCE((SELECT top_audit_id FROM latest_anchor), 0)
         `,
-      // P-1: groupBy statt distinct — Prisma dedupliziert `distinct` ohne
-      // nativeDistinct IN-MEMORY und überträgt dafür JEDE Zeile.
-      tx.auditLog.groupBy({
-        by: ['resourceType'],
-        where: { tenantId },
-        orderBy: { resourceType: 'asc' },
-      }),
       // AUDIT-HASH-CHAIN-001 / ACCESS-TENANT-RLS-001: pg_class statistics
       // are database-wide. Count only this tenant, without the page cursor.
       // The existing (tenant_id, id) index supports this tenant restriction.
@@ -99,7 +91,6 @@ export async function loadAuditPageData(
 
   return {
     entries,
-    resourceTypeRows,
     totalCount,
     localHead,
     verifyResult: (verifySetting ?? null) as PersistedVerifyResult | null,

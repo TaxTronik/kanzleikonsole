@@ -331,7 +331,7 @@ export default async function TcmsEreignissePage({
   // Stand; TCMS-NACHWEIS-001; wirft nie).
   if (!ctx.historisch) await verworfeneEreignisseFreigeben(seite, ereignisse);
   const sperre = sperreAus(ctx);
-  // Ungeklärte Anlagen aus Portal-Meldungen (kk-tcms-s10nach) aus der kanzleikonsole.
+  // Ungeklärte Anlagen aus Portal-Meldungen aus der kanzleikonsole.
   const ungeklaert = await tcmsTenantLesen(seite, (tx) =>
     ungeklaerteMeldungsAnlagenTx(tx, {
       tenantId: seite.session.user.tenantId,

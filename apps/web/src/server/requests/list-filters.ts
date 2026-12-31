@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import { REQUEST_STATUS_LABELS } from '@/lib/domain-labels';
 import { firstListParam as first, searchTerm, type ListParam } from '@/lib/list-page';
-import { clientAccessFilter, type ClientAccessWhere } from '@/server/auth/client-access-filter';
+import { withClientAccess, type ClientAccessWhere } from '@/server/auth/client-access-filter';
 
 export interface RequestListParams {
   status?: ListParam;
@@ -41,10 +41,7 @@ export function requestListWhere(
   staffId: string,
   access: ClientAccessWhere,
 ): Prisma.RequestWhereInput {
-  const where: Prisma.RequestWhereInput = clientAccessFilter(
-    access,
-    mine ? { responsibilities: { some: { staffId } } } : undefined,
-  );
+  const where: Prisma.RequestWhereInput = {};
   if (status) where.status = status === 'OUTSTANDING' ? { in: ['OPEN', 'IN_PROGRESS'] } : status;
   if (q) {
     const contains = containsIgnoringCase(q);
@@ -55,7 +52,11 @@ export function requestListWhere(
       { client: { addisonNo: contains } },
     ];
   }
-  return where;
+  return withClientAccess(
+    where,
+    access,
+    mine ? { responsibilities: { some: { staffId } } } : undefined,
+  );
 }
 
 export function requestListOrder({ sort, dir }: Filters): Prisma.RequestOrderByWithRelationInput[] {

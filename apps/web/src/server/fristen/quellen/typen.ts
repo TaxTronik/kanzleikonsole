@@ -12,6 +12,7 @@
 
 import type { Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
+import type { WithClientAccess } from '@/server/auth/client-access-filter';
 import type { FristEintrag } from '../eintrag';
 
 /** Modulschalter; Anforderungen sind Kernfunktion und immer aktiv. */
@@ -34,10 +35,10 @@ export interface KontrollbuchKontext {
   /** Zuständigkeitsfilter „Meine“ (Hauptbearbeiter), sonst undefined. */
   responsibleClient: Prisma.ClientWhereInput | undefined;
   /**
-   * Sichtbarkeitsregel und optionale Zuständigkeit in EINEM `client`-Filter: ein
-   * zweiter `client`-Schlüssel im Objekt-Spread würde die Regel überschreiben.
+   * Umschließt einen Quellfilter mit Sichtbarkeitsregel und optionaler Zuständigkeit.
+   * Als Schlüssel im Objekt-Spread könnte eine Seite die andere überschreiben.
    */
-  visibleClient: { client?: Prisma.ClientWhereInput };
+  sichtbar: <Where extends object>(where: Where) => WithClientAccess<Where>;
 }
 
 /**
@@ -77,6 +78,11 @@ export interface QuellFilter<Where> {
 export interface Seitenabfrage {
   take: number;
   absteigend?: boolean;
+  /**
+   * Blockweise durch ein ganzes Fenster: nach ID statt nach Fälligkeit, hinter dieser ID;
+   * `null` beginnt vorn.
+   */
+  nach?: string | null;
 }
 
 /** Zeilen einer offenen Teilmenge gesamt, vor dem Stichtag und bis einschließlich Stichtag. */
@@ -104,7 +110,7 @@ export interface QuellBezug {
  * Parameter), damit Adapter verschiedener Zeilentypen in einer Liste stehen;
  * der Orchestrator reicht nur Werte desselben Adapters weiter.
  */
-export interface KontrollbuchQuelle<Row, Where, Vorab = undefined> {
+export interface KontrollbuchQuelle<Row extends { id: string }, Where, Vorab = undefined> {
   /** Bisherige Einfügereihenfolge; ordnet Einträge gleicher Fälligkeit. */
   readonly rang: number;
   /** Einträge dieser Quelle haben kein Fristdatum; `bisStichtag` umfasst sie alle. */
@@ -113,7 +119,7 @@ export interface KontrollbuchQuelle<Row, Where, Vorab = undefined> {
   /** Optionale Vorabfrage im selben Transaktions-Snapshot wie die Hauptabfragen. */
   vorab?(tx: TxClient, k: KontrollbuchKontext): Promise<Vorab>;
   where(k: KontrollbuchKontext, vorab: Vorab): QuellFilter<Where>;
-  /** Mit `seite`: nach Fälligkeit (siehe `Seitenabfrage`) und ID, höchstens `take` Zeilen. */
+  /** Mit `seite`: in der Ordnung von `Seitenabfrage`, höchstens `take` Zeilen. */
   query(tx: TxClient, where: Where, seite?: Seitenabfrage): Promise<Row[]>;
   count(tx: TxClient, where: Where): Promise<number>;
   /** Alle drei Zählwerte aus einer Abfrage, gruppiert nach der Fälligkeit. */
@@ -162,8 +168,13 @@ export function seitenAbfrage<OrderBy>(
   seite: Seitenabfrage | undefined,
   faelligkeit: (richtung: 'asc' | 'desc') => OrderBy,
   id: OrderBy,
-): { orderBy?: OrderBy[]; take?: number } {
-  return seite
-    ? { orderBy: [faelligkeit(seite.absteigend ? 'desc' : 'asc'), id], take: seite.take }
-    : {};
+): { orderBy?: OrderBy[]; take?: number; cursor?: { id: string }; skip?: number } {
+  if (!seite) return {};
+  if (seite.nach !== undefined) return blockAbfrage(seite.take, seite.nach, id);
+  return { orderBy: [faelligkeit(seite.absteigend ? 'desc' : 'asc'), id], take: seite.take };
+}
+
+/** Der nächste Block eines Fensters nach ID, hinter `nach`. */
+export function blockAbfrage<OrderBy>(take: number, nach: string | null, id: OrderBy) {
+  return { orderBy: [id], take, ...(nach === null ? {} : { cursor: { id: nach }, skip: 1 }) };
 }

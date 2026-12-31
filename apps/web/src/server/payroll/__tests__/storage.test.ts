@@ -12,8 +12,8 @@ vi.mock('../service', () => ({ payrollTx: mocks.payrollTx }));
 vi.mock('../capability', () => ({
   requireGuestHash: mocks.getHash,
   guestRead: mocks.guestRead,
-  withPayrollCapability: mocks.withCapability,
 }));
+vi.mock('@taxtronik/db/tenant-context', () => ({ withEmptyContext: mocks.withCapability }));
 vi.mock('@taxtronik/storage', () => ({
   recoverPreparedBytesCommit: mocks.recover,
   commitPreparedBytes: mocks.commit,
@@ -21,7 +21,11 @@ vi.mock('@taxtronik/storage', () => ({
   MAX_UPLOAD_BYTES: 25 * 1024 * 1024,
   s3: { send: vi.fn() },
 }));
+import type { SurfaceAccess } from '@/server/actions/surface-access';
 import { persistPayrollFile, PayrollUploadError } from '../storage';
+
+/** Den Zugriff entscheidet hier die Attrappe von `payrollTx`. */
+const access = (surface: SurfaceAccess['surface']): SurfaceAccess => ({ surface, guard: vi.fn() });
 
 const row = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -46,18 +50,20 @@ const item = {
   expiresAt: new Date('2099-01-01'),
   employerConfirmedAt: null as Date | null,
 };
-const tx = { payrollAttachment: { findFirst: vi.fn(), updateMany: vi.fn() } };
+const tx = {
+  $queryRaw: vi.fn(),
+  payrollAttachment: { findFirst: vi.fn(), update: vi.fn() },
+};
 beforeEach(() => {
   vi.clearAllMocks();
   Object.assign(item, { revision: 3, status: 'DRAFT', revokedAt: null, employerConfirmedAt: null });
   tx.payrollAttachment.findFirst.mockResolvedValue(row);
-  tx.payrollAttachment.updateMany.mockResolvedValue({ count: 1 });
-  mocks.payrollTx.mockImplementation(async (_surface, _id, fn) => fn(tx, item));
+  mocks.payrollTx.mockImplementation(async (_access, _id, fn) => fn(tx, item));
   mocks.recover.mockResolvedValue({ storageVersionId: 'verified-version' });
 });
 const run = (extra: Record<string, unknown> = {}) =>
   persistPayrollFile({
-    surface: 'staff',
+    access: access('staff'),
     intakeId: row.intakeId,
     filename: 'test.pdf',
     bytes: async () => Buffer.from('same file'),
@@ -70,7 +76,7 @@ describe('PAYROLL-INTAKE-001 storage finalization races', () => {
     const result = await run();
     expect(result.storageVersionId).toBe('verified-version');
     expect(mocks.commit).not.toHaveBeenCalled();
-    expect(tx.payrollAttachment.updateMany).toHaveBeenCalledWith(
+    expect(tx.payrollAttachment.findFirst).toHaveBeenLastCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
           id: row.id,
@@ -80,25 +86,24 @@ describe('PAYROLL-INTAKE-001 storage finalization races', () => {
         }),
       }),
     );
+    expect(tx.payrollAttachment.update).toHaveBeenCalledOnce();
   });
-  it.each(['revoked', 'submitted', 'reviewed', 'expired', 'employer-confirmed'])(
+  it.each(['revoked', 'reviewed', 'expired'])(
     'rejects a %s source after S3 recovery without finalizing its journal',
     async (reason) => {
       mocks.recover.mockImplementation(async () => {
         if (reason === 'revoked') item.revokedAt = new Date();
-        if (reason === 'submitted' || reason === 'reviewed') item.status = reason.toUpperCase();
+        if (reason === 'reviewed') item.status = 'REVIEWED';
         if (reason === 'expired') item.expiresAt = new Date('2000-01-01');
-        if (reason === 'employer-confirmed') item.employerConfirmedAt = new Date();
         return { storageVersionId: 'stored' };
       });
-      const employer = ['submitted', 'employer-confirmed'].includes(reason);
       // Der Grund steht in der Meldung; ein weiterer Versuch hülfe hier nicht.
-      await expect(run(employer ? { surface: 'portal' } : {})).rejects.toMatchObject({
+      await expect(run()).rejects.toMatchObject({
         name: 'PayrollUploadError',
         message: 'Upload nicht mehr für diesen Stand zulässig.',
         pendingId: row.id,
       });
-      expect(tx.payrollAttachment.updateMany).not.toHaveBeenCalled();
+      expect(tx.payrollAttachment.update).not.toHaveBeenCalled();
       item.expiresAt = new Date('2099-01-01');
     },
   );
@@ -130,7 +135,7 @@ describe('PAYROLL-INTAKE-001 storage finalization races', () => {
     await expect(run({ artifact: true, expectedRevision: 3 })).rejects.toBeInstanceOf(
       PayrollUploadError,
     );
-    expect(tx.payrollAttachment.updateMany).not.toHaveBeenCalled();
+    expect(tx.payrollAttachment.update).not.toHaveBeenCalled();
   });
   it('rät nach einem Speicherfehler zum erneuten Versuch und behält dessen Ursache', async () => {
     const cause = new Error('SlowDown');
@@ -141,8 +146,9 @@ describe('PAYROLL-INTAKE-001 storage finalization races', () => {
       cause,
     });
   });
-  it('does not report completion when the database CAS lost', async () => {
-    tx.payrollAttachment.updateMany.mockResolvedValue({ count: 0 });
+  it('does not report completion when the row was finished elsewhere', async () => {
+    tx.payrollAttachment.findFirst.mockResolvedValueOnce(row).mockResolvedValueOnce(null);
     await expect(run()).rejects.toBeInstanceOf(PayrollUploadError);
+    expect(tx.payrollAttachment.update).not.toHaveBeenCalled();
   });
 });

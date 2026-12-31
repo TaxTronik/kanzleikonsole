@@ -28,10 +28,10 @@ export const AUSNAHMEN: readonly Ausnahme[] = [
   },
   {
     grund:
-      'Der Aufrufer blättert: Das Kontrollbuch zählt je Quelle und lädt bis zur gewählten Seite, die Zeitleiste lädt ältere Ereignisse über `before`.',
+      'Der Aufrufer blättert: Das Kontrollbuch zählt je Quelle und lädt bis zur gewählten Seite; vollständig liest es Block um Block, bis einer nicht mehr voll ist. Die Zeitleiste lädt ältere Ereignisse über `before`.',
     einstiege: [
+      'server/fristen/quellen/typen.ts::blockAbfrage',
       'server/fristen/quellen/typen.ts::seitenAbfrage',
-      'server/fristen/quellen/ungeklaerte-fristlage.ts::query',
       'server/timeline/records.ts::eventPage',
     ],
   },

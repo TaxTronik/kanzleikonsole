@@ -110,7 +110,7 @@ export default async function TcmsKommunikationPage({
     ),
   );
   const neuAdressierbar = ctx.rechte.bearbeiten && !h.historisch;
-  // kk-tcms-s11: Neu adressiert wird nur an Kontakte mit aktivem Portalzugang.
+  // Neu adressiert wird nur an Kontakte mit aktivem Portalzugang.
   const portalzugang = neuAdressierbar
     ? await tcmsTenantLesen(seite, (tx) =>
         kontakteMitPortalzugangTx(

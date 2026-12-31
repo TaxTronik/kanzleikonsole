@@ -56,8 +56,8 @@ test('Runner-Image passt in Produktion, Entwicklung und CI exakt zur n8n-Version
 });
 
 for (const [label, file, n8nNetze] of [
-  ['Produktion', APP, ['n8n', 'n8n-runner', 'proxy']],
-  ['Entwicklung', DEV, ['n8n', 'n8n-runner']],
+  ['Produktion', APP, ['intern-n8n', 'n8n-runner', 'proxy']],
+  ['Entwicklung', DEV, ['intern-n8n', 'n8n-runner']],
 ]) {
   test(`${label}: Runner gehärtet, nur im internen Netz mit n8n`, () => {
     const doc = load(file);
@@ -130,19 +130,26 @@ const BASE_ENV = {
   TAXTRONIK_OWNER_PASSWORD: 'wegwerf-kk-owner',
   TAXTRONIK_DRILL_PASSWORD: 'wegwerf-kk-drill',
   AUTH_SECRET: 'wegwerf-auth-secret',
+  SECRET_BOX_KEY: 'wegwerf-box-key',
   NEXTAUTH_TRUST_HOST: 'true',
   TRUST_PROXY_REQUIRED: 'false',
   SMTP_HOST: 'smtp.example.test',
   SMTP_PORT: '587',
   SMTP_FROM: 'noreply@example.test',
+  PORTAL_PUBLIC_URL: 'https://portal.example.test',
+  PORTAL_AUTH_SECRET: 'wegwerf-portal-auth-secret',
+  TAXTRONIK_PORTAL_PASSWORD: 'wegwerf-kk-portal',
   S3_ACCESS_KEY: 'wegwerfak',
   S3_SECRET_KEY: 'wegwerfsk',
   S3_SECRET_KEY_WEB: 'wegwerfsk-web',
+  S3_SECRET_KEY_PORTAL: 'wegwerfsk-portal',
   S3_SECRET_KEY_WORKER: 'wegwerfsk-worker',
   S3_SECRET_KEY_INIT: 'wegwerfsk-init',
   REDIS_PASSWORD: 'wegwerf-redis-betrieb',
   REDIS_PASSWORD_WEB: 'wegwerf-redis-web',
+  REDIS_PASSWORD_PORTAL: 'wegwerf-redis-portal',
   REDIS_PASSWORD_WORKER: 'wegwerf-redis-worker',
+  REDIS_PASSWORD_PORTAL_WORKER: 'wegwerf-redis-portal-worker',
   N8N_ENCRYPTION_KEY: 'wegwerf-n8n-key',
   N8N_RUNNERS_AUTH_TOKEN: 'wegwerf-n8n-runner-token',
   N8N_DB_PASSWORD: 'wegwerf-n8n-db',

@@ -1,0 +1,13 @@
+id: FK-EXC-20261229-306
+date: '2026-12-29'
+paths:
+  - apps/web/src/server/inbox/queries.ts
+rule_ids:
+  - PORTAL-INBOX-SUBMISSION-001
+reason: >-
+  Die Mandantenpost der Kanzlei lädt die erste Seite vor der Zählung und zählt nur, wenn diese
+  Seite nicht alle Vorgänge enthält. Vorgänge, Reihenfolge, Gesamtzahl und Seitenzahl bleiben
+  gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/inbox/__tests__/queries.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

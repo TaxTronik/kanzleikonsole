@@ -1,5 +1,5 @@
 // =============================================================================
-// Prüfhilfen für die Richtungsisolation der Tax-CMS-Texte (kk-tcms-qual).
+// Prüfhilfen für die Richtungsisolation der Tax-CMS-Texte.
 //
 // `markiert` setzt an den Anfang und das Ende jedes Freitexts einer Antwort
 // des Dienstes die Richtungsmarke RLM (U+200F; vom Vertrag erlaubt) und prüft

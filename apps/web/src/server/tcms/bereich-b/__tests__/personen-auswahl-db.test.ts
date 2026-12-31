@@ -64,7 +64,8 @@ dbSuite('Auswahllisten der Zuständigkeiten (TCMS Bereich B)', () => {
   }
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = await neuerTenant('TCMS S3b');
     fremderTenant = await neuerTenant('TCMS S3b fremd');
     await person('berta', tenantId, '  Berta Beispiel  ');
@@ -105,10 +106,14 @@ dbSuite('Auswahllisten der Zuständigkeiten (TCMS Bereich B)', () => {
     }
   }, 60_000);
 
-  function imTenant<T>(tenant: string, run: (tx: TxClient) => Promise<T>): Promise<T> {
+  function imTenant<T>(
+    tenant: string,
+    run: (tx: TxClient) => Promise<T>,
+    akteur = staff.anton!,
+  ): Promise<T> {
     return app.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${tenant}, true),
-        set_config('app.current_actor_id', ${staff.anton!}, true),
+        set_config('app.current_actor_id', ${akteur}, true),
         set_config('app.current_actor_type', 'STAFF', true)`;
       return run(tx as TxClient);
     });
@@ -125,8 +130,10 @@ dbSuite('Auswahllisten der Zuständigkeiten (TCMS Bereich B)', () => {
   });
 
   it('Kanzlei, vertraulicher Mandant: nur zugeordnete Mitarbeitende', async () => {
-    const liste = await imTenant(tenantId, (tx) =>
-      kanzleiPersonenAuswahlTx(tx, { tenantId, mandantId: mandant.vertraulich! }),
+    const liste = await imTenant(
+      tenantId,
+      (tx) => kanzleiPersonenAuswahlTx(tx, { tenantId, mandantId: mandant.vertraulich! }),
+      staff.berta!,
     );
     expect(liste.map((p) => p.id)).toEqual([staff.berta]);
   });

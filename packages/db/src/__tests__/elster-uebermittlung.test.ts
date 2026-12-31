@@ -363,12 +363,13 @@ describeWithDatabase('ELSTER-Übermittlungsprotokoll (FIBU-ELSTER-USTVA-001)', (
       sqlState: '23514',
       meldung: /violates check constraint "elster_uebermittlung_ereignis_felder_check"/,
     });
-    // Ohne Mandantenzugriff sieht der Guard die Übermittlung unter RLS nicht.
+    // Ohne Mandantenzugriff lautet die Antwort wie zu einer unbekannten Übermittlung.
     await dbAbgewiesen(
       ereignis({}, ohneZugriffId),
       {
-        sqlState: '23514',
-        meldung: 'elster_uebermittlung_ereignis: Übermittlung dieses Mandanten nicht gefunden',
+        sqlState: '23503',
+        meldung:
+          'Verweis elster_uebermittlung_ereignis.uebermittlung_id nicht vorhanden oder ohne Zugriff.',
       },
       'ohne Mandantenzugriff',
     );

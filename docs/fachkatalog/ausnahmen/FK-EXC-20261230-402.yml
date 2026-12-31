@@ -1,0 +1,16 @@
+id: FK-EXC-20261230-402
+date: '2026-12-30'
+paths:
+  - apps/web/src/server/bwa/plans.ts
+  - apps/web/src/server/bwa/__tests__/plans.test.ts
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+  - BWA-PROJECTION-001
+reason: >-
+  Einen eigenen Plan und dessen Zeilen löscht das Portal über app.portal_bwa_plan_delete, weil seine
+  Datenbankrolle kein Löschrecht an den Tabellen hat (ACCESS-TENANT-RLS-001). Planwerte, Berechnung
+  und Berechtigung bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/bwa/__tests__/plans.test.ts
+  - apps/web/src/server/__tests__/portal-schreibwege-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

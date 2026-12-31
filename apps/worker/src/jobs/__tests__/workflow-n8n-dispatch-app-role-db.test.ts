@@ -16,7 +16,6 @@
 // behalten ihre append-only Audit-Zeilen in der Wegwerf-Datenbank.
 // =============================================================================
 
-import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
@@ -38,8 +37,8 @@ vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 vi.mock('../../n8n-emit', () => ({ emitN8nEventFromWorker: h.emit }));
-vi.mock('@taxtronik/db', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@taxtronik/db')>();
+vi.mock('@taxtronik/db/owner-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@taxtronik/db/owner-client')>();
   const { guardOwnerClient } = await import('../../__tests__/app-role-db');
   const real = actual.prismaOwner;
   return {
@@ -68,7 +67,11 @@ dbSuite('S-01 workflow-n8n-dispatch via the app role', () => {
   const b = { tenant: '', staff: '', item: '', dispatch: '' };
 
   beforeAll(async () => {
-    owner = (await vi.importActual<typeof import('@taxtronik/db')>('@taxtronik/db')).prismaOwner;
+    owner = (
+      await vi.importActual<typeof import('@taxtronik/db/owner-client')>(
+        '@taxtronik/db/owner-client',
+      )
+    ).prismaOwner;
     expect(await assertAppRoleConnection(prisma)).toBe('taxtronik_app');
     for (const [fixture, label] of [
       [a, 'dispatch-a'],
@@ -120,7 +123,9 @@ dbSuite('S-01 workflow-n8n-dispatch via the app role', () => {
 
   it('übergibt den Handoff und schließt den Schritt wie bisher ab, ohne Owner-Zugriff auf Mandantendaten', async () => {
     resetOwnerAccess();
-    const eventId = randomUUID();
+    const { id: eventId } = await owner.n8nOutbox.create({
+      data: { tenantId: a.tenant, event: 'workflow.step.custom.trigger', payload: {} },
+    });
     h.emit.mockResolvedValue({ eventId, status: 'PENDING', deliveryCount: 1 });
 
     await expect(runWorkflowN8nDispatch()).resolves.toEqual({

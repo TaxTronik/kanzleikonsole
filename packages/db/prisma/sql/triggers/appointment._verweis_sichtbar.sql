@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF created_by_staff, from_request_id, owner_staff_id ON public.appointment FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('created_by_staff', 'staff_user', 'from_request_id', 'appointment_request', 'owner_staff_id', 'staff_user');

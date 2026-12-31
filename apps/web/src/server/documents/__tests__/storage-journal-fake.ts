@@ -3,7 +3,7 @@
 //
 // Bildet die Teile nach, die ein Upload-Pfad vom Object Store und vom
 // Storage-Orphan-Journal sieht: Vorbereiten (Scan, Hash, fester Schluessel),
-// bedingter PUT, Owner-Journal (`storage_orphan`) und den atomaren Abschluss
+// bedingter PUT, Journal (`storage_orphan`) und den atomaren Abschluss
 // ueber `app.settle_storage_intent`. Pfadtests nutzen ihn, um einen
 // Prozessabbruch zwischen PUT und DB-Commit nachzustellen und den dann
 // verbleibenden Journalzustand zu pruefen. Dass der Cleanup-Worker genau
@@ -61,6 +61,7 @@ export const FAKE_RETENTION_UNTIL = new Date(Date.UTC(2036, 0, 1));
 class StorageJournalFake {
   rows: JournalRow[] = [];
   objects: StoredObject[] = [];
+  eingang: Array<{ key: string; bytes: Buffer }> = [];
   /** Reihenfolge der beobachtbaren Schritte (prepare, journal, put, settle, ...). */
   events: string[] = [];
   failJournal: Error | null = null;
@@ -70,6 +71,7 @@ class StorageJournalFake {
   reset(): void {
     this.rows = [];
     this.objects = [];
+    this.eingang = [];
     this.events = [];
     this.failJournal = null;
     this.failPut = null;
@@ -137,9 +139,18 @@ class StorageJournalFake {
     };
   };
 
-  /** Owner-Client mit der Teilmenge von `storageOrphan`, die die Upload-Pfade nutzen. */
-  owner = {
-    $transaction: async (ops: Array<Promise<unknown>>) => Promise.all(ops),
+  /** `legeInEingang`: Datei aus dem Portal; ein Journal gibt es dafuer nicht. */
+  legeInEingang = async (input: {
+    fileData: Buffer;
+    prepared: PreparedBytesCommit;
+  }): Promise<void> => {
+    this.events.push(`eingang:${input.prepared.targetKey}`);
+    if (this.failPut) throw this.failPut;
+    this.eingang.push({ key: input.prepared.targetKey, bytes: input.fileData });
+  };
+
+  /** Transaktion mit der Teilmenge von `storageOrphan`, die die Upload-Pfade nutzen. */
+  tx = {
     storageOrphan: {
       create: async ({ data }: { data: Partial<JournalRow> }) => {
         this.events.push('journal');
@@ -211,6 +222,11 @@ class StorageJournalFake {
         return row;
       },
     },
+  };
+
+  /** Ersatz fuer `@taxtronik/db/tenant-context`: eigene Transaktion je Journalschritt. */
+  tenantContext = {
+    withSystemContext: async (_tenantId: string, fn: (tx: unknown) => unknown) => fn(this.tx),
   };
 
   /**

@@ -6,6 +6,8 @@ CREATE OR REPLACE FUNCTION app.notification_resource_scope(p_tenant_id uuid, p_r
 AS $function$
 DECLARE
   v_resource_uuid UUID;
+  -- Wer einen Vorgang ohne Mandant außer der Leitung öffnen darf.
+  v_beteiligte UUID[];
 BEGIN
   IF app.current_tenant_id() IS DISTINCT FROM p_tenant_id THEN
     resource_is_known := FALSE;
@@ -26,6 +28,13 @@ BEGIN
     RETURN;
   END IF;
 
+  -- Ein Kontakt meldet der Kanzlei nur diese Vorgänge; alle übrigen kennt er hier nicht.
+  IF app.current_actor_type() = 'CLIENT_CONTACT' AND p_resource_type NOT IN (
+    'appointment_request', 'client_master_change_request', 'form_submission', 'request'
+  ) THEN
+    RETURN;
+  END IF;
+
   v_resource_uuid := app.canonical_uuid_or_null(p_resource_id);
 
   CASE p_resource_type
@@ -35,7 +44,10 @@ BEGIN
        WHERE source.tenant_id = p_tenant_id
          AND source.id = v_resource_uuid;
     WHEN 'client_reminder' THEN
-      SELECT source.client_id INTO resolved_client_id
+      SELECT source.client_id, ARRAY(
+               SELECT assignee.staff_id FROM public.client_reminder_assignee assignee
+                WHERE assignee.reminder_id = source.id) || source.created_by_staff
+        INTO resolved_client_id, v_beteiligte
         FROM public.client_reminder source
        WHERE source.tenant_id = p_tenant_id
          AND source.id = v_resource_uuid;
@@ -115,7 +127,10 @@ BEGIN
        WHERE source.tenant_id = p_tenant_id
          AND source.id = v_resource_uuid;
     WHEN 'client_reminder_note' THEN
-      SELECT reminder.client_id INTO resolved_client_id
+      SELECT reminder.client_id, ARRAY(
+               SELECT assignee.staff_id FROM public.client_reminder_assignee assignee
+                WHERE assignee.reminder_id = reminder.id) || reminder.created_by_staff
+        INTO resolved_client_id, v_beteiligte
         FROM public.client_reminder_note note
         JOIN public.client_reminder reminder
           ON reminder.id = note.reminder_id
@@ -172,12 +187,12 @@ BEGIN
        WHERE source.tenant_id = p_tenant_id
          AND source.id = v_resource_uuid;
     WHEN 'vacation_request' THEN
-      SELECT NULL::UUID INTO resolved_client_id
+      SELECT NULL::UUID, ARRAY[source.staff_id] INTO resolved_client_id, v_beteiligte
         FROM public.vacation_request source
        WHERE source.tenant_id = p_tenant_id
          AND source.id = v_resource_uuid;
     WHEN 'absence' THEN
-      SELECT NULL::UUID INTO resolved_client_id
+      SELECT NULL::UUID, ARRAY[source.staff_id] INTO resolved_client_id, v_beteiligte
         FROM public.absence source
        WHERE source.tenant_id = p_tenant_id
          AND source.id = v_resource_uuid;
@@ -195,5 +210,37 @@ BEGIN
   END CASE;
 
   resource_was_found := FOUND;
+
+  -- Einen Vorgang, den die fragende Person nicht öffnen darf, gibt es für sie nicht.
+  -- Ohne Mandant gelten je Art die Bedingungen der Policy ihrer Tabelle.
+  IF resource_was_found AND app.current_actor_type() IS DISTINCT FROM 'SYSTEM' THEN
+    resource_was_found := CASE app.current_actor_type()
+      WHEN 'STAFF' THEN
+        app.notification_recipient_has_access(
+          p_tenant_id, app.current_actor_id(), resolved_client_id)
+        AND CASE
+          WHEN p_resource_type = 'document' THEN app.staff_document_visible(v_resource_uuid)
+          WHEN p_resource_type = 'portal_inbox_thread' THEN
+            app.staff_has_permission('PORTAL_INBOX_MANAGE')
+          WHEN p_resource_type IN ('absence', 'vacation_request') THEN
+            app.current_actor_id() = ANY (v_beteiligte)
+            OR app.staff_has_permission('ABSENCE_DECIDE')
+          WHEN resolved_client_id IS NULL
+            AND p_resource_type IN ('client_reminder', 'client_reminder_note') THEN
+            app.current_actor_id() = ANY (v_beteiligte) OR app.client_scope() = 'ALL'
+          WHEN resolved_client_id IS NULL AND p_resource_type = 'risk_marking' THEN
+            app.client_scope() = 'ALL'
+          WHEN resolved_client_id IS NULL AND p_resource_type = 'risk_research_result' THEN
+            app.risk_research_notification_visible(p_tenant_id, p_resource_id, NULL)
+          ELSE TRUE
+        END
+      WHEN 'CLIENT_CONTACT' THEN resolved_client_id = app.contact_open_client_id()
+      ELSE FALSE
+    END;
+    IF resource_was_found IS NOT TRUE THEN
+      resource_was_found := FALSE;
+      resolved_client_id := NULL;
+    END IF;
+  END IF;
 END;
 $function$;

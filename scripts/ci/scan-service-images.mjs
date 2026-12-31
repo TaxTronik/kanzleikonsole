@@ -31,7 +31,9 @@ const clamavTag = /^clamav\/clamav:(\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}$/;
 // haben vor dem Deployment keinen festen Drittanbieter-Digest im Compose.
 const configuredImages = {
   app: '${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/web:',
+  portal: '${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/web:',
   worker: '${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/worker:',
+  lesedienst: '${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/worker:',
   migrate: '${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/worker:',
   'backup-dir-init': '${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/worker:',
   'tcms-api': '${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/tcms-api:',

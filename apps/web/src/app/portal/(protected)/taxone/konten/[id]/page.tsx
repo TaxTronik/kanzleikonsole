@@ -6,7 +6,7 @@ import { notFound } from 'next/navigation';
 import { LedgerAccountDetail } from '@taxone/ui';
 import { KontoIdSchema } from '@taxtronik/fibu-contract';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite } from '@/server/fibu/portal-seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { assignInboundAccount, saveAccount, saveAdvisorAccount } from '../../_aktionen/eingang';
 import { JAHR, nurGueltig, type Suchparameter } from '../../_components/seite';

@@ -31,10 +31,12 @@ const h = vi.hoisted(() => ({
   compare: vi.fn(),
   evidence: vi.fn(),
   counters: new Map<string, { count: number; until: number }>(),
-  // Werte, die Kanzlei- und Kontolookup am Owner-Client tatsächlich erreichen.
+  // Fragen an die Datenbank vor dem Kanzleikontext, mit ihren Werten.
   lookups: [] as unknown[],
   // Irgendein Konto der Instanz trägt noch einen bcrypt-Hash.
   bcryptInUse: false,
+  // Antwortfenster jeder Ablehnung; öffnet sofort, solange ein Test es nicht hält.
+  answerWindow: vi.fn<() => Promise<void>>(),
 }));
 
 vi.mock('next/headers', () => ({
@@ -60,6 +62,7 @@ vi.mock('../password-hash-pool', async (importOriginal) => {
     comparePasswordHash: (password: string, hash: string) => bcrypt.compare(password, hash),
   };
 });
+vi.mock('../anti-timing', () => ({ antiTimingDelay: h.answerWindow }));
 vi.mock('qrcode', () => ({ default: { toDataURL: vi.fn() } }));
 vi.mock('@taxtronik/config', () => ({
   env: {
@@ -113,35 +116,20 @@ function update({ data }: { data: Record<string, unknown> }) {
   return structuredClone(h.account);
 }
 
-vi.mock('@/server/db/prisma-owner', () => ({
-  prismaOwner: {
-    tenant: {
-      findFirst: async ({ where }: { where: { slug: string } }) => {
-        h.lookups.push(where.slug);
-        return where.slug === 'default' ? { id: 'tenant-1' } : null;
-      },
+vi.mock('@taxtronik/db/tenant-context', async () => {
+  const { anmeldeKontext } = await import('./anmelde-kontext');
+  return anmeldeKontext({
+    tx: { staffUser: { update, findFirst: async () => structuredClone(h.account) } },
+    konto: (slug, email) => {
+      h.lookups.push(slug, email);
+      return slug === 'default' && email === h.account.email ? structuredClone(h.account) : null;
     },
-    staffUser: {
-      findFirst: async ({ where }: { where: Record<string, unknown> }) => {
-        if (typeof where['passwordHash'] === 'object') {
-          // Für jeden Versuch dieselbe Frage; sie nennt weder Kanzlei noch Konto.
-          expect(where).toEqual({
-            active: true,
-            hardwareOnlyEnabledAt: null,
-            passwordHash: { startsWith: '$2' },
-          });
-          return h.bcryptInUse ? { id: 'konto-mit-altem-hash' } : null;
-        }
-        h.lookups.push(where['email']);
-        return where['tenantId'] === h.account.tenantId && where['email'] === h.account.email
-          ? structuredClone(h.account)
-          : null;
-      },
-      update: async (args: { data: Record<string, unknown> }) => update(args),
+    bcryptInUse: () => {
+      h.lookups.push('bcrypt');
+      return h.bcryptInUse;
     },
-    $transaction: async (fn: (tx: unknown) => unknown) => fn({ staffUser: { update } }),
-  },
-}));
+  });
+});
 
 import { ARGON2ID_PARAMETERS, decodeArgon2id } from '@taxtronik/crypto/password-hash';
 import { probeHash } from '@/__tests__/probe-hash';
@@ -284,6 +272,7 @@ beforeEach(() => {
     async (plain: string, hashed: string) => hashed === probeHash(plain),
   );
   h.evidence.mockResolvedValue(undefined);
+  h.answerWindow.mockResolvedValue(undefined);
 });
 afterEach(() => vi.useRealTimers());
 
@@ -322,6 +311,53 @@ describe('S-09: Staff-Konten sind weder über Meldung noch Antwortzeit ermittelb
       expect(new Set(results).size).toBe(1);
       expect(h.compare).toHaveBeenCalledTimes(Object.keys(CASES).length);
     });
+  });
+
+  // Nur zu einem Konto gibt es Zähler und Protokolleintrag zu schreiben. Ohne das Fenster
+  // käme die Ablehnung eines falschen Passworts um diese Arbeit später.
+  it.each(Object.keys(CASES))(
+    '%s: Die Ablehnung wartet das Antwortfenster ab, das nach dem Vergleich beginnt',
+    async (name) => {
+      const order: string[] = [];
+      let open = () => {};
+      prepare(CASES[name]!);
+      h.compare.mockImplementation(async () => {
+        order.push('Vergleich');
+        return false;
+      });
+      h.evidence.mockImplementation(async () => {
+        order.push('Protokoll');
+      });
+      h.answerWindow.mockImplementation(() => {
+        order.push('Fenster');
+        return new Promise<void>((resolve) => {
+          open = resolve;
+        });
+      });
+
+      const rejected = ENTRY_POINTS.checkPasswordAction(CASES[name]!).then((result) => {
+        order.push('Antwort');
+        return result;
+      });
+      const beforeAnswer = ['Vergleich', 'Fenster'];
+      if (name === 'falsches Passwort') beforeAnswer.push('Protokoll');
+      await vi.waitFor(() => expect(order).toEqual(beforeAnswer));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(order).toEqual(beforeAnswer);
+
+      open();
+      await expect(rejected).resolves.toEqual(EXPECTED_REJECTION.checkPasswordAction);
+      expect(order).toEqual([...beforeAnswer, 'Antwort']);
+    },
+  );
+
+  it('stellt vor dem Passwortvergleich für jeden Fall dieselben Fragen', async () => {
+    for (const attempt of Object.values(CASES)) {
+      prepare(attempt);
+      h.lookups.length = 0;
+      await ENTRY_POINTS.checkPasswordAction(attempt);
+      expect(h.lookups).toEqual([attempt.tenantSlug, attempt.email, 'bcrypt']);
+    }
   });
 
   // Solange irgendein Konto noch einen bcrypt-Hash trägt, kostet jeder Versuch
@@ -386,10 +422,9 @@ describe('S-09: Staff-Konten sind weder über Meldung noch Antwortzeit ermittelb
     expect(attempt.account.lockedUntil).toBeNull();
   });
 
-  // ACCESS-TENANT-RLS-001: Kanzlei- und Kontolookup laufen am RLS-freien
-  // Owner-Client. Server-Action-Argumente sind zur Laufzeit untypisiert; ein
-  // Prisma-Operator wie `{ not: '' }` statt eines Werts darf weder eine Kanzlei
-  // noch ein Konto auswählen und ändert weder Meldung noch Hashaufwand.
+  // ACCESS-TENANT-RLS-001: Server-Action-Argumente sind zur Laufzeit untypisiert.
+  // Ein Objekt wie `{ not: '' }` statt eines Werts darf weder eine Kanzlei noch
+  // ein Konto auswählen und ändert weder Meldung noch Hashaufwand.
   const OPERATOR = { not: '' } as unknown as string;
   it.each([
     [
@@ -408,13 +443,13 @@ describe('S-09: Staff-Konten sind weder über Meldung noch Antwortzeit ermittelb
       ACCOUNT_HASH,
     ],
   ])(
-    'Operator-Objekt als %s: generische Ablehnung, kein Operator erreicht den Owner-Client',
+    'Operator-Objekt als %s: generische Ablehnung, kein Objekt erreicht die Datenbank',
     async (name, raw, expectedHash) => {
       h.account = account();
       await expect(checkPasswordAction(raw.email, raw.password, raw.tenantSlug)).resolves.toEqual(
         EXPECTED_REJECTION.checkPasswordAction,
       );
-      expect(h.lookups.every((value) => typeof value === 'string')).toBe(true);
+      expect(h.lookups.every((value) => value === null || typeof value === 'string')).toBe(true);
       expect(h.compare).toHaveBeenCalledTimes(1);
       const [plain, hash] = h.compare.mock.calls[0]!;
       expect(hash).toBe(expectedHash);

@@ -18,7 +18,8 @@ vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-import { prisma, prismaOwner } from '@taxtronik/db';
+import { prisma } from '@taxtronik/db';
+import { prismaOwner } from '@taxtronik/db/owner-client';
 import { auditFixturesEntfernen } from '@taxtronik/db/testing/audit-aufraeumen';
 import {
   EvidenceService,

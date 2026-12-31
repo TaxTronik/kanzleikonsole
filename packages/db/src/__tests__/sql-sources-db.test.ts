@@ -31,7 +31,7 @@ const NO_DRIFT = { changed: [], missing: [], unexpected: [], unnormalized: [] };
 const FUNCTION_PATH = 'functions/app.tax_notice_set_appeal_deadline().sql';
 const TRIGGER_PATH = 'triggers/tax_notice.tax_notice_appeal_deadline_trigger.sql';
 const RENAMED_TRIGGER_PATH = 'triggers/tax_notice.tax_notice_appeal_deadline_trigger_d01.sql';
-const POLICY_PATH = 'policies/absence.absence_isolation.sql';
+const POLICY_PATH = 'policies/tenant.tenant_self_read.sql';
 
 function required(sources: SqlSources, path: string): string {
   const content = sources.get(path);

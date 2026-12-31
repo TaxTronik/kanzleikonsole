@@ -203,5 +203,13 @@ test('feste Ports der Vertragstests liegen unter dem Bereich für ausgehende Ver
     const skript = readFileSync(join(ROOT, `scripts/${dienst}/vertragstest.sh`), 'utf8');
     const port = Number(/^PORT=\$\{[A-Z_]+:-(\d+)\}$/m.exec(skript)?.[1]);
     assert.ok(port >= 1024 && port < 32768, `${dienst}: Port ${port}`);
+    // Die Datenbank liegt einen Port höher.
+    const listen = readFileSync(join(ROOT, 'scripts/ci/dienst-listen.sh'), 'utf8');
+    const muster = new RegExp(
+      String.raw`^ {2}${dienst}\) PORT=\$\{DIENST_LISTEN_PORT:-(\d+)\}`,
+      'm',
+    );
+    const zweiter = Number(muster.exec(listen)?.[1]);
+    assert.ok(zweiter > port && zweiter < 32767, `${dienst}: Port ${zweiter}`);
   }
 });

@@ -19,10 +19,12 @@ afterAll(() => owner.$disconnect());
 
 describe('Restore: effective ACLs and tenant RLS are mandatory', () => {
   it('accepts the fully migrated target without changing grants', async () => {
-    await expect(assertRestoreTargetSecurity(url, createProbe)).resolves.toBeUndefined();
+    await expect(
+      mitRollensperre(() => assertRestoreTargetSecurity(url, createProbe)),
+    ).resolves.toBeUndefined();
   });
 
-  // kk-tcms-qual: Jede Mutation nennt den Befund, an dem die Abnahme scheitert.
+  // Jede Mutation nennt den Befund, an dem die Abnahme scheitert.
   // Der frühere gemeinsame Text „Dienste nicht starten“ steht in jeder
   // Ablehnung – auch wenn die Prüfabfrage selbst scheitert (PostgreSQL 16:
   // MAINTAIN unbekannt) – und hätte die Erkennung nicht belegt.
@@ -54,10 +56,10 @@ describe('Restore: effective ACLs and tenant RLS are mandatory', () => {
     ['GRANT UPDATE ON tcms_systemakteur TO PUBLIC', INVARIANTS],
     ['GRANT SELECT ON tcms_nachricht_zustellung TO taxtronik_app', INVARIANTS],
     ['GRANT INSERT ON tcms_nachricht_zustellung TO PUBLIC', INVARIANTS],
-    // kk-tcms-s10nach: verschlüsselte Meldungsinhalte, kein TRUNCATE an RLS vorbei.
+    // Verschlüsselte Meldungsinhalte, kein TRUNCATE an RLS vorbei.
     ['GRANT TRUNCATE ON tcms_portal_report TO taxtronik_app', INVARIANTS],
     ['GRANT DELETE ON document_version TO taxtronik_app', INVARIANTS],
-    // RT3D-K-01 (kk-tcms-fix5): Verweise des Tax-CMS werden nie gelöscht.
+    // RT3D-K-01: Verweise des Tax-CMS werden nie gelöscht.
     ['GRANT DELETE ON tcms_document_reference TO taxtronik_app', INVARIANTS],
     ['GRANT TRUNCATE ON tcms_document_reference TO taxtronik_app', INVARIANTS],
     ['GRANT SELECT ON gwg_object_lock_extension TO taxtronik_app', INVARIANTS],
@@ -152,6 +154,48 @@ describe('Restore: effective ACLs and tenant RLS are mandatory', () => {
     await expectRejectedAfter(mutation, message);
   });
 
+  const PORTAL_UNSAFE = /Portalrolle taxtronik_portal besitzt Clusterrechte/;
+  const PORTAL_OPEN = /Portalrolle taxtronik_portal erreicht verschlossene Tabellen/;
+  const PORTAL_GRANTS =
+    /Portalrolle taxtronik_portal ohne die Grants der Migration 20261231100300.* oder ohne die Sichten von taxtronik_app/;
+  it.each([
+    ['ALTER ROLE taxtronik_portal SUPERUSER', PORTAL_UNSAFE],
+    ['ALTER ROLE taxtronik_portal BYPASSRLS', PORTAL_UNSAFE],
+    ['GRANT taxtronik_app TO taxtronik_portal', PORTAL_UNSAFE],
+    ['GRANT CREATE ON SCHEMA public TO taxtronik_portal', PORTAL_UNSAFE],
+    [
+      'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO taxtronik_portal',
+      PORTAL_UNSAFE,
+    ],
+    [
+      'ALTER DEFAULT PRIVILEGES FOR ROLE taxtronik_portal GRANT SELECT ON TABLES TO PUBLIC',
+      PORTAL_UNSAFE,
+    ],
+    ['GRANT SELECT ON staff_user TO taxtronik_portal', PORTAL_OPEN],
+    ['GRANT SELECT (signing_otp_hash) ON power_of_attorney TO taxtronik_portal', PORTAL_OPEN],
+    ['GRANT INSERT ON mail_outbox TO PUBLIC', PORTAL_OPEN],
+    ['GRANT SELECT ON audit_log TO taxtronik_portal', PORTAL_OPEN],
+    ['GRANT UPDATE (this_hash) ON audit_log TO taxtronik_portal', PORTAL_OPEN],
+    ['GRANT TRUNCATE ON client TO taxtronik_portal', PORTAL_OPEN],
+    ['GRANT EXECUTE ON FUNCTION app.current_tenant_id() TO PUBLIC', PORTAL_OPEN],
+    [
+      `DELETE FROM _prisma_migrations WHERE migration_name = '20261231100300_portalrolle_rechte'`,
+      PORTAL_OPEN,
+    ],
+    ['REVOKE ALL ON ALL TABLES IN SCHEMA public FROM taxtronik_portal', PORTAL_GRANTS],
+    // Ein Leserecht an der Tabelle umgeht die Sicht, ein anderer Eigentümer die Policies.
+    ['GRANT SELECT (name) ON tenant TO taxtronik_portal', PORTAL_OPEN],
+    ['REVOKE SELECT ON portal.tenant FROM taxtronik_portal', PORTAL_GRANTS],
+    ['ALTER VIEW portal.client OWNER TO taxtronik', PORTAL_GRANTS],
+    ['DROP SCHEMA portal CASCADE', PORTAL_GRANTS],
+    [
+      'ALTER ROLE taxtronik_portal RENAME TO taxtronik_portal_restore_probe',
+      /Rolleneinstellungen der Ziel-Datenbank weichen ab \(fehlend: taxtronik_portal lock_timeout=5s, taxtronik_portal idle_in/,
+    ],
+  ])('rejects an unsafe portal role after pg_restore: %s', async (mutation, message) => {
+    await expectRejectedAfter(mutation, message);
+  });
+
   // Welle 15: pg_db_role_setting ist nicht Teil des Dumps; das Gate verlangt
   // genau die kanonischen Einstellungen (CANONICAL_ROLE_SETTINGS).
   const roleSetting = (statement: string) =>
@@ -160,6 +204,10 @@ describe('Restore: effective ACLs and tenant RLS are mandatory', () => {
     [
       roleSetting('taxtronik_app IN DATABASE %I RESET lock_timeout'),
       /Rolleneinstellungen der Ziel-Datenbank weichen ab \(fehlend: taxtronik_app lock_timeout=5s\)/,
+    ],
+    [
+      roleSetting('taxtronik_portal IN DATABASE %I RESET lock_timeout'),
+      /fehlend: taxtronik_portal lock_timeout=5s/,
     ],
     [
       roleSetting("taxtronik_app IN DATABASE %I SET lock_timeout = ''10s''"),
@@ -181,12 +229,14 @@ describe('Restore: effective ACLs and tenant RLS are mandatory', () => {
   );
 
   it('leaves the original privilege and RLS state intact after rolled-back probes', async () => {
-    await expect(assertRestoreTargetSecurity(url, createProbe)).resolves.toBeUndefined();
+    await expect(
+      mitRollensperre(() => assertRestoreTargetSecurity(url, createProbe)),
+    ).resolves.toBeUndefined();
   });
 });
 
 describe('Restore: cluster roles must exist with safe attributes before pg_restore (B6)', () => {
-  it('accepts the bootstrapped app and owner roles', async () => {
+  it('accepts the bootstrapped app, owner and portal roles', async () => {
     await expect(assertRestoreRolesPresent(url, createProbe)).resolves.toBeUndefined();
   });
 
@@ -202,6 +252,13 @@ describe('Restore: cluster roles must exist with safe attributes before pg_resto
     [
       'ALTER ROLE taxtronik_owner RENAME TO taxtronik_owner_restore_probe',
       /taxtronik_owner \(S-01\) existiert nicht.*vor Migration 20261006160000 \(S-01\) mit dem passenden alten Release/,
+    ],
+    ['ALTER ROLE taxtronik_portal BYPASSRLS', /taxtronik_portal besitzt unzulässige/],
+    ['ALTER ROLE taxtronik_portal CREATEROLE', /taxtronik_portal besitzt unzulässige/],
+    ['GRANT taxtronik_owner TO taxtronik_portal', /taxtronik_portal besitzt unzulässige/],
+    [
+      'ALTER ROLE taxtronik_portal RENAME TO taxtronik_portal_restore_probe',
+      /taxtronik_portal existiert nicht.*TAXTRONIK_PORTAL_PASSWORD/,
     ],
   ])('stops before pg_restore: %s', async (mutation, message) => {
     const rollback = new Error('ROLLBACK_RESTORE_ROLE_FIXTURE');
@@ -223,7 +280,7 @@ describe('Restore: cluster roles must exist with safe attributes before pg_resto
     ).rejects.toBe(rollback);
   });
 
-  it('leaves both roles intact after the rolled-back probes', async () => {
+  it('leaves the roles intact after the rolled-back probes', async () => {
     await expect(assertRestoreRolesPresent(url, createProbe)).resolves.toBeUndefined();
   });
 });

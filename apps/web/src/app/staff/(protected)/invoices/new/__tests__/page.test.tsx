@@ -19,12 +19,14 @@ vi.mock('@/server/settings/access-policy', () => ({
   readAccessPolicyTx: async () => ({ clientAccessMode: fixture.accessMode }),
 }));
 vi.mock('@/server/settings/module-page', () => ({
-  requireModulePage: async () => ({ invoiceMode: fixture.mode }),
+  requireStaffModulePage: async () => ({ invoiceMode: fixture.mode }),
 }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: async (_ctx: unknown, run: (tx: unknown) => unknown) =>
     run({
       client: { findFirst: fixture.findFirst },
+      clientResponsibility: { groupBy: async () => [{ clientId: 'eigener' }] },
+      $queryRaw: async () => [{ scope: 'EXCEPT', ids: ['gesperrter'] }],
       invoiceCategory: { findMany: async () => [] },
     }),
 }));
@@ -66,11 +68,7 @@ afterEach(() => vi.useRealTimers());
 const where = (access: Record<string, unknown>) => ({
   AND: [{ tenantId: 'tenant-test' }, access, { allowActive: true }],
 });
-const RESTRICTED_ACCESS = {
-  responsibilities: {
-    some: { staffId: 'staff-test', role: { in: ['BERUFSTRAEGER', 'HAUPTBEARBEITER'] } },
-  },
-};
+const RESTRICTED_ACCESS = { id: { in: ['eigener'] } };
 
 describe('Rechnungsanlage — ACCESS-CLIENT-MODE-001', () => {
   it.each(['IN_APP', 'EXTERNAL'])(
@@ -94,7 +92,7 @@ describe('Rechnungsanlage — ACCESS-CLIENT-MODE-001', () => {
     fixture.accessMode = 'OPEN';
     await NewInvoicePage();
     expect(fixture.findFirst.mock.calls[0]![0].where).toEqual(
-      where({ OR: [{ vertraulich: false }, RESTRICTED_ACCESS] }),
+      where({ id: { notIn: ['gesperrter'] } }),
     );
   });
 

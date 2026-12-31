@@ -9,21 +9,14 @@
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { SCHUTZKLASSEN, SONDERZEILEN } from '../testing/schutzklassen';
-import { schutzprobe, type Messung, type Schutzbild } from '../testing/schutzprobe';
+import { schutzprobe, type Messung } from '../testing/schutzprobe';
 import {
-  gemessen,
   heute,
   heuteAmOffenen,
   heuteAnSonderzeile,
   mandantentabellen,
   ueberfluessigeAbweichungen,
 } from '../testing/schutzziel';
-
-function erwarte(tabelle: string, bild: Schutzbild, erwartet: Schutzbild) {
-  const [festgelegt, zuweit] = gemessen(tabelle, bild);
-  expect(festgelegt).toEqual(erwartet);
-  expect(zuweit).toEqual([]);
-}
 
 describe('Schutzklassen', () => {
   let messung: Messung;
@@ -36,13 +29,13 @@ describe('Schutzklassen', () => {
   });
 
   it.each(Object.keys(SCHUTZKLASSEN))('%s', (tabelle) => {
-    erwarte(tabelle, messung.bild[tabelle]!, heute(tabelle));
+    expect(messung.bild[tabelle]).toEqual(heute(tabelle));
   });
 
   it.each(SONDERZEILEN.map((zeile, nr) => [zeile.fall, zeile, nr] as const))(
     '%s',
     (_fall, zeile, nr) => {
-      erwarte(zeile.tabelle, messung.sonder[nr]!, heuteAnSonderzeile(zeile));
+      expect(messung.sonder[nr]).toEqual(heuteAnSonderzeile(zeile));
     },
   );
 

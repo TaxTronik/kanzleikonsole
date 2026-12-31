@@ -1,18 +1,9 @@
 ﻿// =============================================================================
 // EvidenceService — Manipulationsevidenz für taxtronik.
 //
-// Schreibt Audit-Events in eine hash-verkettete, append-only Tabelle (audit_log)
-// und verankert committete Präfixe zeitnah in einer zweiten RFC-3161-Kette
+// Erweitert das Eintragen in die hash-verkettete, append-only Tabelle audit_log
+// (recorder.ts): verankert committete Präfixe zeitnah in einer zweiten RFC-3161-Kette
 // (audit_anchor). Die tägliche Tages-Spitzenversiegelung bleibt zusätzlich.
-//
-// Mechanik:
-//   this_hash = SHA-256(prev_hash || canonical_json(event))
-//
-// Genesis (kein Vorgänger):
-//   prev_hash = SHA-256("taxtronik-genesis:" || tenant_id)
-//
-// Concurrency:
-//   Pro-Tenant Advisory-Lock innerhalb der Transaktion serialisiert Inserts.
 //
 // Verifikation (CLI / Wirtschaftsprüfer):
 //   verifyChain(tenantId) rechnet beide Ketten nach und prüft TSA-Stempel.
@@ -20,39 +11,14 @@
 //   (verifyChainSegment, verify-checkpoint.ts) mit periodischer Vollprüfung.
 // =============================================================================
 
-import { createHash } from 'node:crypto';
-import type { PrismaClient, AuditActorType } from '@prisma/client';
-import { eventHash, chainValue, type ChainEvent } from './chain';
+import type { AuditActorType } from '@prisma/client';
+import { AuditRecorder, genesisHash, type EvidenceTx } from './recorder';
+import { eventHash, type ChainEvent } from './chain';
 import { anchorGenesisHash, anchorPayload, anchorTokenHash } from './anchor';
 import type { TimestampPort } from './ports/timestamp';
 import type { PersistedProgressAnchor } from './verify-status';
 
-type Tx = Pick<PrismaClient, '$queryRaw' | '$queryRawUnsafe' | '$executeRaw'>;
-
-/** Transaktions-Client der Evidence-Funktionen (Prisma-Client oder interaktive TX). */
-export type EvidenceTx = Tx;
-
-const GENESIS_PREFIX = Buffer.from('taxtronik-genesis:', 'utf8');
-
-export interface AuditEventInput {
-  tenantId: string;
-  actorType: AuditActorType;
-  actorId: string | null;
-  action: string;
-  resourceType: string;
-  resourceId?: string | null;
-  before?: unknown;
-  after?: unknown;
-  ip?: string | null;
-  userAgent?: string | null;
-}
-
-export interface RecordedEvent {
-  id: bigint;
-  occurredAt: Date;
-  prevHash: Buffer;
-  thisHash: Buffer;
-}
+type Tx = EvidenceTx;
 
 export interface AnchorLatestOptions {
   /** Reject a cryptographically valid token whose signer chain is not rooted
@@ -352,96 +318,9 @@ export function createVerificationResult(
   return result;
 }
 
-export class EvidenceService {
-  constructor(private readonly timestampPort: TimestampPort) {}
-
-  /**
-   * Schreibt einen Audit-Event in die Hash-Chain.
-   *
-   * MUSS innerhalb einer Transaktion aufgerufen werden, in der auch die
-   * fachliche Schreiboperation läuft (Konsistenz garantiert).
-   *
-   * Beispiel:
-   * ```ts
-   * await prisma.$transaction(async (tx) => {
-   *   const client = await tx.client.create({ data: ... });
-   *   await evidence.record(tx, {
-   *     tenantId, actorType: 'STAFF', actorId, action: 'client.create',
-   *     resourceType: 'client', resourceId: client.id, after: client,
-   *   });
-   * });
-   * ```
-   */
-  async record(tx: Tx, event: AuditEventInput): Promise<RecordedEvent> {
-    // 1. Advisory-Lock pro Tenant — serialisiert Audit-Inserts.
-    //    pg_advisory_xact_lock(int8): Lock wird mit Transaktions-Ende freigegeben.
-    //    Der Lock-Key ist hash(audit-chain:<tenantId>) als 64-Bit-Int.
-    const lockKey = computeLockKey(event.tenantId);
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${lockKey})`;
-
-    // 2. Vorgänger-Hash erst NACH dem Lock in einem neuen Statement holen.
-    //    Unter READ COMMITTED erhält nur dieses zweite Statement einen neuen
-    //    MVCC-Snapshot und sieht dadurch den Commit eines vorherigen Writers.
-    //    Die Funktion liest unabhängig von der Sicht des Akteurs und liefert immer
-    //    eine Zeile; nur ein leerer Hash darin steht für eine leere Kette.
-    const [head] = await tx.$queryRaw<{ last_hash: Buffer | null }[]>`
-      SELECT last_hash FROM app.audit_chain_head(${event.tenantId}::uuid)
-    `;
-    if (!head) throw new Error('Das Ende der Prüfkette ist nicht lesbar.');
-    const prevHash = head.last_hash ?? genesisHash(event.tenantId);
-
-    // 3. Event-Hash über die EINE zentrale Funktion (chain.ts) — dieselbe nutzen
-    //    der Live-Verify (unten) UND der Offline-Archiv-Verifier (archive.ts),
-    //    daher ist eine Drift zwischen Record- und Verify-Berechnung ausgeschlossen
-    //    (Review F1/A2). chainValue normalisiert before/after auf den jsonb-
-    //    Roundtrip → Record == Verify auch für Decimal/Buffer/falsy; GENAU diese
-    //    normalisierte Form wird unten als jsonb gespeichert.
-    const occurredAt = new Date();
-    const beforeN = chainValue(event.before);
-    const afterN = chainValue(event.after);
-    const thisHash = eventHash(prevHash, {
-      tenantId: event.tenantId,
-      occurredAt,
-      actorType: event.actorType,
-      actorId: event.actorId,
-      action: event.action,
-      resourceType: event.resourceType,
-      resourceId: event.resourceId ?? null,
-      before: event.before,
-      after: event.after,
-    });
-
-    // 4. INSERT.
-    const inserted = await tx.$queryRaw<{ id: bigint; occurred_at: Date }[]>`
-      INSERT INTO audit_log (
-        tenant_id, occurred_at, actor_type, actor_id, action,
-        resource_type, resource_id, "before", "after", ip, user_agent,
-        prev_hash, this_hash
-      ) VALUES (
-        ${event.tenantId}::uuid,
-        ${occurredAt},
-        ${event.actorType}::audit_actor_type,
-        ${event.actorId}::uuid,
-        ${event.action},
-        ${event.resourceType},
-        ${event.resourceId ?? null},
-        ${beforeN === null ? null : JSON.stringify(beforeN)}::jsonb,
-        ${afterN === null ? null : JSON.stringify(afterN)}::jsonb,
-        ${event.ip ?? null}::inet,
-        ${event.userAgent ?? null},
-        ${prevHash},
-        ${thisHash}
-      )
-      RETURNING id, occurred_at
-    `;
-
-    const row = inserted[0]!;
-    return {
-      id: row.id,
-      occurredAt: row.occurred_at,
-      prevHash,
-      thisHash,
-    };
+export class EvidenceService extends AuditRecorder {
+  constructor(private readonly timestampPort: TimestampPort) {
+    super();
   }
 
   /**
@@ -1802,10 +1681,6 @@ export async function recomputeStoredRow(
   return { kind: 'ok', hash: computed, occurredAt: row.occurred_at };
 }
 
-export function genesisHash(tenantId: string): Buffer {
-  return createHash('sha256').update(GENESIS_PREFIX).update(Buffer.from(tenantId, 'utf8')).digest();
-}
-
 function dateOnly(d: Date): string {
   // YYYY-MM-DD in UTC für Date-Spalten.
   return d.toISOString().slice(0, 10);
@@ -1822,10 +1697,3 @@ export const ANCHOR_LEASE_LOST_REASON =
 /** P-05: Lease während der TSA-Anfrage abgelaufen oder übernommen. */
 export const ANCHOR_LEASE_EXPIRED_REASON =
   'Rolling-Anchor-Lease dieses Tenants ist während der TSA-Anfrage abgelaufen; Token verworfen';
-
-function computeLockKey(tenantId: string): bigint {
-  // 64-Bit-Lock-Key aus den ersten 8 Bytes des SHA-256 von "audit-chain:<tenantId>".
-  // Determ., kollisionsarm, und passt in Postgres' bigint.
-  const hash = createHash('sha256').update(`audit-chain:${tenantId}`).digest();
-  return hash.readBigInt64BE(0);
-}

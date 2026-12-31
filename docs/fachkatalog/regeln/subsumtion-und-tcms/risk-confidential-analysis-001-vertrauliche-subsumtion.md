@@ -46,6 +46,8 @@ code_refs:
   - packages/db/prisma/migrations/20261222132000_document_folder_reparent_hidden/migration.sql
   - apps/web/src/app/staff/(protected)/documents/folder-actions.ts
   - packages/db/prisma/migrations/20261228150300_vorgangswaechter_verborgene_zeilen/migration.sql
+  - packages/db/prisma/migrations/20261230233300_analysen_und_stapel_je_anweisung/migration.sql
+  - packages/db/prisma/rollback/20261230233300_analysen_und_stapel_je_anweisung.sql
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/vertrauliche-analyse-db.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/workspace-views.test.tsx
@@ -55,6 +57,8 @@ test_refs:
   - apps/web/src/app/staff/(protected)/documents/__tests__/folder-hidden-documents-db.test.ts
   - packages/db/src/__tests__/risk-confidential-documents.test.ts
   - packages/db/src/__tests__/document-title-search-candidates.test.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
+  - packages/db/src/__tests__/kennungslisten.test.ts
 feature_refs:
   - docs/anwenderdoku/subsumtion-tcms-quantenlos.md
   - docs/development/module/timeline.md
@@ -70,7 +74,6 @@ tags:
   - zugriffsschutz
   - aktenregal
   - wiedervorlage
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # RISK-CONFIDENTIAL-ANALYSIS-001 — Vertrauliche Subsumtionen nur der vollen Stufe und Zugewiesenen auszugsweise zeigen
@@ -171,6 +174,16 @@ Mandantenzugriff und melden erst danach den Stand der Analyse, etwa dass sie arc
 Ungeprüfter Entwurf (28. Dezember 2026): Die Bereinigung erfasst auch Wiedervorlagen, die
 der handelnden Person verborgen sind. Sie wirkt nur bei gesetztem Kennzeichen und nur für
 Kanzleipersonen mit Zugriff auf den Mandanten.
+
+Seit `20261230233300_analysen_und_stapel_je_anweisung` bestimmt die Datenbank die für die Person
+sichtbaren Analysen einmal je Anweisung (`app.visible_risk_analysis_ids()`); die Policy auf
+`document` und die Titelsuche fragen dieselbe Funktion. Der Kreis der Berechtigten bleibt gleich.
+Gehört die Analyse zu einem verborgenen oder gelöschten Mandanten, bleibt auch ihr Dokument
+verborgen. Dokumente einer Analyse ohne Mandant sieht wie die Analyse nur die Leitung
+(`ACCESS-CLIENT-MODE-001`), gleich ob die Kanzlei vertrauliche Mandanten hat: Den Bezug verliert
+eine Analyse nur, wenn ihr Mandant endgültig gelöscht wird, und ob er vertraulich war, ist dann
+nicht mehr bekannt. Personal kann die Funktion selbst aufrufen; sie nennt deshalb nur Sichtbares
+(`kennungslisten.test.ts`).
 
 ## Bekannte Abweichungen und Grenzen
 

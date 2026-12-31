@@ -27,7 +27,7 @@ import { AccessibleDisplayProvider } from '@/components/accessible-display';
 import {
   savePortalAccessibleDisplayAction,
   savePortalAccessibleDisplayOptionsAction,
-} from '@/server/actions/accessible-display';
+} from '@/server/actions/accessible-display-portal';
 
 export default async function PortalLayout({ children }: { children: ReactNode }) {
   const session = await portalAuth();
@@ -47,7 +47,7 @@ export default async function PortalLayout({ children }: { children: ReactNode }
     accessibleDisplayOptions,
   } = await readPortalLayoutData(
     { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
-    { clientId, email: session.user.email },
+    { clientId },
   );
 
   // E21: Name der Instanz für Client-Komponenten wie die Fehlergrenze; dieselbe

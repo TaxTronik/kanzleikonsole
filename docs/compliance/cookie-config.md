@@ -1,6 +1,6 @@
 # Cookie-Konfiguration der Auth-Surfaces
 
-Stand: 2026-09-03
+Stand: 2026-12-29
 
 Übersicht aller von taxtronik gesetzten Cookies — für Datenschutz-Auditoren
 und Pen-Tester. Jeder Cookie ist mit Flags, Lebenszeit und Inhalt
@@ -30,20 +30,20 @@ akzeptiert. Lesen, Ausstellen und Löschen laufen je Oberfläche über eine
 Session-Fabrik (`apps/web/src/server/auth/session-factory.ts`), aus der auch
 Auth.js Cookie-Name, -Optionen, Laufzeit und JWT-Codec erhält.
 
-**Surface-Trennung**: Wenn `STAFF_COOKIE_DOMAIN`/`PORTAL_COOKIE_DOMAIN`
-explizit gesetzt sind (z. B. Subdomain-Setup `staff.kanzlei.de` /
-`portal.kanzlei.de`), bekommen beide Cookies unterschiedliche Domain-Scopes
-und werden vom Browser nicht an die jeweils andere Subdomain gesendet. Im
-Single-Host-Default werden **beide** Cookies technisch an alle Pfade des Hosts
-gesendet, weil beide `Path=/` tragen. Die Auth-Surfaces bleiben durch getrennte
-Cookie-Namen, getrennte Auth.js-Konfigurationen und surface-spezifische
-Sessionprüfung isoliert; eine Path-Isolation besteht ausdrücklich nicht.
+**Surface-Trennung**: Kanzlei und Portal laufen in Produktion unter zwei Hosts und als
+zwei Prozesse ([ADR 0027](../adr/0027-portal-eigener-prozess.md)); gleiche Hosts lehnt der
+Start ab. Ohne Cookie-Domain gilt jedes Cookie nur für seinen Host, der Browser sendet es
+der anderen Adresse nicht. Ports trennen Cookies nicht. `STAFF_COOKIE_DOMAIN` und
+`PORTAL_COOKIE_DOMAIN` bleiben leer oder nennen genau den eigenen Host. Zusätzlich
+verschlüsseln beide Prozesse ihre Sitzungen mit verschiedenen Schlüsseln: Ein Cookie der
+Kanzlei kann das Portal nicht lesen und umgekehrt.
 
 **Sessionformat**: Auth.js erzeugt standardmäßig ein verschlüsseltes JWE, kein
 nur signiertes HS256-JWT. Die gepinnte Version verwendet direkte
-Schlüsselableitung (`alg=dir`) und `enc=A256CBC-HS512`; Schlüsselwurzel ist
-`AUTH_SECRET` (siehe
-[auth-secret-rotation.md](./auth-secret-rotation.md)). Die Anwendung delegiert
+Schlüsselableitung (`alg=dir`) und `enc=A256CBC-HS512`; Schlüsselwurzel ist bei der
+Kanzlei `AUTH_SECRET` (siehe [auth-secret-rotation.md](./auth-secret-rotation.md)), beim
+Portal `PORTAL_AUTH_SECRET` (siehe
+[secret-rotation.md](../operations/secret-rotation.md)). Die Anwendung delegiert
 Encode/Decode unverändert an Auth.js und ergänzt nur die Session-Claims.
 
 **Laufzeit und Erneuerung**: Eine Session endet spätestens 24 h nach der
@@ -51,9 +51,8 @@ ursprünglichen Anmeldung (signierter Anmeldezeitpunkt `sessionIssuedAt`).
 Seitenaufrufe verlängern sie nicht. Neu ausgestellt wird das JWT nur bei der
 Anmeldung und beim Portal-Profilwechsel (übernimmt den Anmeldezeitpunkt); keine
 dieser Ausstellungen reicht über Anmeldung + 24 h hinaus, danach lehnen Server
-und Auth.js das Cookie ab. Der Auth.js-Endpunkt `/api/auth/<surface>/session`,
-der früher ebenfalls erneuerte, antwortet seit B5 mit 404: Über HTTP erreichen
-nur noch `csrf`, `signout` und die Staff-Credentials-Callbacks Auth.js. Ältere
+und Auth.js das Cookie ab. Auth.js läuft nur auf dem Server und hat keine Route,
+über die es selbst erneuern könnte. Ältere
 Cookies ohne Anmeldezeitpunkt werden nie verlängert. Ein `updateAge` ist nicht
 konfiguriert, weil Auth.js es für JWT-Sessions nicht auswertet.
 
@@ -67,7 +66,7 @@ nächsten Zugriff. Bei Bestands-Cookies mit sekundengenauem Anmeldezeitpunkt
 bleibt die gesamte Widerrufssekunde gesperrt. Widerrufsschreibvorgänge und das Lesen des
 Widerrufszeitpunkts sind fail-closed: Ist Redis nicht verfügbar, wird eine
 betroffene Session nicht akzeptiert und die Sicherheitsaktion nicht als Erfolg
-gemeldet. Das schützt nur, solange `AUTH_SECRET` nicht kompromittiert ist: Mit
+gemeldet. Das schützt nur, solange `AUTH_SECRET` beziehungsweise `PORTAL_AUTH_SECRET` nicht kompromittiert ist: Mit
 dem Schlüssel könnte ein Angreifer ein neues JWE mit jüngerem Anmeldezeitpunkt erzeugen.
 In diesem Fall ist die Secret-Rotation die entscheidende Eindämmungsmaßnahme.
 
@@ -105,8 +104,8 @@ nicht zurücksendet; Produktion benötigt HTTPS-Termination.
 ## Verifikation
 
 Die Staff-Anmeldung hat zwei Schritte: Der Passwortschritt liefert ein fünf
-Minuten gültiges Einmal-Ticket, der Auth.js-Credentials-Callback
-(`/api/auth/staff/callback/credentials`) nimmt nur dieses Ticket und den
+Minuten gültiges Einmal-Ticket, der Credentials-Provider von Auth.js
+nimmt nur dieses Ticket und den
 TOTP-/Backup-Code entgegen, kein Passwort. Am einfachsten wird deshalb eine
 reguläre Browser-Anmeldung geprüft (DevTools → Netzwerk → Antwort des
 Login-Schritts):

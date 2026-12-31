@@ -52,8 +52,8 @@ vi.mock('@taxtronik/tax/screening/source', () => ({
     ],
   }),
 }));
-vi.mock('@taxtronik/db', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@taxtronik/db')>();
+vi.mock('@taxtronik/db/owner-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@taxtronik/db/owner-client')>();
   const { guardOwnerClient } = await import('../../__tests__/app-role-db');
   return { ...actual, prismaOwner: guardOwnerClient(actual.prismaOwner, ['tenant.findMany']) };
 });
@@ -67,7 +67,11 @@ dbSuite('S-01 sanctions-refresh via the app role', () => {
   const b = { tenant: '', admin: '', client: '', root: '' };
 
   beforeAll(async () => {
-    owner = (await vi.importActual<typeof import('@taxtronik/db')>('@taxtronik/db')).prismaOwner;
+    owner = (
+      await vi.importActual<typeof import('@taxtronik/db/owner-client')>(
+        '@taxtronik/db/owner-client',
+      )
+    ).prismaOwner;
     expect(await assertAppRoleConnection(prisma)).toBe('taxtronik_app');
     for (const [fixture, label] of [
       [a, 'sanctions-a'],

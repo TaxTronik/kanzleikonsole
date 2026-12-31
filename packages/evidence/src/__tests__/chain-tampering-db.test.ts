@@ -24,7 +24,9 @@ import { anchorGenesisHash, anchorPayload, anchorTokenHash } from '../anchor';
 import { eventHash, type ChainEvent } from '../chain';
 import { verifyTimestampResponse } from '../ports/rfc3161-verify';
 import type { TimestampPort, TimestampResult } from '../ports/timestamp';
-import { EvidenceService, genesisHash, type VerificationResult } from '../service';
+import { EvidenceService, type VerificationResult } from '../service';
+import { genesisHash, type EvidenceTx } from '../recorder';
+import { mitGestellterUhr } from '../testing/gestellte-uhr';
 import { verifyChainWithCheckpoints } from '../verify-checkpoint';
 import { verifyChainInSegments } from '../verify-segments';
 import { createMiniTsa, type MiniTsa } from './mini-tsa';
@@ -503,7 +505,7 @@ dbSuite('Manipulation der Prüfkette (PostgreSQL, echte Token)', () => {
     await owner.$disconnect();
   });
 
-  async function record(tx: Tx, tenantId: string, count: number): Promise<void> {
+  async function record(tx: EvidenceTx, tenantId: string, count: number): Promise<void> {
     for (let i = 0; i < count; i++) {
       await service.record(tx, {
         tenantId,
@@ -531,7 +533,7 @@ dbSuite('Manipulation der Prüfkette (PostgreSQL, echte Token)', () => {
       ] as const) {
         const day = new Date(now - daysAgo * DAY);
         vi.useFakeTimers({ toFake: ['Date'], now: day });
-        await record(tx, id, count);
+        await record(mitGestellterUhr(tx), id, count);
         await service.anchorLatest(tx, id);
         vi.setSystemTime(day.getTime() + DAY);
         await service.sealDay(tx, id, day);

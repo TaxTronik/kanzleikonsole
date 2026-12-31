@@ -22,7 +22,7 @@ import { MiniSteps, ZeitraumLeiste } from '@/components/tcms/visual';
 import { TcmsZustand } from '@/components/tcms/zustand';
 import type { TcmsNamen } from '@/server/tcms/namen';
 import { personIdsAus } from '@/server/tcms/namen';
-import { tcmsLesen, tcmsNamenLesen, tcmsPortalSeite } from '@/server/tcms/seite';
+import { tcmsLesen, tcmsNamenLesen, tcmsPortalSeite } from '@/server/tcms/portal-seite';
 import { readPortalInstanzName } from '@/server/settings/portal-instanz-name';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
 import { portalPage } from '@/components/portal-page';

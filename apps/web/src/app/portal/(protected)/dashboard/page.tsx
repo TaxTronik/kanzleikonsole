@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   Inbox,
   FileText,
+  FileX,
   ClipboardList,
   CheckCircle2,
   MessageSquarePlus,
@@ -17,6 +18,7 @@ import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { withTenantContext } from '@taxtronik/db';
 import { berlinTodayUtcMidnight, fmtDateShort, fmtEUR } from '@/lib/fmt';
+import { totalOfFirstRows } from '@/lib/list-page';
 import { REQUEST_STATUS_LABELS } from '@/lib/domain-labels';
 import { readModules, type ModuleConfig } from '@/server/settings/modules';
 import { portalDashboardVisibility } from '@/server/dashboard/portal-visibility';
@@ -25,6 +27,14 @@ import { countPortalInboxNeedsClientTx } from '@/server/inbox/queries';
 import { isSentInvoicePastDue } from '@/server/invoicing/due-status';
 import { frozenFormSchema } from '@/server/forms/schema-snapshot';
 import { isPortalFormOpen, PORTAL_FORM_OPEN_STATUSES } from '@/server/portal/form-open';
+import {
+  fileRejected,
+  fileRejectedText,
+  FORM_FILES,
+  hasRejectedFileTx,
+  LAST_MESSAGE,
+  MAYBE_REJECTED,
+} from '@/server/portal/rejected-answer';
 import { noticeDecisionSnapshot } from '@/server/workflows/interactions';
 import { portalPage } from '@/components/portal-page';
 
@@ -38,6 +48,12 @@ function interactionTitle(kind: string, snapshot: unknown): string {
   if (kind !== 'NOTICE') return FEEDBACK_INTERACTION_TITLE;
   const parsed = noticeDecisionSnapshot.safeParse(snapshot);
   return parsed.success ? parsed.data.title : 'Rückfrage zu Ihrem Bescheid';
+}
+
+/** Gekappte Liste mit Gesamtzahl; gezählt wird nur, wenn die Kappe erreicht ist. */
+async function withTotal<Row>(list: Promise<Row[]>, cap: number, count: () => Promise<number>) {
+  const rows = await list;
+  return { rows, total: await totalOfFirstRows(rows, cap, count) };
 }
 
 type PortalContactContext = {
@@ -78,16 +94,14 @@ async function loadPortalDashboard(
     kind: { in: interactionKinds },
   };
   const [
-    openRequestCount,
     documentCount,
     recentRequests,
-    todoRequests,
+    { rows: todoRequests, total: openRequestCount },
+    rejectedCandidates,
     formCandidates,
-    openInvoices,
-    openInvoiceCount,
+    { rows: openInvoices, total: openInvoiceCount },
     inboxNeedsClientCount,
-    todoInteractions,
-    openInteractionCount,
+    { rows: todoInteractions, total: openInteractionCount },
   ] = await withTenantContext(ctx, async (tx) => {
     // Fachkatalog REQ-LIFECYCLE-001 / TAX-NOTICE-DECISION-001: persönlich
     // gebundene Bescheid- und Feedbackanfragen laufen ausschließlich über
@@ -96,7 +110,7 @@ async function loadPortalDashboard(
     // andere Kontakte desselben Mandats Titel und Anzahl. Der Kontakt selbst
     // sieht seine offenen Rückfragen als eigenes To-do.
     const interactionRequests = await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT r.id FROM public.request r
+      SELECT r.id FROM request r
       WHERE r.client_id = ${clientId}::uuid AND app.interaction_request(r.id)`;
     const clientRequestWhere: Prisma.RequestWhereInput = interactionRequests.length
       ? { clientId, id: { notIn: interactionRequests.map((row) => row.id) } }
@@ -106,7 +120,6 @@ async function loadPortalDashboard(
       status: { in: ['OPEN', 'IN_PROGRESS'] },
     };
     return Promise.all([
-      tx.request.count({ where: openRequestWhere }),
       // Portal-Sicht: nur freigegebene & nicht soft-gelöschte Dokumente.
       tx.document.count({
         where: { clientId, deletedAt: null, sharedWithClientAt: { not: null } },
@@ -118,12 +131,30 @@ async function loadPortalDashboard(
         select: { id: true, title: true, status: true, dueAt: true },
       }),
       // „Das brauchen wir von Ihnen": offene Anforderungen + offene Formulare.
-      tx.request.findMany({
-        where: openRequestWhere,
-        select: { id: true, title: true, dueAt: true },
-        orderBy: [{ dueAt: { sort: 'asc', nulls: 'last' } }, { createdAt: 'desc' }],
-        take: TODO_LIST_CAP,
-      }),
+      withTotal(
+        tx.request.findMany({
+          where: openRequestWhere,
+          select: { id: true, title: true, dueAt: true },
+          orderBy: [{ dueAt: { sort: 'asc', nulls: 'last' } }, { createdAt: 'desc' }],
+          take: TODO_LIST_CAP,
+        }),
+        TODO_LIST_CAP,
+        () => tx.request.count({ where: openRequestWhere }),
+      ),
+      hasRejectedFileTx(tx, clientId).then((any) =>
+        any
+          ? tx.request.findMany({
+              where: { ...clientRequestWhere, status: 'RESPONDED', ...MAYBE_REJECTED },
+              select: {
+                id: true,
+                title: true,
+                responses: LAST_MESSAGE,
+                formSubmission: { select: FORM_FILES },
+              },
+              orderBy: { createdAt: 'desc' },
+            })
+          : [],
+      ),
       // Offen heißt wie unter /portal/forms: Formular PENDING/DRAFT UND seine
       // Anforderung noch offen. Die Kandidaten (wenige je Mandant) werden
       // vollständig geladen, damit Zähler und Liste dieselbe Regel nutzen.
@@ -148,35 +179,39 @@ async function loadPortalDashboard(
       // Offene Rechnungen (versendet / überfällig) — Mandant sieht sie im
       // Portal; hier als Überblick auf der Startseite.
       visibility.invoices
-        ? tx.invoice.findMany({
-            where: openInvoiceWhere,
-            select: {
-              id: true,
-              number: true,
-              dueDate: true,
-              totalAmount: true,
-              status: true,
-              stornoOfId: true,
-            },
-            orderBy: { dueDate: 'asc' },
-            take: OPEN_INVOICES_CAP,
-          })
-        : Promise.resolve([]),
-      visibility.invoices ? tx.invoice.count({ where: openInvoiceWhere }) : Promise.resolve(0),
+        ? withTotal(
+            tx.invoice.findMany({
+              where: openInvoiceWhere,
+              select: {
+                id: true,
+                number: true,
+                dueDate: true,
+                totalAmount: true,
+                status: true,
+                stornoOfId: true,
+              },
+              orderBy: { dueDate: 'asc' },
+              take: OPEN_INVOICES_CAP,
+            }),
+            OPEN_INVOICES_CAP,
+            () => tx.invoice.count({ where: openInvoiceWhere }),
+          )
+        : { rows: [], total: 0 },
       clientInbox
         ? countPortalInboxNeedsClientTx(tx, { tenantId, clientId, contactId })
         : Promise.resolve(0),
       interactionKinds.length
-        ? tx.clientInteraction.findMany({
-            where: openInteractionWhere,
-            select: { id: true, kind: true, snapshot: true, expiresAt: true },
-            orderBy: { expiresAt: 'asc' },
-            take: TODO_LIST_CAP,
-          })
-        : Promise.resolve([]),
-      interactionKinds.length
-        ? tx.clientInteraction.count({ where: openInteractionWhere })
-        : Promise.resolve(0),
+        ? withTotal(
+            tx.clientInteraction.findMany({
+              where: openInteractionWhere,
+              select: { id: true, kind: true, snapshot: true, expiresAt: true },
+              orderBy: { expiresAt: 'asc' },
+              take: TODO_LIST_CAP,
+            }),
+            TODO_LIST_CAP,
+            () => tx.clientInteraction.count({ where: openInteractionWhere }),
+          )
+        : { rows: [], total: 0 },
     ]);
   });
   const openForms = formCandidates.filter(isPortalFormOpen);
@@ -186,6 +221,9 @@ async function loadPortalDashboard(
     documentCount,
     recentRequests,
     todoRequests,
+    rejectedRequests: rejectedCandidates.filter((r) =>
+      fileRejected(r.responses[0], r.formSubmission),
+    ),
     openFormCount: openForms.length,
     todoForms: openForms.slice(0, TODO_LIST_CAP),
     openInvoices,
@@ -213,6 +251,7 @@ async function PortalDashboardPage() {
     documentCount,
     recentRequests,
     todoRequests,
+    rejectedRequests,
     openFormCount,
     todoForms,
     openInvoices,
@@ -255,13 +294,25 @@ async function PortalDashboardPage() {
           <h2 className="text-sm font-medium text-primary">Das brauchen wir von Ihnen</h2>
           {todoCount > 0 && <span className="badge-yellow ml-auto">{todoCount} offen</span>}
         </div>
-        {todoCount === 0 ? (
+        {todoCount === 0 && rejectedRequests.length === 0 ? (
           <div className="px-6 py-10 text-center">
             <CheckCircle2 className="h-8 w-8 text-emerald-500 mx-auto mb-2" />
             <p className="text-sm text-muted">Aktuell ist nichts offen — vielen Dank!</p>
           </div>
         ) : (
           <ul className="divide-y divide-border-subtle">
+            {rejectedRequests.map((r) => (
+              <li key={`rejected-${r.id}`} className="px-6 py-3">
+                <Link
+                  href={`/portal/requests/${r.id}`}
+                  className="flex items-center gap-3 min-w-0 hover:underline"
+                >
+                  <FileX className="h-4 w-4 text-red-600 shrink-0" />
+                  <span className="text-sm text-primary truncate">{r.title}</span>
+                </Link>
+                <p className="mt-1 ml-7 text-xs text-muted">{fileRejectedText(instanzName)}</p>
+              </li>
+            ))}
             {todoInteractions.map((interaction) => (
               <li
                 key={`interaction-${interaction.id}`}

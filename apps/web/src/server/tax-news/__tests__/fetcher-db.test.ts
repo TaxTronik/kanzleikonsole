@@ -3,7 +3,7 @@
 // S-01 (Folgearbeit): manueller Steuernachrichten-Abruf über die App-Rolle.
 //
 // Modulschalter, eigene Feeds, den eigenen Marker und den globalen
-// Nachrichten-Cache tax_news_item (ohne RLS, App-Rolle darf anlegen) liest und
+// Nachrichten-Cache tax_news_item (anlegen nur aus dem eigenen Feed) liest und
 // schreibt der Dashboard-Abruf im Kontext des angemeldeten Mitarbeiters über
 // taxtronik_app; der Owner-Client ist hier vollständig gesperrt. Nur der
 // RSS-Abruf ist eine Attrappe. Belegt gegen PostgreSQL: dieselben Feeds,
@@ -58,7 +58,7 @@ vi.mock('@taxtronik/rss', () => ({
       : [],
 }));
 // Jeder Zugriff auf den Owner-Client wird protokolliert und wirft.
-vi.mock('@/server/db/prisma-owner', () => ({
+vi.mock('@taxtronik/db/owner-client', () => ({
   prismaOwner: new Proxy(
     {},
     {
@@ -76,7 +76,9 @@ import { fetchAndPersistTaxNews } from '../fetcher';
 
 const { withTenantContext } = db;
 // Fixtures legt die echte Owner-Verbindung an (nicht der überwachte Client des Abrufs).
-const fixtures = db.prismaOwner;
+const { prismaOwner: fixtures } = await vi.importActual<
+  typeof import('@taxtronik/db/owner-client')
+>('@taxtronik/db/owner-client');
 
 dbSuite('S-01 manual tax-news fetch via the app role', () => {
   const a = { tenant: '', staff: '' };

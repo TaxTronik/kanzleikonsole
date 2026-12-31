@@ -71,11 +71,9 @@ export async function legeWiedervorlageAnTx(
     notes?: string | undefined;
     priority: ReminderPriority;
     assigneeStaffIds: string[];
-    predecessorId?: string | null | undefined;
   },
 ): Promise<Aenderung> {
   const { clientId, dueDate, subject, assigneeStaffIds } = data;
-  const predecessorId = data.predecessorId ?? null;
   const { id } = await createReminderTx(
     tx,
     {
@@ -87,7 +85,6 @@ export async function legeWiedervorlageAnTx(
       notes: data.notes?.trim() || null,
       priority: data.priority,
       assigneeStaffIds,
-      predecessorId,
     },
     session,
   );
@@ -96,17 +93,16 @@ export async function legeWiedervorlageAnTx(
       action: 'client_reminder.create',
       resourceType: 'client_reminder',
       resourceId: id,
-      after: { clientId, dueDate, subject, assignees: assigneeStaffIds, predecessorId },
+      after: { clientId, dueDate, subject, assignees: assigneeStaffIds },
     }),
   };
 }
 
-/** Erledigte Aufgabe erneut aufsetzen oder als verkettete Nachfrage fortführen. */
+/** Aufgabe erneut aufsetzen, wahlweise mit Verweis auf die alte. */
 export async function kloneWiedervorlageTx(
   tx: TxClient,
   { g, id, satz }: Vorgang<Wiedervorlage>,
   data: {
-    alsNachfrage: boolean;
     alsVerknuepftesTicket?: boolean | undefined;
     dueDate: string;
     subject?: string | undefined;
@@ -119,7 +115,6 @@ export async function kloneWiedervorlageTx(
     id,
     g,
     {
-      alsNachfrage: data.alsNachfrage,
       ...(data.alsVerknuepftesTicket ? { alsVerknuepftesTicket: true } : {}),
       dueDate: new Date(data.dueDate),
       ...(data.subject !== undefined ? { subject: data.subject } : {}),
@@ -131,7 +126,7 @@ export async function kloneWiedervorlageTx(
   return {
     ergebnis: { id: neu.id },
     protokoll: await audit(tx, g, {
-      action: data.alsNachfrage ? 'client_reminder.followup' : 'client_reminder.clone',
+      action: 'client_reminder.clone',
       resourceType: 'client_reminder',
       resourceId: neu.id,
       after: { quelle: id, clientId: satz.clientId },

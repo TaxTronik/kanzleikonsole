@@ -131,10 +131,18 @@ function requireAskpass(block, name) {
 
 export function checkReleaseGates({ release, ci, security, smoke, composeCi, trivySetup }) {
   const initStorage = smoke.match(/^"\$\{COMPOSE\[@\]\}" run --rm --no-deps seaweedfs-init$/m);
-  const startApps = smoke.match(/^"\$\{COMPOSE\[@\]\}" up [^\n]* app worker lesedienst n8n$/m);
+  const startApps = smoke.match(
+    /^"\$\{COMPOSE\[@\]\}" up [^\n]* app portal worker lesedienst n8n$/m,
+  );
   invariant(
     initStorage && startApps && initStorage.index < startApps.index,
-    'Release-Image-Smoke muss den Object Store vor App und Worker initialisieren',
+    'Release-Image-Smoke muss den Object Store vor Kanzlei, Portal und Worker initialisieren',
+  );
+  invariant(
+    /^node "\$ROOT\/scripts\/ci\/check-prozesstrennung\.mjs" "\$kanzlei_url" "\$portal_url" /m.test(
+      smoke,
+    ),
+    'Release-Image-Smoke muss Kanzlei und Portal als getrennte Prozesse prüfen',
   );
   invariant(
     /docker compose --project-name "\$SMOKE_PROJECT_NAME"/.test(smoke) &&
@@ -144,7 +152,9 @@ export function checkReleaseGates({ release, ci, security, smoke, composeCi, tri
   invariant(
     /docker-compose\.ci\.yml/.test(smoke) &&
       /COMPOSE=\([^\n]*-f "\$CI"/.test(smoke) &&
-      /"\$\{COMPOSE\[@\]\}" build postgres redis seaweedfs seaweedfs-init clamav n8n/.test(smoke) &&
+      /"\$\{COMPOSE\[@\]\}" build postgres redis redis-portal seaweedfs seaweedfs-init clamav n8n/.test(
+        smoke,
+      ) &&
       /TAXTRONIK_SMOKE_POSTGRES_IMAGE/.test(smoke) &&
       /TAXTRONIK_SMOKE_N8N_IMAGE/.test(smoke) &&
       /app:\s*\n\s+image:[^\n]+\n\s+volumes: !override/.test(smoke) &&

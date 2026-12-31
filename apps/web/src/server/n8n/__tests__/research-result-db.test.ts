@@ -24,7 +24,7 @@ import { dbSuite } from '@taxtronik/db/testing/db-suite';
 const owner = vi.hoisted(() => ({ calls: [] as string[] }));
 
 // Jeder Zugriff des Callback-Pfads auf den Owner-Client wird protokolliert und wirft.
-vi.mock('@/server/db/prisma-owner', () => ({
+vi.mock('@taxtronik/db/owner-client', () => ({
   prismaOwner: new Proxy(
     {},
     {
@@ -64,7 +64,9 @@ import { receiveResearchResultForTenant } from '../operations';
 
 const { withSystemContext } = db;
 // Fixtures legt die echte Owner-Verbindung an (nicht der gesperrte Client des Pfads).
-const fixtures = db.prismaOwner;
+const { prismaOwner: fixtures } = await vi.importActual<
+  typeof import('@taxtronik/db/owner-client')
+>('@taxtronik/db/owner-client');
 
 dbSuite('S-01 n8n research result via the app role', () => {
   type Fixture = { tenant: string; staff: string; request: string; connection: string };
@@ -141,7 +143,7 @@ dbSuite('S-01 n8n research result via the app role', () => {
     operation: N8N_CALLBACK_OPERATIONS.researchResult,
   });
 
-  it('wertet fehlende und nichtkanonische Ergebnis-IDs ohne Hinweis aus und verwendet ausschließlich App-Rechte', async () => {
+  it('wertet fehlende und nichtkanonische Ergebnis-IDs ohne Hinweis aus und ist nur für die Anwendung ausführbar', async () => {
     const f = {} as Fixture;
     await seed(f, 'kennungen');
     const actor = { tenantId: f.tenant, actorId: f.staff, actorType: 'STAFF' as const };
@@ -172,7 +174,7 @@ dbSuite('S-01 n8n research result via the app role', () => {
         EXISTS (SELECT FROM aclexplode(p.proacl) acl WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE') AS public_execute
       FROM pg_proc p WHERE oid = 'app.risk_research_notification_visible(uuid,text,uuid)'::regprocedure`,
     );
-    expect(acl).toEqual({ definer: false, app: true, public_execute: false });
+    expect(acl).toEqual({ definer: true, app: true, public_execute: false });
   });
 
   it('wendet auf Hinweise zur vertraulichen Analyse im OPEN-Mandat die aktuelle Markierungszuständigkeit an', async () => {

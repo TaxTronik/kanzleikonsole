@@ -3,12 +3,12 @@
 //
 // Review-Befund K-09: Web, Worker und CLI-Skripte validierten dasselbe
 // Gesamtschema; der Worker brauchte dadurch Web-Pflichtwerte wie NEXTAUTH_URL.
-// Hier stehen die Teile (Core, DB, Restore-Drill, Redis, Secrets, Portal-Links,
-// Web-Auth, WebAuthn, S3, ClamAV, Lesedienst, SMTP, n8n, Risk-Layer, TCMS, fibu, ELSTER, TSA,
-// Audit-Archiv, Lizenz, Update), ihre Produktions-Prüfungen und die Prozessprofile. Das Web-Profil
-// umfasst alle Teile und prüft in derselben Reihenfolge mit denselben Meldungen
-// wie zuvor; Schemafehler listet die Konsole nach Teilen geordnet. Prüfungen,
-// die nur ein Prozess braucht, nennen ihre Profile (Restore-Drill: Worker).
+// Hier stehen die Teile, ihre Produktions-Prüfungen und die Prozessprofile.
+// Schemafehler listet die Konsole nach Teilen geordnet. Prüfungen, die nur ein
+// Prozess braucht, nennen ihre Profile (Restore-Drill: Worker). Kanzlei (`web`),
+// Portal (`portal`) und Worker lehnen in Produktion jeden gesetzten Wert ab, der
+// nicht zu ihrem Profil gehört, und jedes Geheimnis des Betriebs: Die Kanzlei
+// kennt keine Verbindung mit BYPASSRLS, das Portal kein Geheimnis der Kanzlei.
 //
 // Dieses Modul liest beim Import keine ENV. Die eager validierte `env` liefert
 // ./env.ts für das vom Prozess gewählte Profil (./profile.ts).
@@ -38,7 +38,7 @@ const PostgresUrl = z
   .string()
   .url()
   .refine((u) => u.startsWith('postgres://') || u.startsWith('postgresql://'), {
-    message: 'DATABASE_URL muss mit postgres:// oder postgresql:// beginnen',
+    message: 'muss mit postgres:// oder postgresql:// beginnen',
   });
 
 const RedisUrl = z
@@ -55,9 +55,9 @@ const blankAsUndefined = (v: unknown) => (v === '' ? undefined : v);
 const blankOrMissing = (v: unknown) => (v === '' || v === undefined ? undefined : v);
 
 // S-08: Datenschlüssel der Secret-Box, kommagetrennt. Der erste Eintrag
-// verschlüsselt neue Werte, alle Einträge (und SECRET_BOX_KEY bzw.
-// AUTH_SECRET als Wurzel) entschlüsseln. Leer oder nicht gesetzt = kein
-// Schlüsselbund, die Wurzel verschlüsselt (bisheriges Verhalten).
+// verschlüsselt neue Werte, alle Einträge und SECRET_BOX_KEY als Wurzel
+// entschlüsseln. Leer oder nicht gesetzt = kein Schlüsselbund, die Wurzel
+// verschlüsselt.
 const SecretBoxKeyring = z.preprocess(
   (value) => {
     if (value === undefined || value === '') return [];
@@ -105,18 +105,31 @@ const CORE = {
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 };
 
+/** Rolle des Next.js-Prozesses: `alle` bedient Kanzlei und Portal, nur außerhalb der Produktion. */
+export const PROZESSROLLEN = ['kanzlei', 'portal', 'alle'] as const;
+export type Prozessrolle = (typeof PROZESSROLLEN)[number];
+
+const PROZESS = {
+  TAXTRONIK_PROZESS: z.preprocess(blankOrMissing, z.enum(PROZESSROLLEN).default('alle')),
+};
+
+// Anwendungsrolle, für die RLS gilt. Ohne sie gibt es keinen Ersatz: Der App-Client
+// (packages/db/src/client.ts) weicht nie auf die Owner-Verbindung aus.
 const DATABASE = {
+  DATABASE_APP_URL: PostgresUrl,
+};
+
+// Verbindung mit BYPASSRLS (packages/db/src/owner-client.ts): Worker und
+// Host-Werkzeuge. Kanzlei und Portal lehnen sie in Produktion ab.
+const OWNER_DATABASE = {
   DATABASE_URL: PostgresUrl,
-  DATABASE_APP_URL: PostgresUrl.optional(),
 };
 
 // S-01: Verbindung der Drill-Rolle taxtronik_drill (CREATEDB + BYPASSRLS, keine
 // Rechte in der Produktiv-DB) für den monatlichen Restore-Drill des Workers
 // (apps/worker/src/jobs/backup-drill.ts). Die Owner-Verbindung hat kein
 // CREATEDB. Außerhalb von Produktion optional (der Drill nutzt dann
-// DATABASE_URL), für den Worker in Produktion Pflicht (Prüfung unten). Das
-// Web-Profil enthält den Teil nur als Obermenge aller Teile; die App liest ihn
-// nicht, und der app-Container erhält die Drill-Verbindung nicht.
+// DATABASE_URL), für den Worker in Produktion Pflicht (Prüfung unten).
 const BACKUP_DRILL = {
   DATABASE_DRILL_URL: z.preprocess(blankAsUndefined, PostgresUrl.optional()),
 };
@@ -125,19 +138,26 @@ const REDIS = {
   REDIS_URL: RedisUrl,
 };
 
-const SECRETS = {
-  // Auth.js-Signatur (Web) und Wurzel-IKM der Secret-Box (Web, Worker, CLI).
+// Redis des Portals (ADR 0019): Der Worker holt dort Anstöße ab und meldet, dass er läuft.
+// Außerhalb von Produktion dürfen sich alle Prozesse ein Redis teilen.
+const PORTAL_REDIS = {
+  REDIS_PORTAL_URL: z.preprocess(blankAsUndefined, RedisUrl.optional()),
+};
+
+const AUTH = {
+  // Auth.js-Signatur und die daraus abgeleiteten Schlüssel (TOTP, Prüflink,
+  // iCal, Rate-Limit). Kanzlei und Portal haben je einen eigenen Wert.
   AUTH_SECRET: Secret32,
-  // Optionales, dediziertes Schlüssel-Material für die Secret-Box
-  // (@taxtronik/crypto). Wenn gesetzt, wird dieser Wert (statt AUTH_SECRET) als
-  // Wurzel-IKM genutzt: für die v2-Ableitung, für den v3-Schlüssel ohne
-  // Schlüsselbund und für die Prüfsumme der Audit-Prüf-Checkpoints. Zweck:
-  // AUTH_SECRET kann rotiert werden (Auth.js-JWT-Signing), ohne dass
-  // gespeicherte Secrets undechiffrierbar werden. Ist der Wert NICHT gesetzt,
-  // bleibt das bisherige Verhalten exakt erhalten (Fallback auf AUTH_SECRET).
-  // Datenschlüssel werden über SECRET_BOX_KEYRING rotiert (S-08), nicht durch
-  // Ändern dieses Werts.
-  SECRET_BOX_KEY: z.preprocess(blankAsUndefined, Secret32.optional()),
+};
+
+const SECRET_BOX = {
+  // Wurzel der Secret-Box (@taxtronik/crypto): v2-Ableitung, v3-Schlüssel ohne
+  // Schlüsselbund und Prüfsumme der Audit-Prüf-Checkpoints. Pflicht und
+  // unabhängig von AUTH_SECRET: Ein übernommenes AUTH_SECRET öffnet keine
+  // gespeicherten Zugangsdaten, und es lässt sich rotieren, ohne sie zu
+  // verlieren. Datenschlüssel werden über SECRET_BOX_KEYRING rotiert (S-08),
+  // nicht durch Ändern dieses Werts.
+  SECRET_BOX_KEY: Secret32,
   SECRET_BOX_KEYRING: SecretBoxKeyring,
 };
 
@@ -146,7 +166,7 @@ const PORTAL_LINKS = {
   // (Magic-Link, GwG-Onboarding, Portal-Formular) müssen auf diese Domain
   // zeigen, nicht auf die Staff-Domain in NEXTAUTH_URL — sonst landet der
   // Mandant auf der falschen Subdomain und das Portal-Cookie greift nicht.
-  // Wenn leer: Fallback auf NEXTAUTH_URL (Single-Host-Deploys).
+  // Leer nur außerhalb der Produktion: dann gilt NEXTAUTH_URL.
   PORTAL_PUBLIC_URL: z.preprocess(blankOrMissing, z.string().url().optional()),
   // Nur Fallback der Link-Basis; Pflicht ist NEXTAUTH_URL im Web-Auth-Teil.
   NEXTAUTH_URL: z.string().url().optional(),
@@ -185,18 +205,22 @@ const WEB_AUTH = {
         .optional(),
     )
     .transform((s) => (s === undefined ? 1 : Number(s))),
+};
+
+const STAFF_AUTH = {
   // DEV_SKIP_TOTP umgeht die TOTP-Pflicht für Staff-Logins (nur mit Passwort
   // einloggen). Greift NUR wenn NODE_ENV !== 'production'. In Produktion wird
   // der Wert zur Sicherheit hart auf false normalisiert, selbst falls jemand
   // ihn versehentlich setzt. Siehe apps/web/src/server/auth/staff.ts.
   DEV_SKIP_TOTP: TrueFalse,
-  // Optional: Cookie-Domain pro Surface (Subdomain-Trennung). Wenn gesetzt:
-  // Cookie wird für die Domain (statt host-only) ausgestellt.
-  // Beispiel: STAFF_COOKIE_DOMAIN=staff.kanzlei.example.de
-  //           PORTAL_COOKIE_DOMAIN=portal.kanzlei.example.de
-  // Achtung: NICHT die übergeordnete Domain (.kanzlei.example.de) eintragen,
-  // sonst werden beide Cookies an beide Subdomains geschickt → kein Schutz.
+  // Optional: Cookie-Domain statt host-only, z. B. staff.kanzlei.example.de.
+  // Nur der eigene Host: Die übergeordnete Domain schickt das Cookie auch an die
+  // andere Oberfläche (checkCookieDomain).
   STAFF_COOKIE_DOMAIN: z.string().optional(),
+};
+
+const PORTAL_COOKIE = {
+  // Wie STAFF_COOKIE_DOMAIN, z. B. portal.kanzlei.example.de.
   PORTAL_COOKIE_DOMAIN: z.string().optional(),
 };
 
@@ -224,15 +248,21 @@ const S3 = {
   S3_REGION: z.string().default('us-east-1'),
   S3_ACCESS_KEY: z.string().min(1),
   S3_SECRET_KEY: z.string().min(1),
-  S3_BUCKET_GOBD: z.string().default('gobd'),
+  // Die Namen stehen auch in der Datenbank (Speicherorte) und in den Rechten des
+  // Objektspeichers (infra/scripts/seaweedfs-s3.template.json), deshalb fest.
+  S3_BUCKET_GOBD: z.literal('gobd').default('gobd'),
   // B-1: Eigener Bucket für GwG-Beweisdokumente (Ausweis-Scans,
   // Transparenzregister etc.). § 8 Abs. 4 GwG verlangt grundsätzlich fünf
   // Jahre; andere gesetzliche Pflichten können länger reichen, spätestens
   // nach zehn Jahren ist zu vernichten. Ein starrer GoBD-COMPLIANCE-Lock
   // (dokumenttypabhängig 6/8/10 Jahre) wäre dafür nicht steuerbar genug.
-  S3_BUCKET_GWG: z.string().default('gwg'),
-  S3_BUCKET_GENERAL: z.string().default('general'),
-  S3_BUCKET_STAFF_PRIVATE: z.string().default('staff-private'),
+  S3_BUCKET_GWG: z.literal('gwg').default('gwg'),
+  S3_BUCKET_GENERAL: z.literal('general').default('general'),
+};
+
+// Buckets, die das Portal weder braucht noch erreichen darf.
+const S3_INTERN = {
+  S3_BUCKET_STAFF_PRIVATE: z.literal('staff-private').default('staff-private'),
   // Backup-Bucket (server/backup, storage/deploy-readiness).
   S3_BUCKET_BACKUPS: z.string().default('backups'),
 };
@@ -535,14 +565,21 @@ const UPDATE = {
 
 export const ENV_PARTS = {
   core: CORE,
+  prozess: PROZESS,
   database: DATABASE,
+  ownerDatabase: OWNER_DATABASE,
   backupDrill: BACKUP_DRILL,
+  portalRedis: PORTAL_REDIS,
   redis: REDIS,
-  secrets: SECRETS,
+  auth: AUTH,
+  secretBox: SECRET_BOX,
   portalLinks: PORTAL_LINKS,
   webAuth: WEB_AUTH,
+  staffAuth: STAFF_AUTH,
+  portalCookie: PORTAL_COOKIE,
   webauthn: WEBAUTHN,
   s3: S3,
+  s3Intern: S3_INTERN,
   clamav: CLAMAV,
   lesedienst: LESEDIENST,
   smtp: SMTP,
@@ -566,17 +603,21 @@ export type EnvPartName = keyof typeof ENV_PARTS;
  * Teile überschreiben gleichnamige Felder: im Web ist NEXTAUTH_URL Pflicht).
  */
 export const ENV_PROFILES = {
-  /** Next.js-App: alle Teile, identisch zum früheren Gesamtschema. */
+  /** Next.js-App als Kanzlei, außerhalb der Produktion auch für beide Oberflächen. */
   web: [
     'core',
+    'prozess',
     'database',
-    'backupDrill',
     'redis',
-    'secrets',
+    'auth',
+    'secretBox',
     'portalLinks',
     'webAuth',
+    'staffAuth',
+    'portalCookie',
     'webauthn',
     's3',
+    's3Intern',
     'clamav',
     'lesedienst',
     'smtp',
@@ -591,6 +632,26 @@ export const ENV_PROFILES = {
     'update',
   ],
   /**
+   * Next.js-App als Mandantenportal: eigenes AUTH_SECRET, eigene Zugänge zu
+   * Datenbank, Redis, S3, fibu und Tax-CMS, NEXTAUTH_URL ist die Adresse des
+   * Portals. Secret-Box, SMTP, n8n, Risk-Layer, ELSTER, Zeitstempeldienst,
+   * Lizenz, ClamAV und die Verbindungen mit BYPASSRLS bleiben bei Kanzlei und Worker.
+   */
+  portal: [
+    'core',
+    'prozess',
+    'database',
+    'redis',
+    'auth',
+    'portalLinks',
+    'webAuth',
+    'portalCookie',
+    's3',
+    'lesedienst',
+    'tcms',
+    'fibu',
+  ],
+  /**
    * BullMQ-Worker: ohne Web-Auth (NEXTAUTH_TRUST_HOST, TRUST_PROXY_*,
    * Cookie-Domains, DEV_SKIP_TOTP), ELSTER und Lizenz. Für Mandanten-Links in
    * Mails braucht er PORTAL_PUBLIC_URL oder ersatzweise NEXTAUTH_URL.
@@ -598,12 +659,16 @@ export const ENV_PROFILES = {
   worker: [
     'core',
     'database',
+    'ownerDatabase',
     'backupDrill',
     'redis',
-    'secrets',
+    'portalRedis',
+    'auth',
+    'secretBox',
     'portalLinks',
     'webauthn',
     's3',
+    's3Intern',
     'clamav',
     'lesedienst',
     'smtp',
@@ -616,11 +681,14 @@ export const ENV_PROFILES = {
     'update',
   ],
   /** `pnpm secret-box:rewrap` (packages/db): Secret-Box-Schlüssel. */
-  'cli-secret-box': ['core', 'secrets'],
+  'cli-secret-box': ['core', 'secretBox'],
   /** `pnpm verify:deploy` (packages/storage): Object-Store und Virenscanner. */
-  'cli-storage': ['core', 's3', 'clamav'],
-  /** Sicherung und Wiederherstellung (apps/web/scripts/sicherung.ts). */
-  'cli-sicherung': ['core', 'database', 's3', 'tsa'],
+  'cli-storage': ['core', 's3', 's3Intern', 'clamav'],
+  /**
+   * Werkzeuge aus apps/web außerhalb des Webdienstes (Sicherung, Wiederherstellung,
+   * Demodaten, Nachtrag der Einladungen): Owner-Verbindung, Object-Store, Zeitstempel.
+   */
+  'cli-betrieb': ['core', 'database', 'ownerDatabase', 's3', 's3Intern', 'tsa'],
 } as const satisfies Record<string, readonly EnvPartName[]>;
 
 export type EnvProfileName = keyof typeof ENV_PROFILES;
@@ -628,20 +696,23 @@ export type EnvProfileName = keyof typeof ENV_PROFILES;
 /**
  * Schemas der Profile, aus denselben Teilen in derselben Reihenfolge wie
  * ENV_PROFILES (ein Test hält beide deckungsgleich). Ausgeschrieben, damit die
- * Typen der Profile exakt bleiben; das Web-Schema entspricht dem früheren
- * Gesamtschema.
+ * Typen der Profile exakt bleiben.
  */
 const PROFILE_SCHEMAS = {
   web: z.object({
     ...CORE,
+    ...PROZESS,
     ...DATABASE,
-    ...BACKUP_DRILL,
     ...REDIS,
-    ...SECRETS,
+    ...AUTH,
+    ...SECRET_BOX,
     ...PORTAL_LINKS,
     ...WEB_AUTH,
+    ...STAFF_AUTH,
+    ...PORTAL_COOKIE,
     ...WEBAUTHN,
     ...S3,
+    ...S3_INTERN,
     ...CLAMAV,
     ...LESEDIENST,
     ...SMTP,
@@ -655,15 +726,33 @@ const PROFILE_SCHEMAS = {
     ...LICENSE,
     ...UPDATE,
   }),
+  portal: z.object({
+    ...CORE,
+    ...PROZESS,
+    ...DATABASE,
+    ...REDIS,
+    ...AUTH,
+    ...PORTAL_LINKS,
+    ...WEB_AUTH,
+    ...PORTAL_COOKIE,
+    ...S3,
+    ...LESEDIENST,
+    ...TCMS,
+    ...FIBU,
+  }),
   worker: z.object({
     ...CORE,
     ...DATABASE,
+    ...OWNER_DATABASE,
     ...BACKUP_DRILL,
     ...REDIS,
-    ...SECRETS,
+    ...PORTAL_REDIS,
+    ...AUTH,
+    ...SECRET_BOX,
     ...PORTAL_LINKS,
     ...WEBAUTHN,
     ...S3,
+    ...S3_INTERN,
     ...CLAMAV,
     ...LESEDIENST,
     ...SMTP,
@@ -675,12 +764,19 @@ const PROFILE_SCHEMAS = {
     ...AUDIT_ARCHIVE,
     ...UPDATE,
   }),
-  'cli-secret-box': z.object({ ...CORE, ...SECRETS }),
-  'cli-storage': z.object({ ...CORE, ...S3, ...CLAMAV }),
-  'cli-sicherung': z.object({ ...CORE, ...DATABASE, ...S3, ...TSA }),
+  'cli-secret-box': z.object({ ...CORE, ...SECRET_BOX }),
+  'cli-storage': z.object({ ...CORE, ...S3, ...S3_INTERN, ...CLAMAV }),
+  'cli-betrieb': z.object({
+    ...CORE,
+    ...DATABASE,
+    ...OWNER_DATABASE,
+    ...S3,
+    ...S3_INTERN,
+    ...TSA,
+  }),
 } satisfies Record<EnvProfileName, z.ZodObject>;
 
-/** Validierte ENV der Next.js-App (alle Teile). */
+/** Validierte ENV der Next.js-App (Profil „web“). */
 export type Env = z.infer<typeof PROFILE_SCHEMAS.web>;
 /** Validierte ENV eines Profils. */
 export type ProfileEnv<N extends EnvProfileName> = z.infer<(typeof PROFILE_SCHEMAS)[N]>;
@@ -698,6 +794,16 @@ export function envProfileKeys(profile: EnvProfileName): ReadonlySet<string> {
   return new Set(Object.keys(PROFILE_SCHEMAS[profile].shape));
 }
 
+const ALLE_FELDER: readonly string[] = [
+  ...new Set(Object.values(ENV_PARTS).flatMap((teil) => Object.keys(teil))),
+];
+
+/** Felder, die nur andere Profile kennen. */
+export function fremdeEnvFelder(profile: EnvProfileName): readonly string[] {
+  const eigene = envProfileKeys(profile);
+  return ALLE_FELDER.filter((feld) => !eigene.has(feld));
+}
+
 export function envProfileHasPart(profile: EnvProfileName, part: EnvPartName): boolean {
   return (ENV_PROFILES[profile] as readonly EnvPartName[]).includes(part);
 }
@@ -705,8 +811,6 @@ export function envProfileHasPart(profile: EnvProfileName, part: EnvPartName): b
 // --- Prüfungen ---------------------------------------------------------------------
 
 type Data = Record<string, unknown> & { NODE_ENV: 'development' | 'test' | 'production' };
-/** Ziel nicht blockierender Hinweise (`[config] WARNUNG: …`). */
-type Warn = (message: string) => void;
 interface Check {
   /** Teil, ohne den die Prüfung entfällt; `null` = jeder Prozess. */
   part: EnvPartName | null;
@@ -714,8 +818,10 @@ interface Check {
   profiles?: readonly EnvProfileName[];
   /** Auch außerhalb von Produktion. */
   always?: boolean;
-  /** Wirft bei einem Fehler; Warnungen gehen an `warn`. */
-  run(data: Data, source: NodeJS.ProcessEnv, warn: Warn): void;
+  /** Entfällt in `next build` (IM_BUILD). */
+  nurImProzess?: boolean;
+  /** Wirft bei einem Fehler. */
+  run(data: Data, source: NodeJS.ProcessEnv): void;
 }
 
 const str = (data: Data, key: string) => data[key] as string | undefined;
@@ -798,10 +904,159 @@ function checkFibu(data: Partial<Data>): void {
 }
 
 /**
- * Prüfungen in der bisherigen Reihenfolge; ein Profil führt die Prüfungen seiner
- * Teile in genau dieser Reihenfolge aus (Web: alle, wie vorher).
+ * Geheimnisse des Betriebs aus der `.env`, die kein Prozess unter diesem Namen liest:
+ * Compose und die Betriebsskripte bilden daraus Verbindungen oder reichen sie an andere
+ * Dienste; das Portal erhält sein PORTAL_AUTH_SECRET als AUTH_SECRET.
+ */
+const BETRIEBSGEHEIMNISSE = [
+  'POSTGRES_PASSWORD',
+  'TAXTRONIK_OWNER_PASSWORD',
+  'TAXTRONIK_DRILL_PASSWORD',
+  'TAXTRONIK_APP_PASSWORD',
+  'TAXTRONIK_PORTAL_PASSWORD',
+  'PORTAL_AUTH_SECRET',
+  'REDIS_PASSWORD',
+  'REDIS_PASSWORD_WEB',
+  'REDIS_PASSWORD_PORTAL',
+  'REDIS_PASSWORD_WORKER',
+  'REDIS_PASSWORD_PORTAL_WORKER',
+  'S3_SECRET_KEY_WEB',
+  'S3_SECRET_KEY_PORTAL',
+  'S3_SECRET_KEY_WORKER',
+  'S3_SECRET_KEY_INIT',
+  'BACKUP_MANIFEST_PRIVATE_KEY_FILE',
+  'BACKUP_OFFSITE_ACCESS_KEY',
+  'BACKUP_OFFSITE_SECRET_KEY',
+  'TCMS_DB_SUPERUSER_PASSWORD',
+  'TCMS_DB_OWNER_PASSWORD',
+  'TCMS_DB_APP_PASSWORD',
+  'TCMS_SERVICE_TOKENS',
+  // Der Portalprozess bekommt diese vier ohne PORTAL_ im Namen.
+  'TCMS_PORTAL_SERVICE_TOKEN',
+  'TCMS_PORTAL_ACTOR_PRIVATE_KEY',
+  'TCMS_PORTAL_ACTOR_KEY_ID',
+  'FIBU_PORTAL_ACTOR_KEY_ID',
+  'TCMS_CODE_SCHLUESSEL',
+  'N8N_ENCRYPTION_KEY',
+  'N8N_RUNNERS_AUTH_TOKEN',
+  'N8N_DB_PASSWORD',
+];
+
+/**
+ * `next build` lädt die Seiten beider Oberflächen mit Platzhalterwerten und ist selbst
+ * keiner der beiden Prozesse. Next setzt NEXT_PHASE nur dort; apps/web/start.ts entfernt
+ * die Variable vor der Prüfung, damit sie im laufenden Server nichts abschaltet.
+ */
+const IM_BUILD = 'phase-production-build';
+
+const PROZESSPROFILE = ['web', 'portal', 'worker'] as const;
+type Prozessprofil = (typeof PROZESSPROFILE)[number];
+
+/** Was der Prozess nicht braucht, darf in seiner Umgebung nicht einmal gesetzt sein. */
+function ablehnen(profile: Prozessprofil, grund: string, weitere: readonly string[] = []): Check {
+  const felder = [...fremdeEnvFelder(profile), ...BETRIEBSGEHEIMNISSE, ...weitere];
+  return {
+    part: null,
+    profiles: [profile],
+    nurImProzess: true,
+    run(_data, source) {
+      const gesetzt = felder.filter((feld) => source[feld]);
+      if (gesetzt.length > 0) {
+        throw new Error(`[config] ${gesetzt.join(', ')} darf hier nicht gesetzt sein: ${grund}`);
+      }
+    },
+  };
+}
+
+const DATENBANKROLLEN = [
+  'taxtronik',
+  'taxtronik_owner',
+  'taxtronik_drill',
+  'taxtronik_app',
+  'taxtronik_portal',
+];
+
+/**
+ * Die Verbindung nennt keine der anderen Rollen. Wer der Prozess in der Datenbank wirklich
+ * ist, fragt er beim Start (packages/db/src/datenbankrolle.ts).
+ */
+function eigeneDatenbankrolle(profile: Prozessprofil, feld: string, eigene: string): Check {
+  return {
+    part: null,
+    profiles: [profile],
+    nurImProzess: true,
+    run(data) {
+      const url = str(data, feld);
+      const rolle = url === undefined ? eigene : decodeURIComponent(new URL(url).username);
+      if (rolle !== eigene && DATENBANKROLLEN.includes(rolle)) {
+        throw new Error(
+          `[config] ${feld} nennt die Datenbankrolle ${rolle}; dieser Prozess arbeitet dort als ${eigene}.`,
+        );
+      }
+    },
+  };
+}
+
+/**
+ * Redis-Benutzer und S3-Schlüssel tragen am Ende den Namen ihres Prozesses
+ * (infra/compose/docker-compose.app.yml). Der Zugang eines anderen startet den Prozess nicht.
+ */
+function eigeneZugaenge(profile: Prozessprofil): Check {
+  return {
+    part: null,
+    profiles: [profile],
+    nurImProzess: true,
+    run(data) {
+      const redis = str(data, 'REDIS_URL');
+      const namen = {
+        REDIS_URL: redis && new URL(redis).username,
+        S3_ACCESS_KEY: str(data, 'S3_ACCESS_KEY')?.split('-').at(-1),
+      };
+      for (const [feld, name] of Object.entries(namen)) {
+        if (name !== profile && PROZESSPROFILE.some((anderes) => anderes === name)) {
+          throw new Error(`[config] ${feld} nennt den Zugang ${name}, nicht den von ${profile}.`);
+        }
+      }
+    },
+  };
+}
+
+/** Die Prozessrolle passt zum Profil; `alle` gibt es in Produktion nicht. */
+function prozessrolle(profile: 'web' | 'portal', rolle: Prozessrolle): Check {
+  return {
+    part: 'prozess',
+    profiles: [profile],
+    nurImProzess: true,
+    run(data) {
+      if (str(data, 'TAXTRONIK_PROZESS') !== rolle) {
+        throw new Error(
+          `[config] TAXTRONIK_PROZESS muss in Produktion „${rolle}“ sein: Kanzlei und Portal laufen als getrennte Prozesse.`,
+        );
+      }
+    },
+  };
+}
+
+/**
+ * Prüfungen in fester Reihenfolge; ein Profil führt die Prüfungen seiner Teile
+ * in genau dieser Reihenfolge aus.
  */
 const CHECKS: readonly Check[] = [
+  prozessrolle('web', 'kanzlei'),
+  prozessrolle('portal', 'portal'),
+  ablehnen(
+    'web',
+    'Der Kanzleiprozess verbindet nur als Anwendungsrolle über DATABASE_APP_URL (RLS) und kennt nur die eigenen Zugänge.',
+  ),
+  ablehnen('portal', 'Der Portalprozess kennt keine Zugänge und Geheimnisse der Kanzlei.'),
+  // Den Betrieb der Einbettungen steuert nur die Kanzlei.
+  ablehnen('worker', 'Der Worker kennt nur die eigenen Zugänge.', ['RISK_LAYER_OPERATOR_TOKEN']),
+  eigeneDatenbankrolle('web', 'DATABASE_APP_URL', 'taxtronik_app'),
+  eigeneDatenbankrolle('portal', 'DATABASE_APP_URL', 'taxtronik_portal'),
+  eigeneDatenbankrolle('worker', 'DATABASE_APP_URL', 'taxtronik_app'),
+  eigeneDatenbankrolle('worker', 'DATABASE_URL', 'taxtronik_owner'),
+  eigeneDatenbankrolle('worker', 'DATABASE_DRILL_URL', 'taxtronik_drill'),
+  ...PROZESSPROFILE.map(eigeneZugaenge),
   { part: 'riskLayer', always: true, run: checkRiskLayerOperator },
   {
     // Nur ohne NEXTAUTH_URL-Pflicht (Worker) relevant: Mandanten-Links in Mails
@@ -817,16 +1072,6 @@ const CHECKS: readonly Check[] = [
     },
   },
   {
-    part: 'database',
-    run(data) {
-      if (!str(data, 'DATABASE_APP_URL')) {
-        throw new Error(
-          '[config] DATABASE_APP_URL ist in Produktion Pflicht (RLS-Backstop). Owner-Verbindung darf nicht von der App genutzt werden.',
-        );
-      }
-    },
-  },
-  {
     // S-01: Nur der Worker führt den Restore-Drill aus; die App erhält die
     // Drill-Verbindung bewusst nicht.
     part: 'backupDrill',
@@ -835,6 +1080,17 @@ const CHECKS: readonly Check[] = [
       if (!str(data, 'DATABASE_DRILL_URL')) {
         throw new Error(
           '[config] DATABASE_DRILL_URL ist für den Worker in Produktion Pflicht: Der monatliche Restore-Drill legt seine Wegwerf-DB mit der Drill-Rolle taxtronik_drill an (die Owner-Verbindung hat kein CREATEDB).',
+        );
+      }
+    },
+  },
+  {
+    part: 'portalRedis',
+    run(data) {
+      const portal = str(data, 'REDIS_PORTAL_URL');
+      if (!portal || new URL(portal).host === new URL(str(data, 'REDIS_URL')!).host) {
+        throw new Error(
+          '[config] REDIS_PORTAL_URL muss für den Worker in Produktion auf ein eigenes Redis des Portals zeigen (ADR 0019).',
         );
       }
     },
@@ -884,7 +1140,7 @@ const CHECKS: readonly Check[] = [
     // erlaubt min(32), aber 32 ASCII-Zeichen sind nicht zwingend 32 Bytes
     // Entropie — z. B. Passwortmanager-Default „password1234password1234…").
     // Wir matchen einfache Wiederholungsmuster.
-    part: 'secrets',
+    part: 'auth',
     run(data) {
       const authSecret = str(data, 'AUTH_SECRET') ?? '';
       if (WEAK_AUTH_SECRET_PATTERNS.some((pattern) => pattern.test(authSecret))) {
@@ -970,13 +1226,17 @@ const CHECKS: readonly Check[] = [
       }
     },
   },
+  // S12: Cookies trennt nur der Host. Auf einem gemeinsamen Host erhielte der
+  // Portalprozess das Sitzungs-Cookie der Kanzlei.
+  { part: 'webAuth', profiles: ['web'], run: checkGetrennteHosts },
+  { part: 'webAuth', profiles: ['portal'], run: checkPortalAdresse },
   {
-    // S12: Cookie-Isolation. Path-Scoping ist technisch nicht möglich (NextAuth
-    // teilt /api/auth/* mit beiden Surfaces). Subdomain-Trennung ist der
-    // einzige wirksame Hebel. Warnen (nicht failen — manche Single-Host-Deploys
-    // sind bewusst).
-    part: 'webAuth',
-    run: checkCookieDomains,
+    part: 'staffAuth',
+    run: (data) => checkCookieDomain(data, 'STAFF_COOKIE_DOMAIN', 'NEXTAUTH_URL'),
+  },
+  {
+    part: 'portalCookie',
+    run: (data) => checkCookieDomain(data, 'PORTAL_COOKIE_DOMAIN', 'PORTAL_PUBLIC_URL'),
   },
   // TCMS Stufe 2: Pflichtwerte in jedem Modus, HTTPS-Regel in Produktion.
   { part: 'tcms', always: true, run: checkTcms },
@@ -984,32 +1244,49 @@ const CHECKS: readonly Check[] = [
   { part: 'fibu', always: true, run: checkFibu },
 ];
 
-function checkCookieDomains(data: Data, _source: NodeJS.ProcessEnv, warn: Warn): void {
-  const staffDom = str(data, 'STAFF_COOKIE_DOMAIN');
-  const portalDom = str(data, 'PORTAL_COOKIE_DOMAIN');
-  if (!staffDom || !portalDom) {
-    warn(
-      '[config] WARNUNG: STAFF_COOKIE_DOMAIN/PORTAL_COOKIE_DOMAIN nicht gesetzt — Staff- und Portal-Surface teilen sich denselben Hostname. ' +
-        'Empfohlen für Multi-Standort-Kanzleien: Subdomain-Trennung (z. B. staff.example.de / portal.example.de). ' +
-        'Siehe docs/adr/0010-session-strategie-und-cookie-scope.md.',
-    );
-  } else if (staffDom === portalDom) {
+function hostVon(data: Data, key: string): string | undefined {
+  const wert = str(data, key);
+  return wert === undefined ? undefined : new URL(wert).hostname;
+}
+
+/** Getrennte Domains sind in Produktion Pflicht (Ports trennen Cookies nicht). */
+function checkGetrennteHosts(data: Data): void {
+  const portal = hostVon(data, 'PORTAL_PUBLIC_URL');
+  if (portal === undefined) {
     throw new Error(
-      '[config] STAFF_COOKIE_DOMAIN und PORTAL_COOKIE_DOMAIN müssen unterschiedliche Subdomains sein, sonst greift die Cookie-Trennung nicht (S12).',
+      '[config] PORTAL_PUBLIC_URL ist in Produktion Pflicht: Kanzlei und Portal laufen auf getrennten Domains.',
     );
-  } else if (!str(data, 'PORTAL_PUBLIC_URL')) {
+  }
+  if (portal === hostVon(data, 'NEXTAUTH_URL')) {
     throw new Error(
-      '[config] PORTAL_PUBLIC_URL ist Pflicht, wenn STAFF_COOKIE_DOMAIN/PORTAL_COOKIE_DOMAIN gesetzt sind.',
+      '[config] NEXTAUTH_URL und PORTAL_PUBLIC_URL nennen denselben Host. Das Portal erhielte dort die Sitzungs-Cookies der Kanzlei (S12).',
     );
-  } else if (staffDom.startsWith('.') || portalDom.startsWith('.')) {
+  }
+}
+
+/** Auth.js und der JWT-Salt des Portals rechnen mit NEXTAUTH_URL. */
+function checkPortalAdresse(data: Data): void {
+  const portal = str(data, 'PORTAL_PUBLIC_URL');
+  const auth = str(data, 'NEXTAUTH_URL');
+  if (!portal || (auth && new URL(auth).origin !== new URL(portal).origin)) {
     throw new Error(
-      '[config] STAFF_COOKIE_DOMAIN/PORTAL_COOKIE_DOMAIN duerfen keine Parent-Domain mit fuehrendem Punkt sein.',
+      '[config] PORTAL_PUBLIC_URL und NEXTAUTH_URL müssen im Portalprozess beide die Adresse des Portals nennen.',
     );
-  } else if (
-    [staffDom, portalDom].some((d) => d.includes('://') || d.includes('/') || d.includes(':'))
-  ) {
+  }
+}
+
+/** Eine gesetzte Cookie-Domain ist genau der eigene Host. */
+function checkCookieDomain(data: Data, key: string, urlKey: string): void {
+  const domain = str(data, key);
+  if (!domain) return;
+  if (/:|\//.test(domain)) {
     throw new Error(
-      '[config] STAFF_COOKIE_DOMAIN/PORTAL_COOKIE_DOMAIN duerfen nur Hostnames enthalten (ohne Protokoll, Pfad oder Port).',
+      `[config] ${key} darf nur einen Hostnamen enthalten (ohne Protokoll, Pfad oder Port).`,
+    );
+  }
+  if (domain !== hostVon(data, urlKey)) {
+    throw new Error(
+      `[config] ${key} muss der Host aus ${urlKey} sein. Eine übergeordnete Domain (Parent-Domain) schickt das Cookie auch an die andere Oberfläche (S12).`,
     );
   }
 }
@@ -1023,17 +1300,17 @@ function validationFailed(error: z.ZodError): never {
 }
 
 /** Prüfungen, die für ein Profil und den Betriebsmodus gelten (Reihenfolge wie CHECKS). */
-function checksFor(profile: EnvProfileName, data: Data): Check[] {
+function checksFor(profile: EnvProfileName, data: Data, source: NodeJS.ProcessEnv): Check[] {
   const production = data.NODE_ENV === 'production';
+  const imBuild = source['NEXT_PHASE'] === IM_BUILD;
   return CHECKS.filter(
     (check) =>
       (check.part === null || envProfileHasPart(profile, check.part)) &&
       (check.profiles === undefined || check.profiles.includes(profile)) &&
-      (check.always || production),
+      (check.always || production) &&
+      !(check.nurImProzess && imBuild),
   );
 }
-
-const consoleWarn: Warn = (message) => console.warn(message);
 
 /**
  * Validiert die ENV eines Profils: das Schema seiner Teile, dann deren
@@ -1046,7 +1323,7 @@ export function parseEnvProfileFrom<N extends EnvProfileName>(
   const parsed = PROFILE_SCHEMAS[profile].safeParse(source);
   if (!parsed.success) validationFailed(parsed.error);
   const data = parsed.data as Data;
-  for (const check of checksFor(profile, data)) check.run(data, source, consoleWarn);
+  for (const check of checksFor(profile, data, source)) check.run(data, source);
   return parsed.data as ProfileEnv<N>;
 }
 
@@ -1054,8 +1331,6 @@ export function parseEnvProfileFrom<N extends EnvProfileName>(
 export interface EnvProfileFindings {
   /** Schemafehler je Feld und Meldungen fehlgeschlagener Prüfungen (`[config] …`). */
   errors: string[];
-  /** Nicht blockierende Hinweise (`[config] WARNUNG: …`). */
-  warnings: string[];
 }
 
 /** Gültige Felder einer ENV, deren Schema insgesamt scheitert (fehlende = nicht gesetzt). */
@@ -1082,7 +1357,6 @@ export function checkEnvProfileFrom(
   source: NodeJS.ProcessEnv,
 ): EnvProfileFindings {
   const errors: string[] = [];
-  const warnings: string[] = [];
   const parsed = PROFILE_SCHEMAS[profile].safeParse(source);
   let data: Data;
   if (parsed.success) {
@@ -1093,14 +1367,14 @@ export function checkEnvProfileFrom(
     }
     data = validFieldsOf(profile, source);
   }
-  for (const check of checksFor(profile, data)) {
+  for (const check of checksFor(profile, data, source)) {
     try {
-      check.run(data, source, (message) => warnings.push(message));
+      check.run(data, source);
     } catch (error) {
       errors.push(error instanceof Error ? error.message : String(error));
     }
   }
-  return { errors, warnings };
+  return { errors };
 }
 
 // --- Abgeleitete Konfiguration (auch als Lazy-Getter für Pakete) -------------------

@@ -15,6 +15,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Ein Test ohne eigene Attrappe erreicht kein echtes docker.
+export PATH="$REPO_ROOT/scripts/tests/docker-ersatz:$PATH"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -205,6 +207,7 @@ fibu_base_env() {
   local env_file="$1"
   {
     printf 'NODE_ENV=production\nTAXTRONIK_DEPLOY_CHANNEL=source\nTAXTRONIK_IMAGE_PREFIX=taxtronik\n'
+    printf 'NEXTAUTH_URL=https://kanzlei.example.test\nPORTAL_PUBLIC_URL=https://mandanten.example.test\n'
     printf 'DEPLOYMENT_METHOD=standard\nS3_ACCESS_KEY=wegwerfak\nS3_SECRET_KEY=wegwerfsk\n'
     printf 'POSTGRES_PASSWORD=wegwerf-kk-superuser-0123456789\n'
     printf 'FIBU_VERSION=0.9.0-dev\n'
@@ -240,7 +243,9 @@ FIBU_CONFIG_VARS=(FIBU_DEPLOYMENT FIBU_URL FIBU_SERVICE_TOKEN FIBU_SERVICE_TOKEN
   FIBU_ACTOR_PRIVATE_KEY FIBU_ACTOR_KEY_ID FIBU_ACTOR_PUBLIC_KEYS FIBU_DB_SUPERUSER_PASSWORD
   FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD FIBU_VERSION FIBU_API_DIGEST_SUFFIX
   FIBU_WORKER_DIGEST_SUFFIX FIBU_MIGRATE_DIGEST_SUFFIX FIBU_SERVICE_TOKEN_NEXT
-  FIBU_ACTOR_PRIVATE_KEY_NEXT FIBU_ACTOR_KEY_ID_NEXT FIBU_SHOP_FEED_URL
+  FIBU_ACTOR_PRIVATE_KEY_NEXT FIBU_ACTOR_KEY_ID_NEXT FIBU_PORTAL_SERVICE_TOKEN FIBU_PORTAL_SERVICE_TOKEN_NEXT
+  FIBU_PORTAL_ACTOR_PRIVATE_KEY FIBU_PORTAL_ACTOR_PRIVATE_KEY_NEXT FIBU_PORTAL_ACTOR_KEY_ID FIBU_PORTAL_ACTOR_KEY_ID_NEXT
+  FIBU_SHOP_FEED_URL
   FIBU_BACKUP_SCHEDULE FIBU_BACKUP_KEEP FIBU_LESEDIENST FIBU_LESEDIENST_STAND FIBU_BEDROCK_MODELL
   FIBU_BEDROCK_REGION FIBU_BEDROCK_ROLLE_ARN FIBU_BEDROCK_ZEITLIMIT_MS TCMS_DEPLOYMENT TCMS_SERVICE_TOKEN
   TAXTRONIK_DEPLOY_CHANNEL TAXTRONIK_IMAGE_PREFIX)
@@ -314,27 +319,6 @@ managed_env() {
   fibu_isolated "$env_file" eval 'load_env; fibu_geheimnisse_laden; fibu_laufzeit_bereitstellen managed' >/dev/null
 }
 
-# Schluesselmaterial wie parsePrivatenSchluessel/parseSchluesselListe des
-# Vertrags (Werte nur ueber die Umgebung an node, nie als Argument).
-assert_contract_keys() {
-  local env_file="$1"
-  FIBU_PRIV="$(env_value "$env_file" FIBU_ACTOR_PRIVATE_KEY)" \
-  FIBU_KID="$(env_value "$env_file" FIBU_ACTOR_KEY_ID)" \
-  FIBU_KEYS="$(env_value "$env_file" FIBU_ACTOR_PUBLIC_KEYS)" \
-  "$NODE_BIN" --input-type=module -e '
-    import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
-    const strict = (t) => { const b = Buffer.from(t, "base64"); if (b.toString("base64") !== t) throw new Error("nicht kanonisch"); return b; };
-    const priv = createPrivateKey({ key: strict(process.env.FIBU_PRIV), format: "der", type: "pkcs8" });
-    if (priv.asymmetricKeyType !== "ed25519") throw new Error("privat kein Ed25519");
-    const map = new Map(process.env.FIBU_KEYS.split(",").map((e) => [e.slice(0, e.indexOf("=")), e.slice(e.indexOf("=") + 1)]));
-    const der = strict(map.get(process.env.FIBU_KID));
-    const pub = createPublicKey({ key: der, format: "der", type: "spki" });
-    if (!createPublicKey(priv).export({ format: "der", type: "spki" }).equals(der)) throw new Error("Paar passt nicht");
-    const data = Buffer.from("header.payload");
-    if (!verify(null, data, pub, sign(null, data, priv))) throw new Error("Signatur");
-  ' || test_fail "generated key material does not match the contract"
-}
-
 # Ring wie siegel/schluesselring.ts des Workers; gibt "aktiv ids" aus.
 ring_ids() { "$NODE_BIN" -e "$FIBU_NODE_RING" pruefen <"$1" | tr '\n' ' '; }
 
@@ -342,6 +326,10 @@ ring_ids() { "$NODE_BIN" -e "$FIBU_NODE_RING" pruefen <"$1" | tr '\n' ' '; }
 ring_values() {
   "$NODE_BIN" -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>{for(const v of Object.values(JSON.parse(t).schluessel))console.log(v)})' <"$1"
 }
+
+LISTEN_DIENST=fibu
+# shellcheck source=dienst-listen.sh
+source "$REPO_ROOT/scripts/tests/dienst-listen.sh"
 
 # ---------------------------------------------------------------------------
 # Besitzvertrag und Compose-Wrapper
@@ -361,8 +349,8 @@ test_mode_defaults_to_disabled_and_rejects_unknown_values() {
 
 # Regel: Dienste nur bei managed, Zugang der Konsole bei managed und external.
 # Kein fibu-Geheimnis erreicht docker compose ueber die Umgebung; vor dem
-# Aufruf stehen die Laufzeitdateien bereit (managed alle 19, external nur die
-# beiden der Konsole, disabled keine).
+# Aufruf stehen die Laufzeitdateien bereit (managed alle 20, external nur je
+# zwei fuer Konsole und Portal, disabled keine).
 test_compose_loads_fibu_files_by_mode_and_scopes_material() {
   local env_file="$TMP_DIR/compose-mode.env" calls="$TMP_DIR/compose-mode.calls" out="$TMP_DIR/compose-mode.out"
   local umgebung="$TMP_DIR/compose-mode.umgebung" mode key value lz
@@ -388,14 +376,14 @@ test_compose_loads_fibu_files_by_mode_and_scopes_material() {
       managed)
         assert_contains "$calls" "-f $FIBU_ANBINDUNG_COMPOSE -f $FIBU_COMPOSE"
         assert_contains "$calls" "MERKER []"
-        [[ "$(find "$lz" -mindepth 1 -maxdepth 1 -type f | wc -l)" == "18" ]] || test_fail "managed: expected 18 runtime files"
+        [[ "$(find "$lz" -mindepth 1 -maxdepth 1 -type f | wc -l)" == "20" ]] || test_fail "managed: expected 20 runtime files"
         ;;
       external)
         assert_contains "$calls" "-f $FIBU_ANBINDUNG_COMPOSE"
         assert_not_contains "$calls" "docker-compose.fibu.yml"
         assert_contains "$calls" "MERKER [ungesetzt]"
-        [[ "$(cd "$lz" && find . -mindepth 1 | LC_ALL=C sort | tr '\n' ' ')" == "./konsole.akteur-schluessel ./konsole.dienst-token " ]] || \
-          test_fail "external: only the two console files expected"
+        [[ "$(cd "$lz" && find . -mindepth 1 | LC_ALL=C sort | tr '\n' ' ')" == "./konsole.akteur-schluessel ./konsole.dienst-token ./portal.akteur-schluessel ./portal.dienst-token " ]] || \
+          test_fail "external: only the two files of each caller expected"
         ;;
       disabled)
         assert_not_contains "$calls" "docker-compose.fibu"
@@ -404,7 +392,7 @@ test_compose_loads_fibu_files_by_mode_and_scopes_material() {
     esac
     # Merker nur fuer den einen Aufruf; kein Geheimnis in der Umgebung von Compose.
     assert_contains "$calls" "NACHHER [ungesetzt]"
-    if grep -Eq '^(FIBU_DB_[A-Z_]*PASSWORD|FIBU_SERVICE_TOKENS?|FIBU_SERVICE_TOKEN_NEXT|FIBU_ACTOR_PRIVATE_KEY(_NEXT)?|FIBU_ACTOR_PUBLIC_KEYS|FIBU_MATERIAL_[A-Z_]*|FIBU_COMPOSE_[A-Z_]*)=' "$umgebung"; then
+    if grep -Eq '^(FIBU_DB_[A-Z_]*PASSWORD|FIBU_SERVICE_TOKENS?|FIBU_SERVICE_TOKEN_NEXT|FIBU_ACTOR_PRIVATE_KEY(_NEXT)?|FIBU_PORTAL_(SERVICE_TOKEN|ACTOR_PRIVATE_KEY)(_NEXT)?|FIBU_ACTOR_PUBLIC_KEYS|FIBU_MATERIAL_[A-Z_]*|FIBU_COMPOSE_[A-Z_]*)=' "$umgebung"; then
       test_fail "a fibu secret variable reached the environment of docker compose ($mode)"
     fi
     for key in "${FIBU_GEHEIMNISSE[@]}"; do
@@ -615,10 +603,9 @@ test_managed_setup_generates_contract_conform_secrets_once() {
   assert_key_equals "$env_file" FIBU_URL "http://fibu-api:3300"
   # E13: keine Angaben eines Zeitstempeldienstes fuer fibu.
   [[ -z "$(env_value "$env_file" FIBU_TSA_URL)" ]] || test_fail "setup wrote FIBU_TSA_URL"
-  [[ "$(env_value "$env_file" FIBU_SERVICE_TOKENS)" == "$(env_value "$env_file" FIBU_SERVICE_TOKEN)" ]] || \
-    test_fail "service token list does not hold exactly the current token"
+  assert_listen "$env_file" neu
   tcms_valid_token "$(env_value "$env_file" FIBU_SERVICE_TOKEN)" || test_fail "service token format"
-  assert_contract_keys "$env_file"
+  assert_vertrag "$env_file"
   # Material: Verzeichnis 0700, Dateien 0600, Ring wie der Worker ihn liest.
   [[ "$(file_mode "$SECRETS_DIR")" == "700" ]] || test_fail "secrets dir is not 0700"
   [[ "$(file_mode "$SECRETS_DIR/siegel-schluesselring.json")" == "600" ]] || test_fail "ring is not 0600"
@@ -634,7 +621,7 @@ test_managed_setup_generates_contract_conform_secrets_once() {
   done
   assert_env_ohne_geheimnisse "$env_file"
   for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD FIBU_SERVICE_TOKEN \
-    FIBU_SERVICE_TOKENS FIBU_ACTOR_PRIVATE_KEY FIBU_ACTOR_PUBLIC_KEYS; do
+    FIBU_SERVICE_TOKENS FIBU_ACTOR_PRIVATE_KEY FIBU_ACTOR_PUBLIC_KEYS FIBU_PORTAL_SERVICE_TOKEN FIBU_PORTAL_ACTOR_PRIVATE_KEY; do
     [[ "$(file_mode "$SECRETS_DIR/$(fibu_geheimnis_datei "$key")")" == "600" ]] || test_fail "$key file is not 0600"
   done
   [[ -n "$(env_value "$env_file" FIBU_ACTOR_KEY_ID)" ]] || test_fail "kid missing in .env (not secret, needed by compose)"
@@ -678,7 +665,7 @@ test_interrupted_key_creation_is_completed_by_the_next_run() {
     [[ -n "$vorher" && -z "$(env_value "$env_file" FIBU_ACTOR_KEY_ID)" ]] || test_fail "test setup: half a key pair expected"
     fibu_isolated "$env_file" eval "load_env; $einstieg" >"$out" 2>&1 || \
       { cat "$out" >&2; test_fail "$einstieg refuses after an interrupted key creation"; }
-    assert_contract_keys "$env_file"
+    assert_vertrag "$env_file"
     assert_no_secret "$out" "$(env_value "$env_file" FIBU_ACTOR_PRIVATE_KEY)" "FIBU_ACTOR_PRIVATE_KEY"
   done
   # Widerspruechliche Reste werden nicht geraten.
@@ -739,7 +726,7 @@ test_external_keys_change_only_with_an_explicit_setup() {
   privat="$(env_value "$env_file" FIBU_ACTOR_PRIVATE_KEY)"
   fibu_isolated "$env_file" eval 'load_env; cmd_fibu_setup external --no-start' >"$out" 2>&1 </dev/null || { cat "$out" >&2; test_fail "explicit external setup failed"; }
   [[ "$(env_value "$env_file" FIBU_ACTOR_PRIVATE_KEY)" != "$privat" ]] || test_fail "setup kept a key pair without kid"
-  assert_contains "$out" "$(env_value "$env_file" FIBU_ACTOR_KEY_ID)="
+  assert_contains "$out" "  kanzlei:$(env_value "$env_file" FIBU_ACTOR_KEY_ID):${DIENST[fibu.arten_kanzlei]}="
   assert_contains "$out" "gilt nicht mehr"
   # Volle Platte unter dem Protokoll: Die .env nennt schon das externe fibu, der
   # Lauf muss App und Worker noch neu starten. Im Hintergrund, damit set -e gilt.
@@ -918,6 +905,22 @@ test_lesedienst_is_on_only_with_complete_configuration() {
   ' >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose ps failed (aus)"; }
   assert_contains "$out" "fibu-Lesedienst: aus (FIBU_LESEDIENST=aus)"
   assert_contains "$umgebung" "FIBU_LESEDIENST_STAND=aus"
+  # Ein deploy ruft Compose vielfach auf, jeweils in einer Subshell. Eine Meldung je Lauf reicht;
+  # im naechsten Lauf oder mit geaendertem Stand kommt sie neu.
+  fibu_isolated "$env_file" eval '
+    _FIBU_LAUF=naechster-lauf
+    load_env
+    S3_GENERATED="$TMP_DIR/lesedienst.s3"
+    docker() { :; }
+    compose ps; compose ps; : "$(compose ps -q)"
+    FIBU_LESEDIENST=an
+    compose ps; compose ps
+  ' >"$out" 2>&1 || { cat "$out" >&2; test_fail "repeated compose calls failed"; }
+  [[ "$(grep -c "fibu-Lesedienst: aus" "$out")" == 1 && "$(grep -c "fibu-Lesedienst: an" "$out")" == 1 ]] || \
+    { cat "$out" >&2; test_fail "the state of the reading service is not reported once per run"; }
+  # Der Merker liegt im Checkout und darf ihn nicht als geaendert erscheinen lassen.
+  git -C "$REPO_ROOT" check-ignore -q --no-index .taxtronik/fibu-geheim.lesedienst-gemeldet || \
+    test_fail "the marker of the reading service is not ignored by git"
   # doctor nennt den Stand, nie einen Wert der Datei.
   fibu_isolated "$env_file" eval 'load_env; _doctor_fibu_lesedienst' >"$out" 2>&1
   assert_contains "$out" "FIBU_LESEDIENST"
@@ -945,10 +948,12 @@ test_runtime_files_have_reader_uid_mode_0400_and_exact_content() {
     [[ "$(laufzeit_besitz "$lz/$datei")" == "$uid $uid 400" ]] || \
       test_fail "$datei: $(laufzeit_besitz "$lz/$datei") instead of $uid $uid 400 ($quelle)"
   done < <(fibu_laufzeit_eintraege managed)
-  [[ "$(find "$lz" -mindepth 1 | wc -l)" == "18" ]] || test_fail "unexpected entries in the runtime dir"
+  [[ "$(find "$lz" -mindepth 1 | wc -l)" == "20" ]] || test_fail "unexpected entries in the runtime dir"
   # Werte ueber Prozesssubstitution vergleichen, nie als Argument.
   cmp -s "$lz/konsole.dienst-token" <(geheim_value FIBU_SERVICE_TOKEN) || test_fail "console token differs"
   cmp -s "$lz/konsole.akteur-schluessel" <(geheim_value FIBU_ACTOR_PRIVATE_KEY) || test_fail "console key differs"
+  cmp -s "$lz/portal.dienst-token" <(geheim_value FIBU_PORTAL_SERVICE_TOKEN) || test_fail "portal token differs"
+  cmp -s "$lz/portal.akteur-schluessel" <(geheim_value FIBU_PORTAL_ACTOR_PRIVATE_KEY) || test_fail "portal key differs"
   cmp -s "$lz/fibu-api.dienst-tokens" <(geheim_value FIBU_SERVICE_TOKENS) || test_fail "token list differs"
   cmp -s "$lz/fibu-api.akteur-schluessel" <(geheim_value FIBU_ACTOR_PUBLIC_KEYS) || test_fail "public keys differ"
   cmp -s "$lz/fibu-db.superuser-passwort" <(geheim_value FIBU_DB_SUPERUSER_PASSWORD) || test_fail "superuser password differs"
@@ -998,7 +1003,7 @@ test_external_setup_needs_https_origin_and_prints_public_key_only() {
   assert_key_equals "$env_file" FIBU_DEPLOYMENT external
   assert_key_equals "$env_file" FIBU_URL "https://fibu.example.test:8443"
   assert_key_equals "$env_file" FIBU_SERVICE_TOKENS ""
-  assert_contains "$out" "$(env_value "$env_file" FIBU_ACTOR_KEY_ID)=MCowBQYDK2VwAyEA"
+  assert_contains "$out" "  kanzlei:$(env_value "$env_file" FIBU_ACTOR_KEY_ID):${DIENST[fibu.arten_kanzlei]}=MCowBQYDK2VwAyEA"
   assert_no_secret "$out" "$token" "Token"
   assert_no_secret "$out" "$(env_value "$env_file" FIBU_ACTOR_PRIVATE_KEY)" "privater Schluessel"
   [[ ! -e "$SECRETS_DIR/siegel-schluesselring.json" ]] || test_fail "external mode created a seal ring"
@@ -1022,6 +1027,7 @@ test_setup_and_rotation_never_expose_secrets() {
     compose() { printf "compose %s\n" "$*" >>"'"$calls"'"; }
     docker() { printf "docker %s\n" "$*" >>"'"$calls"'"; [[ "$*" == *State.Running* ]] && printf true; return 0; }
     smoke_app() { :; }
+    smoke_portal() { :; }
     FAKE_NOW=1700000000
     tcms_now() { printf "%s" "$FAKE_NOW"; }
     tcms_sleep() { FAKE_NOW=$(( FAKE_NOW + $1 )); }
@@ -1031,6 +1037,8 @@ test_setup_and_rotation_never_expose_secrets() {
     cp "$FIBU_SECRETS_DIR/siegel-schluesselring.json" "$ENVFILE.ring-alt"
     cmd_fibu_rotate token
     cmd_fibu_rotate key
+    cmd_fibu_rotate token --aufrufer portal
+    cmd_fibu_rotate key --aufrufer portal
     cmd_fibu_rotate_siegel
     cmd_fibu_status
     _DOCTOR_ERRS=0; _DOCTOR_WARNS=0; _TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1; _doctor_fibu
@@ -1040,7 +1048,7 @@ test_setup_and_rotation_never_expose_secrets() {
   assert_env_ohne_geheimnisse "$env_file"
   for snapshot in "$env_file.geheim-nach-setup" "$SECRETS_DIR"; do
     for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD \
-      FIBU_SERVICE_TOKEN FIBU_ACTOR_PRIVATE_KEY; do
+      FIBU_SERVICE_TOKEN FIBU_ACTOR_PRIVATE_KEY FIBU_PORTAL_SERVICE_TOKEN FIBU_PORTAL_ACTOR_PRIVATE_KEY; do
       value="$(SECRETS_DIR="$snapshot" geheim_value "$key")"
       [[ -n "$value" ]] || test_fail "$key missing after setup"
       assert_no_secret "$log" "$value" "$key"
@@ -1066,17 +1074,20 @@ compose() {
   local -a entries
   if [[ "$args" == *"fibu-api"* ]]; then
     IFS=',' read -r -a entries <<<"$FIBU_SERVICE_TOKENS"
-    for entry in "${entries[@]}"; do ids+="$(tcms_token_id "$entry") "; done
+    for entry in "${entries[@]}"; do ids+="${entry%%:*}:$(tcms_token_id "${entry#*:}") "; done
     printf 'API t=%s tokens=%s kids=%s\n' "$FAKE_NOW" "$ids" "$(tcms_kids_of_list "$FIBU_ACTOR_PUBLIC_KEYS")" >>"$CALLS"
     [[ -z "${FAIL_API_ONCE:-}" || -e "$FAIL_API_ONCE" ]] || { : >"$FAIL_API_ONCE"; return 1; }
   elif [[ "$args" == *"app worker"* ]]; then
     printf 'WRITERS t=%s token=%s kid=%s\n' "$FAKE_NOW" "$(tcms_token_id "$FIBU_SERVICE_TOKEN")" "$FIBU_ACTOR_KEY_ID" >>"$CALLS"
     [[ -z "${FAIL_WRITERS_ONCE:-}" || -e "$FAIL_WRITERS_ONCE" ]] || { : >"$FAIL_WRITERS_ONCE"; return 1; }
+  elif [[ "$args" == *" portal" ]]; then
+    printf 'PORTAL t=%s token=%s kid=%s\n' "$FAKE_NOW" "$(tcms_token_id "$FIBU_PORTAL_SERVICE_TOKEN")" "$FIBU_PORTAL_ACTOR_KEY_ID" >>"$CALLS"
   fi
   return 0
 }
-docker() { return 0; }
+docker() { [[ "$*" != "ps "*taxtronik-portal* ]] || printf laeuft; }
 smoke_app() { :; }
+smoke_portal() { :; }
 tcms_now() { printf '%s' "$FAKE_NOW"; }
 tcms_sleep() {
   FAKE_NOW=$(( FAKE_NOW + $1 ))
@@ -1088,7 +1099,7 @@ STUBS
 
 run_rotation() {
   local env_file="$1" kind="$2"
-  fibu_isolated "$env_file" eval "$(rotation_stubs)"'
+  fibu_isolated "$env_file" eval "$(rotation_stubs)"$'\n'"${ROTATION_VORSPANN:-}"'
     FAKE_NOW="$(cat "$CLOCK")"
     cmd_fibu_rotate '"$kind"
 }
@@ -1096,7 +1107,7 @@ run_rotation() {
 # Regel: Ueberlappung. fibu-api kennt alt+neu, bevor app/worker umstellen; der
 # alte Eintrag verschwindet erst danach (Schluessel: >= 300 s spaeter).
 test_token_rotation_overlaps_and_retires_the_old_token() {
-  local env_file="$TMP_DIR/rot-token.env" old new old_id new_id
+  local env_file="$TMP_DIR/rot-token.env" old new old_id new_id portal_id
   export CALLS="$TMP_DIR/rot-token.calls" CLOCK="$TMP_DIR/rot-token.clock"
   export ROTATION_STATE="$TMP_DIR/rot-token.rotation" SECRETS_DIR="$TMP_DIR/rot-token.geheim"
   managed_env "$env_file"; : >"$CALLS"; printf '1700000000' >"$CLOCK"
@@ -1105,11 +1116,12 @@ test_token_rotation_overlaps_and_retires_the_old_token() {
   new="$(env_value "$env_file" FIBU_SERVICE_TOKEN)"
   if [[ "$new" == "$old" ]] || ! tcms_valid_token "$new"; then test_fail "token was not replaced by a valid token"; fi
   old_id="$(tcms_token_id "$old")"; new_id="$(tcms_token_id "$new")"
+  portal_id="$(tcms_token_id "$(env_value "$env_file" FIBU_PORTAL_SERVICE_TOKEN)")"
   [[ "$(grep -c '' "$CALLS")" == "3" ]] || { cat "$CALLS" >&2; test_fail "expected api, writers, api"; }
-  [[ "$(sed -n 1p "$CALLS")" == "API t=1700000000 tokens=$old_id $new_id  kids="* ]] || test_fail "api did not get old+new first"
+  [[ "$(sed -n 1p "$CALLS")" == "API t=1700000000 tokens=kanzlei:$old_id kanzlei:$new_id portal:$portal_id  kids="* ]] || test_fail "api did not get old+new first"
   [[ "$(sed -n 2p "$CALLS")" == "WRITERS t=1700000000 token=$new_id "* ]] || test_fail "writers did not switch second"
-  [[ "$(sed -n 3p "$CALLS")" == "API t=1700000000 tokens=$new_id  kids="* ]] || test_fail "old token not retired last"
-  assert_key_equals "$env_file" FIBU_SERVICE_TOKENS "$new"
+  [[ "$(sed -n 3p "$CALLS")" == "API t=1700000000 tokens=kanzlei:$new_id portal:$portal_id  kids="* ]] || test_fail "old token not retired last"
+  assert_listen "$env_file" neu
   assert_key_equals "$env_file" FIBU_SERVICE_TOKEN_NEXT ""
   [[ ! -e "$ROTATION_STATE" ]] || test_fail "rotation state left behind"
   pass "token rotation: fibu-api accepts old+new, writers switch, then the old token is removed"
@@ -1131,17 +1143,17 @@ test_key_rotation_waits_five_minutes_and_resumes() {
   for value in "$(env_value "$env_file" FIBU_ACTOR_PRIVATE_KEY)" "$(env_value "$env_file" FIBU_SERVICE_TOKEN)"; do
     [[ -n "$value" && "$state_text" != *"$value"* ]] || test_fail "rotation state contains a secret"
   done
-  [[ "$(env_value "$env_file" FIBU_ACTOR_PUBLIC_KEYS)" == *,* ]] || test_fail "old key removed during the interrupted wait"
+  [[ "$(kanzlei_schluessel "$env_file")" == *,* ]] || test_fail "old key removed during the interrupted wait"
   new_kid="$(env_value "$env_file" FIBU_ACTOR_KEY_ID)"
   run_rotation "$env_file" key >/dev/null 2>&1 || test_fail "resumed rotation failed"
   [[ "$(env_value "$env_file" FIBU_ACTOR_KEY_ID)" == "$new_kid" && "$new_kid" != "$old_kid" ]] || test_fail "resume changed the new kid"
-  [[ "$(sed -n 1p "$CALLS")" == "API "*"kids=$old_kid, $new_kid" ]] || { cat "$CALLS" >&2; test_fail "api did not get both keys first"; }
+  [[ "$(sed -n 1p "$CALLS")" == "API "*"kids=kanzlei:$old_kid:KANZLEI+PRUEFER+SYSTEM, kanzlei:$new_kid:KANZLEI+PRUEFER+SYSTEM, portal:"*":MANDANT" ]] || { cat "$CALLS" >&2; test_fail "api did not get both keys first"; }
   [[ "$(sed -n 2p "$CALLS")" == "WRITERS "*"kid=$new_kid" ]] || test_fail "writers did not switch to the new key"
-  [[ "$(tail -n1 "$CALLS")" == "API "*"kids=$new_kid" ]] || test_fail "old key not removed last"
+  [[ "$(tail -n1 "$CALLS")" == "API "*"kids=kanzlei:$new_kid:KANZLEI+PRUEFER+SYSTEM, portal:"*":MANDANT" ]] || test_fail "old key not removed last"
   switched="$(sed -n 2p "$CALLS" | sed -E 's/^WRITERS t=([0-9]+).*/\1/')"
   removed="$(tail -n1 "$CALLS" | sed -E 's/^API t=([0-9]+).*/\1/')"
   (( removed - switched >= 300 )) || test_fail "old key removed after $(( removed - switched )) s (< 300)"
-  assert_contract_keys "$env_file"
+  assert_vertrag "$env_file"
   assert_key_equals "$env_file" FIBU_ACTOR_PRIVATE_KEY_NEXT ""
   [[ ! -e "$ROTATION_STATE" ]] || test_fail "rotation state left behind"
   # Eine andere Rotation wartet, bis die laufende abgeschlossen ist.
@@ -1151,7 +1163,7 @@ test_key_rotation_waits_five_minutes_and_resumes() {
   if run_rotation "$env_file" key >"$TMP_DIR/rot-key.out" 2>&1; then
     test_fail "a key rotation started while a token rotation was unfinished"
   fi
-  assert_contains "$TMP_DIR/rot-key.out" "Eine fibu-Rotation (token) ist nicht abgeschlossen"
+  assert_contains "$TMP_DIR/rot-key.out" "Eine fibu-Rotation (token, kanzlei) ist nicht abgeschlossen"
   run_rotation "$env_file" token >/dev/null 2>&1 || test_fail "token rotation did not resume"
   pass "key rotation keeps the old public key >= 300 s after the switch and resumes after interruptions"
 }
@@ -1168,8 +1180,9 @@ test_disable_keeps_volume_ring_and_passwords_and_restarts_writers_first() {
   : >"$calls"
   FAKE_CRONTAB="$TMP_DIR/disable.crontab" fibu_isolated "$env_file" eval '
     compose() { printf "compose %s\n" "$*" >>"'"$calls"'"; }
-    docker() { printf "docker %s\n" "$*" >>"'"$calls"'"; return 0; }
+    docker() { printf "docker %s\n" "$*" >>"'"$calls"'"; [[ "$*" != "ps "*taxtronik-portal* ]] || printf laeuft; }
     smoke_app() { :; }
+    smoke_portal() { :; }
     load_env; cmd_fibu_disable' >/dev/null 2>&1 || test_fail "disable failed"
   assert_key_equals "$env_file" FIBU_DEPLOYMENT disabled
   for key in FIBU_URL FIBU_SERVICE_TOKEN FIBU_ACTOR_PRIVATE_KEY FIBU_ACTOR_KEY_ID FIBU_SERVICE_TOKENS FIBU_ACTOR_PUBLIC_KEYS; do
@@ -1217,7 +1230,7 @@ $SECRETS_DIR/dienst-token|0|fibu_geheimnis_schreiben FIBU_SERVICE_TOKEN neuer-we
 $ROTATION_STATE|0|dienst_rotation_schritt fibu weiter dienst published 1700000000
 $SECRETS_DIR/siegel-schluesselring.json|0|fibu_siegel_ring_schreiben rotieren
 $SECRETS_DIR/siegel-schluesselring.json|0|fibu_material_speichern siegel-schluesselring $TMP_DIR/schreibfehler.ring
-$env_file|0|compose() { :; }; docker() { :; }; smoke_app() { :; }; fibu_sperren() { :; }; cmd_fibu_disable
+$env_file|0|compose() { :; }; docker() { :; }; smoke_app() { :; }; smoke_portal() { :; }; fibu_sperren() { :; }; cmd_fibu_disable
 EOF
   pass "a write error never replaces .env, store, seal ring or rotation state of fibu"
 }
@@ -1302,6 +1315,7 @@ docker() {
             taxtronik-fibu-api) printf 'taxtronik-fibu-backend taxtronik-fibu-frontend ' ;;
             taxtronik-fibu-worker) printf '%s' "${WORKER_NETZE:-taxtronik-fibu-backend taxtronik-fibu-egress }" ;;
             taxtronik-app|taxtronik-worker) printf '%s' "${APP_NETZE:-taxtronik taxtronik-fibu-frontend }" ;;
+            taxtronik-portal) printf '%s' "${PORTAL_NETZE:-taxtronik-portal-daten taxtronik-fibu-portal }" ;;
           esac ;;
         *Running*) printf 'true' ;;
       esac ;;
@@ -1334,6 +1348,8 @@ test_doctor_live_checks_networks_and_seal_keys() {
   aktiv="$("$NODE_BIN" -e "$FIBU_NODE_RING" pruefen <"$SECRETS_DIR/siegel-schluesselring.json" | head -n1)"
   doctor_rows "$env_file" "$out" "$(live_docker_stub); SIEGEL_IDS=$aktiv"
   assert_contains "$out" "FIBU_NETZ_app"
+  # Das Portal erreicht fibu-api ueber sein eigenes Netz, nie ueber das der Kanzlei.
+  assert_contains "$out" "OK       FIBU_NETZ_portal       nur Portal-Netz"
   assert_contains "$out" "laeuft (ohne Neustart)"
   assert_contains "$out" "Schluessel-IDs der Siegel im Ring"
   assert_not_contains "$out" "FEHLT"
@@ -1343,6 +1359,10 @@ test_doctor_live_checks_networks_and_seal_keys() {
   assert_contains "$out" "3 Siegel ohne RFC-3161-Zeitstempel"
   doctor_rows "$env_file" "$out" "$(live_docker_stub); APP_NETZE='taxtronik taxtronik-fibu-backend '"
   assert_contains "$out" "haengt im fibu-Backend- oder Ausgangsnetz"
+  doctor_rows "$env_file" "$out" "$(live_docker_stub); PORTAL_NETZE='taxtronik-fibu-portal taxtronik-fibu-frontend '"
+  assert_contains "$out" "FEHLT    FIBU_NETZ_portal       haengt im fibu-frontend der Kanzlei"
+  doctor_rows "$env_file" "$out" "$(live_docker_stub); PORTAL_NETZE='taxtronik-portal-daten '"
+  assert_contains "$out" "WARN     FIBU_NETZ_portal       nicht im fibu-portal; Neustart noetig"
   doctor_rows "$env_file" "$out" "$(live_docker_stub); WORKER_NETZE='taxtronik-fibu-backend taxtronik-fibu-egress taxtronik-fibu-frontend '"
   assert_contains "$out" "fibu-worker haengt im Frontend-Netz der Konsole"
   # Vertragsstand aus der Ausgabe des Healthchecks von fibu-api, auch in status.
@@ -2845,7 +2865,7 @@ test_second_terminal_does_not_disturb_the_runtime_files() {
   wait "$erster" || { cat "$m.1" >&2; test_fail "a second call of the CLI removed the staging dir of the running one"; }
   wait "$zweiter" || { cat "$m.2" >&2; test_fail "the second call failed"; }
   [[ "$(<"$lz/konsole.dienst-token")" == "$neu" ]] || test_fail "the call that waited wrote back a value read before the wait"
-  [[ "$(find "$lz" -mindepth 1 -type f | wc -l)" == 18 ]] || test_fail "expected 18 runtime files"
+  [[ "$(find "$lz" -mindepth 1 -type f | wc -l)" == 20 ]] || test_fail "expected 20 runtime files"
   [[ -z "$(find "${lz%/*}" -maxdepth 1 -name '.fibu-laufzeit*')" ]] || test_fail "staging dir left behind"
   printf '%s' "$alt" >"$SECRETS_DIR/dienst-token"
 
@@ -2914,7 +2934,7 @@ test_full_disk_still_shows_and_stops_services() {
   done
   # Alles, was startet, und ein Stopp vor einem Neustart (backup-full).
   for fall in 'compose_passthrough up -d' 'compose_passthrough restart fibu-api' 'compose_passthrough start' \
-    'compose_passthrough --profile fibu run --rm fibu-migrate' 'compose stop app worker n8n' 'load_env; fibu_geheimnisse_laden; fibu_laufzeit_bereitstellen managed'; do
+    'compose_passthrough --profile fibu run --rm fibu-migrate' 'stop_schreibdienste' 'load_env; fibu_geheimnisse_laden; fibu_laufzeit_bereitstellen managed'; do
     voll "$fall"
     [[ "$rc" != 0 ]] || { cat "$out" >&2; test_fail "full disk: $fall goes on without runtime files"; }
     ! grep -Eq '^docker compose ' "$out" || { cat "$out" >&2; test_fail "full disk: $fall reaches docker"; }
@@ -2990,6 +3010,7 @@ protokoll() { printf "%s\n" "$*" >>"$CALLS"; }
 preflight_common() { :; }; assert_production_env() { :; }; require_cmd() { :; }; flock() { :; }
 wait_postgres_healthy() { :; }; wait_seaweedfs_healthy() { :; }; sync_postgres_roles_from_env() { :; }
 full_backup_capacity_preflight() { :; }; offsite_backup_configured() { return 1; }
+full_backup_einrichtung_pruefen() { :; }
 start_infra() { protokoll start_infra; }
 compose() { protokoll "compose $*"; }
 run_backup() { protokoll run_backup; }; run_backup_n8n() { :; }; run_backup_files() { :; }
@@ -3074,7 +3095,7 @@ FAELLE
         esac
       }
       cmd_backup_full' >"$out" 2>&1 || { cat "$out" >&2; test_fail "full backup before the first start of fibu failed ($fall)"; }
-    assert_before "$CALLS" "compose stop app worker n8n" "versiegelt"
+    assert_before "$CALLS" "compose stop app portal worker n8n" "versiegelt"
     assert_before "$CALLS" "versiegelt" "start_apps"
     assert_not_contains "$CALLS" "pg_dump"
     if grep -Eq '^compose .*up .*fibu-(api|worker)' "$CALLS"; then
@@ -3093,11 +3114,13 @@ FAELLE
 }
 
 test_full_backup_payload_includes_the_secrets_dir() {
-  local root="$TMP_DIR/full" payload="$TMP_DIR/full-payload" dest="$TMP_DIR/full-dest" list="$TMP_DIR/full.list"
+  local root="$TMP_DIR/full" payload="$TMP_DIR/full-payload" dest="$TMP_DIR/full-dest" list="$TMP_DIR/full.list" datei
   mkdir -p "$root/.taxtronik/fibu-geheim" "$payload" "$dest"
   printf 'X=1\n' >"$root/.env"
   printf '{}' >"$root/.taxtronik/fibu-geheim/siegel-schluesselring.json"
-  printf 'wegwerf' >"$root/.taxtronik/fibu-geheim/dienst-token"
+  for datei in dienst-token portal-dienst-token portal-akteur-privat portal-dienst-token-neu; do
+    printf 'wegwerf' >"$root/.taxtronik/fibu-geheim/$datei"
+  done
   # Abgeleitete Laufzeitdateien (root 0700) gehoeren nicht ins Archiv.
   mkdir -p "$root/.taxtronik/fibu-laufzeit"; printf 'x' >"$root/.taxtronik/fibu-laufzeit/konsole.dienst-token"
   (
@@ -3110,10 +3133,12 @@ test_full_backup_payload_includes_the_secrets_dir() {
     encrypt_full_backup_payload "$payload" "$dest"
   ) >/dev/null 2>&1 || test_fail "full backup payload failed"
   assert_contains "$list" ".taxtronik/fibu-geheim/siegel-schluesselring.json"
-  assert_contains "$list" ".taxtronik/fibu-geheim/dienst-token"
+  for datei in dienst-token portal-dienst-token portal-akteur-privat portal-dienst-token-neu; do
+    grep -qx ".taxtronik/fibu-geheim/$datei" "$list" || test_fail "$datei missing in the full backup"
+  done
   assert_contains "$list" ".env"
   assert_not_contains "$list" "fibu-laufzeit"
-  pass "the encrypted full backup carries the fibu store (secrets, seal key ring), not the runtime files"
+  pass "the encrypted full backup carries the fibu store (secrets of both callers, seal key ring), not the runtime files"
 }
 
 # FP-L1-N02: Der Sicherungsstempel belegt, dass es fibu-Buecher gab. Mit ihm
@@ -3530,6 +3555,7 @@ test_without_fibu_every_entry_point_stays_unchanged() {
     env_file="$TMP_DIR/ohne-fibu-$variante.env"; calls="$TMP_DIR/ohne-fibu-$variante.calls"; out="$TMP_DIR/ohne-fibu-$variante.out"
     {
       printf 'NODE_ENV=production\nTAXTRONIK_DEPLOY_CHANNEL=source\nTAXTRONIK_IMAGE_PREFIX=taxtronik\n'
+      printf 'NEXTAUTH_URL=https://kanzlei.example.test\nPORTAL_PUBLIC_URL=https://mandanten.example.test\n'
       printf 'DEPLOYMENT_METHOD=standard\nS3_ACCESS_KEY=wegwerfak\nS3_SECRET_KEY=wegwerfsk\n'
       printf 'POSTGRES_PASSWORD=wegwerf-kk-superuser-0123456789\n'
       case "$variante" in
@@ -3635,7 +3661,7 @@ test_doctor_reports_runtime_file_owner_mode_and_staleness() {
     return 0
   fi
   doctor_rows "$env_file" "$out" "$(live_docker_stub)"
-  assert_contains "$out" "18 Dateien, root 0700, je Datei UID des Dienstes und 0400, aktuell"
+  assert_contains "$out" "20 Dateien, root 0700, je Datei UID des Dienstes und 0400, aktuell"
   chmod 0644 "$lz/fibu-api.dienst-tokens"
   chown 0:0 "$lz/fibu-worker.db-url"
   chmod 0600 "$lz/konsole.dienst-token"; printf 'veraltet-%s' "$(printf 'a%.0s' {1..40})" >"$lz/konsole.dienst-token"; chmod 0400 "$lz/konsole.dienst-token"
@@ -3659,7 +3685,7 @@ test_doctor_reports_runtime_file_owner_mode_and_staleness() {
     load_env; S3_GENERATED="$TMP_DIR/dr-laufzeit.s3"; docker() { :; }
     cmd_fibu_setup managed --no-start; compose ps' >"$out" 2>&1 || { cat "$out" >&2; test_fail "setup failed"; }
   doctor_rows "$env_file" "$out" "$(live_docker_stub)"
-  assert_contains "$out" "18 Dateien, root 0700, je Datei UID des Dienstes und 0400, aktuell"
+  assert_contains "$out" "20 Dateien, root 0700, je Datei UID des Dienstes und 0400, aktuell"
   pass "doctor reports wrong owner, mode, stale content and extra entries of the runtime files; setup repairs them"
 }
 
@@ -3705,7 +3731,7 @@ test_runtime_files_via_helper_container_without_root() {
   assert_no_secret "$calls" "postgresql://" "Verbindung"
   [[ "$(laufzeit_besitz "$lz/fibu-api.db-url")" == "$FIBU_UID_API $FIBU_UID_API 400" ]] || test_fail "api url owner via helper"
   [[ "$(laufzeit_besitz "$lz/konsole.akteur-schluessel")" == "$FIBU_UID_KONSOLE $FIBU_UID_KONSOLE 400" ]] || test_fail "console key owner via helper"
-  [[ "$(find "$lz" -mindepth 1 | wc -l)" == "18" ]] || test_fail "helper did not provide all runtime files"
+  [[ "$(find "$lz" -mindepth 1 | wc -l)" == "20" ]] || test_fail "helper did not provide all runtime files"
   if [[ "$(id -u)" == "0" ]]; then assert_contains "$out" "ERRS=0"; fi
   pass "without root a pinned, offline, read-only helper container provides and reads the runtime files; no secret in argv"
 }
@@ -3716,7 +3742,9 @@ test_runtime_files_via_helper_container_without_root() {
 # als USER node = 1000 der Konsole-Images); read_only bleibt an allen Diensten.
 test_runtime_files_match_compose_users_and_secret_files() {
   local erwartet="$TMP_DIR/konsistenz.erwartet" ist="$TMP_DIR/konsistenz.ist" datei
-  fibu_laufzeit_eintraege managed | awk '{ print $1, $2 }' | LC_ALL=C sort >"$erwartet"
+  # Ein Stand ohne Portaldienst bindet dessen Dateien nirgends ein.
+  fibu_laufzeit_eintraege managed | awk '{ print $1, $2 }' | \
+    { if grep -q '^  portal:$' "$FIBU_ANBINDUNG_COMPOSE"; then cat; else grep -v '^portal\.'; fi; } | LC_ALL=C sort >"$erwartet"
   "$NODE_BIN" - "$FIBU_COMPOSE" "$FIBU_ANBINDUNG_COMPOSE" "$FIBU_UID_KONSOLE" >"$ist" <<'JS' || test_fail "compose files not readable"
 const fs = require('node:fs');
 const [fibu, anbindung, konsoleUid] = process.argv.slice(2);
@@ -3859,6 +3887,7 @@ run_test test_doctor_reports_runtime_file_owner_mode_and_staleness
 run_test test_runtime_files_via_helper_container_without_root
 run_test test_runtime_files_match_compose_users_and_secret_files
 run_test test_cli_dispatches_fibu_commands
+run_listen_tests
 
 if (( TESTS_FAILED > 0 )); then
   printf '\n%s ops-fibu tests failed, %s passed:\n' "$TESTS_FAILED" "$TESTS_RUN" >&2

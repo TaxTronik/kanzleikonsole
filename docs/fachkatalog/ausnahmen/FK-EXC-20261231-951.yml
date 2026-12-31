@@ -1,0 +1,14 @@
+id: FK-EXC-20261231-951
+date: '2026-12-31'
+paths:
+  - scripts/ops/doctor.sh
+rule_ids:
+  - TCMS-DIENST-001
+  - FIBU-DIENST-001
+reason: >-
+  doctor fragt n8n über den Loopback-Port, ob es schon einen Eigentümer hat, und warnt sonst mit dem
+  nächsten Schritt. Die Prüfungen zu Tax-CMS, fibu, Datenbank und Speicher in derselben Datei sind
+  unverändert. Den Fall prüft scripts/tests/ops-lib.test.sh. Keine fachliche Freigabe.
+tests:
+  - scripts/tests/nginx-template.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

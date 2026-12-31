@@ -51,14 +51,6 @@ vi.mock('@/server/auth/rbac', () => ({
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: vi.fn(async (_ctx: unknown, fn: (tx: unknown) => unknown) => fn(h.tx)),
 }));
-vi.mock('@/server/request-creation-options', () => ({
-  readRequestCreationOptionsTx: vi.fn(async () => ({
-    requestTemplates: [],
-    requestFormTemplates: [],
-    templatesLimited: false,
-    formTemplatesLimited: false,
-  })),
-}));
 vi.mock('@/components/recent-clients', () => ({ RecentClients: () => null }));
 vi.mock('@/components/saved-views', () => ({ SavedViews: () => null }));
 vi.mock('@/app/staff/(protected)/requests/bulk-toolbar', () => ({ BulkToolbar: () => null }));
@@ -80,33 +72,37 @@ import ClientsPage from '@/app/staff/(protected)/clients/page';
 import RequestsPage from '@/app/staff/(protected)/requests/page';
 import { ClientCockpitHeader } from '@/app/staff/(protected)/clients/[id]/cockpit-header';
 
+const OPTIONS_URL = '/api/staff/requests/creation-options';
+const OPTIONS = {
+  requestTemplates: [],
+  requestFormTemplates: [],
+  templatesLimited: false,
+  formTemplatesLimited: false,
+};
+
+function json(body: unknown, status = 200) {
+  return { ok: status < 400, status, json: async () => body };
+}
+
 function clientSearch(clients: Array<{ id: string; name: string; allowActive: boolean }>) {
-  return vi.fn(async () => ({
-    ok: true,
-    status: 200,
-    json: async () => ({
-      clients: clients.map((client) => ({
-        datevNo: null,
-        addisonNo: null,
-        mandateEnded: false,
-        ...client,
-      })),
-      limited: false,
-      mode: 'search',
-    }),
-  }));
+  return vi.fn(async (url: string) =>
+    url === OPTIONS_URL
+      ? json(OPTIONS)
+      : json({
+          clients: clients.map((client) => ({
+            datevNo: null,
+            addisonNo: null,
+            mandateEnded: false,
+            ...client,
+          })),
+          limited: false,
+          mode: 'search',
+        }),
+  );
 }
 
 function dialog(props: Partial<Parameters<typeof QuickRequestDialog>[0]> = {}) {
-  return (
-    <QuickRequestDialog
-      createAction={h.createQuick}
-      requestId={REQUEST_ID}
-      templates={[]}
-      formTemplates={[]}
-      {...props}
-    />
-  );
+  return <QuickRequestDialog createAction={h.createQuick} requestId={REQUEST_ID} {...props} />;
 }
 
 async function openDialog() {
@@ -122,6 +118,7 @@ async function openDialog() {
 beforeEach(() => {
   vi.clearAllMocks();
   h.dialogs.length = 0;
+  vi.stubGlobal('fetch', clientSearch([]));
 });
 
 afterEach(() => {
@@ -136,6 +133,59 @@ describe('Quick-Anforderungsdialog', () => {
     const modal = await openDialog();
     expect(within(modal).getByRole('heading', { name: 'Anforderung erstellen' })).toBeTruthy();
     expect(h.createQuick).not.toHaveBeenCalled();
+  });
+
+  it('lädt die Vorlagen erst zum Dialog, je Öffnung einmal und danach neu', async () => {
+    const template = {
+      id: 'vorlage-1',
+      name: 'Belege anfordern',
+      category: null,
+      title: 'Belege',
+      description: 'Bitte hochladen.',
+      priority: 'NORMAL',
+      dueAfterDays: null,
+      formTemplateId: null,
+    };
+    const loads = vi.fn();
+    const search = clientSearch([]);
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url !== OPTIONS_URL) return search(url);
+      loads();
+      return json({ ...OPTIONS, requestTemplates: [template] });
+    });
+    render(dialog());
+    expect(loads).not.toHaveBeenCalled();
+
+    fireEvent.pointerEnter(screen.getByRole('button', { name: 'Anforderung erstellen' }));
+    const modal = await openDialog();
+    expect(loads).toHaveBeenCalledTimes(1);
+    expect(within(modal).getByText(/Belege anfordern/)).toBeTruthy();
+
+    fireEvent.keyDown(modal, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await openDialog();
+    expect(loads).toHaveBeenCalledTimes(2);
+  });
+
+  it('meldet fehlende Vorlagen und lädt sie auf Wunsch erneut', async () => {
+    const loads = vi
+      .fn()
+      .mockResolvedValueOnce(json({}, 503))
+      .mockRejectedValueOnce(new TypeError('Verbindung getrennt'))
+      .mockResolvedValue(json(OPTIONS));
+    const search = clientSearch([]);
+    vi.stubGlobal('fetch', (url: string) => (url === OPTIONS_URL ? loads() : search(url)));
+    render(dialog());
+    fireEvent.click(screen.getByRole('button', { name: 'Anforderung erstellen' }));
+    const modal = screen.getByRole('dialog', { name: 'Anforderung erstellen' });
+
+    for (let versuch = 0; versuch < 2; versuch++) {
+      const alert = await within(modal).findByRole('alert');
+      expect(alert.textContent).toContain('Die Vorlagen konnten nicht geladen werden.');
+      expect(modal.querySelector('form')).toBeNull();
+      fireEvent.click(within(alert).getByRole('button', { name: 'Erneut laden' }));
+    }
+    await waitFor(() => expect(modal.querySelector('form')).not.toBeNull(), { timeout: 10_000 });
   });
 
   it('sperrt den Auslöser für noch nicht aktive Mandanten mit Begründung', () => {
@@ -194,8 +244,8 @@ describe('Quick-Anforderungsdialog', () => {
     const inactive = (await within(listbox).findByText('Neu KG', {}, { timeout: 3_000 })).closest(
       'li',
     )!;
-    const [url] = (vi.mocked(fetch).mock.calls[0] ?? []) as unknown as [string];
-    expect(url).toContain('filter=notAnonymized');
+    const urls = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+    expect(urls.filter((url) => url !== OPTIONS_URL)[0]).toContain('filter=notAnonymized');
     expect(
       within(inactive).getByText('Noch nicht auswählbar: GwG-Prüfung ausstehend'),
     ).toBeTruthy();
@@ -258,10 +308,6 @@ describe('Einbindung des Quick-Dialogs', () => {
               allowActive: false,
               responsibilities: [],
             },
-            requestTemplates: [],
-            requestFormTemplates: [],
-            templatesLimited: false,
-            formTemplatesLimited: false,
           } as never
         }
       />,

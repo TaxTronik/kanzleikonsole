@@ -29,7 +29,7 @@ async function logout(req: NextRequest, revoke: boolean): Promise<NextResponse> 
     try {
       const staffId = await staffSessionSubject();
       if (staffId) {
-        await revokeAllSessions('staff', staffId);
+        await revokeAllSessions(staffId);
       }
     } catch (error) {
       revocationFailed = true;

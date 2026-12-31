@@ -9,19 +9,23 @@
 #                     Den konkreten Stichtag setzt die Anwendung pro Version.
 #                     Fristbeginn und weitere gesetzliche Aufbewahrungspflichten
 #                     beschreibt GWG-RETENTION-DESTRUCTION-001 (§ 8 Abs. 4 GwG).
-#   - general         transiente Anhänge, KB-Bilder
-#   - staff-private   privater Mitarbeiter-Storage (mit Versioning)
+#   - general         Dateien ohne Schutzstufe
+#   - staff-private   dieselben, nur für die Kanzlei: interne Unterlagen, Personal,
+#                     DSGVO-Pakete. Das Portal erreicht diesen Bucket nicht.
+#   - eingang         Uploads aus dem Portal bis zur Virenprüfung durch den Worker
 #   - backups         DB-Dumps (90-Tage-Lifecycle; Audit-Archive liegen in gobd)
+#
+# general, staff-private und eingang sind versioniert: Ein Überschreiben legt eine
+# neue Fassung an, die gebundene bleibt lesbar. Vorhandene Dateien eines bisher nicht
+# versionierten Buckets behalten ihren Inhalt als Fassung `null`.
 #
 # Neue Schutz-Buckets erhalten Object Lock bereits bei der Anlage. Bei
 # bestehenden Schutz-Buckets setzt das Skript die Standardkonfiguration erneut.
 #
 # Bewusst KEIN CORS und KEIN Browser-Ziel-Bucket (Security-Audit 2026-06,
-# Befund 1): Die frühere Presigned-Upload-Architektur (Browser-PUT in einen
-# `quarantine`-Bucket, asynchroner Scan) ist aufgegeben. Uploads laufen
-# app-proxied mit synchronem ClamAV-Scan VOR dem DB-Insert
-# (packages/storage/src/service.ts) — der Object-Store hängt nur am internen
-# Docker-Netz und darf für Browser weder erreichbar noch beschreibbar sein.
+# Befund 1): Uploads laufen durch die App mit synchronem ClamAV-Scan vor dem
+# DB-Insert (packages/storage/src/service.ts); der Object-Store hängt nur am
+# internen Docker-Netz und darf für Browser weder erreichbar noch beschreibbar sein.
 # =============================================================================
 
 set -e
@@ -81,20 +85,17 @@ ensure_bucket() {
 ensure_bucket_with_lock gobd 10 COMPLIANCE
 ensure_bucket_with_lock gwg 5 GOVERNANCE
 
-for b in general staff-private backups; do
+for b in general staff-private eingang backups; do
   ensure_bucket "$b"
 done
 
-# Versionierung für staff-private und Lifecycle für backups.
-# Beide sind wichtige Features, aber NICHT GoBD-kritisch (Object-Lock ist
-# bereits hart gesetzt). SeaweedFS implementiert diese S3-Operationen evtl.
-# unvollständig — wir warnen explizit, brechen aber nicht ab.
-# In einer produktiven SeaweedFS/AWS-S3-Umgebung würden diese hart fehlschlagen.
-echo "[init-storage] Konfiguriere Versioning (staff-private)…"
-$AWS s3api put-bucket-versioning --bucket staff-private \
-  --versioning-configuration Status=Enabled \
-  || echo "[init-storage] WARNUNG: Versioning für staff-private fehlgeschlagen (SeaweedFS-Limit, nicht GoBD-kritisch)"
+# Ohne Versionierung zerstörte ein Überschreiben die Datei: Ein Fehler bricht ab.
+for b in general staff-private eingang; do
+  echo "[init-storage] Schalte Versionierung ein ($b)…"
+  $AWS s3api put-bucket-versioning --bucket "$b" --versioning-configuration Status=Enabled
+done
 
+# Der Lifecycle ist wichtig, aber nicht GoBD-kritisch: warnen, nicht abbrechen.
 echo "[init-storage] Konfiguriere Lifecycle (backups, 90 Tage)…"
 $AWS s3api put-bucket-lifecycle-configuration --bucket backups \
   --lifecycle-configuration '{

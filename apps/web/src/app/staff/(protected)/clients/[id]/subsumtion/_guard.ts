@@ -17,7 +17,7 @@ import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { canAccessClientTx, filterStaffAccessClientTx } from '@/server/auth/rbac';
 import { loadSubsumtionRights, type SubsumtionRights } from '@/server/risk/rights';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { isRiskLayerAvailable } from '@/server/risk/availability';
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
 import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
@@ -58,7 +58,7 @@ export async function guardSubsumtionPage(
   const ctx: TenantContext = { tenantId, actorId: staffId, actorType: 'STAFF' };
 
   // Registry-Bereich `risk` (wie Navigation und Layout-Gate): deaktiviert → 404.
-  const modules = await requireModulePage('staff', 'risk');
+  const modules = await requireStaffModulePage('risk');
   // Vor der Rechteprüfung: Sie fragt die Markierungen der Analyse ab.
   if (analysisId !== undefined) notFoundUnlessUuid(analysisId);
   if (!(await isRiskLayerAvailable())) redirect(`/staff/clients/${clientId}`);

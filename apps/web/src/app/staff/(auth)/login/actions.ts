@@ -13,12 +13,15 @@ import {
   decryptTotpSecret,
   verifyTotpCode,
 } from '@/server/auth/totp';
+import { ANMELDEGRENZEN } from '@/lib/anfragegrenzen';
+import { requireProzess } from '@/lib/prozess';
 import { staffSignIn, DEV_SKIP_TOTP } from '@/server/auth/staff';
 import { resetFailedLogin } from '@/server/auth/lockout';
 import {
   PasswordHashPoolSaturatedError,
   PasswordHashPoolUnavailableError,
 } from '@/server/auth/password-hash-pool';
+import { withStaffAccount, type StaffAccountRef } from '@/server/auth/staff-context';
 import { hashStaffBackupCodes, passwordAuthenticationBlocked } from '@/server/auth/staff-password';
 import {
   authenticateStaffPassword,
@@ -26,8 +29,8 @@ import {
   redeemStaffLoginTicket,
 } from '@/server/auth/staff-login';
 import type { StaffLoginTicketPurpose } from '@/server/auth/staff-login-ticket';
+import { formularPasst } from '@/server/actions/form-data';
 import { evidenceService } from '@/server/container';
-import { prismaOwner } from '@/server/db/prisma-owner';
 import { log } from '@/server/logger';
 import { fireAndForget } from '@/server/util/fire-and-forget';
 import {
@@ -116,6 +119,7 @@ export async function checkPasswordAction(
   password: string,
   tenantSlug: string = 'default',
 ): Promise<CheckPasswordResult> {
+  requireProzess('kanzlei');
   if (!email || !password) {
     return { ok: false, error: 'E-Mail und Passwort sind Pflichtfelder.' };
   }
@@ -152,7 +156,13 @@ export async function checkPasswordAction(
     active: true,
     hardwareOnlyEnabledAt: null,
   };
-  const staffUser = await prismaOwner.staffUser.findFirst({ where: passwordBoundAccount });
+  const self: StaffAccountRef = {
+    tenantId: passwordBoundAccount.tenantId,
+    staffUserId: passwordBoundAccount.id,
+  };
+  const staffUser = await withStaffAccount(self, (tx) =>
+    tx.staffUser.findFirst({ where: passwordBoundAccount }),
+  );
   if (!staffUser || passwordAuthenticationBlocked(staffUser)) {
     return { ok: false, error: GENERIC_LOGIN_ERROR };
   }
@@ -161,7 +171,7 @@ export async function checkPasswordAction(
   // Sturm-Obergrenze ohne IP leert ein einzelner Login nicht (S-03).
   if (ip) await resetRateLimit(`staff-pw:${ipRateLimitKey(ip)}`);
   await resetRateLimit(staffPasswordAccountRateLimitKey(staffUser.id));
-  fireAndForget('staff-login: resetFailedLogin', resetFailedLogin(prismaOwner, staffUser.id));
+  fireAndForget('staff-login: resetFailedLogin', resetFailedLogin(self));
 
   // R-04: Der zweite Schritt prüft das Passwort nicht erneut, sondern löst ein
   // kurzlebiges Einmal-Ticket für genau diesen Kontostand ein.
@@ -178,7 +188,7 @@ export async function checkPasswordAction(
     });
   }
 
-  const setup = await prepareTotpSetup(staffUser, passwordBoundAccount);
+  const setup = await prepareTotpSetup(self, staffUser, passwordBoundAccount);
   return setup.ok ? withLoginTicket('totp-enrollment', passwordBoundAccount, setup) : setup;
 }
 
@@ -193,6 +203,7 @@ async function withLoginTicket(
 }
 
 async function prepareTotpSetup(
+  self: StaffAccountRef,
   staffUser: Pick<StaffUser, 'email' | 'totpSecretEnc' | 'totpSetupStartedAt'>,
   passwordBoundAccount: PasswordBoundAccount,
 ): Promise<CheckPasswordResult> {
@@ -230,20 +241,22 @@ async function prepareTotpSetup(
   } else {
     rawSecret = generateTotpSecret();
     encSecret = encryptTotpSecret(rawSecret, passwordBoundAccount.tenantId, authSecret);
-    const initialized = await prismaOwner.staffUser.updateMany({
-      where: {
-        ...passwordBoundAccount,
-        totpSecretEnc: null,
-        totpEnrolledAt: null,
-        totpSetupStartedAt: staffUser.totpSetupStartedAt,
-        OR: [{ lockedUntil: null }, { lockedUntil: { lte: new Date() } }],
-      },
-      data: {
-        totpSecretEnc: encSecret,
-        totpEnrolledAt: null,
-        totpSetupStartedAt: new Date(),
-      },
-    });
+    const initialized = await withStaffAccount(self, (tx) =>
+      tx.staffUser.updateMany({
+        where: {
+          ...passwordBoundAccount,
+          totpSecretEnc: null,
+          totpEnrolledAt: null,
+          totpSetupStartedAt: staffUser.totpSetupStartedAt,
+          OR: [{ lockedUntil: null }, { lockedUntil: { lte: new Date() } }],
+        },
+        data: {
+          totpSecretEnc: encSecret,
+          totpEnrolledAt: null,
+          totpSetupStartedAt: new Date(),
+        },
+      }),
+    );
     if (initialized.count !== 1) return { ok: false, error: GENERIC_LOGIN_ERROR };
   }
 
@@ -264,16 +277,18 @@ async function prepareTotpSetup(
 
   // QR generation also yields. Do not disclose a secret whose account or
   // pending setup has meanwhile been replaced or confirmed.
-  const pending = await prismaOwner.staffUser.findFirst({
-    where: {
-      ...passwordBoundAccount,
-      totpSecretEnc: encSecret,
-      totpEnrolledAt: null,
-      totpSetupStartedAt: { gte: new Date(Date.now() - TOTP_SETUP_TTL_MS) },
-      OR: [{ lockedUntil: null }, { lockedUntil: { lte: new Date() } }],
-    },
-    select: { id: true },
-  });
+  const pending = await withStaffAccount(self, (tx) =>
+    tx.staffUser.findFirst({
+      where: {
+        ...passwordBoundAccount,
+        totpSecretEnc: encSecret,
+        totpEnrolledAt: null,
+        totpSetupStartedAt: { gte: new Date(Date.now() - TOTP_SETUP_TTL_MS) },
+        OR: [{ lockedUntil: null }, { lockedUntil: { lte: new Date() } }],
+      },
+      select: { id: true },
+    }),
+  );
   if (!pending) return { ok: false, error: GENERIC_LOGIN_ERROR };
 
   return {
@@ -304,6 +319,7 @@ export async function confirmTotpEnrollmentAction(
   loginTicket: string,
   totpCode: string,
 ): Promise<ConfirmEnrollmentResult> {
+  requireProzess('kanzlei');
   // P0-3: öffentlich aufrufbar — das IP-/Sturm-Limit greift vor jedem Lookup.
   const ip = getClientIp(await headers());
   const enrollmentIpRl = await checkIpOrGlobalLimit('staff-totp-enroll', ip, TOTP_ENROLLMENT_LIMIT);
@@ -368,7 +384,8 @@ export async function confirmTotpEnrollmentAction(
 
   // RF-12: das TOTP-Enrollment ist die Wurzel der 2FA-Vertrauenskette → in
   // DERSELBEN Tx wie die Mutation in die Audit-Hash-Chain (auth.totp.enroll).
-  const enrolled = await prismaOwner.$transaction(async (tx) => {
+  const self: StaffAccountRef = { tenantId, staffUserId: staffUser.id };
+  const enrolled = await withStaffAccount(self, async (tx) => {
     // Conditional Update ist der atomare Einmal-Claim: parallele Requests und
     // ein zwischenzeitliches Admin-Reset können das Enrollment nicht zweimal
     // abschließen oder einen neueren Setup-Stand überschreiben.
@@ -414,7 +431,7 @@ export async function confirmTotpEnrollmentAction(
   // bereits der Passwortschritt geleert.
   if (ip) await resetRateLimit(`staff-totp-enroll:${ipRateLimitKey(ip)}`);
   await resetRateLimit(enrollmentAccountKey);
-  fireAndForget('staff-login: resetFailedLogin', resetFailedLogin(prismaOwner, staffUser.id));
+  fireAndForget('staff-login: resetFailedLogin', resetFailedLogin(self));
 
   // R-04: Das Enrollment hat die Revision erhöht und das Ticket verbraucht.
   // Der anschließende TOTP-Login bekommt ein neues, an die neue Revision
@@ -441,10 +458,12 @@ export type BeginHardwareLoginResult =
   { ceremonyId: string; options: PublicKeyCredentialRequestOptionsJSON } | { error: string };
 
 export async function hardwareLoginAvailabilityAction(): Promise<{ available: boolean }> {
+  requireProzess('kanzlei');
   return { available: isHardwareAccessConfigured() };
 }
 
 export async function beginHardwareLoginAction(): Promise<BeginHardwareLoginResult> {
+  requireProzess('kanzlei');
   const ip = getClientIp(await headers());
   const rate = await checkIpOrGlobalLimit('staff-hardware-begin', ip, { max: 20, windowSec: 300 });
   if (!rate.ok) return { error: 'Zu viele Anmeldeversuche. Bitte kurz warten.' };
@@ -464,6 +483,7 @@ export async function loginHardwareAction(input: {
   response: AuthenticationResponseJSON;
   returnTo?: string;
 }): Promise<{ error: string }> {
+  requireProzess('kanzlei');
   if (
     typeof input?.ceremonyId !== 'string' ||
     input.ceremonyId.length > 128 ||
@@ -488,6 +508,10 @@ export async function loginHardwareAction(input: {
 }
 
 export async function loginAction(formData: FormData): Promise<LoginResult> {
+  requireProzess('kanzlei');
+  if (!formularPasst(formData, ANMELDEGRENZEN)) {
+    return { ok: false, error: 'Ungültige Anmeldedaten oder Code.' };
+  }
   // Rate-Limit pro IP — 5 TOTP-Versuche / 5 Minuten. TOTP-Brute-Force ist
   // teuer (Replay-Schutz + Per-Token-One-Time-Use); pro Konto deckelt
   // checkStaffSecondFactorAccountLimit, ohne IP gilt zusätzlich nur die

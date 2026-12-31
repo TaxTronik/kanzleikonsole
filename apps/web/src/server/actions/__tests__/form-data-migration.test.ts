@@ -157,9 +157,9 @@ describe('parseFormData-Migrationsrest', () => {
     // TCMS Stufe 3, Bereich D: Ereigniseingang (+5), Portal-Aufgaben (+3),
     // Portal-Freigaben (+2) und Ereignismeldung im Portal (+1) lesen von Beginn
     // an über parseFormData (+11).
-    // kk-tcms-s10nach: Zuordnen einer ungeklärten Meldungsanlage im
+    // Zuordnen einer ungeklärten Meldungsanlage im
     // Ereigniseingang liest von Beginn an über parseFormData (+1).
-    // kk-tcms-s11: Freigeben einer ungeklärten Meldungsanlage im
+    // Freigeben einer ungeklärten Meldungsanlage im
     // Ereigniseingang (Pflichtbegründung) liest von Beginn an über
     // parseFormData (+1).
     expect(direct).toHaveLength(2);

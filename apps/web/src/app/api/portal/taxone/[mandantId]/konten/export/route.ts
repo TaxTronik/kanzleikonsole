@@ -15,10 +15,10 @@ import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { lesbarerFehler } from '@/server/fibu/fehlerseite';
 import {
   fibuPortalRoute,
+  type FibuPortalRoute,
   fibuRouteAntwort,
   fibuRouteLesen,
-  type FibuPortalRoute,
-} from '@/server/fibu/route';
+} from '@/server/fibu/portal-route';
 import { csvAntwort, leselimitAntwort } from '@/server/fibu/taxone/dateien';
 import { alsSicht } from '@/server/fibu/taxone/sichten';
 

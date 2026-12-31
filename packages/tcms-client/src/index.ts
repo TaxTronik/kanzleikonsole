@@ -12,7 +12,6 @@ export {
   TcmsClient,
   type TcmsAkteurAngaben,
   type TcmsClientOptionen,
-  type TcmsEingabe,
   type TcmsErgebnis,
 } from './client';
 export {

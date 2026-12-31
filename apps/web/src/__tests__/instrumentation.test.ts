@@ -8,32 +8,41 @@ const m = vi.hoisted(() => ({
   setN8nEmitter: vi.fn(),
   emitN8nEvent: vi.fn(),
   initializeHardwareAccessPolicy: vi.fn(),
+  pruefeProzessmanifest: vi.fn(),
   logRequestError: vi.fn(),
   log: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
-vi.mock('@taxtronik/mail', () => ({
-  setMailLogger: m.setMailLogger,
-  setN8nEmitter: m.setN8nEmitter,
-}));
+vi.mock('@taxtronik/mail/logger', () => ({ setMailLogger: m.setMailLogger }));
+vi.mock('@taxtronik/mail/n8n-emitter', () => ({ setN8nEmitter: m.setN8nEmitter }));
 vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: m.emitN8nEvent }));
 vi.mock('@/server/logger', () => ({ log: m.log }));
 vi.mock('@/server/auth/webauthn', () => ({
   initializeHardwareAccessPolicy: m.initializeHardwareAccessPolicy,
 }));
+vi.mock('@/server/prozess-start', () => ({ pruefeProzessmanifest: m.pruefeProzessmanifest }));
+vi.mock('@taxtronik/config', () => ({}));
 vi.mock('@/server/log-request-error', () => ({ logRequestError: m.logRequestError }));
 
 const env = process.env as Record<string, string | undefined>;
-const original = { runtime: env['NEXT_RUNTIME'], nodeEnv: env['NODE_ENV'] };
+const original = {
+  runtime: env['NEXT_RUNTIME'],
+  nodeEnv: env['NODE_ENV'],
+  prozess: env['TAXTRONIK_PROZESS'],
+};
 
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
+  m.pruefeProzessmanifest.mockResolvedValue('kanzlei');
+  env['TAXTRONIK_PROZESS'] = 'kanzlei';
 });
 
 afterEach(() => {
   env['NEXT_RUNTIME'] = original.runtime;
   env['NODE_ENV'] = original.nodeEnv;
+  if (original.prozess === undefined) delete env['TAXTRONIK_PROZESS'];
+  else env['TAXTRONIK_PROZESS'] = original.prozess;
 });
 
 describe('instrumentation register()', () => {
@@ -49,7 +58,32 @@ describe('instrumentation register()', () => {
     expect(m.setN8nEmitter).toHaveBeenCalledWith(m.emitN8nEvent);
     expect(m.setMailLogger).toHaveBeenCalledOnce();
     expect(m.setMailLogger).toHaveBeenCalledWith(m.log);
-    // Die Hardware-Policy bleibt der Produktion vorbehalten.
+    // Hardware-Policy und getrennte Manifeste gibt es nur in Produktion.
+    expect(m.initializeHardwareAccessPolicy).not.toHaveBeenCalled();
+    expect(m.pruefeProzessmanifest).not.toHaveBeenCalled();
+  });
+
+  it('lässt im Portalprozess Mailversand und Hardware-Policy der Kanzlei weg', async () => {
+    env['NEXT_RUNTIME'] = 'nodejs';
+    env['NODE_ENV'] = 'production';
+    env['TAXTRONIK_PROZESS'] = 'portal';
+    m.pruefeProzessmanifest.mockResolvedValue('portal');
+    const { register } = await import('../instrumentation');
+
+    await register();
+
+    expect(m.setN8nEmitter).not.toHaveBeenCalled();
+    expect(m.setMailLogger).not.toHaveBeenCalled();
+    expect(m.initializeHardwareAccessPolicy).not.toHaveBeenCalled();
+  });
+
+  it('bricht ab, wenn das Manifest nicht zum Prozess gehört', async () => {
+    env['NEXT_RUNTIME'] = 'nodejs';
+    env['NODE_ENV'] = 'production';
+    m.pruefeProzessmanifest.mockRejectedValue(new Error('fremdes Manifest'));
+    const { register } = await import('../instrumentation');
+
+    await expect(register()).rejects.toThrow('fremdes Manifest');
     expect(m.initializeHardwareAccessPolicy).not.toHaveBeenCalled();
   });
 

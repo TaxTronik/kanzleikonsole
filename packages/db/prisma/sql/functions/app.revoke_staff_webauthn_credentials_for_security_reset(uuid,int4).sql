@@ -14,6 +14,11 @@ DECLARE
   target_is_partner BOOLEAN := FALSE;
   revoked_count INTEGER := 0;
 BEGIN
+  IF app.client_scope() IS DISTINCT FROM 'ALL' THEN
+    RAISE EXCEPTION 'Staff-Sicherheitsreset ist fuer diesen Akteur nicht zulaessig.'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
   SELECT target."tenant_id"
     INTO target_tenant
     FROM public."staff_user" target

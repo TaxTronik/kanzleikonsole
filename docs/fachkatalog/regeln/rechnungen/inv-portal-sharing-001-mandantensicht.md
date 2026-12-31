@@ -32,10 +32,14 @@ code_refs:
   - apps/web/src/server/invoicing/portal-visibility.ts
   - apps/web/src/server/invoicing/archive.ts
   - apps/web/src/server/invoicing/draft-archive.ts
+  - apps/web/src/server/invoicing/document-share.ts
+  - apps/web/src/app/staff/(protected)/invoices/actions.ts
+  - apps/web/src/app/api/staff/invoices/[id]/xrechnung/route.ts
 test_refs:
   - apps/web/src/server/invoicing/__tests__/portal-visibility.test.ts
   - apps/web/src/server/invoicing/__tests__/archive.test.ts
   - apps/web/src/server/invoicing/__tests__/draft-archive.test.ts
+  - apps/web/src/server/invoicing/__tests__/rechnungsversand-db.test.tsx
   - apps/web/src/app/portal/(protected)/__tests__/korrekturbeleg-db.test.tsx
 feature_refs:
   - FEATURES.md
@@ -90,6 +94,13 @@ Beleg zuvor tatsächlich als versendet dokumentiert wurde. Altbestände können
 eine bestehende Archivfassung nachträglich explizit verknüpfen; Titelheuristiken
 dürfen eine sichere Verknüpfung nicht ersetzen.
 
+Ungeprüfter Entwurf (29. Dezember 2026): Ein verknüpftes Dokument kann der handelnden Person
+verborgen sein, etwa als Lohnunterlage ohne das Recht dafür. Lässt es sich deshalb nicht
+freigeben, wird die Rechnung nicht versendet; lässt es sich nicht ausblenden, wird der Entwurf
+nicht storniert. Die Person erhält eine Meldung und wendet sich an die Kanzleileitung. Bis dahin
+liefen beide Vorgänge ohne Hinweis weiter: Der Mandant sah eine Rechnung ohne Beleg, oder der
+Beleg blieb in der Ablage stehen, obwohl das Protokoll ihn als entfernt nannte.
+
 ## Beispiele
 
 ### Normalfall
@@ -112,6 +123,9 @@ Die Portalliste verwendet die zentrale Positivregel
 anhand von `sentAt`, ob ein stornierter Beleg zuvor geteilt wurde. PDF und XML
 werden über explizite Dokument-IDs gefunden;
 Entwurfsbereinigung entfernt beide Verknüpfungen atomar.
+Alle Freigaben laufen über `shareInvoiceDocumentTx` (`document-share.ts`). Sie prüft, ob das
+Dokument danach freigegeben ist, und bricht sonst die Transaktion ab; die Entwurfsbereinigung
+prüft ebenso, ob jedes verknüpfte Dokument ausgeblendet ist.
 Die Liste kennzeichnet einen versendeten Korrekturbeleg als „Korrekturbeleg“ statt
 als „Offen“; der Filter „Offen“ führt ihn nicht (INV-STORNO-REFERENCE-001).
 
@@ -136,4 +150,6 @@ Datenbereinigung; die Anwendung erfindet keinen Versandnachweis.
 Archivtests prüfen die Freigabe bereits versendeter Storni und die Ablehnung
 nie versendeter Storni. Der Portal-Sichtbarkeitstest belegt dieselbe Regel für
 Listenabfrage und Dokumentlookup. Entwurfsarchiv-Tests prüfen das Lösen und
-Soft-Delete explizit verknüpfter PDF-/XML-Artefakte.
+Soft-Delete explizit verknüpfter PDF-/XML-Artefakte. `rechnungsversand-db.test.tsx` belegt gegen
+PostgreSQL, dass Versand und Storno mit einem verborgenen Beleg nichts ändern und keine Mail
+auslösen.

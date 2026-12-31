@@ -388,8 +388,8 @@ verhindert neue.
       ausgewählten Ansprechpartner funktioniert sie. Behebung: POA_SIGNED mit der Ressource
       power_of_attorney per Migration in die Positivliste aufnehmen und einen DB-Test ergänzen, der
       eine Vollmacht mit signerContactId bis SIGNED durchläuft.
-      [sign-actions.ts:468](<../../apps/web/src/app/staff/(protected)/poa/sign-actions.ts>) ·
-      [sign-actions.ts:334](<../../apps/web/src/app/staff/(protected)/poa/sign-actions.ts>) ·
+      [sign-actions.ts:468](../../apps/web/src/app/poa/sign/actions.ts) ·
+      [sign-actions.ts:334](../../apps/web/src/app/poa/sign/actions.ts) ·
       [migration.sql:63](../../packages/db/prisma/migrations/20260824030000_notification_client_contact_insert/migration.sql) ·
       [new/form.tsx:71](<../../apps/web/src/app/staff/(protected)/poa/new/form.tsx>) ·
       [POA-SIGNING-CONFIRMATION-001](../fachkatalog/regeln/vollmachten-und-signaturen/poa-signing-confirmation-001-token-und-email-code.md) ·
@@ -1660,7 +1660,7 @@ Beschreibung, Nachweis und Behebung stehen in der
       [Nachweis](2026-12-21-vollpruefung-nachweise/befunde-niedrig.md#n32) ·
       [Behebung](2026-12-21-vollpruefung-nachweise/behebung.md#n32)
 - [x] **N33:** Signaturseite meldet Code gesendet, obwohl der Mailversand scheiterte.
-      [sign-actions.ts:237](<../../apps/web/src/app/staff/(protected)/poa/sign-actions.ts>) ·
+      [sign-actions.ts:237](../../apps/web/src/app/poa/sign/actions.ts) ·
       [Nachweis](2026-12-21-vollpruefung-nachweise/befunde-niedrig.md#n33) ·
       [Behebung](2026-12-21-vollpruefung-nachweise/behebung.md#n33)
 - [x] **N34:** Mandanten-Assistenten: ältere Vorgänge jenseits der neuesten 100 sind nicht

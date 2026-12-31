@@ -216,7 +216,7 @@ describe('ACCESS-STAFF-PERMISSION-001 / GWG-RISK-REVIEW-001: professional profil
       ok: true,
       assignmentGaps: [{ id: 'client-1', name: 'Mandat ohne Nachfolger' }],
     });
-    expect(mocks.revokeAllSessions).toHaveBeenCalledWith('staff', USER_ID);
+    expect(mocks.revokeAllSessions).toHaveBeenCalledWith(USER_ID);
     expect(mocks.revokeAllSessions.mock.invocationCallOrder[0]).toBeLessThan(
       tx.staffUser.updateMany.mock.invocationCallOrder[0]!,
     );

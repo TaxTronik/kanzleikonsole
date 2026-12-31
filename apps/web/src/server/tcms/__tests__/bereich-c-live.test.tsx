@@ -110,7 +110,7 @@ let F_VERTRAULICH = '';
   }
 
   beforeAll(async () => {
-    ({ prismaOwner: owner } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     await aufraeumen();
     await owner.tenant.create({
       data: { id: DEMO.tenant, slug: `tcms-demo-c-${randomUUID()}`, name: 'Kanzlei Muster (Demo)' },

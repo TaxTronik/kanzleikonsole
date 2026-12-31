@@ -1,0 +1,16 @@
+id: FK-EXC-20261229-309
+date: '2026-12-30'
+paths:
+  - apps/web/src/server/inbox/queries.ts
+rule_ids:
+  - ACCESS-CLIENT-MODE-001
+  - PORTAL-INBOX-SUBMISSION-001
+reason: >-
+  Die eigenen Vorgänge der Mandantenpost wählt eine Abfrage samt Zugriffsfilter aus; die Seite
+  lädt in derselben Transaktion unter den Policies nur noch deren IDs. Ab 1.000 eigenen
+  Vorgängen zählt und blättert wie bisher die Datenbank. Vorgänge, Reihenfolge und Zahlen
+  bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/inbox/__tests__/queries.test.ts
+  - apps/web/src/server/inbox/__tests__/staff-search-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

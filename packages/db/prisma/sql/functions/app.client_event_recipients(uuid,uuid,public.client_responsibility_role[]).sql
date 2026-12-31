@@ -10,7 +10,7 @@ DECLARE
 BEGIN
   -- Fragebogen und eingehende Mail lösen als Systemprozess aus, alles andere der Kontakt.
   IF app.current_actor_type() IS DISTINCT FROM 'SYSTEM'
-     AND app.portal_eigener_mandant(TRUE) IS DISTINCT FROM p_client_id THEN
+     AND app.portal_eigener_mandant() IS DISTINCT FROM p_client_id THEN
     RAISE EXCEPTION 'Empfänger nur zum eigenen Mandanten'
       USING ERRCODE = 'insufficient_privilege';
   END IF;

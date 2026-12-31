@@ -1,0 +1,12 @@
+id: FK-EXC-20261231-643
+date: '2026-12-31'
+paths:
+  - apps/web/src/app/staff/(protected)/fristen/page.tsx
+rule_ids:
+  - TAX-CONTROL-STATUS-001
+reason: >-
+  Die Zeilen des Fristenkontrollbuchs gehen als fertige Texte statt als Elemente an den Browser.
+  Auswahl, Reihenfolge, Zustände, Anzeige und Berechtigungen bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/fristen/__tests__/snapshot-and-truth.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

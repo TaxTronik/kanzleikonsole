@@ -122,7 +122,7 @@ describe('prueferkontoAktivSetzen', () => {
     expect(await prueferkontoAktivSetzen(CTX, PRUEFER, false)).toEqual({ geaendert: true });
     expect(m.reihenfolge).toEqual(['laden', 'sitzungen', 'schreiben', 'audit']);
     expect(m.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: NUR_PRUEFER }));
-    expect(m.revoke).toHaveBeenCalledWith('staff', PRUEFER);
+    expect(m.revoke).toHaveBeenCalledWith(PRUEFER);
     expect(m.updateMany).toHaveBeenCalledWith({ where: NUR_PRUEFER, data: { active: false } });
     expect(m.audit).toHaveBeenCalledWith(
       expect.anything(),
@@ -186,7 +186,7 @@ describe('prueferkontoZugangNeu', () => {
     });
     const daten = (m.updateMany.mock.calls[0]![0] as { data: Record<string, unknown> }).data;
     expect(daten).not.toHaveProperty('active');
-    expect(m.revoke).toHaveBeenCalledWith('staff', PRUEFER);
+    expect(m.revoke).toHaveBeenCalledWith(PRUEFER);
     expect(JSON.stringify(m.audit.mock.calls)).not.toContain(erstpasswort);
     expect(m.audit).toHaveBeenCalledWith(
       expect.anything(),

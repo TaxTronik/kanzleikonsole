@@ -4,7 +4,6 @@ import { PDFDocument } from 'pdf-lib';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({
-  revokeAllSessions: vi.fn(),
   staffActionGuard: vi.fn(),
   withStaff: vi.fn(),
   withTenantContext: vi.fn(),
@@ -37,7 +36,6 @@ vi.mock('@/server/auth/rbac', async () => ({
   isStaffAdmin: m.isStaffAdmin,
   assertClientAccessTx: vi.fn(),
 }));
-vi.mock('@/server/auth/revocation', () => ({ revokeAllSessions: m.revokeAllSessions }));
 vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: m.emitN8nEvent }));
 vi.mock('@/server/gwg/open-invites', () => ({
   cancelOpenGwgInvitesTx: m.cancelOpenGwgInvites,
@@ -3446,27 +3444,6 @@ describe('rejectCheckAction – aktueller Snapshot', () => {
       },
       data: { readAt: expect.any(Date) },
     });
-  });
-
-  it('widerruft Portal-Sitzungen erst, wenn die Ablehnung wirklich gilt', async () => {
-    const tx = makeTx(completeCheck());
-    tx.clientContact.findMany.mockResolvedValue([{ id: 'contact-1' }]);
-    m.withTenantContext.mockImplementation(async (_ctx: unknown, fn: (tx: unknown) => unknown) =>
-      fn(tx),
-    );
-    const data = formData();
-    data.set('reason', 'Unterlagen unzureichend');
-
-    // Der Widerruf liegt in Redis; ein Rollback nimmt ihn nicht zurück.
-    tx.gwgCheck.updateMany.mockResolvedValueOnce({ count: 0 });
-    await expect(rejectCheckAction(null, data)).resolves.toMatchObject({
-      ok: false,
-      errorCode: 'CONFLICT',
-    });
-    expect(m.revokeAllSessions).not.toHaveBeenCalled();
-
-    await expect(rejectCheckAction(null, data)).resolves.toEqual({ ok: true });
-    expect(m.revokeAllSessions).toHaveBeenCalledExactlyOnceWith('portal', 'contact-1');
   });
 
   it('lehnt den stale Review A nach einem neuen Invite-Snapshot B nicht mehr ab', async () => {

@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF config_id, request_id ON public.tax_deadline FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('config_id', 'tax_schedule_config', 'request_id', 'request');

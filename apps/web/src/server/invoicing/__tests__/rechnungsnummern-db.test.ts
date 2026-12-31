@@ -4,13 +4,8 @@
 // Rechnungen von Mandanten, die die Datenbank vor der handelnden Person verbirgt.
 import '@/__tests__/zugriffsfaelle/umgebung';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import {
-  prisma,
-  prismaOwner,
-  withTenantContext,
-  type ActorType,
-  type TxClient,
-} from '@taxtronik/db';
+import { prisma, withTenantContext, type TenantContext, type TxClient } from '@taxtronik/db';
+import { prismaOwner } from '@taxtronik/db/owner-client';
 import { anwendungAbgewiesen, dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { mandantengrenze } from '@taxtronik/db/testing/mandantengrenze';
@@ -160,9 +155,9 @@ dbSuite('Rechnungsnummern der Kanzlei', () => {
 
   it('verlangt eine Kanzleiperson mit dem passenden Recht', async () => {
     const { personen, owner, tenantId, offen } = k;
-    const vergeben = (actorId: string, actorType: ActorType = 'STAFF') =>
+    const vergeben = (actorId: string, actorType: TenantContext['actorType'] = 'STAFF') =>
       withTenantContext({ tenantId, actorId, actorType }, (tx) => allocateInvoiceNumber(tx, HEUTE));
-    const pruefen = (actorId: string, actorType: ActorType = 'STAFF') =>
+    const pruefen = (actorId: string, actorType: TenantContext['actorType'] = 'STAFF') =>
       withTenantContext({ tenantId, actorId, actorType }, (tx) =>
         isInvoiceNumberTakenTx(tx, 'RE-4711'),
       );

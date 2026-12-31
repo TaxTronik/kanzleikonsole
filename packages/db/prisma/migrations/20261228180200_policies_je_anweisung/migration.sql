@@ -4,13 +4,14 @@
 -- Zeilen brauchte dafür Sekunden. Jetzt stehen Kanzlei, Akteur, Berechtigung und
 -- Umfang der Mandanten als (SELECT app.…()) in der Policy. PostgreSQL bestimmt sie
 -- einmal je Anweisung, die Zeile wird nur noch verglichen. Wer was sieht und schreibt,
--- bleibt gleich (policies-je-anweisung.test.ts).
+-- bleibt gleich.
 --
 -- CASE statt OR, damit der Planer die Zeilenzahl brauchbar schätzt. WITH CHECK fragt
 -- wie bisher, ob der Mandant zu Beginn der Anweisung in dieser Kanzlei bestand: Einen in
 -- derselben Anweisung angelegten kennt die Liste der ausgenommenen noch nicht.
 --
--- Rücknahme: packages/db/prisma/rollback/20261228180200_policies_je_anweisung.sql.
+-- app.form_revision_scope und app.portal_inbox_owned_open_batch riefen nur die ersetzten
+-- Policies auf; sie entfallen.
 BEGIN;
 
 ALTER POLICY absence_isolation ON public.absence
@@ -619,9 +620,8 @@ ALTER POLICY payroll_attachment_employer_insert ON public.payroll_attachment
 ALTER POLICY payroll_attachment_employer_read ON public.payroll_attachment
   USING (intake_id = ANY ((SELECT app.contact_payroll_intake_ids())::uuid[]) AND audience = 'EMPLOYER'::text AND uploaded_by = (SELECT app.current_actor_id()));
 
-ALTER POLICY payroll_attachment_employer_update ON public.payroll_attachment
-  USING (intake_id = ANY ((SELECT app.contact_payroll_intake_ids())::uuid[]) AND audience = 'EMPLOYER'::text AND uploaded_by = (SELECT app.current_actor_id()))
-  WITH CHECK (tenant_id = (SELECT app.current_tenant_id()) AND intake_id = ANY ((SELECT app.contact_payroll_intake_ids())::uuid[]) AND audience = 'EMPLOYER'::text AND uploaded_by = (SELECT app.current_actor_id()));
+-- Den Abschluss eines Uploads trägt der Worker ein.
+DROP POLICY payroll_attachment_employer_update ON public.payroll_attachment;
 
 ALTER POLICY payroll_attachment_staff ON public.payroll_attachment
   USING (tenant_id = (SELECT app.current_tenant_id()) AND (SELECT app.staff_has_permission('PAYROLL_MANAGE')) AND EXISTS (SELECT 1 FROM public.payroll_intake i WHERE i.id = payroll_attachment.intake_id))
@@ -1183,5 +1183,8 @@ ALTER POLICY campaign_entry_staff ON public.year_end_campaign_entry
       WHEN 'ONLY' THEN client_id = ANY ((SELECT app.client_scope_list())::uuid[])
       ELSE false
     END AND EXISTS (SELECT 1 FROM public.client existing WHERE existing.id = year_end_campaign_entry.client_id) ELSE false END);
+
+DROP FUNCTION app.form_revision_scope(uuid, boolean);
+DROP FUNCTION app.portal_inbox_owned_open_batch(uuid);
 
 COMMIT;

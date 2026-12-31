@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { prozessFuer } from '@/lib/prozess-routen';
 
 describe('token-bearing route referrer policies', () => {
   it('pins audit verification URLs to no-referrer', () => {
@@ -7,6 +8,25 @@ describe('token-bearing route referrer policies', () => {
     expect(config).toMatch(
       /source:\s*['"]\/audit-verify\/:path\*['"][\s\S]*?Referrer-Policy['"],\s*value:\s*['"]no-referrer['"]/,
     );
+  });
+
+  it.each(['/poa/sign', '/gwg-onboarding'])(
+    'pins the portal token path %s to no-referrer',
+    (pfad) => {
+      const config = readFileSync(new URL('../../next.config.mjs', import.meta.url), 'utf8');
+      expect(prozessFuer(pfad)).toBe('portal');
+      expect(config).toContain(
+        `source: '${pfad}/:path*',\n        headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }]`,
+      );
+    },
+  );
+
+  // Unter `no-referrer` sendet der Browser Formulare ohne Skripte mit `Origin: null`; Next
+  // weist sie ab. Den Token trägt der Link im Fragment, das kein Referer enthält.
+  it('lets the payroll questionnaire name its origin', () => {
+    const page = readFileSync(new URL('../app/payroll/employee/page.tsx', import.meta.url), 'utf8');
+    expect(page).toContain("referrer: 'strict-origin'");
+    expect(page).toMatch(/<form action=\{leaveEmployeeAction\}>/);
   });
 
   it('rate-limits expensive public verification per IP and per signed token', () => {

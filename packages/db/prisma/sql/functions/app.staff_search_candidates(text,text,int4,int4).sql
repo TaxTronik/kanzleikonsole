@@ -15,6 +15,7 @@ DECLARE
   v_scope TEXT;
   v_own UUID[];
   v_list UUID[] := '{}';
+  v_payroll BOOLEAN;
 BEGIN
   IF v_tenant_id IS NULL OR p_term IS NULL
      OR app.current_actor_type() IS DISTINCT FROM 'STAFF' THEN
@@ -96,6 +97,7 @@ BEGIN
          ORDER BY r.created_at DESC, r.id DESC
          LIMIT v_limit OFFSET v_offset;
     WHEN 'document' THEN
+      v_payroll := app.staff_has_permission('PAYROLL_MANAGE');
       RETURN QUERY
         SELECT d.id
           FROM public.document d
@@ -109,6 +111,12 @@ BEGIN
                  ELSE d.client_id <> ALL (v_list)
                END)
            AND d.title ILIKE v_pattern
+           -- Wie die restriktiven Policies der Tabelle.
+           AND (NOT d.requires_payroll_access OR v_payroll)
+           AND (d.analysis_id IS NULL
+             OR d.analysis_id IN (SELECT app.visible_risk_analysis_ids()))
+           AND (NOT d.has_mandate_artifact
+             OR app.mandate_artifact_document_allowed(d.tenant_id, d.id::text))
          ORDER BY d.created_at DESC, d.id DESC
          LIMIT v_limit OFFSET v_offset;
     WHEN 'invoice' THEN

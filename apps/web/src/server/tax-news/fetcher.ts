@@ -9,10 +9,10 @@
 // S-01: Der Abruf läuft vollständig über die App-Rolle im Kontext des
 // angemeldeten Mitarbeiters (withTenantContext, RLS): Modulschalter, eigene
 // Feeds, eigener Marker und der globale Nachrichten-Cache tax_news_item (ohne
-// Tenantbezug und ohne RLS; die App-Rolle darf ihn anlegen). Eingefügt wird wie
-// im Worker über storeTaxNewsItems (@taxtronik/db/tax-news): stapelweise in
-// kurzen Transaktionen, bekannte Einträge per ON CONFLICT DO NOTHING; während
-// des Netzabrufs ist keine Transaktion offen.
+// Tenantbezug; anlegen darf eine Person nur aus dem eigenen aktiven Feed).
+// Eingefügt wird wie im Worker über storeTaxNewsItems (@taxtronik/db/tax-news):
+// stapelweise in kurzen Transaktionen, bekannte Einträge per ON CONFLICT DO
+// NOTHING; während des Netzabrufs ist keine Transaktion offen.
 // =============================================================================
 
 import { withTenantContext, type TenantContext } from '@taxtronik/db';

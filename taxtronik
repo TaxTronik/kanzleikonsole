@@ -80,8 +80,13 @@ Nutze:
                                     Audit-Kette pruefen, auch einer eingespielten Datenbank
   ./taxtronik werkzeug verify-deploy|restore-selftest
                                     Deploy-Bereitschaft, Restore pruefen
+  ./taxtronik werkzeug client-access [--alt <Datenbank>] [--json <Datei>]
+                                    Je Person pruefen, was die Datenbank zeigt
   ./taxtronik werkzeug secret-box-rewrap [--dry-run]
                                     Verschluesselte Werte auf den neuen Schluessel stellen
+  ./taxtronik werkzeug interne-ablage-zurueck
+                                    Interne Dateien fuer eine Version vor der Trennung des
+                                    Portals zurueck nach general legen (rollback tut es selbst)
   ./taxtronik doctor [--fix]        .env-Validierung; --fix generiert fehlende Secrets
   ./taxtronik tcms setup [managed|external|disabled] [--no-start]
                                     Tax-CMS einrichten (Geheimnisse, Netze, Start)
@@ -89,6 +94,8 @@ Nutze:
                                     Zustand, Rotation mit Ueberlappung, Abschalten
   ./taxtronik tcms rotate-code-key [--finish]
                                     Code-Schluessel rotieren (Abschluss >= 7 Tage)
+  ./taxtronik tcms backup|backup-schedule|restore
+                                    Sicherung und Wiederherstellung der Tax-CMS-DB
   ./taxtronik fibu setup [managed|external|disabled] [--no-start]
                                     fibu einrichten (Geheimnisse, Siegel-Ring, Netze, Start)
   ./taxtronik fibu status|rotate-token|rotate-key|rotate-siegel|disable
@@ -96,7 +103,9 @@ Nutze:
   ./taxtronik fibu material|backup|backup-schedule|restore
                                     Material, Sicherung und Wiederherstellung der fibu-DB
   ./taxtronik compose <cmd>         expliziter Docker-Compose-Passthrough
-  ./taxtronik up|down|ps|logs|exec|pull ...   Kurzform fuer Compose
+  ./taxtronik up|down|stop|restart|ps|logs|exec|pull|top|port|images|stats ...
+                                    Kurzform fuer Compose; Webdienste:
+                                    app (Kanzlei), portal (Mandantenportal)
   ./taxtronik --infra <cmd>                    nur Infra-Services
   ./taxtronik help                 diese Hilfe
 EOF
@@ -108,10 +117,11 @@ EOF
 # Container liefen mit anderen Werten als nach deploy.
 compose_passthrough() {
   load_env
-  compose "$@"
+  compose "$@" || return
+  [[ ! "$(compose_subcommand "$@")" =~ ^(stop|kill|down|rm)$ ]] || portal_sitzungen_beenden
 }
 
-# --infra als erstes Argument: nur Basis-Services (ohne app/worker/n8n).
+# --infra als erstes Argument: nur Basis-Services (ohne app/portal/worker/n8n).
 if [[ "${1:-}" == "--infra" ]]; then
   compose_passthrough "$@"
   exit

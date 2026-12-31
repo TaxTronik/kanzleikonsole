@@ -20,9 +20,9 @@ vi.mock('next/navigation', async (original) => ({
 }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: async () => h.session }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn() }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: vi.fn() }));
 
-import { prismaOwner as owner } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import MailboxPage from '../page';
 
 const ANZAHL = 101;
@@ -67,7 +67,7 @@ dbSuite('Interner Posteingang (PostgreSQL)', () => {
         sha256: String(i).padStart(64, '0'),
         sizeBytes: 100,
         status: stand(i),
-        storageKey: `tenants/${f.tenantId}/inbound/${id}`,
+        storageKey: `${f.tenantId}/inbound-staging/${id}/${'ab'.repeat(32)}`,
       })),
     });
   });

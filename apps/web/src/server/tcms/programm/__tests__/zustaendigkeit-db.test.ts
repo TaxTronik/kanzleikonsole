@@ -1,6 +1,6 @@
 // Fachkatalog: TCMS-AKTEUR-001, ACCESS-CLIENT-MODE-001, ACCESS-TENANT-RLS-001
 // TCMS Stufe 3, Bereich A: Personen der kanzleikonsole für Einrichtung,
-// Profil und Beschreibung gegen echtes PostgreSQL über die App-Rolle (RLS,
+// Profil und Beschreibung gegen echtes PostgreSQL über die App- und Portalrolle (RLS,
 // `withTenantContext` wie im Request); Fixtures über den Owner-Client des
 // Pakets (`prismaOwner`, kein eigener PrismaClient).
 //   - Zuständigkeit: Berufsträger:in nur aktiv, qualifiziert und mit Rolle;
@@ -14,10 +14,12 @@
 //     des Vertrags Abbruch statt Kürzung.
 //   - Personen aus dem Formular (Zuständigkeiten, Empfänger der Zielfreigabe)
 //     nur mit Zugriff bzw. als aktiver Kontakt genau dieses Mandanten.
+import { imPortalprozess } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import * as db from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import type { TxClient } from '@taxtronik/db';
 import type { EntwurfKontrolle } from '@taxtronik/tcms-contract';
 
@@ -40,8 +42,6 @@ import {
 import { erwarteAnwendungsfehler } from '@taxtronik/db/testing/db-fehler';
 
 dbSuite('TCMS Bereich A: Personen der kanzleikonsole', () => {
-  // Owner nur für synthetische Fixtures (wie tickets-db.test.ts); geprüft wird über die App-Rolle.
-  const owner = db.prismaOwner;
   const tenants: string[] = [];
   let tenantId = '';
   let fremderTenant = '';
@@ -100,7 +100,7 @@ dbSuite('TCMS Bereich A: Personen der kanzleikonsole', () => {
     tenant: string,
     clientKey: string,
     active = true,
-    // Erste Anmeldung im Portal bestätigt die Adresse (aktiver Portalzugang, kk-tcms-s11).
+    // Erste Anmeldung im Portal bestätigt die Adresse (aktiver Portalzugang).
     lastLoginAt: Date | null = new Date(),
   ) {
     kontakt[key] = (
@@ -148,7 +148,7 @@ dbSuite('TCMS Bereich A: Personen der kanzleikonsole', () => {
     await zuordnen('vertraulich', 'hbInaktiv', 'HAUPTBEARBEITER');
     await zuordnen('vertraulich', 'hb', 'HAUPTBEARBEITER');
     // Für das Portal zugelassen (verlangt eine verifizierte GwG-Prüfung): Die
-    // Zielfreigabe geht nur an Kontakte mit aktivem Portalzugang (kk-tcms-s11).
+    // Zielfreigabe geht nur an Kontakte mit aktivem Portalzugang.
     for (const key of ['vertraulich', 'entzug']) {
       await openPortalFixture(owner, {
         tenantId,
@@ -183,7 +183,8 @@ dbSuite('TCMS Bereich A: Personen der kanzleikonsole', () => {
       actorType: 'STAFF',
     },
   ): Promise<T> {
-    return db.withTenantContext({ tenantId: tenant, ...akteur }, run);
+    const aufruf = () => db.withTenantContext({ tenantId: tenant, ...akteur }, run);
+    return akteur.actorType === 'STAFF' ? aufruf() : imPortalprozess(aufruf);
   }
 
   const bezug = (key: string) => ({ tenantId, mandantId: mandant[key]! });
@@ -385,7 +386,7 @@ dbSuite('TCMS Bereich A: Personen der kanzleikonsole', () => {
         expect((fehler as TcmsPersonUnzulaessig).feld).toBe('freigabe');
         expect((fehler as TcmsPersonUnzulaessig).art).toBe('KONTAKT');
       }
-      // kk-tcms-s11 Punkt 4: aktiver Kontakt dieses Mandanten ohne Portalzugang.
+      // Aktiver Kontakt dieses Mandanten ohne Portalzugang.
       const ohnePortal = await imTenant(tenantId, (tx) =>
         pruefeFreigabeEmpfaengerTx(tx, bezug('vertraulich'), {
           anfordern: true,

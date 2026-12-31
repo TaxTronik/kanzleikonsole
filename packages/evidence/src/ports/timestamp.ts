@@ -3,7 +3,7 @@
 //
 // Entwicklung und Tests: LocalTimestampAdapter (Self-Timestamp, keine externe
 // TSA). Produktion: Rfc3161HttpAdapter (rfc3161-http.ts). Der Adapter wird in
-// apps/web/src/server/container.ts bzw. apps/worker/src/container.ts verdrahtet.
+// apps/web/src/server/container.ts bzw. apps/worker/src/tsa-port.ts verdrahtet.
 // =============================================================================
 
 export interface TimestampResult {

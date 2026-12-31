@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF form_submission_id, linked_gwg_id_document_id, tax_deadline_id, workflow_item_id ON public.request FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('form_submission_id', 'form_submission', 'linked_gwg_id_document_id', 'gwg_id_document', 'tax_deadline_id', 'tax_deadline', 'workflow_item_id', 'workflow_item');

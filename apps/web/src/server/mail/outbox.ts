@@ -13,10 +13,7 @@
 // Workers den Auftrag nach — der Auftrag selbst ist bereits committet.
 // =============================================================================
 
-import { JOB_QUEUES, MAIL_OUTBOX_KICK_JOB_OPTIONS } from '@taxtronik/config/job-queues';
-import { withTimeout } from '@/lib/with-timeout';
-import { getWebQueue, WEB_QUEUE_TIMEOUT_MS } from '@/server/jobs/bullmq';
-import { fireAndForget } from '@/server/util/fire-and-forget';
+import { kickJob } from './kick';
 
 export {
   enqueueClientContactsMailTx,
@@ -30,19 +27,7 @@ export {
   type OutboxDirectMail,
 } from '@taxtronik/mail/outbox';
 
-async function addKickJob(): Promise<void> {
-  const queue = getWebQueue(JOB_QUEUES.mailOutboxDeliver.name);
-  await withTimeout(
-    queue.add('kick', {}, { ...MAIL_OUTBOX_KICK_JOB_OPTIONS }),
-    WEB_QUEUE_TIMEOUT_MS,
-  );
-}
-
-/**
- * Stößt die Zustellung nach dem Commit an, ohne die Antwort der Action zu
- * blockieren. Ein Fehler wird geloggt; der Minutentakt des Workers holt den
- * bereits committeten Auftrag nach.
- */
+/** Stößt die Zustellung nach dem Commit an (server/mail/kick.ts). */
 export function kickMailOutboxDelivery(): void {
-  fireAndForget('mail-outbox-deliver kick', addKickJob());
+  kickJob('mailOutboxDeliver');
 }

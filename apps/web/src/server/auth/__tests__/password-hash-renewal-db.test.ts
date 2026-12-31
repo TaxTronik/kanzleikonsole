@@ -59,7 +59,7 @@ dbSuite('Passwort-Hash: Erneuerung beim Anmelden', () => {
     });
 
   beforeAll(async () => {
-    ({ prismaOwner: owner } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     slug = `hash-${randomUUID()}`;
     tenantId = (await owner.tenant.create({ data: { slug, name: 'Kanzlei Probe' } })).id;
   });

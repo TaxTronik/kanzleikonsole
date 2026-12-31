@@ -38,8 +38,8 @@ vi.mock('../../http/ssrf-guard', () => ({
     throw new Error('offline test');
   },
 }));
-vi.mock('@taxtronik/db', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@taxtronik/db')>();
+vi.mock('@taxtronik/db/owner-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@taxtronik/db/owner-client')>();
   const { guardOwnerClient } = await import('../../__tests__/app-role-db');
   return { ...actual, prismaOwner: guardOwnerClient(actual.prismaOwner, []) };
 });
@@ -47,6 +47,8 @@ vi.mock('@taxtronik/db', async (importOriginal) => {
 import { prisma, withSystemContext } from '@taxtronik/db';
 import { auditFixturesEntfernen } from '@taxtronik/db/testing/audit-aufraeumen';
 import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
+import type { EvidenceTx } from '@taxtronik/evidence/recorder';
+import { mitGestellterUhr } from '@taxtronik/evidence/testing/gestellte-uhr';
 import { processors } from './mocks/bullmq';
 import '../evidence-seal';
 
@@ -57,8 +59,8 @@ dbSuite('S-01 evidence-seal via the app role', () => {
   let c = '';
   const today = new Date().toISOString().slice(0, 10);
 
-  async function auditEntry(tenantId: string) {
-    await withSystemContext(tenantId, (tx) =>
+  async function auditEntry(tenantId: string, day?: Date) {
+    const record = (tx: EvidenceTx) =>
       new EvidenceService(new LocalTimestampAdapter()).record(tx, {
         tenantId,
         actorType: 'SYSTEM',
@@ -67,12 +69,22 @@ dbSuite('S-01 evidence-seal via the app role', () => {
         resourceType: 'tenant',
         resourceId: tenantId,
         after: {},
-      }),
-    );
+      });
+    if (!day) return withSystemContext(tenantId, record);
+    vi.useFakeTimers({ toFake: ['Date'], now: day });
+    try {
+      return await owner.$transaction((tx) => record(mitGestellterUhr(tx)));
+    } finally {
+      vi.useRealTimers();
+    }
   }
 
   beforeAll(async () => {
-    owner = (await vi.importActual<typeof import('@taxtronik/db')>('@taxtronik/db')).prismaOwner;
+    owner = (
+      await vi.importActual<typeof import('@taxtronik/db/owner-client')>(
+        '@taxtronik/db/owner-client',
+      )
+    ).prismaOwner;
     expect(await assertAppRoleConnection(prisma)).toBe('taxtronik_app');
     a = await createTenantFixture(owner, 'seal-a');
     b = await createTenantFixture(owner, 'seal-b');
@@ -116,12 +128,7 @@ dbSuite('S-01 evidence-seal via the app role', () => {
     // Die App-Rolle darf Siegel anlegen. Ein vorausdatiertes Siegel darf die
     // Versiegelung der echten Tage nicht anhalten.
     const day = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    vi.useFakeTimers({ toFake: ['Date'], now: day });
-    try {
-      await auditEntry(c);
-    } finally {
-      vi.useRealTimers();
-    }
+    await auditEntry(c, day);
     await withSystemContext(
       c,
       (tx) => tx.$executeRaw`

@@ -3,12 +3,12 @@
   "quelle": {
     "repo": "fibu",
     "pfad": "packages/contract/src",
-    "commit": "b429d48bf7fbdba16f5a2c0dfeaba7538ec1dc1f"
+    "commit": "efd0a78a7d74f5c18adefea9e9bfb9f60164de42"
   },
   "dateien": [
     {
       "pfad": "akteur.ts",
-      "sha256": "b26fc0c08c73b1f209c1926301b51389f8467c23a0e35261b64f4b2b090e130b"
+      "sha256": "bd67143dc99a741edc7d0fd2162f9fd70ddc02b6daa9dd09bdd513c2fc4a99e1"
     },
     {
       "pfad": "anzeige/bezeichnungen.ts",
@@ -40,11 +40,11 @@
     },
     {
       "pfad": "basis/VENDOR.json",
-      "sha256": "c432f030932a513e016254718a4705489a1bd51bcb8f076eaffb9107ebc82627"
+      "sha256": "700d6a74f0704bf3dfe26af94d5d995d3dc1596771619544cfdc8b81c4ada883"
     },
     {
       "pfad": "basis/akteur-jws.ts",
-      "sha256": "e147283b4a01fadd3efd23cb84697075d59f5f1d9ef8abca32730465c26f3ad2"
+      "sha256": "8257c2ce5e6a2407697b93426ec670c4bd20b03bf7f516b1819c0b02efabafd8"
     },
     {
       "pfad": "basis/basis.ts",
@@ -52,7 +52,7 @@
     },
     {
       "pfad": "basis/fehler-basis.ts",
-      "sha256": "13d2e8826ccde8213c4b0328194153ad216aaf2a47a97783861ff41a91c1ea6b"
+      "sha256": "884797389e7b683cca4394b10c9bc244a97b1d095d916c8f58aed9c03ff025a9"
     },
     {
       "pfad": "basis/json.ts",
@@ -132,7 +132,7 @@
     },
     {
       "pfad": "signatur.ts",
-      "sha256": "1ecdffe36e5e9c76a4fbebbdeff09a55ad396d3900c3e9eda87151a25bacce90"
+      "sha256": "968b909f1fb4832e28d7e8e0bbd8f5cbdc1d12f324b09221e8d385c79328c2a9"
     }
   ]
 }

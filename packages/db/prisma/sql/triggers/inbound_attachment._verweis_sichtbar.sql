@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF document_id, message_id ON public.inbound_attachment FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('document_id', 'document', 'message_id', 'inbound_message');

@@ -4,8 +4,7 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { withTenantContext } from '@taxtronik/db';
 import { LOGIN_LINK_MESSAGES, type LoginLinkDelivery } from '@/lib/login-link-delivery';
-import { sendMagicLinkToContact } from '@/server/auth/magic-link';
-import { revokeAllSessions } from '@/server/auth/revocation';
+import { sendLoginLinkToContact } from '@/server/auth/login-link-invite';
 import { assertClientAccessTx } from '@/server/auth/rbac';
 import {
   withStaff,
@@ -56,11 +55,7 @@ export async function inviteContactAction(
       revalidatePath(`/staff/clients/${input.clientId}`);
       if (!sendInvite) return {};
       return {
-        loginLink: await sendMagicLinkToContact({
-          tenantId: g.tenantId,
-          contactId: saved.id,
-          email: saved.email,
-        }),
+        loginLink: await sendLoginLinkToContact(g.ctx, saved.id),
       };
     },
   });
@@ -71,35 +66,35 @@ const ContactRefSchema = z.object({
   clientId: z.string().uuid(),
 });
 
-/** Login-Link an einen vorhandenen Ansprechpartner; Erfolg heißt: Mail versendet. */
+/** Login-Link an einen vorhandenen Ansprechpartner; Erfolg heißt: versendet oder beauftragt. */
 export async function sendLoginLinkAction(
   input: z.infer<typeof ContactRefSchema>,
-): Promise<ActionResult> {
+): Promise<InviteContactResult> {
   return staffAction({
-    run: async ({ tenantId, ctx, session }) => {
+    run: async ({ ctx, session }) => {
       const parsed = ContactRefSchema.safeParse(input);
       if (!parsed.success)
         return { ok: false, error: 'Ungültiger Kontakt.', errorCode: 'VALIDATION_ERROR' };
       const { contactId, clientId } = parsed.data;
 
-      const email = await withTenantContext(ctx, async (tx) => {
+      await withTenantContext(ctx, async (tx) => {
         const contact = await tx.clientContact.findUnique({
           where: { id: contactId },
-          select: { clientId: true, email: true },
+          select: { clientId: true },
         });
         if (contact?.clientId !== clientId)
           throw new ActionError('Ansprechpartner nicht gefunden.');
         await assertClientAccessTx(tx, session, contact.clientId);
-        return contact.email;
       });
 
-      const delivery = await sendMagicLinkToContact({ tenantId, contactId, email });
-      if (delivery !== 'sent') {
+      const loginLink = await sendLoginLinkToContact(ctx, contactId);
+      if (loginLink !== 'sent' && loginLink !== 'pending') {
         throw new ActionError(
-          LOGIN_LINK_MESSAGES[delivery],
-          delivery === 'rate_limited' ? 'RATE_LIMITED' : undefined,
+          LOGIN_LINK_MESSAGES[loginLink],
+          loginLink === 'rate_limited' ? 'RATE_LIMITED' : undefined,
         );
       }
+      return { loginLink };
     },
   });
 }
@@ -173,8 +168,8 @@ export async function updateContactAction(
             'E-Mail bereits einem anderen Ansprechpartner dieses Mandanten zugeordnet.',
           );
         }
-        await revokeAllSessions('portal', contactId);
       }
+      // Eine neue Adresse beendet die Portalsitzungen des Kontakts (app.end_portal_sessions).
       await tx.clientContact.update({
         where: { id: contactId },
         data: {
@@ -270,7 +265,6 @@ export async function deactivateContactAction(
         if (contact?.clientId !== clientId)
           throw new ActionError('Ansprechpartner nicht gefunden.');
         await assertClientAccessTx(tx, session, contact.clientId);
-        await revokeAllSessions('portal', contactId);
         await tx.clientContact.update({
           where: { id: contactId },
           data: { active: false, icalTokenVersion: { increment: 1 } },

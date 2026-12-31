@@ -100,14 +100,16 @@ describe('GET /api/staff/search — Modul- und Mandanten-Gates', () => {
       ],
     });
     expect(m.request.mock.calls[0]![0].where).toEqual({
-      id: { in: ['request-1'] },
-      client: access,
-      OR: [{ title: contains }, { description: contains }],
+      AND: [
+        { id: { in: ['request-1'] }, OR: [{ title: contains }, { description: contains }] },
+        { client: access },
+      ],
     });
     expect(m.invoice.mock.calls[0]![0].where).toEqual({
-      id: { in: ['invoice-1'] },
-      client: access,
-      OR: [{ number: contains }, { subject: contains }],
+      AND: [
+        { id: { in: ['invoice-1'] }, OR: [{ number: contains }, { subject: contains }] },
+        { client: access },
+      ],
     });
     expect(m.document.mock.calls[0]![0].where).toEqual({
       id: { in: ['document-1'] },
@@ -118,8 +120,6 @@ describe('GET /api/staff/search — Modul- und Mandanten-Gates', () => {
     for (const query of [m.client, m.request, m.document, m.invoice]) {
       expect(query.mock.calls[0]![0].take).toBe(6);
     }
-    // Keine NOT-IN-Liste gesperrter Mandanten (P-09).
-    expect(JSON.stringify(m.client.mock.calls)).not.toContain('notIn');
   });
 
   it('hängt für Admin/Partner (Regel `{}`) keinen Mandantenfilter an', async () => {
@@ -132,20 +132,24 @@ describe('GET /api/staff/search — Modul- und Mandanten-Gates', () => {
       const where = query.mock.calls[0]![0].where;
       expect(where).not.toHaveProperty('client');
       expect(where).not.toHaveProperty('clientId');
+      expect(where).not.toHaveProperty('AND');
     }
     expect(m.document.mock.calls[0]![0].where).not.toHaveProperty('OR');
   });
 
   it('beschreibt Status und Klassifizierung mit den Bezeichnungen der Oberfläche', async () => {
     m.readModules.mockResolvedValue({ invoiceMode: 'IN_APP', knowledge: false });
-    const client = { name: 'Max Beispiel GmbH' };
-    m.request.mockResolvedValue([{ id: 'a', title: 'Belege', status: 'IN_PROGRESS', client }]);
+    const clientId = 'c1';
+    m.client
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: clientId, name: 'Max Beispiel GmbH' }]);
+    m.request.mockResolvedValue([{ id: 'a', title: 'Belege', status: 'IN_PROGRESS', clientId }]);
     m.invoice.mockResolvedValue([
-      { id: 'r', number: 'RE-2026-0001', subject: 'Beratung', status: 'OVERDUE', client },
+      { id: 'r', number: 'RE-2026-0001', subject: 'Beratung', status: 'OVERDUE', clientId },
     ]);
     m.document.mockResolvedValue([
-      { id: 'd', title: 'Vertrag', classification: 'GOBD_CONTRACT', client },
-      { id: 'e', title: 'Vorlage', classification: 'GENERAL', client: null },
+      { id: 'd', title: 'Vertrag', classification: 'GOBD_CONTRACT', clientId },
+      { id: 'e', title: 'Vorlage', classification: 'GENERAL', clientId: null },
     ]);
 
     const { results } = (await (await GET(request())).json()) as {
@@ -158,6 +162,12 @@ describe('GET /api/staff/search — Modul- und Mandanten-Gates', () => {
       'Dokument · Max Beispiel GmbH · GoBD Vertrag',
       'Dokument · kein Mandant · Allgemein',
     ]);
+    // Die Namen aller Kategorien kommen mit einer Abfrage.
+    expect(m.client).toHaveBeenCalledTimes(2);
+    expect(m.client).toHaveBeenLastCalledWith({
+      where: { id: { in: [clientId] } },
+      select: { id: true, name: true },
+    });
   });
 
   it.each([

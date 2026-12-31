@@ -19,20 +19,6 @@ vi.mock('next/navigation', async (importOriginal) => ({
   useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }),
   usePathname: () => '/staff/client-assistance',
 }));
-vi.mock('@/server/actions/staff-action', () => ({
-  staffActionGuard: async () => ({
-    ok: true,
-    staffId: 'staff',
-    ctx: { tenantId: 'tenant', actorId: 'staff', actorType: 'STAFF' },
-  }),
-}));
-vi.mock('@/server/actions/portal-action', () => ({ portalActionGuard: vi.fn() }));
-vi.mock('@/server/auth/rbac', () => ({ hasStaffPermission: () => true }));
-vi.mock('@/server/clients/picker', () => ({ hasClientPickerOptionTx: vi.fn() }));
-vi.mock('@/server/settings/modules', () => ({
-  readModules: async () => ({ expenseAssistance: true, clientProcedures: true }),
-}));
-vi.mock('@taxtronik/db', () => ({ withTenantContext: vi.fn() }));
 vi.mock('@/components/client-assistance-form', () => ({ ClientAssistanceForm: () => null }));
 const word = {
   id: 'word-1',
@@ -83,14 +69,15 @@ const tx = {
 };
 vi.mock('@/server/client-assistance/service', () => ({
   withAssistance: async (
-    _surface: string,
+    _access: unknown,
     _kind: string,
     _clientId: string,
-    run: (client: unknown) => unknown,
-  ) => run(tx),
+    run: (client: unknown, ctx: unknown) => unknown,
+  ) => run(tx, { tenantId: 'tenant', actorId: 'staff', actorType: 'STAFF' }),
   assistanceDocumentWhere: () => ({}),
 }));
 
+import type { ModuleConfig } from '@/server/settings/modules';
 import { AssistancePage } from '../assistance-page';
 
 const A = '11111111-1111-4111-8111-111111111111';
@@ -115,8 +102,10 @@ const review = vi.fn();
 const reimport = vi.fn();
 const page = (id: string) =>
   AssistancePage({
-    surface: 'staff',
-    search: { clientId: '33333333-3333-4333-8333-333333333333', kind: 'PROCEDURE', id },
+    access: { surface: 'staff', guard: vi.fn() },
+    modules: { expenseAssistance: true, clientProcedures: true } as ModuleConfig,
+    clientId: '33333333-3333-4333-8333-333333333333',
+    search: { kind: 'PROCEDURE', id },
     saveAction: async () => ({ ok: true }),
     archiveAction: async () => ({ ok: true }),
     reviewAction: review,

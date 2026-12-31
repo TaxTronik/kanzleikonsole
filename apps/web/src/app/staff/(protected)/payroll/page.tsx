@@ -1,18 +1,28 @@
 import Link from 'next/link';
 import { withTenantContext } from '@taxtronik/db';
+import { staffAccess } from '@/server/actions/staff-access';
 import { payrollGuard, payrollTx } from '@/server/payroll/service';
 import { PayrollActionForm } from '@/components/payroll-action-form';
 import { PayrollFields } from '@/components/payroll-fields';
 import { PayrollUploadResume } from '@/components/payroll-upload-resume';
+import { ScanState } from '@/components/scan-state';
 import { PayrollEmployerFields } from './employer-fields';
-import { PAYROLL_SCHEMA, DATEV_GATE_MESSAGE, payrollLabel } from '@/server/payroll/definition';
+import {
+  PAYROLL_SCHEMA,
+  DATEV_GATE_MESSAGE,
+  payrollLabel,
+  payrollScanState,
+} from '@/server/payroll/definition';
+import { ListCapNote } from '@/components/list-cap-note';
+import { cappedTotal } from '@/lib/list-cap';
 import { OffsetPagination } from '@/components/offset-pagination';
 import { ActionError } from '@/server/actions/action-error';
 import { fmtDateTimeShort } from '@/lib/fmt';
 import { clampListPage, parseListPage, type ListParam } from '@/lib/list-page';
+import { textangaben } from '@/lib/textangaben';
 import { isUuid } from '@/lib/uuid';
 import { requireStaffPage } from '@/server/auth/staff-page';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import {
   createPayrollAction,
   saveEmployerDraftAction,
@@ -27,29 +37,42 @@ import {
 } from './actions';
 
 const PAGE_SIZE = 50;
+/** Anlagen und Fassungen eines Vorgangs. */
+const DETAIL_CAP = 200;
 
 async function loadPayrollDetail(id: string) {
-  return payrollTx('staff', id, async (tx, item) => ({
-    item,
-    employee: await tx.payrollEmployeeData.findUnique({ where: { intakeId: item.id } }),
-    attachments: await tx.payrollAttachment.findMany({
-      where: { intakeId: item.id },
+  return payrollTx(staffAccess, id, async (tx, item) => {
+    const where = { intakeId: item.id };
+    const employee = await tx.payrollEmployeeData.findUnique({ where });
+    const attachments = await tx.payrollAttachment.findMany({
+      where,
       include: { exports: { select: { id: true } } },
       orderBy: { createdAt: 'desc' },
-    }),
-    exports: await tx.payrollExport.findMany({
-      where: { intakeId: item.id },
-      orderBy: { createdAt: 'desc' },
-    }),
-    revisions: await tx.payrollRevision.findMany({
-      where: { intakeId: item.id },
+      take: DETAIL_CAP,
+    });
+    const revisions = await tx.payrollRevision.findMany({
+      where,
       select: { revision: true, actorType: true, createdAt: true },
       orderBy: { revision: 'desc' },
-    }),
-    task: await tx.payrollExternalTask.findUnique({
-      where: { intakeId_kind: { intakeId: item.id, kind: 'SOFORTMELDUNG' } },
-    }),
-  }));
+      take: DETAIL_CAP,
+    });
+    return {
+      item,
+      employee,
+      attachments,
+      attachmentCount: await cappedTotal(attachments, DETAIL_CAP, () =>
+        tx.payrollAttachment.count({ where }),
+      ),
+      exports: await tx.payrollExport.findMany({ where, orderBy: { createdAt: 'desc' } }),
+      revisions,
+      revisionCount: await cappedTotal(revisions, DETAIL_CAP, () =>
+        tx.payrollRevision.count({ where }),
+      ),
+      task: await tx.payrollExternalTask.findUnique({
+        where: { intakeId_kind: { intakeId: item.id, kind: 'SOFORTMELDUNG' } },
+      }),
+    };
+  });
 }
 
 type PayrollDetail = Awaited<ReturnType<typeof loadPayrollDetail>>;
@@ -70,9 +93,8 @@ export default async function PayrollPage({
   searchParams: Promise<{ id?: string; page?: ListParam }>;
 }) {
   await requireStaffPage();
-  await requireModulePage('staff', 'payrollIntake');
-  const g = await payrollGuard('staff');
-  if (!('staffId' in g)) return null;
+  await requireStaffModulePage('payrollIntake');
+  const g = await payrollGuard(staffAccess);
   const { id, page: requestedPage } = await searchParams;
   const data = await withTenantContext(g.ctx, async (tx) => {
     const total = await tx.payrollIntake.count();
@@ -151,9 +173,8 @@ export default async function PayrollPage({
 }
 
 /**
- * Begonnener Upload: Die Kanzlei verwirft auch den eines Beteiligten, dem die
- * Originaldatei fehlt. Den eigenen, der ihre Prüfung aufhält, schließt sie auch im
- * eingereichten Vorgang noch ab.
+ * Begonnener Upload der Kanzlei. Er hält ihre Prüfung auf; sie schließt ihn auch im
+ * eingereichten Vorgang noch ab oder verwirft ihn.
  */
 function OpenUpload({
   item,
@@ -164,7 +185,7 @@ function OpenUpload({
 }) {
   return (
     <>
-      {attachment.audience === 'STAFF' && item.status !== 'REVIEWED' && !item.revokedAt && (
+      {item.status !== 'REVIEWED' && !item.revokedAt && (
         <PayrollUploadResume action={uploadPayrollAction} id={attachment.id} intakeId={item.id} />
       )}
       <PayrollActionForm action={discardPayrollUploadAction} label="Upload verwerfen">
@@ -210,10 +231,7 @@ function PayrollDetailView({ detail }: { detail: PayrollDetail }) {
           >
             <input type="hidden" name="id" value={item.id} />
             <input type="hidden" name="submit" value="0" />
-            <PayrollFields
-              fields={schema.employer}
-              answers={item.employerAnswers as Record<string, string>}
-            />
+            <PayrollFields fields={schema.employer} answers={textangaben(item.employerAnswers)} />
             <p>
               Die verbindliche Bestätigung erfolgt durch den ausgewählten Arbeitgeberkontakt im
               Portal.
@@ -222,7 +240,7 @@ function PayrollDetailView({ detail }: { detail: PayrollDetail }) {
         ) : (
           <PayrollFields
             fields={schema.employer}
-            answers={item.employerAnswers as Record<string, string>}
+            answers={textangaben(item.employerAnswers)}
             disabled
           />
         )}
@@ -231,7 +249,7 @@ function PayrollDetailView({ detail }: { detail: PayrollDetail }) {
         <h3 className="text-lg font-semibold mb-3">Arbeitnehmerangaben – nur Lohnbearbeitung</h3>
         <PayrollFields
           fields={schema.employee}
-          answers={(detail.employee?.answers ?? {}) as Record<string, string>}
+          answers={textangaben(detail.employee?.answers)}
           disabled
         />
       </section>
@@ -335,16 +353,21 @@ function PayrollDetailView({ detail }: { detail: PayrollDetail }) {
                 >
                   {a.filename}
                 </a>
-              ) : (
+              ) : a.audience === 'STAFF' ? (
                 a.filename + ' – Upload offen'
+              ) : (
+                <>
+                  {a.filename} <ScanState state={payrollScanState(a.status)} />
+                </>
               )}{' '}
               · {payrollLabel('party', a.audience)} · r{a.revision}
-              {a.status === 'PENDING' && a.exports.length === 0 && (
+              {a.status === 'PENDING' && a.audience === 'STAFF' && a.exports.length === 0 && (
                 <OpenUpload item={item} attachment={a} />
               )}
             </li>
           ))}
         </ul>
+        <ListCapNote shown={detail.attachments.length} total={detail.attachmentCount} />
       </section>
       <section className="card p-5 space-y-3">
         <h3 className="text-lg font-semibold">Kanzleiprüfung und Rückgabe</h3>
@@ -423,6 +446,7 @@ function PayrollDetailView({ detail }: { detail: PayrollDetail }) {
       </section>
       <details>
         <summary>Revisionsprotokoll</summary>
+        <ListCapNote shown={detail.revisions.length} total={detail.revisionCount} />
         <ul>
           {detail.revisions.map((r) => (
             <li key={r.revision}>

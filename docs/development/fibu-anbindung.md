@@ -117,7 +117,10 @@ vendorten Vertrags). `vertrag-pruefer.test.ts` richtet dort eine Buchhaltung mit
 Prüferfreigaben ein und vergleicht die Antworten mit
 `packages/fibu-client/src/testing/pruefer-antworten.json`; mit dieser Datei
 rendern die Tests der Prüferseiten. Hat sich eine Antwort absichtlich geändert,
-zeichnet `FIBU_VERTRAG_AUFZEICHNEN=1` sie neu auf.
+zeichnet `FIBU_VERTRAG_AUFZEICHNEN=1` sie neu auf. `vertrag-dienst.test.ts` prüft
+auch die Zugänge von Kanzlei und Portal (Abschnitt 3): Jeder bestätigt nur seine
+Akteursarten, vertauschte Paare und `/v1/health` mit dem Token des Portals enden mit
+`ZUGANG_NICHT_ZUGELASSEN`.
 
 ## 3. Konfiguration (`packages/config/src/env-schema.ts`)
 
@@ -135,6 +138,14 @@ auf main liegt. Meldungen nennen Variable und Grund, nie Wert, Inhalt oder
 Pfad. `getFibuConfig()` liest den Teil zur Aufrufzeit und lädt den Schlüssel
 als `KeyObject`; das Dienst-Token ist nicht aufzählbar. Web und Worker prüfen
 den Teil beim Start (Profile `web` und `worker`).
+
+**Zugang je Aufrufer.** Der Dienst führt Token und Schlüssel unter einem Aufrufer und
+bindet jeden Schlüssel an Akteursarten, je Zeile ein Eintrag:
+`kanzlei:<token>` und `portal:<token>` in `FIBU_SERVICE_TOKENS_DATEI`,
+`kanzlei:<kid>:KANZLEI+PRUEFER+SYSTEM=<SPKI>` und `portal:<kid>:MANDANT=<SPKI>` in
+`FIBU_ACTOR_PUBLIC_KEYS_DATEI`. Token, Schlüssel und kid eines Prozesses gehören immer
+zu demselben Aufrufer. Was sonst passiert, steht unter
+[Nicht zugelassener Zugang](dienst-client.md#3-fehlerklassen).
 
 ## 4. Modul, Gate und Health-Check
 
@@ -163,7 +174,7 @@ dem Stand der Datenbank entsprechen.
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Kanzleiperson    | `knd KANZLEI`, `sub`, `nam`, `rechte` (aus `RECHT_AUS_BERECHTIGUNG`), `ltg` (ADMIN/PARTNER), `cli` nur nach `canStaffAccessClientTx` | aktives Konto der Art `STAFF` im Tenant, Sitzung nicht abgelaufen                                                                                                                                                                                                                             |
 | Prüferkonto      | `knd PRUEFER`, `sub`, `nam`, `pfg` nur für eine Freigabe                                                                             | aktives Konto der Art `FIBU_AUDITOR` ohne Rollen und Rechte, Modul `fibu` an und Dienst konfiguriert; `pfg` ist die Freigabe der Adresse. Ob sie dem Konto gehört und gilt, sagt fibu (`prueferFreigabeLesen`); danach prüft die Seite, dass ihr Mandant im Tenant und nicht anonymisiert ist |
-| Mandantenkontakt | `knd MANDANT`, `sub` Kontakt, `nam`, `cli` = Mandant der Portal-Sitzung                                                              | aktiver Kontakt mit Portalzugang (`findPortalProfilesForContactTx`); ob taxone freigeschaltet ist, entscheidet fibu                                                                                                                                                                           |
+| Mandantenkontakt | `knd MANDANT`, `sub` Kontakt, `nam`, `cli` = Mandant der Portal-Sitzung                                                              | aktiver Kontakt mit Portalzugang (`findPortalProfilesTx`); ob taxone freigeschaltet ist, entscheidet fibu                                                                                                                                                                                     |
 
 Den Systemakteur bildet allein der Worker (Guard
 `apps/worker/src/__tests__/fibu-systemakteur-guard.test.ts`). Die Kontoart
@@ -203,17 +214,20 @@ fehlende Bestätigung `STEP_UP_REQUIRED`.
 
 Wie beim Tax-CMS (`server/tcms/*`): `fibuMandantSeite`, `fibuKanzleiSeite`
 (Arbeitsliste mit Mandantenliste), `fibuPortalSeite` und `fibuPrueferSeite`
-mit `fibuLesen` (`server/fibu/seite.ts`); `fibuKanzleiAktion` und
-`fibuPortalAktion` (`server/fibu/aktion.ts`); `fibuMandantRoute`,
-`fibuPortalRoute`, `fibuRouteLesen` und `fibuRouteDatei`
-(`server/fibu/route.ts`). Der Ablauf dahinter steht für beide Dienste einmal in
+mit `fibuLesen`; `fibuKanzleiAktion` und `fibuPortalAktion`; `fibuMandantRoute`,
+`fibuPortalRoute`, `fibuRouteLesen` und `fibuRouteDatei`. Die Einstiege der Kanzlei
+und des Prüferkontos stehen in `server/fibu/{seite,aktion,route}.ts`, die des
+Portals in `portal-{seite,aktion,route}.ts`: Eine Portalseite lädt so weder die
+Anmeldung der Kanzlei noch die erneute Anmeldung
+(`portal-importgrenze.test.ts`). Gemeinsame Typen und Abrufe liegen in
+`seitenabruf.ts` und `routenabruf.ts`, der Ablauf hinter beiden Diensten einmal in
 `server/dienstanbindung`. Fehler bildet `server/fibu/zustand.ts` auf feste
 Texte ab; Texte des Dienstes erreichen weder Oberfläche noch Log.
 
 ## 8. Oberflächen (F6)
 
 Jede fibu-Seite beginnt mit genau einem Einstieg aus `server/fibu/seite.ts`
-und liest danach nur über `fibuLesen`; Aktionen laufen nur über
+bzw. `portal-seite.ts` und liest danach nur über `fibuLesen`; Aktionen laufen nur über
 `fibuKanzleiAktion` bzw. `fibuPortalAktion`, Dateien nur über die
 Routen-Helfer. Scheitert der Einstieg oder ein Lesezugriff, zeigt die Seite
 `FibuZustandHinweis` (`components/fibu/zustand.tsx`) mit festem Text: fibu
@@ -289,6 +303,10 @@ Akteursbestätigung (`rechte`, `ltg`), maßgeblich bleibt fibu.
   FIBU_E2E_PRAEFIX=f6-lokal bash scripts/fibu/e2e-dienst.sh stop
   ```
 
+  Das Skript legt zwei Zugänge an: `FIBU_*` für die Kanzlei und `FIBU_PORTAL_*` für
+  das Portal, dessen Schlüssel nur Mandantenkontakte bestätigen darf. Der
+  Portalprozess erhält nur die zweiten, unter den Namen ohne `PORTAL`.
+
   Der vendorte Commit muss im öffentlichen fibu-Repository auf einem Zweig
   oder Tag liegen; ein AGit-Pull-Request allein genügt der CI nicht.
 
@@ -310,7 +328,8 @@ Akteursbestätigung (`rechte`, `ltg`), maßgeblich bleibt fibu.
   (`portal.features.clientInbox`) kann die Mandantin keine Frage stellen; die
   Kanzlei antwortet nur mit dem Recht für Mandantenpost. Eine neue Frage
   benachrichtigt die Betreuung des Mandanten per E-Mail über die Mail-Outbox
-  (Anlass `taxone-rueckfrage`, ohne Fragetext und Mandantennamen). Zu einer
+  (Anlass `taxone-rueckfrage`, ohne Fragetext und Mandantennamen); die Empfänger
+  bestimmt der Worker (`apps/worker/src/jobs/taxone-rueckfrage.ts`). Zu einer
   Kontobuchung legt fibu die Frage selbst an, ohne ihre ID zu nennen; die
   Konsole findet sie im Vergleich der Fragenliste davor und danach
   (`kontofrage.ts`, `fragenstand.ts`), ebenso nach einer verlorenen Antwort.

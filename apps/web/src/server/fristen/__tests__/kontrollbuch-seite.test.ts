@@ -32,7 +32,7 @@ interface Filter {
 }
 
 const bestand = vi.hoisted(() => ({
-  quellen: [] as Array<KontrollbuchQuelle<unknown, unknown>>,
+  quellen: [] as Array<KontrollbuchQuelle<{ id: string }, unknown>>,
 }));
 
 vi.mock('../quellen', () => ({
@@ -164,7 +164,7 @@ function quelleOhneDatum(rang: number, anzahl: number): KontrollbuchQuelle<Zeile
   };
 }
 
-function erzeuge(seed: number, mindestens = 1): Array<KontrollbuchQuelle<unknown, unknown>> {
+function erzeuge(seed: number, mindestens = 1): Array<KontrollbuchQuelle<{ id: string }, unknown>> {
   const rnd = mulberry32(seed);
   const anzahl = Math.max(mindestens, 1 + Math.floor(rnd() * 5));
   const mitDatum = Array.from({ length: anzahl }, (_, q) => {
@@ -191,9 +191,9 @@ function erzeuge(seed: number, mindestens = 1): Array<KontrollbuchQuelle<unknown
       };
     });
     const gate = q === 1 ? (s: { reminders: boolean }) => s.reminders : () => true;
-    return speicherQuelle(q * 2, zeilen, gate) as KontrollbuchQuelle<unknown, unknown>;
+    return speicherQuelle(q * 2, zeilen, gate) as KontrollbuchQuelle<{ id: string }, unknown>;
   });
-  const ohneDatum = quelleOhneDatum(3, seed % 4) as KontrollbuchQuelle<unknown, unknown>;
+  const ohneDatum = quelleOhneDatum(3, seed % 4) as KontrollbuchQuelle<{ id: string }, unknown>;
   return [...mitDatum, ohneDatum];
 }
 

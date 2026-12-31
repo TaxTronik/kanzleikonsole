@@ -42,13 +42,16 @@ vi.mock('@/components/mandate-expansion/gwg-structure-panel', () => ({
   GwgStructurePanel: () => null,
 }));
 
-import { prisma, prismaOwner as owner } from '@taxtronik/db';
+import { prisma } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import {
   archiveAction,
   reimportAction,
   saveAction,
 } from '@/app/staff/(protected)/client-assistance/actions';
 import GwgPage from '@/app/staff/(protected)/clients/[id]/gwg/page';
+import { staffAccess } from '@/server/actions/staff-access';
+import { DEFAULT_MODULES } from '@/server/settings/modules';
 import { AssistancePage } from '../client-assistance/assistance-page';
 
 dbSuite('Speichermeldung nach dem Neuaufbau (PostgreSQL)', () => {
@@ -70,8 +73,10 @@ dbSuite('Speichermeldung nach dem Neuaufbau (PostgreSQL)', () => {
     const MELDUNG = /^Gespeichert\. Die Übersicht/;
     const seite = (search: Record<string, string> = {}) =>
       AssistancePage({
-        surface: 'staff',
-        search: { clientId: f.clientId, kind: 'EIGENBELEG', ...search },
+        access: staffAccess,
+        modules: { ...DEFAULT_MODULES, expenseAssistance: true },
+        clientId: f.clientId,
+        search: { kind: 'EIGENBELEG', ...search },
         saveAction,
         archiveAction,
         reimportAction,

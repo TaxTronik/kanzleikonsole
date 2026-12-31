@@ -1,6 +1,7 @@
 // =============================================================================
 // Gemeinsamer Lesepfad für die Einstellungen, die jede Seite über das Layout
-// braucht: Branding, Module, Portal-Features und die persönliche Darstellung.
+// braucht: Branding, Module, Portal-Features und die persönliche Darstellung,
+// in der Kanzlei dazu Zugriffsmodell und Anordnung der Mandantenakte.
 //
 // P-06: Vorher öffneten Staff-Layout (4 + Glocke), Portal-Layout (6) und jede
 // Seite mit Modul-Gate eigene Transaktionen mit je eigener Pool-Verbindung.
@@ -12,7 +13,8 @@
 // bis 2 × 320 KB): veraltete Werte sind dort rein kosmetisch und laufen nach
 // BRANDING_CACHE_TTL_MS ab; Schreibpfade verwerfen den Eintrag sofort. Module,
 // Portal-Features und die persönliche Darstellung sind Freigaben bzw. eine
-// Nutzerentscheidung und werden deshalb in jeder Anfrage frisch gelesen.
+// Nutzerentscheidung und werden deshalb in jeder Anfrage frisch gelesen, ebenso
+// das Zugriffsmodell.
 //
 // Dieses Modul liefert nur Rohwerte. Die fachliche Auswertung bleibt in
 // branding.ts, modules.ts, portal-features.ts und accessible-display.ts.
@@ -24,10 +26,12 @@ import { withTenantContext } from '@taxtronik/db/tenant-context';
 import { readTenantSettingValue, readTenantSettingValues } from '@taxtronik/db/tenant-settings';
 import { DISPLAY_OPTIONS_SELECT } from '@/lib/accessible-display-options';
 import { BRANDING_SETTING_KEY } from '@taxtronik/db/instanz-name';
+import { SETTING_KEY_ACCESS } from '@taxtronik/db/staff-client-access';
 
 export const SETTING_KEY_BRANDING = BRANDING_SETTING_KEY;
 export const SETTING_KEY_MODULES = 'modules';
 export const SETTING_KEY_PORTAL_FEATURES = 'portal.features';
+export const SETTING_KEY_CLIENT_LAYOUT = 'client_detail.layout';
 
 /**
  * Gespeichertes Branding plus `tenant.name`. Der Tenant-Name ist Fallback für den
@@ -51,6 +55,9 @@ export interface LayoutSettingsSource {
   branding: BrandingSource;
   modules: unknown;
   portalFeatures: unknown;
+  /** Zugriffsmodell und Anordnung der Mandantenakte; nur für Personen der Kanzlei gelesen. */
+  access: unknown;
+  clientLayout: unknown;
   /** null: kein Staff-/Kontakt-Akteur oder kein aktives Profil. */
   account: AccountDisplaySource | null;
 }
@@ -142,9 +149,12 @@ export async function readLayoutSettingsSourceTx(
   now: number = Date.now(),
 ): Promise<LayoutSettingsSource> {
   const cachedBranding = cachedBrandingSource(ctx.tenantId, now);
-  const keys = cachedBranding
-    ? [SETTING_KEY_MODULES, SETTING_KEY_PORTAL_FEATURES]
-    : [SETTING_KEY_BRANDING, SETTING_KEY_MODULES, SETTING_KEY_PORTAL_FEATURES];
+  const keys = [
+    ...(cachedBranding ? [] : [SETTING_KEY_BRANDING]),
+    SETTING_KEY_MODULES,
+    SETTING_KEY_PORTAL_FEATURES,
+    ...(ctx.actorType === 'STAFF' ? [SETTING_KEY_ACCESS, SETTING_KEY_CLIENT_LAYOUT] : []),
+  ];
   const values = await readTenantSettingValues(tx, ctx.tenantId, keys);
   let branding = cachedBranding;
   if (!branding) {
@@ -155,6 +165,8 @@ export async function readLayoutSettingsSourceTx(
     branding,
     modules: values.get(SETTING_KEY_MODULES),
     portalFeatures: values.get(SETTING_KEY_PORTAL_FEATURES),
+    access: values.get(SETTING_KEY_ACCESS),
+    clientLayout: values.get(SETTING_KEY_CLIENT_LAYOUT),
     account: await readAccountDisplayTx(tx, ctx),
   };
 }
@@ -165,6 +177,8 @@ export async function readLayoutSettingsSourceTx(
 // Request) ist cache() wirkungslos; jeder Aufruf liest dann frisch.
 interface LayoutRequestScope {
   source?: Promise<LayoutSettingsSource>;
+  /** Ergebnis von `source`, sobald es vorliegt. */
+  loaded?: LayoutSettingsSource;
 }
 
 const layoutRequestScope = cache(
@@ -181,9 +195,22 @@ function remember(
 ): Promise<LayoutSettingsSource> {
   // Ein abgelehnter Promise, den (noch) niemand awaited, darf kein
   // unhandledRejection auslösen; Konsumenten sehen den Fehler trotzdem.
-  source.catch(() => undefined);
+  source.then(
+    (loaded) => {
+      scope.loaded = loaded;
+    },
+    () => undefined,
+  );
   scope.source = source;
   return source;
+}
+
+/**
+ * Layout-Rohwerte, wenn sie in dieser Anfrage schon vorliegen. Wartet nie: Wer eine
+ * Transaktion hält, darf nicht auf eine zweite Verbindung aus dem Pool warten.
+ */
+export function loadedLayoutSettings(ctx: TenantContext): LayoutSettingsSource | undefined {
+  return scopeFor(ctx).loaded;
 }
 
 /** Layout-Rohwerte der Anfrage; höchstens eine Transaktion je Request und Akteur. */
@@ -214,6 +241,8 @@ export async function readLayoutSettingsSourceWith<T>(
   }
   const combined = withTenantContext(ctx, async (tx) => {
     const source = await readLayoutSettingsSourceTx(tx, ctx);
+    // Schon `extra` und alle, die nur die Einstellungen brauchen, können sie nutzen.
+    scope.loaded = source;
     return { source, extra: await extra(tx) };
   });
   remember(

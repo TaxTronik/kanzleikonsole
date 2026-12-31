@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF uebermittlung_id ON public.elster_uebermittlung_ereignis FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('uebermittlung_id', 'elster_uebermittlung');

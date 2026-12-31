@@ -17,16 +17,17 @@ CREATE OR REPLACE FUNCTION app.notification_staff_can_access_client(p_tenant_id 
  STABLE SECURITY DEFINER
  SET search_path TO 'pg_catalog', 'pg_temp'
 AS $function$
-  SELECT p_tenant_id = app.current_tenant_id()
-         AND p_staff_id = app.current_actor_id()
-         AND EXISTS (
+  -- Bedingungen in der Abfrage: Ohne Kontext hieße es sonst NULL statt FALSE.
+  SELECT EXISTS (
     SELECT 1
       FROM public."staff_user" staff
       JOIN public."client" client
         ON client."id" = p_client_id
        AND client."tenant_id" = p_tenant_id
      WHERE staff."id" = p_staff_id
+       AND staff."id" = app.current_actor_id()
        AND staff."tenant_id" = p_tenant_id
+       AND staff."tenant_id" = app.current_tenant_id()
        AND staff."active" = TRUE
        AND staff."account_kind" = 'STAFF'::public."staff_account_kind"
        AND (
@@ -70,13 +71,14 @@ CREATE OR REPLACE FUNCTION app.notification_staff_actor_is_active(p_tenant_id uu
  STABLE SECURITY DEFINER
  SET search_path TO 'pg_catalog', 'pg_temp'
 AS $function$
-  SELECT p_tenant_id = app.current_tenant_id()
-         AND p_staff_id = app.current_actor_id()
-         AND EXISTS (
+  -- Bedingungen in der Abfrage: Ohne Kontext hieße es sonst NULL statt FALSE.
+  SELECT EXISTS (
     SELECT 1
       FROM public."staff_user" staff
      WHERE staff."id" = p_staff_id
+       AND staff."id" = app.current_actor_id()
        AND staff."tenant_id" = p_tenant_id
+       AND staff."tenant_id" = app.current_tenant_id()
        AND staff."active" = TRUE
        AND staff."account_kind" = 'STAFF'::public."staff_account_kind"
   )

@@ -1,0 +1,26 @@
+id: FK-EXC-20261229-304
+date: '2026-12-29'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/_data.ts
+  - apps/web/src/server/audit/client-scope.ts
+  - apps/web/src/server/inbox/queries.ts
+  - packages/db/prisma/migrations/20261230233500_zaehlung_aus_dem_index/migration.sql
+  - packages/db/prisma/schema.prisma
+rule_ids:
+  - ACCESS-CLIENT-MODE-001
+  - AUDIT-HASH-CHAIN-001
+  - DOC-PORTAL-SHARING-001
+  - PORTAL-INBOX-SUBMISSION-001
+reason: >-
+  Zwei Indizes tragen zusätzlich die Mandanten-ID, damit die Zähler der Startseite für offene
+  Anforderungen und Telefonzettel ohne Tabellenzugriff auskommen. Die Akte zählt offene
+  Änderungsanträge mit den Kopfdaten und ihre Dokumente aus der ersten Seite, wenn diese alle
+  enthält. Die Mandantenpost sucht offene Anlagen über die Mandanten der gezeigten Vorgänge.
+  Angezeigte Zahlen, Dokumente, Ereignisse und Zugriffsregeln sind unverändert. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/__tests__/data.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/__tests__/anweisungen-db.test.tsx
+  - apps/web/src/server/inbox/__tests__/queries.test.ts
+  - apps/web/src/app/staff/(protected)/dashboard/__tests__/recent-activity-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

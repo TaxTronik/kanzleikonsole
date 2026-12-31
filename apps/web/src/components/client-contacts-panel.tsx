@@ -38,7 +38,7 @@ export interface ContactActions {
     loaded: ContactFields;
   }) => Promise<ActionResult>;
   rotateIcalToken: (input: { contactId: string; clientId: string }) => Promise<ActionResult>;
-  sendLoginLink: (input: { contactId: string; clientId: string }) => Promise<ActionResult>;
+  sendLoginLink: (input: { contactId: string; clientId: string }) => Promise<InviteResult>;
 }
 
 interface Contact extends ContactFields {
@@ -271,7 +271,7 @@ function ContactRow({
 }) {
   const [confirmRotate, setConfirmRotate] = useState(false);
   const [confirmLoginLink, setConfirmLoginLink] = useState(false);
-  const [loginLinkSent, setLoginLinkSent] = useState(false);
+  const [delivery, setDelivery] = useState<LoginLinkDelivery | null>(null);
   return (
     <li className="px-5 py-3 flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0 flex-1 grid grid-cols-3 gap-4 items-center">
@@ -310,7 +310,7 @@ function ContactRow({
         <button
           type="button"
           onClick={() => {
-            setLoginLinkSent(false);
+            setDelivery(null);
             setConfirmLoginLink(true);
           }}
           disabled={Boolean(loginLinkBlocked)}
@@ -339,7 +339,7 @@ function ContactRow({
           </button>
         </ActionForm>
       </div>
-      {loginLinkSent && <LoginLinkNotice delivery="sent" className="basis-full" />}
+      {delivery && <LoginLinkNotice delivery={delivery} className="basis-full" />}
       {confirmLoginLink && (
         <ConfirmModal
           title="Login-Link senden"
@@ -348,7 +348,7 @@ function ContactRow({
           busyLabel="Sendet…"
           onConfirm={async () => {
             const result = await actions.sendLoginLink({ contactId: contact.id, clientId });
-            if (result.ok) setLoginLinkSent(true);
+            if (result.ok) setDelivery(result.loginLink ?? null);
             return result;
           }}
           onClose={() => setConfirmLoginLink(false)}

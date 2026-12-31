@@ -53,6 +53,7 @@ type LockedDocumentVisibility = {
   clientId: string | null;
   deletedAt: Date | null;
   gwgDestroyedAt: Date | null;
+  sharedWithClientAt: Date | null;
 };
 
 /**
@@ -73,7 +74,8 @@ async function lockDocumentVisibility(
       d.classification::text AS classification,
       d.client_id AS "clientId",
       d.deleted_at AS "deletedAt",
-      d.gwg_destroyed_at AS "gwgDestroyedAt"
+      d.gwg_destroyed_at AS "gwgDestroyedAt",
+      d.shared_with_client_at AS "sharedWithClientAt"
     FROM document d
     WHERE d.id = ${documentId}::uuid
       AND d.tenant_id = ${tenantId}::uuid
@@ -135,16 +137,16 @@ async function softDeleteDocumentTx(
     where: { id: documentId },
     data: { deletedAt: new Date(), deletedByStaff: staffId, deleteReason: reason },
   });
-  const unlinkedResearchResults = await tx.riskResearchResult.updateMany({
-    where: { shelfDocumentId: documentId },
-    data: { shelfDocumentId: null },
-  });
+  // Auch Ergebnisse ohne Zuordnung, die nur die Leitung liest.
+  const [unlinked] = await tx.$queryRaw<Array<{ count: number }>>`
+    SELECT app.release_research_shelf_link(${documentId}::uuid) AS count
+  `;
   await audit(tx, actor, {
     action: 'document.delete',
     resourceType: 'document',
     resourceId: documentId,
     before: { title: doc.title, classification: doc.classification, deleted: false },
-    after: { deleted: true, reason, unlinkedResearchResults: unlinkedResearchResults.count },
+    after: { deleted: true, reason, unlinkedResearchResults: unlinked?.count ?? 0 },
   });
   return { clientId: doc.clientId };
 }
@@ -180,12 +182,7 @@ export async function softDeleteDocumentsAction(
       lockBlock: async (tx, block) => {
         await lockDocumentRows(tx, g.tenantId, block);
         await tx.$queryRaw`
-          SELECT id
-            FROM risk_research_result
-           WHERE tenant_id = ${g.tenantId}::uuid
-             AND shelf_document_id = ANY(${block.map(({ id }) => id)}::uuid[])
-           ORDER BY id
-             FOR UPDATE
+          SELECT app.lock_research_shelf_links(${block.map(({ id }) => id)}::uuid[])::text
         `;
       },
     },
@@ -281,7 +278,8 @@ const ShareSchema = z.object({
  * Mandanten-Freigabe setzen/zurückziehen (Einzel- und Bulk-Action). Nur
  * Mandanten-Dokumente (client_id gesetzt) sind freigebbar — kanzlei-interne
  * Dateien haben keinen Portal-Empfänger. shared_with_client_at = NULL →
- * privat, gesetzt → im Mandantenportal sichtbar.
+ * privat, gesetzt → im Mandantenportal sichtbar. Der gleiche Stand schreibt
+ * nichts: Zeit und Person der ersten Freigabe sind der Nachweis.
  */
 async function setDocumentShareTx(
   tx: TxClient,
@@ -291,16 +289,15 @@ async function setDocumentShareTx(
   share: boolean,
 ): Promise<{ clientId: string }> {
   const { tenantId, staffId } = actor;
-  const d = await tx.document.findFirst({
-    where: { id: documentId, tenantId, deletedAt: null },
-    select: { clientId: true, sharedWithClientAt: true },
-  });
-  if (!d) throw new ActionError('Dokument nicht gefunden.');
+  const d = await lockDocumentVisibility(tx, documentId, tenantId);
+  if (!d || d.deletedAt) throw new ActionError('Dokument nicht gefunden.');
   if (!d.clientId) {
     throw new ActionError('Nur Mandanten-Dokumente können freigegeben werden.');
   }
   // Freigabe ans Portal ist besonders sensibel → Ventil zwingend.
   await assertAccess(d.clientId);
+  const shared = d.sharedWithClientAt !== null;
+  if (shared === share) return { clientId: d.clientId };
   await tx.document.update({
     where: { id: documentId },
     data: {
@@ -312,7 +309,7 @@ async function setDocumentShareTx(
     action: share ? 'document.share' : 'document.unshare',
     resourceType: 'document',
     resourceId: documentId,
-    before: { shared: d.sharedWithClientAt != null },
+    before: { shared },
     after: { shared: share },
   });
   return { clientId: d.clientId };

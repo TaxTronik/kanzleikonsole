@@ -82,7 +82,7 @@ Aktueller Akteur, gebundener Fachvorgang, geprüfte Auswahl und der in der Entsc
 
 ## Entscheidungslogik
 
-Der unveränderliche Stand enthält Bescheidänderungszeit, Erklärung, Betrag, Fristvorschlag sowie Dokument- und Versions-ID mit SHA-256. Der Download liefert genau diese Fassung mit Hashprüfung, bei geschützten Dokumenten aus der gespeicherten Storage-Version. Bescheide der Schutzstufe Ohne liegen im nicht versionierten Bucket und haben keine. Die normale Portalanforderung verweist auf die gesonderte Kontaktansicht; andere Kontakte desselben Mandats erhalten weder die persönliche Rückfrage noch ein Antwortrecht.
+Der unveränderliche Stand enthält Bescheidänderungszeit, Erklärung, Betrag, Fristvorschlag sowie Dokument- und Versions-ID mit SHA-256. Der Download liefert genau diese Fassung mit Hashprüfung, bei geschützten Dokumenten aus der gespeicherten Storage-Version. Ältere Bescheide der Schutzstufe Ohne haben keine, weil ihr Bucket erst seit dem 30. Dezember 2026 versioniert ist. Die normale Portalanforderung verweist auf die gesonderte Kontaktansicht; andere Kontakte desselben Mandats erhalten weder die persönliche Rückfrage noch ein Antwortrecht.
 
 Mit der Rückfrage entsteht im selben Commit derselbe Versandauftrag wie bei jeder anderen Anforderung (`MAIL-OUTBOX-001`, Anlass `request-opened`), höchstens einer je Rückfrage. Die Mail geht wie dort an die bestätigten Kontakte des Mandanten. Sie nennt nur den neutralen Titel und Text der Anforderung mit dem Link ins Portal, weder Bescheid, Betrag und Frist noch die Erläuterung; wer antworten darf, steht im Text. Wird die Rückfrage vor dem Versand zurückgezogen, entfällt die Mail (interne Produktentscheidung, ungeprüfter Entwurf).
 

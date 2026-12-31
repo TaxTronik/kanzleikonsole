@@ -22,9 +22,9 @@ const m = vi.hoisted(() => {
   };
 });
 
+vi.mock('@/server/auth/staff-gate', () => ({ requireStaffSession: m.requireStaffSession }));
 vi.mock('@/server/auth/rbac', () => ({
   ForbiddenError: m.ForbiddenError,
-  requireStaffSession: m.requireStaffSession,
   assertClientAccessTx: async (...args: unknown[]) => {
     if (!(await m.canAccessClientTx(...args)))
       throw new m.ForbiddenError('Kein Zugriff auf diesen Mandanten.');

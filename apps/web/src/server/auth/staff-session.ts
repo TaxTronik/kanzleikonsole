@@ -17,6 +17,7 @@ import { newSessionIssueTime } from './session-issued-at';
 import type { StaffAuthMethod } from './staff-auth-state';
 
 export const staffSessionFactory = createSessionFactory({
+  prozess: 'kanzlei',
   cookieName: STAFF_SESSION_COOKIE,
   cookieBase: STAFF_SESSION_COOKIE_BASE,
   secure: USE_SECURE_COOKIES,

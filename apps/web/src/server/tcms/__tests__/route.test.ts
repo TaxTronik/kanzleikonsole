@@ -101,13 +101,8 @@ import {
 } from '@taxtronik/tcms-client';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
 import { TcmsAkteurVerweigert } from '../akteur';
-import {
-  tcmsMandantRoute,
-  tcmsPortalRoute,
-  tcmsRouteLesen,
-  type TcmsMandantRoute,
-  type TcmsPortalRoute,
-} from '../route';
+import { tcmsMandantRoute, tcmsRouteLesen, type TcmsMandantRoute } from '../route';
+import { tcmsPortalRoute, type TcmsPortalRoute } from '../portal-route';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
 const STAFF = '22222222-2222-4222-8222-222222222222';

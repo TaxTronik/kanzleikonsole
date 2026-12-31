@@ -157,7 +157,9 @@ describe('Pendelordner: fachliche Texte und Bestätigungen', () => {
     expect(screen.getByText('1 abgeschlossen')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Neu' }));
-    expect(screen.getByTitle('Erwartete Rückgabe').getAttribute('name')).toBe('expectedReturnAt');
+    expect(screen.getByLabelText('Erwartete Rückgabe').getAttribute('name')).toBe(
+      'expectedReturnAt',
+    );
   });
 
   it('bestätigt das Löschen mit fachlicher Rückfrage', async () => {

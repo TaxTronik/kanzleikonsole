@@ -17,7 +17,7 @@ vi.mock('@/server/settings/portal-instanz-name', () => ({
   readPortalInstanzName: async () => 'Muster Steuerberatung',
 }));
 vi.mock('@/server/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
-vi.mock('@/server/tcms/seite', () => ({
+vi.mock('@/server/tcms/portal-seite', () => ({
   tcmsPortalSeite: h.seite,
   tcmsLesen: h.lesen,
   tcmsNamenLesen: h.namen,
@@ -40,7 +40,7 @@ const SEITE = {
   session: { user: { tenantId: DEMO.tenant, contactId: DEMO.jana, clientId: DEMO.talwind } },
   akteur: {},
   mandantId: DEMO.talwind,
-  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH', datevNo: null },
+  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH' },
 };
 
 beforeEach(() => {
@@ -141,7 +141,7 @@ describe('Tax-CMS im Portal', () => {
   });
 });
 
-// kk-tcms-qual (s9-Rest): Aufgaben und Meldungen der Übersicht bleiben isoliert.
+// Aufgaben und Meldungen der Übersicht bleiben isoliert.
 describe('Tax-CMS im Portal – Richtungsisolation', () => {
   it('Übersicht mit Aufgaben und Meldungen', async () => {
     const daten = markiert(

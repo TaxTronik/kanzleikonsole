@@ -117,7 +117,7 @@ function AnlagenFeld({
 interface MeldungFormularProps {
   aktion: TcmsFormAktion;
   /**
-   * Idempotenzschlüssel dieser Meldung (kk-tcms-s10nach, TCMS s10), vom Server
+   * Idempotenzschlüssel dieser Meldung (TCMS s10), vom Server
    * für die erste Darstellung (und ohne JavaScript). Im Browser erzeugt jedes
    * Einhängen des Formulars einen eigenen Schlüssel – auch wenn die Seite aus
    * dem Verlauf (Zurück) mit alten Props kommt; erneutes Absenden desselben
@@ -195,7 +195,7 @@ function MeldungEingaben({
   const id = useId();
   // E21: Name der Instanz aus dem Portal-Layout (InstanzNameProvider).
   const instanzName = useInstanzName();
-  const { ergebnis, laeuft, onSubmit } = useTcmsFormular(aktion, { zuruecksetzen: false });
+  const { ergebnis, laeuft, formular } = useTcmsFormular(aktion, { zuruecksetzen: false });
   const [typ, setTyp] = useState<string | null>(null);
   const [titel, setTitel] = useState('');
   const [beschreibung, setBeschreibung] = useState('');
@@ -214,7 +214,7 @@ function MeldungEingaben({
   const grund = sperrGrund({ darf, sperrHinweis, problem, bereit });
 
   return (
-    <form onSubmit={onSubmit} className="space-y-4" aria-label="Ereignis melden">
+    <form {...formular} className="space-y-4" aria-label="Ereignis melden">
       <ShownClientField />
       <input type="hidden" name="idempotenzSchluessel" value={idempotenzSchluessel} />
       <fieldset disabled={!darf || laeuft} className="space-y-4 min-w-0">

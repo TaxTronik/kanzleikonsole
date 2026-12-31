@@ -407,7 +407,7 @@ test(
     const file = privat();
     assert.equal(
       rotation('beginnen', file, 'token', ALT, NEU, JETZT).stdout,
-      `token prepared ${ALT} ${NEU} ${JETZT} \n`,
+      `token prepared ${ALT} ${NEU} ${JETZT} kanzlei \n`,
     );
     assert.equal(readFileSync(file, 'utf8'), zustand('token', 'prepared'));
     assert.equal(statSync(file).mode & 0o777, 0o600);
@@ -415,13 +415,51 @@ test(
     assert.equal(readFileSync(file, 'utf8'), zustand('token', 'published'));
     assert.equal(
       rotation('weiter', file, 'dienst', 'switched', SPAETER).stdout,
-      `token switched ${ALT} ${NEU} ${JETZT} ${SPAETER}\n`,
+      `token switched ${ALT} ${NEU} ${JETZT} kanzlei ${SPAETER}\n`,
     );
     assert.equal(readFileSync(file, 'utf8'), zustand('token', 'switched', { seit: SPAETER }));
     assert.equal(rotation('beenden', file, 'dienst').status, 0);
     assert.equal(existsSync(file), false);
   },
 );
+
+test('eine Rotation gehoert einem Aufrufer, ohne Angabe der Kanzlei', nurUnix, () => {
+  const portal = (phase, seit) =>
+    zustand('key', phase, { alt: 'a', neu: 'b', seit }).replace(
+      'kind=key\n',
+      'kind=key\ncaller=portal\n',
+    );
+  const file = privat();
+  assert.equal(
+    rotation('beginnen', file, 'key', 'a', 'b', JETZT, 'portal').stdout,
+    `key prepared a b ${JETZT} portal \n`,
+  );
+  assert.equal(readFileSync(file, 'utf8'), portal('prepared'));
+  assert.equal(rotation('weiter', file, 'dienst', 'published', SPAETER).status, 0);
+  assert.equal(
+    rotation('weiter', file, 'dienst', 'switched', SPAETER).stdout,
+    `key switched a b ${JETZT} portal ${SPAETER}\n`,
+  );
+  assert.equal(readFileSync(file, 'utf8'), portal('switched', SPAETER));
+
+  // Ein Zustand aus der Zeit vor dem Portalzugang gehoert der Kanzlei.
+  assert.equal(
+    rotation('lesen', privat(zustand('token', 'published')), 'dienst').stdout,
+    `token published ${ALT} ${NEU} ${JETZT} kanzlei \n`,
+  );
+
+  const vorbereitet = privat(portal('prepared'));
+  const fremd = rotation('beginnen', vorbereitet, 'key', 'a', 'b', JETZT);
+  assert.equal(fremd.status, 1);
+  assert.equal(fremd.stdout, 'fuer einen anderen Aufrufer vorbereitet (portal)\n');
+  assert.equal(readFileSync(vorbereitet, 'utf8'), portal('prepared'));
+
+  assert.equal(rotation('beginnen', privat(), 'key', 'a', 'b', JETZT, 'taxpilot').status, 2);
+  const unbekannt = portal('prepared').replace('caller=portal', 'caller=taxpilot');
+  assert.equal(rotation('lesen', privat(unbekannt), 'dienst').stdout, 'ungueltig\n');
+  const doppelt = `${portal('prepared')}caller=kanzlei\n`;
+  assert.equal(rotation('lesen', privat(doppelt), 'dienst').stdout, 'beschaedigt (caller)\n');
+});
 
 test('der Code-Schluessel wartet schon ab published', nurUnix, () => {
   const file = privat();

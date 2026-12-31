@@ -105,29 +105,27 @@ export const klagefristen: KontrollbuchQuelle<Row, Prisma.TaxNoticeWhereInput, B
     const basis: Prisma.TaxNoticeWhereInput = { klageDeadline: { not: null } };
     const fenster = k.nurOffene ? offen : { OR: [offen, erledigt] };
     return {
-      fenster: { ...basis, ...fenster, ...k.visibleClient },
-      offen: {
+      fenster: k.sichtbar({ ...basis, ...fenster }),
+      offen: k.sichtbar({
         ...basis,
         ...offen,
         ...(lateIds.length ? { id: { notIn: lateIds } } : {}),
-        ...k.visibleClient,
-      },
+      }),
       offenVorbehalt: lateIds.length
-        ? { ...basis, ...offen, id: { in: lateIds }, ...k.visibleClient }
+        ? k.sichtbar({ ...basis, ...offen, id: { in: lateIds } })
         : null,
       // Wie bei den Einspruchsfristen: Disposition ohne fristgerechte Einreichung
       // ist sicher erledigt; eine laut Vorabfrage fristgerechte entscheidet toEintrag.
       erledigt: k.nurOffene
         ? null
-        : {
+        : k.sichtbar({
             ...basis,
             ...rueckschau,
             AND: [ohneFristgerechteEinlegung, dispositionVorhanden(vorab.ohneBegruendung)],
-            ...k.visibleClient,
-          },
+          }),
       erledigtVorbehalt: k.nurOffene
         ? null
-        : { ...basis, ...rueckschau, ...fristgerechtEingelegt, ...k.visibleClient },
+        : k.sichtbar({ ...basis, ...rueckschau, ...fristgerechtEingelegt }),
     };
   },
   query: (tx, where, seite) =>

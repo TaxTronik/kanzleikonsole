@@ -1,6 +1,7 @@
 // Fachkatalog: PORTAL-INBOX-SUBMISSION-001, DOC-UPLOAD-JOURNAL-001.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { portalUrl } from './helpers/adressen';
 import { loginAsAdmin } from './helpers/auth';
 import { gotoReady } from './helpers/page-ready';
 import { loginAsMandant } from './helpers/portal-auth';
@@ -88,7 +89,7 @@ test.describe('Sicherer Mandantenposteingang', () => {
 
     // Der Seed aktiviert clientInbox nur fuer den synthetischen Testtenant.
     await expect(page.getByRole('link', { name: 'Nachrichten', exact: true })).toBeVisible();
-    await gotoReady(page, '/portal/inbox');
+    await gotoReady(page, portalUrl('/portal/inbox'));
     await expect(page.getByRole('heading', { name: 'Nachrichten', exact: true })).toBeVisible();
     // E21 (TENANT-DISPLAY-NAME-001): die Schaltfläche nennt den Namen der Instanz;
     // 29-instanzname.spec.ts prüft den genauen Namen aus der Datenbank.
@@ -125,7 +126,7 @@ test.describe('Sicherer Mandantenposteingang', () => {
       }),
     ).toBeVisible({ timeout: 20_000 });
 
-    await gotoReady(page, '/portal/inbox');
+    await gotoReady(page, portalUrl('/portal/inbox'));
     await expect(portalThreadLink(page, subject)).toBeVisible();
 
     await page.setViewportSize({ width: 320, height: 800 });
@@ -207,7 +208,7 @@ test.describe('Sicherer Mandantenposteingang', () => {
     });
 
     await loginAsMandant(page, request);
-    await gotoReady(page, '/portal/inbox/new');
+    await gotoReady(page, portalUrl('/portal/inbox/new'));
     await page.getByLabel('Betreff').fill(subject);
     await page.getByLabel('Nachricht').fill('Unterlagen anbei.');
     await page

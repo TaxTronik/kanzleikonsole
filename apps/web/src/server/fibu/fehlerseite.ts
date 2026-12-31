@@ -12,7 +12,7 @@ import 'server-only';
 // Abruf (fetch, Bild) erhält weiter JSON.
 //
 // Die Seite enthält keine Skripte und nur maskierten Text. Es gilt die CSP des
-// Proxys wie auf jeder Seite (eine eigene der Route käme nicht an).
+// Proxys oder die von `mitDateiCsp`; beide erlauben die Stile im Kopf.
 // =============================================================================
 
 import { escapeHtml } from '@/lib/markdown-safety';

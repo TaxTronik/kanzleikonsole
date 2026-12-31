@@ -382,7 +382,11 @@ export const FESTSCHREIBUNG: Record<string, Einordnung> = {
 
 /** Tabellen mit werfendem UPDATE-Trigger, aber ohne Fall; mit Grund. */
 export const OHNE_FESTSCHREIBUNGSFALL: Record<string, string> = {
+  appointment_request: 'Begrenzt nur Kontakte; angriff-kontakt-spalten.',
+  bwa_plan: 'Begrenzt nur Kontakte; angriff-kontakt-spalten.',
+  client_contact: 'Begrenzt nur Kontakte am eigenen Profil; client-contact-self-update.',
   document: 'Schutz hängt an Verweisen: document-mandate-artifact-flag, fibu-document-reference.',
+  document_folder: 'Prüft nur, dass Ordner und Unterordner im selben Bereich liegen.',
   gwg_onboarding_invite: 'Prüft den Bezug zur Prüfung; gesperrt nur während einer Vernichtung.',
   gwg_person_link: 'Prüft nur, dass beide Anker zur Kanzlei gehören.',
   mandate_offboarding_document: 'Folgt der Übergabe; mandate-handover-checks.',
@@ -398,6 +402,7 @@ export const OHNE_FESTSCHREIBUNGSFALL: Record<string, string> = {
   request_template: 'Prüft nur die verknüpften Leitfäden.',
   staff_permission: 'Prüft nur, dass ein Prüferkonto keine Rechte erhält.',
   tax_deadline: 'Schützt den Verlauf verwaister Benachrichtigungen; eigener Test im Worker.',
+  tenant_setting: 'Hält nur Kanzlei und Schlüssel fest; personal-und-kanzlei-rls.',
   workflow_dependency: 'Prüft Bezug, Zeitraum und Kreise.',
   workflow_instance: 'Prüft den Bezug des Kontakts und der Abhängigkeiten.',
   workflow_step: 'Prüft nur die verknüpften Leitfäden.',

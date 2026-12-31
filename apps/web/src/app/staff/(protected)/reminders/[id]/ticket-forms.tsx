@@ -59,7 +59,6 @@ export function LinkedTicketForm(props: FormProps) {
           try {
             const result = await cloneReminderAction({
               id: props.reminderId,
-              alsNachfrage: false,
               alsVerknuepftesTicket: true,
               dueDate: due,
               subject: subject.trim(),

@@ -1,9 +1,9 @@
 'use server';
 
 import { z } from 'zod';
-import type { Prisma } from '@prisma/client';
 import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
+import { wunschtermine } from '@/lib/wunschtermine';
 import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { notify } from '@/server/notifications/service';
 import {
@@ -720,8 +720,7 @@ export async function acceptAppointmentRequestAction(input: {
         );
       }
 
-      const slots = req.proposedSlots as Array<{ startsAt: string; endsAt: string }>;
-      const slot = slots[parsed.data.slotIndex];
+      const slot = wunschtermine(req.proposedSlots)[parsed.data.slotIndex];
       if (!slot) throw new ActionError('Ungültiger Slot.');
       // Slots sind zeitzonenlose Berlin-Wanduhr-Strings (Portal-Eingabe) —
       // als Berlin→UTC konvertieren, konsistent zu parseLocal.
@@ -742,7 +741,7 @@ export async function acceptAppointmentRequestAction(input: {
         where: { id: req.id, status: 'PENDING' },
         data: {
           status: 'ACCEPTED',
-          acceptedSlot: slot as unknown as Prisma.InputJsonValue,
+          acceptedSlot: slot,
           decidedByStaff: staffId,
           decidedAt: new Date(),
         },

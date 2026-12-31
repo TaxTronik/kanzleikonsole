@@ -2,11 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   upsert: vi.fn(),
+  tenants: [] as string[],
   log: { warn: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock('@/server/db/prisma-owner', () => ({
-  prismaOwner: { storageOrphan: { upsert: h.upsert } },
+vi.mock('@taxtronik/db/tenant-context', () => ({
+  withSystemContext: async (tenantId: string, fn: (tx: object) => unknown) => {
+    h.tenants.push(tenantId);
+    return fn({ storageOrphan: { upsert: h.upsert } });
+  },
 }));
 vi.mock('@/server/db/prisma-bytes', () => ({ prismaBytes: (value: unknown) => value }));
 vi.mock('@/server/logger', () => ({ log: h.log }));
@@ -30,6 +34,7 @@ function commit(overrides: Record<string, unknown> = {}) {
 describe('storage compensation', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    h.tenants.length = 0;
     h.upsert.mockResolvedValue({});
   });
 
@@ -53,6 +58,7 @@ describe('storage compensation', () => {
         }),
       }),
     );
+    expect(h.tenants).toEqual(['tenant-1']);
   });
 
   it('journalisiert mit vollständiger Objektidentität und setzt einen alten Abschluss zurück', async () => {

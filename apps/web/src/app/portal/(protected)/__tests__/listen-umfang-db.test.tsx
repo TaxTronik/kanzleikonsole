@@ -1,8 +1,10 @@
 // Fachkatalog: ACCESS-TENANT-RLS-001, CLIENT-FEEDBACK-001
 //
-// Umfang der Portallisten gegen PostgreSQL mit der App-Rolle im Kontext des Kontakts:
+// Umfang der Portallisten gegen PostgreSQL mit der Portalrolle im Kontext des Kontakts:
 // Offenes steht vor Erledigtem und fehlt nie, Älteres bleibt über die Seitennavigation
-// erreichbar. Ersetzt sind Sitzung und Browserteile.
+// erreichbar. Was ein Kontakt ohne Mengengrenze anlegt, lädt keine Seite ganz (docs/adr/0027).
+// Ersetzt sind Sitzung und Browserteile.
+import '@taxtronik/db/testing/portalprozess';
 import { randomUUID } from 'node:crypto';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -28,13 +30,20 @@ vi.mock('../appointments/ical-subscribe', () => ({ IcalSubscribe: () => null }))
 import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import { openPortalFixture } from '@taxtronik/db/testing/gwg-fixture';
 import { underPortalLayout } from '@/__tests__/portal-layout';
+import { PAYROLL_SCHEMA } from '@/server/payroll/definition';
 import AppointmentsPage from '../appointments/page';
+import BwaPage from '../bwa/page';
 import HandoversPage from '../handovers/page';
 import InteractionsPage from '../interactions/page';
+import PayrollPage from '../payroll/page';
+import RequestPage from '../requests/[id]/page';
 import StammdatenPage from '../stammdaten/page';
 
 type Suche = Record<string, string | undefined>;
-type Seite = (props: { searchParams: Promise<Suche> }) => Promise<ReactNode>;
+type Seite = (props: {
+  params: Promise<Suche>;
+  searchParams: Promise<Suche>;
+}) => Promise<ReactNode>;
 
 const nummer = (i: number) => String(i + 1).padStart(3, '0');
 const minute = (i: number) => new Date(Date.UTC(2026, 0, 1, 0, i));
@@ -48,7 +57,8 @@ dbSuite('Umfang der Portallisten', () => {
   let basis!: { tenantId: string; clientId: string };
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     const suffix = randomUUID();
     const { id: tenantId } = await owner.tenant.create({
       data: { slug: `portallisten-${suffix}`, name: 'Kanzlei Beispiel' },
@@ -57,8 +67,18 @@ dbSuite('Umfang der Portallisten', () => {
       data: {
         tenantId,
         key: 'modules',
-        value: { appointments: true, handovers: true, workflows: true, feedbackSurveys: true },
+        value: {
+          appointments: true,
+          bwa: true,
+          handovers: true,
+          workflows: true,
+          feedbackSurveys: true,
+          payrollIntake: true,
+        },
       },
+    });
+    await owner.tenantSetting.create({
+      data: { tenantId, key: 'portal.features', value: { bwaView: true, bwaPlanning: true } },
     });
     staffId = (
       await owner.staffUser.create({
@@ -87,9 +107,19 @@ dbSuite('Umfang der Portallisten', () => {
     await Promise.all([owner.$disconnect(), app.$disconnect()]);
   });
 
-  const zeige = async (Page: unknown, suche: Suche = {}) =>
+  const zeige = async (Page: unknown, suche: Suche = {}, pfad: Suche = {}) =>
     renderToStaticMarkup(
-      await underPortalLayout((Page as Seite)({ searchParams: Promise.resolve(suche) })),
+      await underPortalLayout(
+        (Page as Seite)({
+          params: Promise.resolve(pfad),
+          searchParams: Promise.resolve(suche),
+        }),
+      ),
+    );
+  /** Gezeigt sind die Einträge „Wort <von>“ bis „Wort <bis>“ in dieser Folge. */
+  const zeigtReihe = (html: string, wort: string, von: number, bis: number) =>
+    expect(html.match(new RegExp(`${wort} \\d{3}`, 'g'))).toEqual(
+      reihe(bis - von + 1).map((i) => `${wort} ${nummer(von - 1 + i)}`),
     );
 
   it('Termine: alte offene Anfrage zuerst, entschiedene über alle Seiten', async () => {
@@ -184,6 +214,110 @@ dbSuite('Umfang der Portallisten', () => {
     expect(erste).toContain('1–25 von 101');
     const letzte = await zeige(InteractionsPage, { page: '5' });
     expect(letzte).toContain('Antwortzeitraum beendet');
+  });
+
+  it('Anforderung: die neuesten 200 Antworten, älteste zuerst', async () => {
+    const id = randomUUID();
+    await ohneSchutztrigger(async (tx) => {
+      await tx.request.create({
+        data: { ...basis, id, title: 'Belege', description: 'x', createdByStaff: staffId },
+      });
+      await tx.requestResponse.createMany({
+        data: reihe(201).map((i) => ({
+          requestId: id,
+          authorType: 'CLIENT_CONTACT' as const,
+          authorId: contactId,
+          message: `Beitrag ${nummer(i)}`,
+          createdAt: minute(i),
+        })),
+      });
+    });
+    const html = await zeige(RequestPage, {}, { id });
+    zeigtReihe(html, 'Beitrag', 2, 201);
+    expect(html).toContain('Angezeigt werden die 200 neuesten von 201.');
+  });
+
+  it('BWA: höchstens 100 Planungen, die der Kanzlei gehen vor', async () => {
+    await owner.bwaPeriod.create({
+      data: {
+        ...basis,
+        periodType: 'YEAR',
+        periodKey: '2025',
+        fromDate: new Date('2025-01-01'),
+        toDate: new Date('2025-12-31'),
+        source: 'ADDISON',
+        importedById: staffId,
+      },
+    });
+    await ohneSchutztrigger((tx) =>
+      tx.bwaPlan.createMany({
+        data: [
+          {
+            ...basis,
+            name: 'Planung der Kanzlei',
+            year: 2026,
+            createdBy: staffId,
+            createdByType: 'STAFF',
+            updatedAt: new Date('2025-01-01'),
+          },
+          ...reihe(100).map((i) => ({
+            ...basis,
+            name: `Entwurf ${nummer(i)}`,
+            year: 2027,
+            createdBy: contactId,
+            createdByType: 'CLIENT_CONTACT',
+            updatedAt: minute(i),
+          })),
+        ],
+      }),
+    );
+    const html = await zeige(BwaPage);
+    // Die zuletzt geänderte steht oben; jeder Name steht auch in der Beschriftung des Kästchens.
+    expect([...new Set(html.match(/Entwurf \d{3}/g))]).toEqual(
+      reihe(99).map((i) => `Entwurf ${nummer(99 - i)}`),
+    );
+    expect(html).toContain('Planung der Kanzlei');
+    expect(html).toContain(
+      'Angezeigt werden die 100 neuesten von 101. Planungen der Kanzlei gehen vor.',
+    );
+  });
+
+  it('Lohnanlagen: höchstens so viele, wie ein Vorgang annimmt', async () => {
+    const intakeId = randomUUID();
+    await ohneSchutztrigger(async (tx) => {
+      await tx.payrollIntake.create({
+        data: {
+          ...basis,
+          id: intakeId,
+          employeeLabel: 'Anna Muster',
+          schemaSnapshot: PAYROLL_SCHEMA,
+          expiresAt: new Date('2099-01-01'),
+          createdByStaff: staffId,
+        },
+      });
+      await tx.payrollEmployerGrant.create({
+        data: { tenantId: basis.tenantId, intakeId, contactId },
+      });
+      await tx.payrollAttachment.createMany({
+        data: reihe(61).map((i) => ({
+          tenantId: basis.tenantId,
+          intakeId,
+          audience: 'EMPLOYER',
+          uploadedBy: contactId,
+          revision: 0,
+          filename: `Anlage ${nummer(i)}`,
+          mimeType: 'application/pdf',
+          storageBucket: 'general',
+          storageKey: `tenants/${basis.tenantId}/none/2026/12/${randomUUID()}.bin`,
+          sha256: 'a'.repeat(64),
+          sizeBytes: 1n,
+          createdAt: minute(i),
+        })),
+      });
+    });
+    const html = await zeige(PayrollPage);
+    zeigtReihe(html, 'Anlage', 2, 61);
+    expect(html).toContain('Angezeigt werden die 60 neuesten von 61.');
   });
 
   it('Stammdaten: laufender Antrag sperrt auch hinter 20 jüngeren, Verlauf geblättert', async () => {

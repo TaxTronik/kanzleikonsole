@@ -9,10 +9,7 @@
 
 import type { TenantContext } from '@taxtronik/db';
 import type { AccessibleDisplayOptions } from '@/lib/accessible-display-options';
-import {
-  findPortalProfilesForContactTx,
-  type PortalProfileOption,
-} from '@/server/auth/portal-profiles';
+import { findPortalProfilesTx, type PortalProfileOption } from '@/server/auth/portal-profiles';
 import {
   readUnreadNotificationSummaryTx,
   type UnreadNotificationSummary,
@@ -62,19 +59,14 @@ export interface PortalLayoutData extends LayoutSettings {
 
 export async function readPortalLayoutData(
   ctx: TenantContext & { actorId: string; actorType: 'CLIENT_CONTACT' },
-  input: { clientId: string; email: string },
+  input: { clientId: string },
 ): Promise<PortalLayoutData> {
   const { source, extra } = await readLayoutSettingsSourceWith(ctx, async (tx) => {
     const client = await tx.client.findUnique({
       where: { id: input.clientId },
       select: { name: true },
     });
-    const profiles = await findPortalProfilesForContactTx(tx, {
-      tenantId: ctx.tenantId,
-      contactId: ctx.actorId,
-      email: input.email,
-    });
-    return { clientName: client?.name ?? null, profiles };
+    return { clientName: client?.name ?? null, profiles: await findPortalProfilesTx(tx) };
   });
   return { ...layoutSettingsFromSource(source), ...extra };
 }

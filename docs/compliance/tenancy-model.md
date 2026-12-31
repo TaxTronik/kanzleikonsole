@@ -37,6 +37,9 @@ Stellen mit eingeschränktem Funktionsumfang:
 - Die App-Rolle (`taxtronik_app`, ohne BYPASSRLS) sieht ohne gesetzten
   Session-Context **nichts**. Vergessene Tenant-Filter sind so DB-seitig
   abgefangen.
+- Das Mandantenportal verbindet als `taxtronik_portal`. Für diese Rolle gibt es nur
+  Mandantenkontakt oder Gast, nie Personal oder System, und Rechte nur an einzelnen
+  Tabellen und Spalten ([ADR 0027](../adr/0027-portal-eigener-prozess.md)).
 
 ### 2. `withTenantContext` / `withSystemContext`
 
@@ -54,17 +57,30 @@ Stellen mit eingeschränktem Funktionsumfang:
 
 ## `prismaOwner` (BYPASSRLS) — kontrollierter Einsatz
 
-`prismaOwner` aus `apps/web/src/server/db/prisma-owner.ts` und
-`packages/db/src/owner-client.ts` (T-1) hat **BYPASSRLS** und ist für Pfade
-gedacht, die RLS nicht sinnvoll nutzen können:
+`prismaOwner` aus `@taxtronik/db/owner-client` (T-1) hat **BYPASSRLS** und ist
+für Pfade gedacht, die RLS nicht sinnvoll nutzen können. Der Barrel
+`@taxtronik/db` exportiert ihn nicht; der App-Client verbindet ausschließlich
+über `DATABASE_APP_URL` und fällt in keiner Umgebung auf `DATABASE_URL` zurück.
 
-1. **Auth-Flow vor Tenant-Context** — Login-Endpoints können noch keinen
-   Session-Tenant haben.
-2. **Cross-Tenant-Verifikation** — z. B. `pnpm verify:chain`.
-3. **System-Wartung** — Backup-Runner, Reconcile-Worker.
+1. **Cross-Tenant-Verifikation** — z. B. `pnpm verify:chain`.
+2. **System-Wartung** — Backup-Runner, Reconcile-Worker.
 
-**Aktuelle Verwendung** (Stand 2026-10-07): 31 Dateien in `apps/web` und 31 in
-`apps/worker` (ohne Tests). Jede ist ein expliziter Code-Pfad ohne RLS-Schutz
+Über die App-Rolle laufen seit Ende Dezember 2026 Anmeldung und Sitzung des
+Personals, Anmeldung per Link, Kalenderabo, Vollmachtssignatur, Anmeldeseite,
+Audit-Prüflink, n8n-Rückrufe, n8n-Outbox,
+Upload-Journal und der Backup-Knopf. Was vor dem Tenant-Kontext nötig ist,
+liefern einzelne SECURITY-DEFINER-Funktionen, die nur ohne Kanzlei und Person
+im Kontext antworten (`withEmptyContext`, `app.assert_empty_context`); alles
+Weitere läuft im Kontext des Kontos oder als SYSTEM der Kanzlei. Die
+GwG-Selbstauskunft nennt der Datenbank nur den Hash ihres Tokens
+(`withGwgInviteContext`); Kanzlei und Mandant bestimmen die Funktionen
+`app.gwg_guest_*` (GWG-SELF-ONBOARDING-001).
+
+**Aktuelle Verwendung** (Stand 2026-12-29): Seiten, Routen und Actions des Webs
+erreichen den Owner-Client nicht, auch nicht über Zwischenmodule und Pakete
+(`apps/web/src/app/__tests__/prisma-client-guard.test.ts`). Ihn nutzen vier
+Kommandozeilenprogramme in `apps/web` (Backup, Restore, Auditmigration, Demodaten)
+und 44 Dateien in `apps/worker`. Jede ist ein expliziter Code-Pfad ohne RLS-Schutz
 und muss eigenverantwortlich tenantId-filtern. In den Worker-Jobs mit
 Mandantendaten liest der Owner-Client seit der S-01-Folgearbeit nur noch die
 mandantenübergreifende Tenant- beziehungsweise Kandidatenliste; die
@@ -72,8 +88,9 @@ verbleibenden Owner-Pfade nennt das Threat Model
 (`docs/assurance/threat-model.md`, Datenbankrollen).
 
 **Datenbankrolle** (S-01, [ADR 0002](../adr/0002-rls-und-app-level-tenancy.md)):
-In app und worker verbindet `prismaOwner` als `taxtronik_owner` — BYPASSRLS,
-aber kein Superuser. Die Rolle darf nur Daten lesen und schreiben; DDL,
+Im Worker verbindet `prismaOwner` als `taxtronik_owner` — BYPASSRLS,
+aber kein Superuser. Kanzlei (`app`) und Portal haben diese Verbindung nicht; ihr
+Start bricht ab, wenn `DATABASE_URL` gesetzt ist. Die Rolle darf nur Daten lesen und schreiben; DDL,
 TRUNCATE, `COPY … PROGRAM`, Rollenverwaltung und das Abschalten von Triggern
 sind ihr verwehrt, die Hash-Chain-Tabellen sind für sie append-only. Den
 Superuser `taxtronik` nutzen nur der `migrate`-Container und die
@@ -95,9 +112,6 @@ fest.
 
 ### Geplante Härtung (Roadmap, nicht im MVP)
 
-- **ESLint-Custom-Rule** `no-prisma-owner-outside-allowlist`: erlaubt
-  `prismaOwner`-Import nur in einer explizit kuratierten Datei-Liste,
-  blockt alle anderen Stellen. Reduziert Drift bei neuen Routes.
 - **Tenant-Context-Required-Type**: `prismaOwner` returnt einen Typ, der
   nur über `assertCrossTenantUseCase('reason')`-Wrapper aufrufbar ist —
   zwingt Begründung im Code.
@@ -110,7 +124,7 @@ in Web + Worker. Konsolidiert (Round 12):
 - `@taxtronik/http-utils` — assertPublicHost, safeFetch (von H1/N1/N6)
 - `@taxtronik/crypto` — secret-box v3 mit Schlüsselbund und Kontextbindung
   (S-08; v1/v2 nur lesend, M-1)
-- `@taxtronik/db` — prismaOwner-Singleton + tenant-context (T-1)
+- `@taxtronik/db` — prismaOwner-Singleton (Unterpfad `owner-client`) + tenant-context (T-1)
 
 Der RSS-Fetcher ist inzwischen ebenfalls in `@taxtronik/rss` konsolidiert.
 Web und Worker verwenden damit dieselbe URL-Prüfung, DNS-Pinning-,

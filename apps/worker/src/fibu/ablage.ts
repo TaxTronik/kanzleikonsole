@@ -9,7 +9,7 @@
 //                   fester Schlüssel, Stufe GOBD, Frist in Jahren der Klasse
 //                   (Object-Lock COMPLIANCE); noch kein Object-Write
 //   2. journal      Speicherabsicht vor dem PUT im Storage-Orphan-Journal
-//                   (storage_orphan.intent, Owner, eigene Transaktion)
+//                   (storage_orphan.intent, eigene Transaktion)
 //   3. schreiben    bedingter PUT genau dieser Absicht (commitPreparedBytes)
 //   4. commit       EINE Tenant-Transaktion: Abholstand sperren (eine Ablage
 //                   je Abhol-ID), Mandant erneut prüfen, Dokument und Version
@@ -37,7 +37,7 @@ import {
   createStorageIntentJournal,
   type StorageIntentJournal,
   type StorageJournalLog,
-  type StorageJournalOwner,
+  type StorageJournalTransaction,
 } from '@taxtronik/db/storage-intent';
 import {
   commitPreparedBytes,
@@ -77,11 +77,11 @@ function fehlerklasse(fehler: unknown): string {
 }
 
 /**
- * Speicher der Konsole: @taxtronik/storage und das gemeinsame Journal über
- * den Owner-Client. `schreibe` ist nur für Tests austauschbar (Object Store).
+ * Speicher der Konsole: @taxtronik/storage und das gemeinsame Journal in
+ * eigenen Transaktionen. `schreibe` ist nur für Tests austauschbar (Object Store).
  */
 export function konsolenSpeicher(
-  owner: StorageJournalOwner,
+  transaction: StorageJournalTransaction,
   log: StorageJournalLog,
   schreibe: typeof commitPreparedBytes = commitPreparedBytes,
 ): AbholSpeicher {
@@ -95,7 +95,7 @@ export function konsolenSpeicher(
         retentionYears,
       }),
     journal: createStorageIntentJournal<PreparedBytesCommit, CommitDocumentResult>({
-      owner,
+      transaction,
       log,
       put: schreibe,
       logText: fehlerklasse,
@@ -150,7 +150,7 @@ export interface AblageDeps {
   audit: AbholAudit;
 }
 
-/** Mandant für eine Ablage: im Tenant vorhanden, zugelassen, nicht anonymisiert. */
+/** Mandant für eine Ablage: im Tenant vorhanden und zugelassen, damit auch nicht anonymisiert. */
 export async function mandantMangel(
   tx: Pick<Db, 'client'>,
   tenantId: string,
@@ -158,11 +158,11 @@ export async function mandantMangel(
 ): Promise<'MANDANT_UNBEKANNT' | 'MANDANT_INAKTIV' | null> {
   const mandant = await tx.client.findFirst({
     where: { id: mandantId, tenantId },
-    select: { allowActive: true, anonymizedAt: true },
+    select: { allowActive: true },
   });
   if (!mandant) return 'MANDANT_UNBEKANNT';
   // Dieselbe Schranke wie app.enforce_client_active_for_document (allow_active).
-  if (!mandant.allowActive || mandant.anonymizedAt) return 'MANDANT_INAKTIV';
+  if (!mandant.allowActive) return 'MANDANT_INAKTIV';
   return null;
 }
 

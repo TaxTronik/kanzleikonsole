@@ -13,7 +13,8 @@
     "./clamav-ping": "./src/clamav-ping.ts",
     "./tiers": "./src/tiers.ts",
     "./client": "./src/client.ts",
-    "./s3-timeouts": "./src/s3-timeouts.ts"
+    "./s3-timeouts": "./src/s3-timeouts.ts",
+    "./sha256": "./src/sha256.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

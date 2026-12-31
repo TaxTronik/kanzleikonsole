@@ -1,7 +1,7 @@
 CREATE POLICY notification_portal_inbox_permission ON public.notification
   AS RESTRICTIVE
   FOR ALL
-  TO taxtronik_app
+  TO PUBLIC
   USING (((kind <> 'PORTAL_INBOX_ACTIVITY'::public.notification_kind) OR
 CASE ( SELECT app.current_actor_type() AS current_actor_type)
     WHEN 'SYSTEM'::text THEN true

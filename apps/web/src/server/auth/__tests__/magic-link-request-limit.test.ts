@@ -9,8 +9,6 @@ const h = vi.hoisted(() => ({
   env: {} as Record<string, unknown>,
   headers: new Headers(),
   requestMagicLink: vi.fn(),
-  antiTimingDelay: vi.fn(),
-  tenantFindFirst: vi.fn(),
   counters: new Map<string, { count: number; until: number }>(),
 }));
 
@@ -20,14 +18,9 @@ vi.mock('@taxtronik/config', () => ({ env: h.env }));
 vi.mock('@/server/logger', () => ({ log: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock('@/server/auth/magic-link', () => ({
   requestMagicLink: h.requestMagicLink,
-  antiTimingDelay: h.antiTimingDelay,
   verifyMagicLink: vi.fn(),
-  inspectMagicLink: vi.fn(),
 }));
 vi.mock('@/server/auth/portal-session', () => ({ writePortalSession: vi.fn() }));
-vi.mock('@/server/db/prisma-owner', () => ({
-  prismaOwner: { tenant: { findFirst: h.tenantFindFirst } },
-}));
 vi.mock('@/server/redis', () => ({
   getRedis: () => ({
     del: vi.fn(),
@@ -70,8 +63,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.counters.clear();
   configure(false);
-  h.tenantFindFirst.mockResolvedValue({ id: 'tenant-1' });
-  h.requestMagicLink.mockResolvedValue({ ok: true });
+  h.requestMagicLink.mockResolvedValue({ delayed: false });
 });
 
 afterEach(() => vi.useRealTimers());
@@ -83,7 +75,7 @@ describe('S-03: Magic-Link-Anforderung ohne Client-IP', () => {
     }
     await expect(request('mandant@example.test')).resolves.toEqual({ ok: true });
     expect(h.requestMagicLink).toHaveBeenLastCalledWith(
-      expect.objectContaining({ tenantId: 'tenant-1', email: 'mandant@example.test' }),
+      expect.objectContaining({ tenantSlug: 'default', email: 'mandant@example.test' }),
     );
   });
 
@@ -112,31 +104,17 @@ describe('S-03: Magic-Link-Anforderung ohne Client-IP', () => {
       responses.push(sequence);
     }
     expect(responses[0]).toEqual(responses[1]);
-    expect(h.tenantFindFirst).toHaveBeenCalledTimes(10);
+    expect(h.requestMagicLink).toHaveBeenCalledTimes(10);
   });
 
-  it('reicht ohne Client-IP die Versandobergrenze an den Versand weiter', async () => {
+  it('kennzeichnet Anforderungen ohne Client-IP für die Obergrenze beim Versand', async () => {
     await request('mandant@example.test');
-    expect(h.requestMagicLink).toHaveBeenCalledWith(
-      expect.objectContaining({ mailCeiling: { max: 100, windowSec: 900 } }),
-    );
+    expect(h.requestMagicLink).toHaveBeenCalledWith(expect.objectContaining({ withoutIp: true }));
   });
 
-  it('unbekannte Kanzlei wartet dasselbe Antwortfenster ab wie eine bekannte', async () => {
-    h.tenantFindFirst.mockResolvedValue(null);
-    let release = (): void => undefined;
-    h.antiTimingDelay.mockReturnValue(new Promise<void>((resolve) => (release = resolve)));
-    let settled = false;
-    const pending = request('mandant@example.test').then((result) => {
-      settled = true;
-      return result;
-    });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(h.antiTimingDelay).toHaveBeenCalledTimes(1);
-    expect(settled).toBe(false);
-    release();
-    await expect(pending).resolves.toEqual({ ok: true });
-    expect(h.requestMagicLink).not.toHaveBeenCalled();
+  it('nennt eine Verzögerung, die für jede Adresse gilt', async () => {
+    h.requestMagicLink.mockResolvedValue({ delayed: true });
+    await expect(request('mandant@example.test')).resolves.toEqual({ ok: true, delayed: true });
   });
 
   it('lehnt ungültige Adressen ab, ohne Kontingente zu verbrauchen', async () => {
@@ -169,10 +147,8 @@ describe('S-03: Magic-Link-Anforderung mit Client-IP', () => {
     await expect(request('nutzer-7@example.test', '203.0.113.8')).resolves.toEqual({ ok: true });
   });
 
-  it('verzichtet mit Client-IP auf die globale Versandobergrenze', async () => {
+  it('verzichtet mit Client-IP auf die Obergrenze beim Versand', async () => {
     await request('mandant@example.test');
-    expect(h.requestMagicLink).toHaveBeenCalledWith(
-      expect.not.objectContaining({ mailCeiling: expect.anything() }),
-    );
+    expect(h.requestMagicLink).toHaveBeenCalledWith(expect.objectContaining({ withoutIp: false }));
   });
 });

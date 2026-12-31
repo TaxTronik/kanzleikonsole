@@ -10,6 +10,8 @@
 //   FIBU_VERTRAG_TOKEN_DATEI       Dienst-Token des Laufs
 //   FIBU_VERTRAG_SCHLUESSEL_DATEI  privater Ed25519-Schlüssel (PKCS#8 PEM)
 //   FIBU_VERTRAG_KID               kid des Schlüssels
+//   FIBU_VERTRAG_PORTAL_{TOKEN_DATEI,SCHLUESSEL_DATEI,KID}
+//                                  dieselben drei für den Zugang des Portals
 //
 // Ohne FIBU_VERTRAG_URL wird die Suite übersprungen (Unit-Läufe ohne Dienst).
 // Belegt mit dem echten FibuClient und dem vendorten Vertrag: Health mit
@@ -20,7 +22,10 @@
 // Tagessiegel (E13): offene Siegel eines frischen Tenants leer, Ablieferung für
 // ein unbekanntes Siegel 404, für eine Person schon im Client abgewiesen; ohne fibu-Recht
 // 403 RECHT_FEHLT; falsches Token 401; fremder Mandant und USt-Status weist
-// schon der Client ab (nicht gesendet). Jede Antwort prüft der Client gegen
+// schon der Client ab (nicht gesendet). Zugang je Aufrufer: Die Mandantin
+// erreicht ihre Portalseiten nur mit Token und Schlüssel des Portals; diese
+// bestätigen keine Kanzleiperson, keinen Prüfer und keinen Systemakteur, und
+// vertauschte Paare weist der Dienst mit 403 ZUGANG_NICHT_ZUGELASSEN ab. Jede Antwort prüft der Client gegen
 // das Register (Schema, Umschlag, Request-ID); jede Anfrage trägt eine
 // frische, an Methode, Pfad und Body gebundene Bestätigung.
 // =============================================================================
@@ -32,19 +37,37 @@ import { describe, expect, it } from 'vitest';
 import vertragsstand from '@taxtronik/fibu-contract/vertragsstand';
 import { NUR_SYSTEMAKTEUR } from '@taxtronik/http-utils/dienst-client';
 import { FibuClient, PERSONEN_AKTEURE, type FibuAkteurAngaben } from '../client';
-import { FibuFehler, FibuNichtBerechtigt, FibuNichtGefunden, FibuUngueltig } from '../fehler';
+import {
+  FibuFehler,
+  FibuNichtBerechtigt,
+  FibuNichtGefunden,
+  FibuNichtZugelassen,
+  FibuUngueltig,
+} from '../fehler';
 
 const URL = process.env['FIBU_VERTRAG_URL'] ?? '';
 const describeDienst = URL ? describe : describe.skip;
 
-function client(token?: string, akteurArten: readonly AkteurArt[] = PERSONEN_AKTEURE): FibuClient {
+type Aufrufer = 'kanzlei' | 'portal';
+const UMGEBUNG: Record<Aufrufer, string> = {
+  kanzlei: 'FIBU_VERTRAG',
+  portal: 'FIBU_VERTRAG_PORTAL',
+};
+const tokenVon = (aufrufer: Aufrufer) =>
+  readFileSync(process.env[`${UMGEBUNG[aufrufer]}_TOKEN_DATEI`]!, 'utf8').trim();
+
+function client(
+  token?: string,
+  akteurArten: readonly AkteurArt[] = PERSONEN_AKTEURE,
+  schluessel: Aufrufer = 'kanzlei',
+): FibuClient {
   return new FibuClient({
     config: {
       url: URL,
-      serviceToken: token ?? readFileSync(process.env['FIBU_VERTRAG_TOKEN_DATEI']!, 'utf8').trim(),
-      actorKeyId: process.env['FIBU_VERTRAG_KID']!,
+      serviceToken: token ?? tokenVon(schluessel),
+      actorKeyId: process.env[`${UMGEBUNG[schluessel]}_KID`]!,
       actorPrivateKey: createPrivateKey(
-        readFileSync(process.env['FIBU_VERTRAG_SCHLUESSEL_DATEI']!, 'utf8'),
+        readFileSync(process.env[`${UMGEBUNG[schluessel]}_SCHLUESSEL_DATEI`]!, 'utf8'),
       ),
     },
     akteurArten,
@@ -219,5 +242,94 @@ describeDienst('Vertrag gegen den echten fibu-Dienst', () => {
       );
     expect(fehler).toBeInstanceOf(FibuFehler);
     expect((fehler as FibuFehler).status).toBe(401);
+  });
+
+  describe('Zugang je Aufrufer (FIBU-DIENST-001, FIBU-AKTEUR-001)', () => {
+    const mandantin: FibuAkteurAngaben = {
+      tnt: tenantId,
+      sub: randomUUID(),
+      knd: 'MANDANT',
+      nam: 'Mona Muster',
+      cli: { id: mandantId },
+    };
+    const freigabeId = randomUUID();
+    const pruefer: FibuAkteurAngaben = {
+      tnt: tenantId,
+      sub: randomUUID(),
+      knd: 'PRUEFER',
+      nam: 'Max Mustermann',
+      pfg: freigabeId,
+    };
+    const portalUebersicht = (c: FibuClient) =>
+      c.rufe(ENDPUNKTE.portalUebersichtLesen, { params: { mandantId }, akteur: mandantin });
+    const alsKanzlei = (c: FibuClient) => c.rufe(ENDPUNKTE.ich, { params: {}, akteur: kanzlei });
+    const abgewiesen = async (aufruf: Promise<unknown>) => {
+      const fehler = await aufruf.then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(fehler).toBeInstanceOf(FibuNichtZugelassen);
+      expect(fehler).toMatchObject({ status: 403, code: 'ZUGANG_NICHT_ZUGELASSEN' });
+    };
+
+    it('die Mandantin erreicht mit dem Zugang des Portals ihre freigeschalteten Seiten', async () => {
+      const portal = client(undefined, PERSONEN_AKTEURE, 'portal');
+      // Vor der Freischaltung entscheidet schon die Fachregel, nicht der Zugang.
+      await expect(portalUebersicht(portal)).rejects.toMatchObject({
+        name: 'FibuNichtBerechtigt',
+        grund: 'PORTAL_GESPERRT',
+      });
+      const leitung: FibuAkteurAngaben = {
+        ...kanzlei,
+        rechte: ['buchen', 'verwalten'],
+        ltg: true,
+      };
+      await client().rufe(ENDPUNKTE.buchhaltungEinrichten, {
+        params: { mandantId },
+        body: {
+          firstYear: 2026,
+          businessUnit: { name: 'Handel', fiscalYearStartMonth: 1 },
+          vatFilingMode: 'QUARTERLY',
+          vatDurationExtension: false,
+        },
+        akteur: leitung,
+      });
+      await client().rufe(ENDPUNKTE.taxonePortalSetzen, {
+        params: { mandantId },
+        body: { enabled: true },
+        akteur: leitung,
+      });
+      expect((await portalUebersicht(portal)).status).toBe(200);
+    });
+
+    it('der Schlüssel des Portals bestätigt nur Mandantinnen', async () => {
+      await abgewiesen(alsKanzlei(client(undefined, PERSONEN_AKTEURE, 'portal')));
+      await abgewiesen(
+        client(undefined, PERSONEN_AKTEURE, 'portal').rufe(ENDPUNKTE.prueferFreigabeLesen, {
+          params: { freigabeId },
+          akteur: pruefer,
+        }),
+      );
+      await abgewiesen(
+        client(undefined, NUR_SYSTEMAKTEUR, 'portal').rufe(ENDPUNKTE.abholungLesen, {
+          params: {},
+          query: { limit: '1' },
+          akteur: system,
+        }),
+      );
+    });
+
+    it('der Schlüssel der Kanzlei bestätigt keine Mandantin', async () => {
+      await abgewiesen(portalUebersicht(client()));
+    });
+
+    it('Token und Schlüssel verschiedener Aufrufer taugen nicht miteinander', async () => {
+      await abgewiesen(alsKanzlei(client(tokenVon('portal'))));
+      await abgewiesen(portalUebersicht(client(tokenVon('kanzlei'), PERSONEN_AKTEURE, 'portal')));
+    });
+
+    it('das Token des Portals öffnet keinen Endpunkt ohne Akteur', async () => {
+      await abgewiesen(client(undefined, PERSONEN_AKTEURE, 'portal').health());
+    });
   });
 });

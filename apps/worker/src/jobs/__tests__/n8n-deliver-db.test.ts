@@ -3,7 +3,7 @@
 // lässt sich neu zuordnen; nur eine abgeschaltete Integration beendet es bewusst.
 // Läuft nur mit DB_TESTS=1.
 
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { createTenantFixture, deleteTenantFixtures } from '../../__tests__/app-role-db';
 
@@ -25,7 +25,7 @@ vi.mock('@taxtronik/http-utils', async (importOriginal) => ({
   safeFetch: h.fetch,
 }));
 
-import { prismaOwner } from '@taxtronik/db';
+import { prismaOwner } from '@taxtronik/db/owner-client';
 import { encryptSecret, SECRET_SLOTS, secretSlotContext } from '@taxtronik/crypto';
 import { processors } from './mocks/bullmq';
 import '../n8n-deliver';
@@ -109,6 +109,77 @@ dbSuite('n8n-deliver nach geänderter Route (PostgreSQL)', () => {
     });
     return { status, deliveries: deliveries.map((delivery) => delivery.status) };
   };
+
+  describe('Ereignis ohne Zustellungen (Portal)', () => {
+    const planen = (outboxId: string) =>
+      processors.get('n8n-deliver')!({
+        data: { outboxId },
+        attemptsMade: 0,
+        opts: { attempts: 6 },
+      });
+    const eingereiht = () =>
+      h.queue.add.mock.calls.map(([, data]) => (data as { deliveryId: string }).deliveryId).sort();
+    const zustellungen = async (outboxId: string) =>
+      (await prismaOwner.n8nDelivery.findMany({ where: { outboxId }, select: { id: true } })).map(
+        ({ id }) => id,
+      );
+    beforeEach(async () => {
+      h.queue.add.mockReset();
+      await prismaOwner.n8nWebhookEndpoint.deleteMany({ where: { tenantId } });
+    });
+
+    it('plant je abonnierter Route eine Zustellung, auch bei wiederholtem und gleichzeitigem Job einmal', async () => {
+      const routen = [await route('a'), await route('b')];
+      const { outboxId } = await geplant();
+      await Promise.all([planen(outboxId), planen(outboxId)]);
+      const ids = await zustellungen(outboxId);
+      expect(ids).toHaveLength(routen.length);
+      expect(new Set(eingereiht())).toEqual(new Set(ids));
+      h.queue.add.mockReset();
+      // Wiederholung nach einem Abbruch vor dem Einreihen: dieselben Zustellungen, keine neuen.
+      await planen(outboxId);
+      expect(eingereiht()).toEqual([...ids].sort());
+      expect(await zustellungen(outboxId)).toHaveLength(routen.length);
+      await zustellen(ids[0]!);
+      expect(h.fetch).toHaveBeenCalledTimes(1);
+      expect(await stand(outboxId)).toMatchObject({ status: 'PENDING' });
+    });
+
+    it('endet ohne Abonnement und bei abgeschalteter Integration als SKIPPED', async () => {
+      const ohne = await geplant();
+      await planen(ohne.outboxId);
+      expect(await stand(ohne.outboxId)).toEqual({ status: 'SKIPPED', deliveries: [] });
+
+      await route('a');
+      await prismaOwner.n8nConnection.update({
+        where: { id: connectionId },
+        data: { enabled: false },
+      });
+      const aus = await geplant();
+      await planen(aus.outboxId);
+      expect(await stand(aus.outboxId)).toEqual({ status: 'SKIPPED', deliveries: ['SKIPPED'] });
+      expect(h.queue.add).not.toHaveBeenCalled();
+    });
+
+    it('plant nichts, was auf eine Person wartet oder keine bekannte Art ist', async () => {
+      await route('a');
+      const wartend = await geplant();
+      await prismaOwner.n8nOutbox.update({
+        where: { id: wartend.outboxId },
+        data: { status: 'UNROUTED' },
+      });
+      await planen(wartend.outboxId);
+      expect(await stand(wartend.outboxId)).toEqual({ status: 'UNROUTED', deliveries: [] });
+      const fremd = await geplant();
+      await prismaOwner.n8nOutbox.update({
+        where: { id: fremd.outboxId },
+        data: { event: 'unbekannt.ereignis' },
+      });
+      await planen(fremd.outboxId);
+      expect(await stand(fremd.outboxId)).toEqual({ status: 'FAILED', deliveries: [] });
+      expect(h.queue.add).not.toHaveBeenCalled();
+    });
+  });
 
   it.each([
     ['deaktiviert', { enabled: false }],

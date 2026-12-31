@@ -41,8 +41,8 @@ vi.mock('../../queues', () => ({ connection: {} }));
 vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
-vi.mock('@taxtronik/db', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@taxtronik/db')>();
+vi.mock('@taxtronik/db/owner-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@taxtronik/db/owner-client')>();
   const { guardOwnerClient } = await import('../../__tests__/app-role-db');
   return {
     ...actual,
@@ -65,7 +65,7 @@ dbSuite('S-01 portal-inbox-cleanup via the app role', () => {
   const a = { tenant: '', client: '', contact: '', batch: '', attachment: '' };
   const b = { tenant: '', client: '', contact: '', batch: '', attachment: '' };
 
-  /** Entwurf wie im Portal: der Kontakt legt Batch und gescannten Anhang an. */
+  /** Entwurf wie im Portal: Der Kontakt legt Batch und Anhang an, der Worker prüft ihn. */
   async function draft(fixture: typeof a, label: string) {
     fixture.tenant = await createTenantFixture(owner, label);
     const verifier = await createStaffFixture(owner, fixture.tenant, { name: `${label}-gwg` });
@@ -103,26 +103,32 @@ dbSuite('S-01 portal-inbox-cleanup via the app role', () => {
             batchId: batch.id,
             originalName: 'beleg.pdf',
             mimeType: 'application/pdf',
-            storageBucket: 'portal-inbox-staging',
-            storageKey: `tenants/${fixture.tenant}/portal-inbox/${batch.id}/0`,
+            storageBucket: 'general',
+            storageKey: `tenants/${fixture.tenant}/none/2026/01/${batch.id}.bin`,
             sha256: Buffer.alloc(32, 0x51),
             sizeBytes: 1234n,
             position: 0,
           },
         });
-        await tx.portalInboxAttachment.update({
-          where: { id: attachment.id },
-          data: { storageVersionId: `staging-${attachment.id}`, scanStatus: 'CLEAN' },
-        });
         return { batch: batch.id, attachment: attachment.id };
       },
+    );
+    await withSystemContext(fixture.tenant, (tx) =>
+      tx.portalInboxAttachment.update({
+        where: { id: created.attachment },
+        data: { storageVersionId: `staging-${created.attachment}`, scanStatus: 'CLEAN' },
+      }),
     );
     fixture.batch = created.batch;
     fixture.attachment = created.attachment;
   }
 
   beforeAll(async () => {
-    owner = (await vi.importActual<typeof import('@taxtronik/db')>('@taxtronik/db')).prismaOwner;
+    owner = (
+      await vi.importActual<typeof import('@taxtronik/db/owner-client')>(
+        '@taxtronik/db/owner-client',
+      )
+    ).prismaOwner;
     expect(await assertAppRoleConnection(prisma)).toBe('taxtronik_app');
     await draft(a, 'inbox-cleanup-a');
     await draft(b, 'inbox-cleanup-b');
@@ -155,7 +161,7 @@ dbSuite('S-01 portal-inbox-cleanup via the app role', () => {
     ).toEqual([
       {
         source: 'portal-inbox-draft-expired',
-        storageKey: `tenants/${a.tenant}/portal-inbox/${a.batch}/0`,
+        storageKey: `tenants/${a.tenant}/none/2026/01/${a.batch}.bin`,
         storageVersionId: `staging-${a.attachment}`,
         failure: 'PORTAL_INBOX_STAGING_CLEANUP_DUE',
       },
@@ -370,6 +376,25 @@ dbSuite('S-01 portal-inbox-cleanup via the app role', () => {
     const orphaned = await claimed(former);
     const finished = await claimed(author, ['claimed', 'completed']);
     await owner.staffUser.update({ where: { id: former }, data: { active: false } });
+    // Wer den Mandanten nicht öffnen darf, verdeckt den Abbruch nicht mit einem eigenen Eintrag
+    // und hält den Lauf nicht mit einer ungültigen Kennung an.
+    await owner.client.update({ where: { id: m.client }, data: { vertraulich: true } });
+    const outsider = await createStaffFixture(owner, m.tenant, { name: 'ohne-zugriff' });
+    for (const [action, resourceId] of [
+      ['completed', stuck.messageId],
+      ['claimed', 'keine-kennung'],
+    ] as const) {
+      await withTenantContext(staffCtx(outsider), (tx) =>
+        new EvidenceService(new LocalTimestampAdapter()).record(tx, {
+          tenantId: m.tenant,
+          actorType: 'STAFF',
+          actorId: outsider,
+          action: `portal_inbox.client_activity_mail_${action}`,
+          resourceType: 'portal_inbox_message',
+          resourceId,
+        }),
+      );
+    }
 
     const failures = () =>
       owner.auditLog.findMany({

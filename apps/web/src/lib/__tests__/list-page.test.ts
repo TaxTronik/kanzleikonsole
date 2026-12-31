@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   clampListPage,
   listPageCount,
@@ -6,6 +6,7 @@ import {
   loadOpenFirstPage,
   parseListPage,
   searchTerm,
+  totalOfFirstRows,
 } from '../list-page';
 
 describe('parseListPage / clampListPage', () => {
@@ -116,4 +117,19 @@ describe('searchTerm', () => {
     expect(searchTerm('x'.repeat(500))).toHaveLength(200);
     expect(searchTerm('x'.repeat(500), 120)).toHaveLength(120);
   });
+});
+
+describe('totalOfFirstRows', () => {
+  it.each([
+    [0, 0, 0],
+    [4, 4, 0],
+    [5, 12, 1],
+  ])(
+    'zählt bei %i von höchstens 5 Zeilen: %i, mit %i Abfragen',
+    async (zeilen, total, abfragen) => {
+      const count = vi.fn(async () => 12);
+      await expect(totalOfFirstRows(Array(zeilen), 5, count)).resolves.toBe(total);
+      expect(count).toHaveBeenCalledTimes(abfragen);
+    },
+  );
 });

@@ -1,8 +1,9 @@
 // =============================================================================
 // Struktur-Guardrail: Einstieg der Route Handler zu Tax-CMS und fibu.
 //
-//   server/<dienst>/route.ts      Sitzung zuerst (staffAuth/portalAuth), dann
-//     mandantRoute bzw. portalRoute mit DIESEM Dienst; den Akteur bildet nur die
+//   server/<dienst>/route.ts (Kanzlei) und portal-route.ts (Portal)
+//     Sitzung zuerst (staffAuth/portalAuth), dann mandantRoute bzw. portalRoute
+//     mit DIESEM Dienst (<DIENST>_ROUTENDIENST aus routenabruf.ts); den Akteur bildet nur die
 //     Funktion, die der Rahmen nach seinen Prüfungen aufruft.
 //   server/dienstanbindung/route.ts  Modulbereich des Dienstes vor der
 //     Transaktion; darin canAccessClientTx und aktivTx vor dem Akteur.
@@ -46,26 +47,51 @@ const name = (aufruf: ts.CallExpression): string =>
     .getText()
     .replace(/<.*/s, '');
 
+interface Einstiegstexte {
+  /** route.ts */
+  kanzlei: string;
+  /** portal-route.ts */
+  portal: string;
+  /** routenabruf.ts */
+  abruf: string;
+}
+
+const einstiegstexte = (dienst: 'tcms' | 'fibu'): Einstiegstexte => ({
+  kanzlei: quelle(dienst, 'route.ts'),
+  portal: quelle(dienst, 'portal-route.ts'),
+  abruf: quelle(dienst, 'routenabruf.ts'),
+});
+
 /** Einstiege eines Dienstes, z. B. tcmsMandantRoute und tcmsPortalRoute. */
-function einstiegVerstoesse(dienst: 'tcms' | 'fibu', text: string): string[] {
+function einstiegVerstoesse(dienst: 'tcms' | 'fibu', texte: Einstiegstexte): string[] {
   const verstoesse: string[] = [];
-  const je = aufrufeJe(text);
-  if (!text.includes(`const DIENST = { anbindung: ${dienst.toUpperCase()}, antworten };`)) {
-    verstoesse.push(`DIENST ist nicht ${dienst.toUpperCase()}`);
+  const gross = dienst.toUpperCase();
+  if (
+    !texte.abruf.includes(
+      `export const ${gross}_ROUTENDIENST = { anbindung: ${gross}, antworten };`,
+    )
+  ) {
+    verstoesse.push(`${gross}_ROUTENDIENST ist nicht ${gross}`);
   }
-  for (const [einstieg, sitzung, rahmen, akteur] of [
-    [`${dienst}MandantRoute`, 'staffAuth', 'mandantRoute', 'kanzleiAkteurTx'],
-    [`${dienst}PortalRoute`, 'portalAuth', 'portalRoute', 'portalAkteurTx'],
+  for (const [text, einstieg, sitzung, rahmen, akteur] of [
+    [texte.kanzlei, `${dienst}MandantRoute`, 'staffAuth', 'mandantRoute', 'kanzleiAkteurTx'],
+    [texte.portal, `${dienst}PortalRoute`, 'portalAuth', 'portalRoute', 'portalAkteurTx'],
   ] as const) {
-    const aufrufe = je.get(einstieg) ?? [];
+    const aufrufe = aufrufeJe(text).get(einstieg) ?? [];
     const erster = aufrufe[0];
     if (!erster || name(erster) !== sitzung || !ts.isAwaitExpression(erster.parent)) {
       verstoesse.push(`${einstieg}: erster Aufruf ist nicht await ${sitzung}()`);
     }
     const uebergabe = aufrufe.find((a) => name(a) === rahmen);
     const [an, session] = uebergabe?.arguments ?? [];
-    if (!uebergabe || an?.getText() !== 'DIENST' || session?.getText() !== 'session') {
-      verstoesse.push(`${einstieg}: übergibt nicht an ${rahmen}(DIENST, session, …)`);
+    if (
+      !uebergabe ||
+      an?.getText() !== `${gross}_ROUTENDIENST` ||
+      session?.getText() !== 'session'
+    ) {
+      verstoesse.push(
+        `${einstieg}: übergibt nicht an ${rahmen}(${gross}_ROUTENDIENST, session, …)`,
+      );
     }
     const bildner = uebergabe?.arguments.at(-1);
     const imRahmen = (a: ts.CallExpression) =>
@@ -107,7 +133,7 @@ function rahmenVerstoesse(text: string): string[] {
 
 describe('Einstieg der Route Handler zu den angebundenen Diensten', () => {
   it.each(['tcms', 'fibu'] as const)('%s: Sitzung zuerst, Akteur nur im Rahmen', (dienst) => {
-    expect(einstiegVerstoesse(dienst, quelle(dienst, 'route.ts'))).toEqual([]);
+    expect(einstiegVerstoesse(dienst, einstiegstexte(dienst))).toEqual([]);
     expect(quelle(dienst, 'anbindung.ts')).toContain(`modul: '${dienst}',`);
   });
 
@@ -124,20 +150,28 @@ describe('Guard erkennt Verstöße (Selbsttest)', () => {
   }
 
   it.each(['tcms', 'fibu'] as const)('%s: Einstieg', (dienst) => {
-    const gut = quelle(dienst, 'route.ts');
+    const gut = einstiegstexte(dienst);
+    const gross = dienst.toUpperCase();
     const auth = 'const session = await staffAuth();';
-    const pruefe = (alt: string, neu: string) => einstiegVerstoesse(dienst, statt(gut, alt, neu));
-    expect(pruefe(auth, `await lies();\n  ${auth}`)).toEqual([
+    const pruefe = (teil: keyof Einstiegstexte, alt: string, neu: string) =>
+      einstiegVerstoesse(dienst, { ...gut, [teil]: statt(gut[teil], alt, neu) });
+    expect(pruefe('kanzlei', auth, `await lies();\n  ${auth}`)).toEqual([
       `${dienst}MandantRoute: erster Aufruf ist nicht await staffAuth()`,
     ]);
-    expect(pruefe(auth, `${auth}\n  await kanzleiAkteurTx(tx, session, {});`)).toEqual([
+    expect(pruefe('kanzlei', auth, `${auth}\n  await kanzleiAkteurTx(tx, session, {});`)).toEqual([
       `${dienst}MandantRoute: kanzleiAkteurTx läuft nicht nur nach den Prüfungen von mandantRoute`,
     ]);
-    expect(pruefe('portalRoute(DIENST, session,', 'portalRoute(DIENST, fremd,')).toEqual([
-      `${dienst}PortalRoute: übergibt nicht an portalRoute(DIENST, session, …)`,
+    expect(
+      pruefe(
+        'portal',
+        `portalRoute(${gross}_ROUTENDIENST, session,`,
+        'portalRoute(ANDERER, fremd,',
+      ),
+    ).toEqual([
+      `${dienst}PortalRoute: übergibt nicht an portalRoute(${gross}_ROUTENDIENST, session, …)`,
     ]);
-    expect(pruefe(`anbindung: ${dienst.toUpperCase()},`, 'anbindung: ANDERER,')).toEqual([
-      `DIENST ist nicht ${dienst.toUpperCase()}`,
+    expect(pruefe('abruf', `anbindung: ${gross},`, 'anbindung: ANDERER,')).toEqual([
+      `${gross}_ROUTENDIENST ist nicht ${gross}`,
     ]);
   });
 

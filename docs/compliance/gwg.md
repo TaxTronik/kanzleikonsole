@@ -62,8 +62,8 @@ bleibt organisatorische Pflicht der Kanzlei.
   ermittelten Fristende (`s3:BypassGovernanceRetention`). Das Recht haben nur die
   Zugänge des Webdienstes und des Betriebs, nicht der Worker. GoBD-Belege bleiben
   davon unberührt (COMPLIANCE, je Datei-Typ 6/8/10 Jahre).
-- Ein GwG-Beleg mit Verweis des Tax-CMS (zugleich steuerliche Unterlage,
-  TCMS-NACHWEIS-001) bekommt einen längeren Lock: Der Worker-Job
+- Ein GwG-Beleg, der auch steuerliche Unterlage ist (Verweis des Tax-CMS oder
+  frühere Bindung an fibu, TCMS-NACHWEIS-001, FIBU-NACHWEIS-001), bekommt einen längeren Lock: Der Worker-Job
   `gwg-object-lock-extend` verlängert den GOVERNANCE-Lock jeder Objektversion
   stündlich bis zu seinem Aufbewahrungsende (nur verlängern, nie verkürzen,
   Stand je Version in `gwg_object_lock_extension`, Alarm bei Fehlschlag), und
@@ -105,13 +105,13 @@ Vernichtungsstufen:
    kann seit TCMS Stufe 3 nicht mehr zum GwG-Beleg werden; betroffen ist nur
    Altbestand, der vor der Behebung umklassifiziert wurde. Ein solcher
    GwG-Beleg gilt zugleich als steuerliche Unterlage (Produktentscheidung
-   Rey Koxha, 21.10.2026, fachlich ungeprüft; kk-tcms-s11): Sein
+   Rey Koxha, 21.10.2026, fachlich ungeprüft): Sein
    Aufbewahrungsende (`retention_until`) steigt auf die GoBD-Frist der
    Steuerunterlage (zehn Jahre ab dem Anlagejahr, 1. Januar des Folgejahres;
    `app.tcms_gwg_evidence_tax_retention_until`), und die Vernichtung ist erst
    nach Ablauf beider Fristen zulässig – auch nach der Freigabe der
    Verknüpfung (Aktion mit festem Text, Claim unter der Dokumentsperre).
-   Seit RT3D-K-01 (kk-tcms-fix5, Migration `20261021171000`) lässt sich diese
+   Seit RT3D-K-01 (Migration `20261021171000`) lässt sich diese
    Frist ab der ersten Bindung von keiner Rolle mehr senken: `created_at` und
    `tenant_id` eines Dokuments mit Verweis sind unveränderlich, ein GwG-Beleg
    mit Verweis bleibt GwG-Beleg und bei seinem Mandanten, sein
@@ -121,7 +121,9 @@ Vernichtungsstufen:
    steigt das Aufbewahrungsende zusätzlich auf das Ende der GwG-Frist; ein
    später zurückgenommenes oder früher eingetragenes Mandatsende verkürzt es
    nicht mehr. Wird ein früherer Nachweis nach der Freigabe zum GwG-Beleg,
-   steigt sein Aufbewahrungsende wie bei einer Bindung.
+   steigt sein Aufbewahrungsende wie bei einer Bindung. Für einen Beleg, der
+   an fibu gebunden war, gilt dasselbe (`app.steuerliche_unterlage`; ungeprüfter
+   Entwurf, FIBU-NACHWEIS-001).
    Freigegebene Verweise des Tax-CMS werden mit dem Beleg vernichtet. Der
    `document`-Skelettdatensatz bleibt mit
    `deletedAt`/`gwgDestroyedAt` als Abschlussvermerk erhalten; auditiert wird
@@ -141,7 +143,7 @@ Belege oder Aufzeichnungen beendeter Mandate oder nie zustande gekommener
 Beziehungen nach dem jeweils maßgeblichen Fristbeginn löschreif sind
 (Tages-Dedupe pro Tenant), mit Link auf die Review-Queue.
 
-**Aufbewahrungsende (kk-tcms-s11):** Ein Datei-Beleg ist erst löschreif, wenn
+**Aufbewahrungsende:** Ein Datei-Beleg ist erst löschreif, wenn
 auch sein Aufbewahrungsende (`retention_until`) erreicht ist – dieselbe Grenze
 prüfen Aktion und Claim. Vorher erscheint er weder in der Queue noch in Kachel
 und Benachrichtigung. Ein Beleg ohne Aufbewahrungsende bleibt sichtbar; die

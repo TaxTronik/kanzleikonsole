@@ -135,6 +135,14 @@ dbSuite('F-11 workflow-n8n-dispatch against PostgreSQL', () => {
     });
   }
 
+  /** Das Ereignis, das eine gelungene Übergabe in der Outbox hinterlässt. */
+  const outboxId = async () =>
+    (
+      await prismaOwner.n8nOutbox.create({
+        data: { tenantId, event: 'workflow.step.custom.trigger', payload: {} },
+      })
+    ).id;
+
   function emittedIds(): string[] {
     return h.emit.mock.calls.map(([, , opts]) =>
       (opts as { dedupeKey: string }).dedupeKey.slice('workflow-dispatch:'.length),
@@ -150,7 +158,7 @@ dbSuite('F-11 workflow-n8n-dispatch against PostgreSQL', () => {
       lastError: 'n8n-Outbox konnte nicht geschrieben werden',
     });
     h.outcomes.set(failedBefore!.id, {
-      eventId: randomUUID(),
+      eventId: await outboxId(),
       status: 'PENDING',
       deliveryCount: 1,
     });
@@ -208,7 +216,7 @@ dbSuite('F-11 workflow-n8n-dispatch against PostgreSQL', () => {
     expect(await runWorkflowN8nDispatch()).toMatchObject({ claimed: 0 });
     expect(h.emit).not.toHaveBeenCalled();
 
-    h.outcomes.set(row!.id, { eventId: randomUUID(), status: 'PENDING', deliveryCount: 1 });
+    h.outcomes.set(row!.id, { eventId: await outboxId(), status: 'PENDING', deliveryCount: 1 });
     expect(await runWorkflowN8nDispatch(new Date(Date.now() + 2 * 60_000))).toMatchObject({
       claimed: 1,
       enqueued: 1,

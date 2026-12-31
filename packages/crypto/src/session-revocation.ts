@@ -1,11 +1,10 @@
 // =============================================================================
-// Session-Widerruf (S11) — gemeinsamer Kern für Web und Worker (R-02)
+// Session-Widerruf (S11) — Kern (R-02)
 //
-// JWT-Sessions sind stateless. Pro (Surface, UserId) liegt deshalb in Redis ein
-// ms-Zeitstempel; Tokens, deren ursprünglicher Anmeldezeitpunkt davor liegt,
-// gelten als widerrufen. Der Worker schrieb dieselben Keys zuvor mit einer
-// eigenen Kopie per `SET … EX` und fail-open; das Web per Lua-Skript monoton
-// und fail-closed. Es gilt jetzt überall die strengere Web-Semantik:
+// Die Sitzungen des Personals sind JWT und damit stateless. Pro Person liegt deshalb
+// in Redis ein ms-Zeitstempel; Tokens, deren ursprünglicher Anmeldezeitpunkt davor
+// liegt, gelten als widerrufen. Portalsitzungen stehen in der Datenbank und enden
+// dort (ACCESS-TENANT-RLS-001).
 //   - monoton: ein verspäteter Aufruf oder eine Replica mit älterer Uhr kann
 //     den Cutoff nie zurückschieben und widerrufene Tokens wiederbeleben
 //     (ACCESS-TENANT-RLS-001);
@@ -17,14 +16,13 @@
 // Snapshot zurückgespielt, Failover auf ein Replikat ohne die letzten
 // Schreibvorgänge), würden bereits widerrufene Sitzungen wieder gültig. Der
 // Betreiber setzt dann mit `./taxtronik revoke-all-sessions` einen Stichtag,
-// der für alle Personen beider Oberflächen gilt. Jede Prüfung liest ihn mit.
+// der für alle Personen gilt. Jede Prüfung liest ihn mit.
 // =============================================================================
-
-export type SessionSurface = 'staff' | 'portal';
 
 /** Minimaler, ioredis-kompatibler Zugriff. */
 export interface SessionRevocationRedis {
   eval(script: string, numberOfKeys: number, ...args: Array<string | number>): Promise<unknown>;
+  eval_ro(script: string, numberOfKeys: number, ...args: string[]): Promise<unknown>;
   get(key: string): Promise<string | null>;
 }
 
@@ -66,26 +64,25 @@ export class SessionRevocationUnavailableError extends Error {
   }
 }
 
-/** Redis-Key-Schema `revoke:<surface>:<userId>` (ohne Prefix, gleiche REDIS_URL in Web und Worker). */
-export function sessionRevocationKey(surface: SessionSurface, userId: string): string {
-  return `revoke:${surface}:${userId}`;
+/** Redis-Key-Schema (ohne Prefix). */
+export function sessionRevocationKey(userId: string): string {
+  return `revoke:staff:${userId}`;
 }
 
 /**
- * Globaler Stichtag für alle Personen beider Oberflächen. Setzt ihn das
+ * Globaler Stichtag für das ganze Personal. Setzt ihn das
  * Betreiberkommando `revoke-all-sessions` (scripts/ops/sessions.sh).
  */
 export const GLOBAL_SESSION_REVOCATION_KEY = 'revoke:all';
 
 /**
- * Markiert alle bis zur Redis-Serverzeit ausgestellten Sessions von (surface, userId) als
+ * Markiert alle bis zur Redis-Serverzeit ausgestellten Sessions von userId als
  * widerrufen. Monoton: ein bereits jüngerer Cutoff bleibt bestehen (nur die
  * TTL wird verlängert). Wirft bei jedem Fehler — auch ohne Redis-Client —
  * `SessionRevocationUnavailableError`; ein Widerruf gilt nur nach Rückgabe.
  */
 export async function advanceSessionRevocation(
   redis: SessionRevocationRedis | null | undefined,
-  surface: SessionSurface,
   userId: string,
 ): Promise<void> {
   if (!redis) throw new SessionRevocationUnavailableError();
@@ -93,7 +90,7 @@ export async function advanceSessionRevocation(
     const result = await redis.eval(
       ADVANCE_REVOCATION,
       1,
-      sessionRevocationKey(surface, userId),
+      sessionRevocationKey(userId),
       SESSION_REVOCATION_TTL_SEC,
     );
     if (result !== 'OK') throw new Error(`unexpected Redis revocation result: ${String(result)}`);
@@ -103,19 +100,18 @@ export async function advanceSessionRevocation(
 }
 
 /**
- * ms-Zeitstempel, ab dem Tokens für (surface, userId) als widerrufen gelten:
+ * ms-Zeitstempel, ab dem Tokens für userId als widerrufen gelten:
  * der spätere aus persönlichem und globalem Stichtag; 0 = kein Widerruf.
  * Wirft `SessionRevocationUnavailableError` bei Ausfall oder unlesbarem Wert
  * (der Aufrufer behandelt das als widerrufen).
  */
 export async function readSessionRevocationTimestamp(
   redis: SessionRevocationRedis | null | undefined,
-  surface: SessionSurface,
   userId: string,
 ): Promise<number> {
   if (!redis) throw new SessionRevocationUnavailableError();
   try {
-    const personal = parseCutoff(await redis.get(sessionRevocationKey(surface, userId)));
+    const personal = parseCutoff(await redis.get(sessionRevocationKey(userId)));
     const global = parseCutoff(await redis.get(GLOBAL_SESSION_REVOCATION_KEY));
     return Math.max(personal, global);
   } catch (e) {
@@ -135,18 +131,18 @@ function parseCutoff(value: unknown): number {
 /**
  * Ein Redis-Aufruf liefert persönlichen und globalen Widerruf sowie die
  * Vergleichsuhr für präzise Anmeldeanker. `cutoffMs` ist der spätere Stichtag.
+ * EVAL_RO, weil das Skript nur liest.
  */
 export async function readSessionRevocationState(
   redis: SessionRevocationRedis | null | undefined,
-  surface: SessionSurface,
   userId: string,
 ): Promise<{ cutoffMs: number; nowMs: number }> {
   if (!redis) throw new SessionRevocationUnavailableError();
   try {
-    const state = await redis.eval(
+    const state = await redis.eval_ro(
       READ_REVOCATION_STATE,
       2,
-      sessionRevocationKey(surface, userId),
+      sessionRevocationKey(userId),
       GLOBAL_SESSION_REVOCATION_KEY,
     );
     if (!Array.isArray(state) || state.length !== 3) throw new Error('invalid Redis state');

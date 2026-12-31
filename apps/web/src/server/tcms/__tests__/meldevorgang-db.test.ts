@@ -1,6 +1,6 @@
 // =============================================================================
-// kk-tcms-s10nach (TCMS s10): idempotente Ereignismeldung aus dem Portal gegen
-// echtes PostgreSQL (App-Rolle unter RLS, Tenant-Kontext des Kontakts). Der
+// Idempotente Ereignismeldung aus dem Portal gegen
+// echtes PostgreSQL (App- und Portalrolle unter RLS, Tenant-Kontext des Kontakts). Der
 // Dienst ist eine zustandsbehaftete Attrappe mit der Idempotenz des Tax-CMS
 // (je Schlüssel ein Ereignis, gleicher Inhalt → dieselbe Antwort, anderer
 // Inhalt → 409 IDEMPOTENZ_ABWEICHUNG); die Live-Suite bereich-d-live prüft
@@ -24,6 +24,7 @@
 //     src/server/tcms/__tests__/meldevorgang-db.test.ts
 // Fachkatalog: TCMS-NACHWEIS-001
 // =============================================================================
+import { imKanzleiprozess } from '@taxtronik/db/testing/portalprozess';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
@@ -55,7 +56,6 @@ vi.mock('@/server/tcms/portal/anlagen', () => ({
 }));
 
 import { withTenantContext } from '@taxtronik/db/tenant-context';
-import { decryptSecret, SECRET_SLOTS, secretSlotContext } from '@/server/crypto/secret-box';
 import { meldungsAnlageVerknuepfenTx } from '../durchfuehrung/verweis';
 import { meldungErfassen } from '../portal/meldung';
 import {
@@ -64,6 +64,7 @@ import {
   offeneMeldungenKlaeren,
   ungeklaerteMeldungsAnlagenTx,
 } from '../portal/meldevorgang';
+import { inhaltEntschluesseln } from '../portal/meldungsinhalt';
 
 const INHALT = {
   typ: 'T-01',
@@ -202,7 +203,7 @@ dbSuite('Idempotente Portal-Meldung gegen PostgreSQL', () => {
   const datei = (name: string) => new File(['a;b\n1;2\n'], name, { type: 'text/csv' });
 
   beforeAll(async () => {
-    ({ prismaOwner: owner } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({
         data: { slug: `tcms-meldevorgang-${randomUUID()}`, name: 'TCMS Meldevorgang' },
@@ -302,12 +303,7 @@ dbSuite('Idempotente Portal-Meldung gegen PostgreSQL', () => {
     expect(v!.sentAt).toBeInstanceOf(Date);
     expect(v!.payloadEnc).toMatch(/^v3:/);
     expect(v!.payloadEnc).not.toContain('Kaufland');
-    const klar = JSON.parse(
-      decryptSecret(
-        v!.payloadEnc!,
-        secretSlotContext(SECRET_SLOTS.tcmsPortalReportPayload, { tenantId, rowId: v!.id }),
-      ),
-    );
+    const klar = JSON.parse(inhaltEntschluesseln(tenantId, v!.id, v!.payloadEnc!));
     expect(klar).toEqual({ ...INHALT, anlagen: tcms.gesendet[0]!['anlagen'] });
     expect(klar).not.toHaveProperty('idempotenzSchluessel');
     // Noch in Klärung: keine ungeklärte Anlage für die Kanzlei.
@@ -340,18 +336,19 @@ dbSuite('Idempotente Portal-Meldung gegen PostgreSQL', () => {
   it('der Inhalt ist an seine Zeile gebunden: in eine andere Zeile kopiert, ist er nicht lesbar', async () => {
     const tcms = new TaxCmsAttrappe();
     const [a, b] = [randomUUID(), randomUUID()];
-    tcms.plan = ['transport-nach-anlage', 'transport-nach-anlage'];
-    for (const schluessel of [a, b]) {
-      await meldungErfassen(tcms.als, ablageFuer(kontakt), {
-        schluessel,
-        dateien: [],
-        inhalt: { ...INHALT, titel: `${INHALT.titel} ${schluessel.slice(0, 4)}` },
-      });
-    }
-    const [va, vb] = [await vorgang(kontakt, a), await vorgang(kontakt, b)];
+    tcms.plan = ['transport-nach-anlage'];
+    await meldungErfassen(tcms.als, ablageFuer(kontakt), {
+      schluessel: a,
+      dateien: [],
+      inhalt: INHALT,
+    });
+    const va = await vorgang(kontakt, a);
+    const { id } = await owner.tcmsPortalReport.create({
+      data: { tenantId, clientId: mandant, contactId: kontakt, idempotencyKey: b },
+    });
     await owner.tcmsPortalReport.update({
-      where: { id: vb!.id },
-      data: { payloadEnc: va!.payloadEnc },
+      where: { id },
+      data: { payloadEnc: va!.payloadEnc, sentAt: new Date() },
     });
     tcms.dienst.rufe.mockClear();
     // Nicht entschlüsselbar: kein Versuch mit fremdem Inhalt, der Vorgang bleibt offen.
@@ -430,9 +427,10 @@ dbSuite('Idempotente Portal-Meldung gegen PostgreSQL', () => {
       expect(await vorgang(kontakt, schluessel)).toBeNull();
       const refs = await anlagen(schluessel);
       expect(refs.map((r) => [r.tcmsEventId, r.releasedAt])).toEqual([[ereignis.id, null]]);
-      const ungeklaert = await withTenantContext(
-        { tenantId, actorId: admin, actorType: 'STAFF' },
-        (tx) => ungeklaerteMeldungsAnlagenTx(tx, { tenantId, mandantIds: [mandant] }),
+      const ungeklaert = await imKanzleiprozess(() =>
+        withTenantContext({ tenantId, actorId: admin, actorType: 'STAFF' }, (tx) =>
+          ungeklaerteMeldungsAnlagenTx(tx, { tenantId, mandantIds: [mandant] }),
+        ),
       );
       expect(ungeklaert.filter((u) => u.kontaktId === kontakt)).toEqual([]);
 
@@ -511,9 +509,10 @@ dbSuite('Idempotente Portal-Meldung gegen PostgreSQL', () => {
     expect(await vorgang(kontakt, schluessel)).toBeNull();
     const [ref] = await anlagen(schluessel);
     expect(ref).toMatchObject({ tcmsEventId: null, releasedAt: null });
-    const ungeklaert = await withTenantContext(
-      { tenantId, actorId: admin, actorType: 'STAFF' },
-      (tx) => ungeklaerteMeldungsAnlagenTx(tx, { tenantId, mandantIds: [mandant] }),
+    const ungeklaert = await imKanzleiprozess(() =>
+      withTenantContext({ tenantId, actorId: admin, actorType: 'STAFF' }, (tx) =>
+        ungeklaerteMeldungsAnlagenTx(tx, { tenantId, mandantIds: [mandant] }),
+      ),
     );
     expect(ungeklaert).toContainEqual(
       expect.objectContaining({
@@ -556,8 +555,10 @@ dbSuite('Idempotente Portal-Meldung gegen PostgreSQL', () => {
     const staff = { tenantId, actorId: admin, actorType: 'STAFF' as const };
     const ungeklaertAm = async (jetzt?: Date) =>
       (
-        await withTenantContext(staff, (tx) =>
-          ungeklaerteMeldungsAnlagenTx(tx, { tenantId, mandantIds: [mandant] }, jetzt),
+        await imKanzleiprozess(() =>
+          withTenantContext(staff, (tx) =>
+            ungeklaerteMeldungsAnlagenTx(tx, { tenantId, mandantIds: [mandant] }, jetzt),
+          ),
         )
       ).map((a) => a.verknuepfungId);
     // Vor Ablauf noch in Klärung, danach ungeklärt – nie frei.

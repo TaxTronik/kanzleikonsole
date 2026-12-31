@@ -172,8 +172,9 @@ export function previewContentType(mimeType: string, fileName?: string | null): 
  * der App), egal wie der Browser den Inhalt deutet.
  *
  * Bewusst NUR für text/plain: PDFs brauchen den (teils geprivilegierten)
- * Browser-Viewer, den `sandbox` in Chromium blockieren kann; Bilder sind
- * magic-byte-validiert und führen nichts aus.
+ * Browser-Viewer, den `sandbox` je nach Browser und Version blockieren kann;
+ * Bilder sind magic-byte-validiert und führen nichts aus. Beide erhalten die
+ * CSP aus lib/datei-csp.ts.
  */
 export function previewSecurityHeaders(
   mimeType: string,

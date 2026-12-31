@@ -13,10 +13,10 @@ import {
   clearUnsentN8nDeliveriesTx,
   createPlannedN8nDeliveriesTx,
   findActiveN8nRouteEndpointsTx,
-  n8nDeliveryJob,
   n8nRoutingState,
   readN8nDeliveryConfig,
 } from '@taxtronik/n8n-shared/outbox-enqueue';
+import { n8nDeliveryJob } from '@taxtronik/n8n-shared/delivery-job';
 import { withTimeout } from '@/lib/with-timeout';
 import { evidenceService } from '@/server/container';
 import { acknowledgeFailedN8nDelivery, aggregateN8nOutbox } from '@/server/n8n/deliveries';

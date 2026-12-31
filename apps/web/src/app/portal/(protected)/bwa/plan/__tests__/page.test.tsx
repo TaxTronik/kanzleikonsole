@@ -24,7 +24,9 @@ vi.mock('@/server/auth/portal', () => ({
     user: { tenantId: 'tenant', contactId: 'kontakt', clientId: 'mandant' },
   }),
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn(async () => ({})) }));
+vi.mock('@/server/settings/portal-module-page', () => ({
+  requirePortalModulePage: vi.fn(async () => ({})),
+}));
 vi.mock('@/server/settings/instanz-name', () => ({
   readInstanzName: async () => 'Muster Steuerberatung',
 }));

@@ -92,7 +92,8 @@ dbSuite('Leseaufwand der Hinweise im Aufbewahrungsjahr', () => {
   };
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     const suffix = randomUUID();
     tenantId = (
       await owner.tenant.create({ data: { slug: `lesen-${suffix}`, name: 'Kanzlei Beispiel' } })
@@ -316,12 +317,18 @@ dbSuite('Leseaufwand der Hinweise im Aufbewahrungsjahr', () => {
       ),
     });
     const close = (index: number) =>
-      withTenantContext(signIn(staffId), (tx) =>
-        resolveNotificationsTx(tx, {
+      withTenantContext(signIn(staffId), async (tx) => {
+        // Eine kleine Mandantentabelle liest PostgreSQL ganz; dann zählten die Mandanten anderer
+        // Suiten mit statt der Prüfungen. Schon gemerkte Funktionspläne bleiben sonst dabei.
+        if (m.table === 'client') {
+          await tx.$executeRaw`DISCARD PLANS`;
+          await tx.$executeRaw`SET LOCAL enable_seqscan = off`;
+        }
+        return resolveNotificationsTx(tx, {
           tenantId,
           resources: [{ resourceType: 'client_reminder', resourceId: reminders[index]!.id }],
-        }),
-      );
+        });
+      });
     // Vor der Statistik kennt der Planer die neuen Vorgänge nicht. Jede
     // Zugriffsprüfung liest den Mandanten; sie darf nur die Treffer erreichen.
     m.table = 'client';
@@ -330,7 +337,7 @@ dbSuite('Leseaufwand der Hinweise im Aufbewahrungsjahr', () => {
     m.table = 'notification';
     expect(await close(1)).toBe(2);
     expect(m.rowsRead).toEqual([
-      expect.toSatisfy((rows: number) => rows <= 100),
+      expect.toSatisfy((rows: number) => rows <= 20),
       expect.toSatisfy((rows: number) => rows <= 20),
     ]);
   });

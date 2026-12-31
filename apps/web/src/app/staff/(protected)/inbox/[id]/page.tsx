@@ -7,7 +7,9 @@ import { requireStaffPage } from '@/server/auth/staff-page';
 import { getStaffInboxThreadTx } from '@/server/inbox/queries';
 import { eligibleInboxStaffIdsTx } from '@/server/inbox/access';
 import { retryableInboxClientMailsTx } from '@/server/inbox/client-notification';
-import { INBOX_TOPIC_LABELS } from '@/server/inbox/constants';
+import { INBOX_TOPIC_LABELS, inboxScanState } from '@/server/inbox/constants';
+import { ListCapNote } from '@/components/list-cap-note';
+import { ScanState } from '@/components/scan-state';
 import { fmtBytes, fmtDateTimeShort } from '@/lib/fmt';
 import { isUuid } from '@/lib/uuid';
 import { InboxStaffControls } from '../controls';
@@ -58,7 +60,7 @@ export default async function StaffInboxThreadPage({
     // C1: „Erneut senden" nur, solange der letzte Hinweisversuch sicher wiederholbar ist.
     const retryableMail = await retryableInboxClientMailsTx(
       tx,
-      guard.tenantId,
+      { tenantId: guard.tenantId, clientId: thread.clientId },
       thread.messages.filter((message) => message.authorType === 'STAFF').map((m) => m.id),
     );
     return {
@@ -111,6 +113,7 @@ export default async function StaffInboxThreadPage({
       </section>
 
       <section aria-label="Nachrichten" className="space-y-4">
+        <ListCapNote shown={thread.messages.length} total={thread.messageCount} />
         {thread.messages.map((message) => (
           <article
             key={message.id}
@@ -143,9 +146,12 @@ export default async function StaffInboxThreadPage({
                         >
                           <Download className="h-4 w-4" aria-hidden="true" /> Herunterladen
                         </a>
-                      ) : null}
+                      ) : (
+                        <ScanState state={inboxScanState(attachment.scanStatus)} />
+                      )}
                     </div>
-                    {attachment.decision === 'PENDING_REVIEW' ? (
+                    {attachment.decision === 'PENDING_REVIEW' &&
+                    attachment.scanStatus === 'CLEAN' ? (
                       <InboxAttachmentReview
                         attachmentId={attachment.id}
                         defaultTitle={attachment.originalName}
@@ -162,11 +168,11 @@ export default async function StaffInboxThreadPage({
                           Kanzleidokument
                         </Link>
                       </p>
-                    ) : (
+                    ) : attachment.decision === 'REJECTED' ? (
                       <p className="mt-2 text-muted">
                         Abgelehnt: {attachment.rejectionReason ?? 'neutraler Grund'}
                       </p>
-                    )}
+                    ) : null}
                   </li>
                 ))}
               </ul>

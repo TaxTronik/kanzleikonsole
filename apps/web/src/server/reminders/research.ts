@@ -36,6 +36,38 @@ export interface ResearchReminder {
   }>;
 }
 
+/**
+ * Dieselbe Markierung für viele Wiedervorlagen in einer Abfrage; ohne Auftrag fehlt der
+ * Eintrag. Die Analyse wird nur gelesen, wenn es Markierungen gibt.
+ */
+export async function loadResearchMarkingsTx(
+  tx: TxClient,
+  reminderIds: readonly string[],
+): Promise<Map<string, ResearchReminder['riskMarkings']>> {
+  const markings = await tx.riskMarking.findMany({
+    where: { reminderId: { in: [...reminderIds] } },
+    orderBy: { id: 'asc' },
+    select: { id: true, analysisId: true, verantwortlichId: true, reminderId: true },
+  });
+  if (markings.length === 0) return new Map();
+  const analyses = new Map(
+    (
+      await tx.riskAnalysis.findMany({
+        where: { id: { in: [...new Set(markings.map((marking) => marking.analysisId))] } },
+        select: { id: true, archivedAt: true },
+      })
+    ).map((analysis) => [analysis.id, { archivedAt: analysis.archivedAt }]),
+  );
+  const result = new Map<string, ResearchReminder['riskMarkings']>();
+  for (const { reminderId, ...marking } of markings) {
+    const analysis = analyses.get(marking.analysisId);
+    if (reminderId && analysis && !result.has(reminderId)) {
+      result.set(reminderId, [{ ...marking, analysis }]);
+    }
+  }
+  return result;
+}
+
 /** IDs der Wiedervorlagen eines Mandanten, zu denen die Person ein Ergebnis einreichen kann. */
 export async function submittableResearchTx(
   tx: TxClient,

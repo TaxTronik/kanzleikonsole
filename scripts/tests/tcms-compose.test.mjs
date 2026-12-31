@@ -2,12 +2,14 @@
 //
 // Sicherheitsregeln, die hier maschinell gelten:
 // - Netztrennung: tcms-backend nur tcms-db/tcms-migrate/tcms-api, tcms-frontend
-//   nur tcms-api/app/worker, beide internal, keine Host-Ports.
+//   nur tcms-api/app/portal/worker, beide internal, keine Host-Ports.
 // - Haertung wie die uebrigen Dienste (read_only, no-new-privileges, cap_drop,
 //   tmpfs, Logging, mem_limit), Nicht-root fuer tcms-db und tcms-api.
 // - Images: tcms-db per Digest, tcms-api/tcms-migrate nie implizit gezogen.
 // - Geringste Rechte in der Umgebung: tcms-api ohne Superuser-/Owner-Passwort
-//   und ohne privaten Schluessel, app/worker ohne TCMS-Datenbankzugang.
+//   und ohne privaten Schluessel, app/portal/worker ohne TCMS-Datenbankzugang.
+// - Je Aufrufer ein Zugang: Kanzlei und Mandantenportal kennen den des anderen nicht;
+//   die Listen erzeugt die Operator-CLI, geprueft mit dem vendorten Vertrag.
 // - Code-Schluessel (TCMS s8, Hinweis H5): nur tcms-api, Pflichtwert, in der
 //   Datei nur als Interpolation aus der .env, nie im Healthcheck oder Image.
 // - Pflichtwerte brechen Compose nur ab, wenn die TCMS-Datei geladen ist.
@@ -25,6 +27,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 import yaml from 'js-yaml';
+import { erzeugeMitCli, pruefeListen } from './dienst-vertrag.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const BASE = join(ROOT, 'infra/compose/docker-compose.yml');
@@ -33,6 +36,7 @@ const TCMS = join(ROOT, 'infra/compose/docker-compose.tcms.yml');
 const TCMS_SERVICES = ['tcms-db', 'tcms-migrate', 'tcms-api'];
 const BACKEND = ['tcms-api', 'tcms-db', 'tcms-migrate'];
 const FRONTEND = ['app', 'tcms-api', 'worker'];
+const PORTAL = ['portal', 'tcms-api'];
 
 const load = (file) => yaml.load(readFileSync(file, 'utf8'));
 
@@ -44,46 +48,52 @@ const BASE_ENV = {
   TAXTRONIK_OWNER_PASSWORD: 'wegwerf-kk-owner',
   TAXTRONIK_DRILL_PASSWORD: 'wegwerf-kk-drill',
   AUTH_SECRET: 'wegwerf-auth-secret',
+  SECRET_BOX_KEY: 'wegwerf-box-key',
   NEXTAUTH_TRUST_HOST: 'true',
   TRUST_PROXY_REQUIRED: 'false',
   SMTP_HOST: 'smtp.example.test',
   SMTP_PORT: '587',
   SMTP_FROM: 'noreply@example.test',
+  PORTAL_PUBLIC_URL: 'https://portal.example.test',
+  PORTAL_AUTH_SECRET: 'wegwerf-portal-auth-secret',
+  TAXTRONIK_PORTAL_PASSWORD: 'wegwerf-kk-portal',
   S3_ACCESS_KEY: 'wegwerfak',
   S3_SECRET_KEY: 'wegwerfsk',
   S3_SECRET_KEY_WEB: 'wegwerfsk-web',
+  S3_SECRET_KEY_PORTAL: 'wegwerfsk-portal',
   S3_SECRET_KEY_WORKER: 'wegwerfsk-worker',
   S3_SECRET_KEY_INIT: 'wegwerfsk-init',
   REDIS_PASSWORD: 'wegwerf-redis-betrieb',
   REDIS_PASSWORD_WEB: 'wegwerf-redis-web',
+  REDIS_PASSWORD_PORTAL: 'wegwerf-redis-portal',
   REDIS_PASSWORD_WORKER: 'wegwerf-redis-worker',
+  REDIS_PASSWORD_PORTAL_WORKER: 'wegwerf-redis-portal-worker',
   N8N_ENCRYPTION_KEY: 'wegwerf-n8n-key',
   N8N_RUNNERS_AUTH_TOKEN: 'wegwerf-n8n-runner-token',
   N8N_DB_PASSWORD: 'wegwerf-n8n-db',
 };
+const { kanzlei, portal, listen } = erzeugeMitCli('tcms');
 const SECRET = {
   super: 'wegwerf-tcms-superuser-pw',
   owner: 'wegwerf-tcms-owner-pw',
   app: 'wegwerf-tcms-app-pw',
-  tokens: 'wegwerfTokenAlt0123456789abcdefghijk,wegwerfTokenNeu0123456789abcdefghijk',
-  token: 'wegwerfTokenNeu0123456789abcdefghijk',
   // Zwei Eintraege wie waehrend einer Rotation; jeder fuer sich eindeutig.
   codeKeys: [
     'wegwerfCodeSchluesselNeu0123456789abcdef',
     'wegwerfCodeSchluesselAlt0123456789abcdef',
   ],
-  // Form-Attrappe (PKCS#8-Praefix plus Fuelltext), zur Laufzeit zusammengesetzt,
-  // damit der Secret-Scan kein Schluesselliteral meldet.
-  privateKey: ['MC4CAQAwBQYDK2VwBCIEI', 'wegwerfPrivatSchluessel0123456789abcdefghijk'].join(''),
 };
 const TCMS_ENV = {
   TCMS_DEPLOYMENT: 'managed',
   TCMS_URL: 'http://tcms-api:3200',
-  TCMS_SERVICE_TOKEN: SECRET.token,
-  TCMS_ACTOR_PRIVATE_KEY: SECRET.privateKey,
-  TCMS_ACTOR_KEY_ID: 'kk-test-neu',
-  TCMS_SERVICE_TOKENS: SECRET.tokens,
-  TCMS_ACTOR_PUBLIC_KEYS: 'kk-test-neu=MCowBQYDK2VwAyEAwegwerfOeffentlich0123456789abcdefghijkA=',
+  TCMS_SERVICE_TOKEN: kanzlei.token,
+  TCMS_ACTOR_PRIVATE_KEY: kanzlei.privat,
+  TCMS_ACTOR_KEY_ID: kanzlei.kid,
+  TCMS_PORTAL_SERVICE_TOKEN: portal.token,
+  TCMS_PORTAL_ACTOR_PRIVATE_KEY: portal.privat,
+  TCMS_PORTAL_ACTOR_KEY_ID: portal.kid,
+  TCMS_SERVICE_TOKENS: listen.tokens,
+  TCMS_ACTOR_PUBLIC_KEYS: listen.schluessel,
   TCMS_CODE_SCHLUESSEL: SECRET.codeKeys.join(','),
   TCMS_DB_SUPERUSER_PASSWORD: SECRET.super,
   TCMS_DB_OWNER_PASSWORD: SECRET.owner,
@@ -105,6 +115,7 @@ test('TCMS-Dienste, -Netze und -Pflichtwerte stehen nur in der TCMS-Datei', () =
     }
     assert.equal(doc.networks?.['tcms-backend'], undefined, file);
     assert.equal(doc.networks?.['tcms-frontend'], undefined, file);
+    assert.equal(doc.networks?.['tcms-portal'], undefined, file);
     const text = readFileSync(file, 'utf8');
     // In der immer geladenen Datei duerfen TCMS-Werte Compose nie abbrechen.
     assert.doesNotMatch(text, /\$\{TCMS_[A-Z_]+:\?/, file);
@@ -120,6 +131,7 @@ test('Rohdatei: Netze intern, Mitgliedschaften getrennt, keine Ports', () => {
   const doc = load(TCMS);
   assert.equal(doc.networks['tcms-backend'].internal, true);
   assert.equal(doc.networks['tcms-frontend'].internal, true);
+  assert.equal(doc.networks['tcms-portal'].internal, true);
   const members = (network) =>
     Object.entries(doc.services)
       .filter(([, service]) => {
@@ -130,6 +142,7 @@ test('Rohdatei: Netze intern, Mitgliedschaften getrennt, keine Ports', () => {
       .sort();
   assert.deepEqual(members('tcms-backend'), BACKEND);
   assert.deepEqual(members('tcms-frontend'), FRONTEND);
+  assert.deepEqual(members('tcms-portal'), PORTAL);
   for (const name of ['app', 'worker']) {
     assert.ok(Object.hasOwn(doc.services[name].networks, 'daten'), `${name} behaelt daten`);
   }
@@ -212,11 +225,14 @@ function managedModel(values = { ...BASE_ENV, ...TCMS_ENV }, options = {}) {
 }
 
 const networksOf = (service) => Object.keys(service.networks ?? { default: null }).sort();
-// Netze von app und worker ohne angebundene Dienste (netztrennung-compose.test.mjs).
+// Netze der Konsole ohne angebundene Dienste (netztrennung-compose.test.mjs).
 const KONSOLE_NETZE = {
-  app: ['daten', 'dienste', 'lesedienst', 'n8n', 'proxy'],
-  worker: ['daten', 'dienste', 'lesedienst', 'n8n', 'worker-ausgang'],
+  app: ['daten', 'intern-dienste', 'intern-n8n', 'lesedienst', 'proxy'],
+  portal: ['portal-daten', 'portal-lesedienst', 'portal-proxy', 'portal-redis'],
+  worker: ['daten', 'intern-dienste', 'intern-n8n', 'lesedienst', 'portal-redis', 'worker-ausgang'],
 };
+// Das Portal erreicht den Dienst in einem eigenen Netz, in dem app und worker fehlen.
+const anbindung = (dienst, name) => (name === 'portal' ? `${dienst}-portal` : `${dienst}-frontend`);
 
 test(
   'ohne TCMS-Datei: keine TCMS-Dienste, App nur in den Netzen der Konsole, keine Pflichtwerte',
@@ -226,9 +242,10 @@ test(
     assert.equal(result.status, 0, result.stderr);
     const model = JSON.parse(result.stdout);
     for (const name of TCMS_SERVICES) assert.equal(model.services[name], undefined, name);
-    assert.deepEqual(networksOf(model.services.app), KONSOLE_NETZE.app);
-    assert.deepEqual(networksOf(model.services.worker), KONSOLE_NETZE.worker);
-    assert.equal(model.services.app.environment.TCMS_DEPLOYMENT, 'disabled');
+    for (const [name, netze] of Object.entries(KONSOLE_NETZE)) {
+      assert.deepEqual(networksOf(model.services[name]), netze, name);
+      assert.equal(model.services[name].environment.TCMS_DEPLOYMENT, 'disabled', name);
+    }
   },
 );
 
@@ -241,21 +258,35 @@ test('verwaltet: keine App-Dienste im Backend-Netz, beide Netze intern', dynamic
       .sort();
   assert.deepEqual(members('tcms-backend'), BACKEND);
   assert.deepEqual(members('tcms-frontend'), FRONTEND);
+  assert.deepEqual(members('tcms-portal'), PORTAL);
   assert.deepEqual(networksOf(model.services['tcms-db']), ['tcms-backend']);
   assert.deepEqual(networksOf(model.services['tcms-migrate']), ['tcms-backend']);
-  assert.deepEqual(networksOf(model.services['tcms-api']), ['tcms-backend', 'tcms-frontend']);
-  for (const name of ['app', 'worker']) {
+  assert.deepEqual(networksOf(model.services['tcms-api']), [
+    'tcms-backend',
+    'tcms-frontend',
+    'tcms-portal',
+  ]);
+  for (const name of Object.keys(KONSOLE_NETZE)) {
     assert.deepEqual(
       networksOf(model.services[name]),
-      [...KONSOLE_NETZE[name], 'tcms-frontend'].sort(),
+      [...KONSOLE_NETZE[name], anbindung('tcms', name)].sort(),
       name,
     );
   }
-  for (const name of ['postgres', 'redis', 'seaweedfs', 'clamav', 'n8n', 'migrate']) {
+  for (const name of [
+    'postgres',
+    'redis',
+    'redis-portal',
+    'seaweedfs',
+    'clamav',
+    'n8n',
+    'migrate',
+  ]) {
     assert.ok(!networksOf(model.services[name]).some((n) => n.startsWith('tcms-')), name);
   }
   assert.equal(model.networks['tcms-backend'].internal, true);
   assert.equal(model.networks['tcms-frontend'].internal, true);
+  assert.equal(model.networks['tcms-portal'].internal, true);
   assert.equal(model.networks['tcms-backend'].name, 'taxtronik-tcms-backend');
   assert.equal(model.networks['tcms-frontend'].name, 'taxtronik-tcms-frontend');
   for (const name of TCMS_SERVICES) {
@@ -379,7 +410,7 @@ test('verwaltet: jeder Dienst erhaelt nur seine eigenen Geheimnisse', dynamic, (
     'Healthcheck ohne Code-Schluessel',
   );
   assert.match(env('tcms-api').DATABASE_URL, /^postgresql:\/\/tcms_app:[^@]+@tcms-db:5432\/tcms$/);
-  for (const secret of [SECRET.super, SECRET.owner, SECRET.privateKey]) {
+  for (const secret of [SECRET.super, SECRET.owner, kanzlei.privat, portal.privat]) {
     assert.ok(
       !values('tcms-api').includes(secret),
       'tcms-api ohne Superuser/Owner/privaten Schluessel',
@@ -396,14 +427,23 @@ test('verwaltet: jeder Dienst erhaelt nur seine eigenen Geheimnisse', dynamic, (
     'TCMS_DB_OWNER_URL',
     'TCMS_DB_SUPERUSER_URL',
   ]);
-  for (const name of ['app', 'worker']) {
-    for (const secret of [SECRET.super, SECRET.owner, SECRET.app, SECRET.tokens]) {
+  const eigener = (z) => [z.token, z.privat, z.kid];
+  for (const [name, eigen, fremd] of [
+    ['app', eigener(kanzlei), eigener(portal)],
+    ['worker', eigener(kanzlei), eigener(portal)],
+    ['portal', eigener(portal), eigener(kanzlei)],
+  ]) {
+    for (const secret of [SECRET.super, SECRET.owner, SECRET.app, listen.tokens, ...fremd]) {
       assert.ok(
         !values(name).includes(secret),
-        `${name} ohne TCMS-Datenbankzugang und Token-Liste`,
+        `${name} ohne TCMS-Datenbankzugang, Token-Liste und fremden Zugang`,
       );
     }
-    assert.equal(env(name).TCMS_SERVICE_TOKEN, SECRET.token, name);
+    assert.deepEqual(
+      [env(name).TCMS_SERVICE_TOKEN, env(name).TCMS_ACTOR_PRIVATE_KEY, env(name).TCMS_ACTOR_KEY_ID],
+      eigen,
+      name,
+    );
     assert.equal(env(name).TCMS_URL, 'http://tcms-api:3200', name);
   }
   for (const name of Object.keys(model.services)) {
@@ -421,6 +461,40 @@ test('verwaltet: jeder Dienst erhaelt nur seine eigenen Geheimnisse', dynamic, (
     assert.doesNotMatch(text, /CODE_SCHLUESSEL/, `${name} ohne Code-Schluessel`);
     for (const key of SECRET.codeKeys)
       assert.ok(!text.includes(key), `${name} ohne Code-Schluessel`);
+  }
+});
+
+// Compose reicht Listen und Zugaenge unveraendert durch: Was app, worker und portal in
+// ihrer Umgebung finden, passt nach dem Vertrag zu den Listen von tcms-api.
+test('verwaltet: jeder Zugang gilt am Dienst nur fuer seinen Aufrufer', dynamic, async () => {
+  const { services } = managedModel();
+  const api = services['tcms-api'].environment;
+  const listenDerApi = {
+    tokens: api.TCMS_SERVICE_TOKENS,
+    schluessel: api.TCMS_ACTOR_PUBLIC_KEYS,
+  };
+  const zugang = (name) => {
+    const e = services[name].environment;
+    return {
+      token: e.TCMS_SERVICE_TOKEN,
+      kid: e.TCMS_ACTOR_KEY_ID,
+      privat: e.TCMS_ACTOR_PRIVATE_KEY,
+    };
+  };
+  for (const name of ['app', 'worker']) {
+    await pruefeListen('tcms', listenDerApi, { kanzlei: zugang(name), portal: zugang('portal') });
+    await assert.rejects(
+      pruefeListen('tcms', listenDerApi, { portal: zugang(name) }),
+      /portal: Token/,
+    );
+  }
+  for (const [name, service] of Object.entries(services)) {
+    if (name === 'portal') continue;
+    const text = JSON.stringify(service);
+    assert.ok(!text.includes(portal.privat), `${name} kennt den Schluessel des Portals`);
+    if (name !== 'tcms-api') {
+      assert.ok(!text.includes(portal.token), `${name} kennt das Token des Portals`);
+    }
   }
 });
 

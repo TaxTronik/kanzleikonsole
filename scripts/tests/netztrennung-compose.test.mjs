@@ -4,8 +4,11 @@
 // Maschinell gelten hier:
 // - Im Netz `daten` (taxtronik-daten) mit SeaweedFS und Redis hängen nur eigene
 //   Dienste; der statische Teil prüft jede Compose-Datei gegen eine feste Liste.
-// - Jeder Dienst nennt seine Netze. `default` war bis v0.2.1 das gemeinsame Netz;
-//   mit einem Dienst darin hielte Compose beim Update laufende Container an.
+// - Jeder Dienst nennt seine Netze.
+// - Netze, die Installationen schon haben, ändern sich nicht; sonst scheitert das
+//   Update an den Containern, die noch darin hängen.
+// - Das Portal teilt ein Netz nur mit Diensten, die es nutzt, nie mit app oder dem
+//   Redis der Kanzlei; mit dem Worker nur das Netz seines eigenen Redis.
 // - n8n, ClamAV, Risk-Layer, eric-bridge und Traefik teilen kein Netz mit
 //   SeaweedFS oder Redis; ebenso der Lesedienst, der fremde Dateien auswertet.
 // - Einen Weg ins Internet haben nur die Dienste, die ihn brauchen (ADR 0019);
@@ -37,7 +40,7 @@ const DEV = join(COMPOSE_DIR, 'docker-compose.dev.yml');
 const TRAEFIK = join(COMPOSE_DIR, 'docker-compose.traefik.yml');
 const ENTRYPOINT = join(ROOT, 'infra/scripts/seaweedfs-entrypoint.sh');
 
-// Eigene Dienste, die SeaweedFS und Redis im Netz sehen dürfen.
+// Eigene Dienste, die SeaweedFS und das Redis der Kanzlei im Netz sehen dürfen.
 const DATENNETZ = [
   'app',
   'migrate',
@@ -87,6 +90,41 @@ test('jeder Dienst nennt seine Netze, im Datennetz hängen nur eigene', () => {
       if (!networksOf(wirksam).includes('daten')) continue;
       assert.ok(DATENNETZ.includes(name), `${file}: ${name} hängt im Netz von SeaweedFS und Redis`);
     }
+  }
+});
+
+// Compose löscht ein geändertes Netz, um es neu anzulegen. Beim Update hängen darin noch app,
+// worker und n8n (start_infra ersetzt zuerst nur die Infrastruktur) oder ein eigener
+// Reverse-Proxy: Das Löschen scheitert, nachdem PostgreSQL und ClamAV schon gestoppt sind.
+// Ein neuer Name allein genügt nicht, Compose vergleicht nach dem Schlüssel.
+test('Netze bestehender Installationen behalten Schlüssel, Namen und Definition', () => {
+  const intern = { internal: true };
+  const bestand = {
+    default: ['taxtronik', {}],
+    n8n: ['taxtronik-n8n', {}],
+    dienste: ['taxtronik-dienste', {}],
+    proxy: ['taxtronik-proxy', {}],
+    'n8n-runner': ['taxtronik-n8n-runner', intern],
+    'tcms-backend': ['taxtronik-tcms-backend', intern],
+    'tcms-frontend': ['taxtronik-tcms-frontend', intern],
+    'fibu-backend': ['taxtronik-fibu-backend', intern],
+    'fibu-frontend': ['taxtronik-fibu-frontend', intern],
+    'fibu-egress': ['taxtronik-fibu-egress', {}],
+  };
+  const jetzt = Object.assign(
+    {},
+    ...['', '.app', '.traefik', '.tcms', '.fibu', '.fibu-anbindung'].map(
+      (teil) => load(join(COMPOSE_DIR, `docker-compose${teil}.yml`)).networks ?? {},
+    ),
+  );
+  assert.ok(Object.keys(jetzt).length > 10, 'Netze gelesen');
+  for (const [schluessel, netz] of Object.entries(jetzt)) {
+    const bekannt = Object.entries(bestand).find(
+      ([alt, [name]]) => alt === schluessel || name === netz.name,
+    );
+    if (!bekannt) continue;
+    const [alt, [name, definition]] = bekannt;
+    assert.deepEqual([schluessel, netz], [alt, { name, ...definition }], schluessel);
   }
 });
 
@@ -167,19 +205,26 @@ const BASE_ENV = {
   TAXTRONIK_OWNER_PASSWORD: 'wegwerf-kk-owner',
   TAXTRONIK_DRILL_PASSWORD: 'wegwerf-kk-drill',
   AUTH_SECRET: 'wegwerf-auth-secret',
+  SECRET_BOX_KEY: 'wegwerf-box-key',
   NEXTAUTH_TRUST_HOST: 'true',
   TRUST_PROXY_REQUIRED: 'false',
   SMTP_HOST: 'smtp.example.test',
   SMTP_PORT: '587',
   SMTP_FROM: 'noreply@example.test',
+  PORTAL_PUBLIC_URL: 'https://portal.example.test',
+  PORTAL_AUTH_SECRET: 'wegwerf-portal-auth-secret',
+  TAXTRONIK_PORTAL_PASSWORD: 'wegwerf-kk-portal',
   S3_ACCESS_KEY: 'wegwerfak',
   S3_SECRET_KEY: 'wegwerfsk',
   S3_SECRET_KEY_WEB: 'wegwerfsk-web',
+  S3_SECRET_KEY_PORTAL: 'wegwerfsk-portal',
   S3_SECRET_KEY_WORKER: 'wegwerfsk-worker',
   S3_SECRET_KEY_INIT: 'wegwerfsk-init',
   REDIS_PASSWORD: 'wegwerf-redis-betrieb',
   REDIS_PASSWORD_WEB: 'wegwerf-redis-web',
+  REDIS_PASSWORD_PORTAL: 'wegwerf-redis-portal',
   REDIS_PASSWORD_WORKER: 'wegwerf-redis-worker',
+  REDIS_PASSWORD_PORTAL_WORKER: 'wegwerf-redis-portal-worker',
   N8N_ENCRYPTION_KEY: 'wegwerf-n8n-key',
   N8N_RUNNERS_AUTH_TOKEN: 'wegwerf-n8n-runner-token',
   N8N_DB_PASSWORD: 'wegwerf-n8n-db',
@@ -193,8 +238,8 @@ const OVERLAY_ENV = {
   TCMS_DB_SUPERUSER_PASSWORD: 'wegwerf-tcms-su',
   TCMS_DB_OWNER_PASSWORD: 'wegwerf-tcms-owner',
   TCMS_DB_APP_PASSWORD: 'wegwerf-tcms-app',
-  TCMS_SERVICE_TOKENS: 'wegwerf-tcms-token',
-  TCMS_ACTOR_PUBLIC_KEYS: 'wegwerf-tcms-key',
+  TCMS_SERVICE_TOKENS: 'kanzlei:wegwerf-tcms-token',
+  TCMS_ACTOR_PUBLIC_KEYS: 'kanzlei:wegwerf:KANZLEI+SYSTEM=wegwerf-tcms-key',
   TCMS_CODE_SCHLUESSEL: 'wegwerf-tcms-code',
   FIBU_VERSION: '1.2.3',
 };
@@ -234,21 +279,42 @@ test('Produktion mit allen Profilen: Netze und Mitglieder', dynamic, () => {
     members(services, 'daten'),
     DATENNETZ.filter((name) => !WERKZEUG.includes(name)),
   );
-  assert.deepEqual(members(services, 'n8n'), ['app', 'n8n', 'postgres', 'worker']);
-  assert.deepEqual(members(services, 'dienste'), [
+  assert.deepEqual(members(services, 'intern-n8n'), ['app', 'n8n', 'postgres', 'worker']);
+  assert.deepEqual(members(services, 'intern-dienste'), [
     'app',
     'clamav',
     'eric-bridge',
     'risk-layer',
     'worker',
   ]);
+  // n8n und Portal treffen sich in keinem Netz.
   assert.deepEqual(members(services, 'proxy'), ['app', 'n8n', 'traefik']);
+  assert.deepEqual(members(services, 'portal-proxy'), ['portal', 'traefik']);
   // Feste Namen: Sicherung, Restore, fibu-Bucket-Init und der Werkzeug-Container
   // hängen sich von außen an diese Netze.
   assert.equal(networks.daten.name, 'taxtronik-daten');
-  assert.equal(networks.n8n.name, 'taxtronik-n8n');
-  assert.equal(networks.dienste.name, 'taxtronik-dienste');
+  assert.equal(networks['intern-n8n'].name, 'taxtronik-intern-n8n');
+  assert.equal(networks['intern-dienste'].name, 'taxtronik-intern-dienste');
   assert.equal(networks.proxy.name, 'taxtronik-proxy');
+  assert.equal(networks['portal-proxy'].name, 'taxtronik-portal-proxy');
+
+  // Wer den Portalprozess übernimmt, erreicht genau diese Dienste.
+  const mitPortal = Object.fromEntries(
+    networksOf(services.portal).map((netz) => [
+      netz,
+      members(services, netz).filter((name) => name !== 'portal'),
+    ]),
+  );
+  assert.deepEqual(mitPortal, {
+    'portal-daten': ['postgres', 'seaweedfs'],
+    'portal-lesedienst': ['lesedienst'],
+    'portal-proxy': ['traefik'],
+    'portal-redis': ['redis-portal', 'worker'],
+  });
+  for (const netz of Object.keys(mitPortal)) {
+    assert.equal(networks[netz].name, `taxtronik-${netz}`);
+    assert.equal(networks[netz].internal === true, netz !== 'portal-proxy', netz);
+  }
 
   for (const name of FREMD) {
     const gemeinsam = networksOf(services[name]).filter((net) =>
@@ -281,6 +347,7 @@ test('Weg ins Internet: nur wer ihn braucht, jeder in einem eigenen Netz', dynam
     const nachAussen = Object.fromEntries(offen.map((netz) => [netz, members(services, netz)]));
     assert.deepEqual(nachAussen, {
       proxy: ['app', 'n8n', 'traefik'],
+      'portal-proxy': ['portal', 'traefik'],
       'worker-ausgang': ['worker'],
       'clamav-ausgang': ['clamav'],
       'eric-ausgang': ['eric-bridge'],
@@ -310,11 +377,36 @@ test(
       ['127.0.0.1:5432:5432', '127.0.0.1:6380:6379', '127.0.0.1:8333:8333', '127.0.0.1:3310:3310'],
     );
     // In einem internen Netz blieben die Ports ohne Wirkung.
-    for (const netz of ['daten', 'n8n', 'dienste']) {
+    for (const netz of ['daten', 'intern-n8n', 'intern-dienste']) {
       assert.notEqual(dev.networks[netz].internal, true, netz);
     }
   },
 );
+
+// Das Portal muss clamd erreichen, und clamd kennt keine Anmeldung. Am laufenden Scanner
+// prüft es verify:deploy-readiness.
+test('clamd nimmt keine Betriebskommandos an und liest fremde Dateien nicht als root', () => {
+  const zeilen = readFileSync(join(ROOT, 'infra/clamav/clamd.conf'), 'utf8').split('\n');
+  for (const zeile of [
+    'EnableShutdownCommand no',
+    'EnableReloadCommand no',
+    'EnableStatsCommand no',
+    'User clamav',
+  ]) {
+    assert.ok(zeilen.includes(zeile), zeile);
+  }
+});
+
+test('das Redis des Portals behält nichts und läuft ohne besondere Rechte', dynamic, () => {
+  const { 'redis-portal': dienst, redis } = composeModel([BASE, APP]).services;
+  assert.deepEqual(dienst.command, ['redis-server', '--save', '', '--appendonly', 'no']);
+  assert.ok(!(dienst.volumes ?? []).some((volume) => volume.type === 'volume'));
+  assert.equal(dienst.read_only, true);
+  assert.equal(dienst.cap_add, undefined);
+  assert.ok(Number(dienst.mem_limit) < Number(redis.mem_limit));
+  assert.deepEqual(networksOf(dienst), ['portal-redis']);
+  assert.equal(composeModel([BASE, DEV]).services['redis-portal'], undefined, 'lokal nur eines');
+});
 
 test('Entwicklung: n8n und Mailhog ohne Zugriff auf SeaweedFS und Redis', dynamic, () => {
   const { services } = composeModel([BASE, DEV]);
@@ -324,7 +416,7 @@ test('Entwicklung: n8n und Mailhog ohne Zugriff auf SeaweedFS und Redis', dynami
     'seaweedfs',
     'seaweedfs-init',
   ]);
-  assert.deepEqual(members(services, 'n8n'), ['mailhog', 'n8n', 'postgres']);
+  assert.deepEqual(members(services, 'intern-n8n'), ['mailhog', 'n8n', 'postgres']);
 });
 
 test(

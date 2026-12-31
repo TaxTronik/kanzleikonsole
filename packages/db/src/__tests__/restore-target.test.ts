@@ -12,6 +12,7 @@ import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, requireDatabaseUrl } from '../prisma-adapter';
 import { isSameDatabase, replaceDatabase } from '../restore-target';
 import { anwendungAbgewiesen } from '../testing/db-fehler';
+import { mitRollensperre } from '../testing/rollensperre';
 
 const url = requireDatabaseUrl(process.env['DATABASE_URL'], 'DATABASE_URL');
 const admin = new Client({ connectionString: withDatabase('postgres') });
@@ -91,7 +92,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   for (const { datname } of await databases()) {
-    await admin.query(`DROP DATABASE "${datname}" WITH (FORCE)`);
+    await mitRollensperre(() => admin.query(`DROP DATABASE "${datname}" WITH (FORCE)`));
   }
   await admin.query(`DROP ROLE IF EXISTS ${role}`);
 });

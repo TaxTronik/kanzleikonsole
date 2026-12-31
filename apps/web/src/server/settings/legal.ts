@@ -4,18 +4,21 @@
 // Liegt in `tenant_setting` unter `legal`. Wird auf Login-Seiten (Staff + Portal)
 // rechtsverbindlich verlinkt — überall sonst nur dezent im Footer (oder gar nicht).
 //
-// Zwei Reader:
-//   - readLegal(ctx)        — innerhalb authentifizierter Sessions
-//   - readLegalForSlug(slug)— public (Login-Seite hat noch keinen Tenant-Context)
+// readLegal(ctx) liest innerhalb einer Sitzung; die Anmeldeseite, die noch keine
+// Kanzlei kennt, liest über readLoginPageSettings (login-page.ts).
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
 import type { TenantContext } from '@taxtronik/db';
 import { withTenantContext } from '@taxtronik/db';
-import { readTenantSettingValue, writeTenantSettingValue } from '@taxtronik/db/tenant-settings';
-import { prismaOwner } from '@/server/db/prisma-owner';
+import {
+  readTenantSettingValue,
+  writeTenantSettingValue,
+  type TenantSettingReader,
+} from '@taxtronik/db/tenant-settings';
 
-const KEY = 'legal';
+export const SETTING_KEY_LEGAL = 'legal';
+const KEY = SETTING_KEY_LEGAL;
 
 export interface LegalLinks {
   /** Vollständige URL (z. B. https://kanzlei-beispiel.de/impressum) */
@@ -29,7 +32,8 @@ export const DEFAULT_LEGAL: LegalLinks = {
   privacyUrl: '',
 };
 
-function normalize(value: unknown): LegalLinks {
+/** Gespeicherte Links; ohne Eintrag die Vorgabe. */
+export function legalFromStored(value: unknown): LegalLinks {
   const v = (value ?? {}) as Partial<LegalLinks>;
   return {
     impressumUrl: typeof v.impressumUrl === 'string' ? v.impressumUrl.trim() : '',
@@ -42,27 +46,9 @@ export async function readLegal(ctx: TenantContext): Promise<LegalLinks> {
 }
 
 /** Verwendet eine bereits geöffnete Tenant-Transaktion (kein zweiter Pool-Slot). */
-export async function readLegalTx(tx: TxClient, tenantId: string): Promise<LegalLinks> {
+export async function readLegalTx(tx: TenantSettingReader, tenantId: string): Promise<LegalLinks> {
   const value = await readTenantSettingValue(tx, tenantId, KEY);
-  return value === undefined ? DEFAULT_LEGAL : normalize(value);
-}
-
-/**
- * Public-safe Reader: resolved den Tenant über den Slug. Wird auf Login-Seiten
- * verwendet, bevor eine Session existiert.
- *
- * Bewusst über prismaOwner (kein RLS) — Tenant-Settings sind pro-Tenant strikt
- * isoliert, weil wir explizit nach (tenantSlug, key='legal') filtern. Keine
- * sensiblen Daten — nur zwei URLs, die ohnehin öffentlich verlinkt werden.
- */
-export async function readLegalForSlug(slug: string): Promise<LegalLinks> {
-  const tenant = await prismaOwner.tenant.findUnique({
-    where: { slug },
-    select: { id: true },
-  });
-  if (!tenant) return DEFAULT_LEGAL;
-  const value = await readTenantSettingValue(prismaOwner, tenant.id, KEY);
-  return value === undefined ? DEFAULT_LEGAL : normalize(value);
+  return legalFromStored(value);
 }
 
 /** AUDIT-HASH-CHAIN-001: use the caller transaction to commit setting and audit together. */
@@ -71,7 +57,7 @@ export async function writeLegalTx(
   ctx: TenantContext,
   links: LegalLinks,
 ): Promise<void> {
-  const stored = normalize(links);
+  const stored = legalFromStored(links);
   await writeTenantSettingValue(tx, {
     tenantId: ctx.tenantId,
     key: KEY,

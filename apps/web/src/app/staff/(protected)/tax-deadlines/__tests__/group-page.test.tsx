@@ -14,7 +14,9 @@ vi.mock('@/server/auth/staff-page', () => ({
     user: { tenantId: 'tenant-1', staffId: 'staff-1', roles: ['STAFF'] },
   })),
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn(async () => ({})) }));
+vi.mock('@/server/settings/module-page', () => ({
+  requireStaffModulePage: vi.fn(async () => ({})),
+}));
 vi.mock('@/server/auth/rbac', () => ({ accessibleClientsWhereFor: vi.fn(async () => ({})) }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: vi.fn(async (_ctx: unknown, fn: (t: unknown) => unknown) =>

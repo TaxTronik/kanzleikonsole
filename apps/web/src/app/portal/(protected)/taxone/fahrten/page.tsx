@@ -5,7 +5,7 @@ import type { Metadata } from 'next';
 import { readTravelPages, TravelView } from '@taxone/ui';
 import { FahrtenQuerySchema } from '@taxtronik/fibu-contract';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite } from '@/server/fibu/portal-seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { issueTravelStatement, savePlace } from '../_aktionen/fahrten';
 import { TaxoneAnsicht } from '../_components/ansicht';

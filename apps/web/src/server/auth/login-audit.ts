@@ -18,9 +18,9 @@
 // deshalb erst NACH dem erfolgreichen User-Lookup auf.
 // =============================================================================
 
-import { prismaOwner } from '@/server/db/prisma-owner';
 import { evidenceService } from '@/server/container';
 import { recordFailedLogin, LOCK_DURATION_MS } from './lockout';
+import { withStaffAccount } from './staff-context';
 
 /** 'unknown' (Proxy-Fehlkonfiguration) ist kein gültiges inet → null. */
 export function auditIp(ip: string | null | undefined): string | null {
@@ -41,8 +41,8 @@ export async function recordFailedLoginAudited(opts: {
   ip: string | null;
   reason: LoginFailureReason;
 }): Promise<void> {
-  const { locked } = await recordFailedLogin(prismaOwner, opts.staffUserId, opts.ip);
-  await prismaOwner.$transaction(async (tx) => {
+  const { locked } = await recordFailedLogin(opts, opts.ip);
+  await withStaffAccount(opts, async (tx) => {
     await evidenceService.record(tx, {
       tenantId: opts.tenantId,
       actorType: 'STAFF',

@@ -9,7 +9,6 @@ import {
   type ActionResult,
 } from '@/server/actions/portal-action';
 import { checkPortalInboxThreadLimit, checkPortalWriteLimit } from '@/server/rate-limit';
-import { compensateStorageCommit } from '@/server/documents/storage-compensation';
 import {
   addPortalInboxMessageTx,
   createPortalInboxThreadTx,
@@ -113,30 +112,6 @@ function actorOf(guard: { tenantId: string; clientId: string; contactId: string 
   };
 }
 
-/** Übergibt die Bytes eines verworfenen Entwurfs der nachweisbaren Löschung. */
-async function releaseDiscardedAttachments(
-  tenantId: string,
-  attachments: Awaited<ReturnType<typeof discardPortalInboxUploadBatchTx>>['attachments'],
-): Promise<void> {
-  for (const attachment of attachments) {
-    await compensateStorageCommit({
-      tenantId,
-      source: 'portal-inbox-draft-discarded',
-      commit: {
-        targetBucket: attachment.storageBucket,
-        targetKey: attachment.storageKey,
-        storageVersionId: attachment.storageVersionId,
-        sha256: Buffer.from(attachment.sha256),
-        sizeBytes: attachment.sizeBytes,
-        immutable: false,
-        retentionUntil: null,
-        detectedMime: attachment.mimeType,
-      },
-      cause: new Error('PORTAL_INBOX_DRAFT_DISCARDED'),
-    });
-  }
-}
-
 export async function createInboxUploadBatchAction(formData: FormData): Promise<BatchActionResult> {
   const parsed = parseFormData(BatchSchema, formData);
   if (!parsed.ok) return parsed;
@@ -148,7 +123,6 @@ export async function createInboxUploadBatchAction(formData: FormData): Promise<
       const batch = await withTenantContext(guard.ctx, (tx) =>
         createPortalInboxUploadBatchTx(tx, actorOf(guard), parsed.data),
       );
-      await releaseDiscardedAttachments(guard.tenantId, batch.discardedAttachments);
       return { batchId: batch.id, expiresAt: batch.expiresAt.toISOString() };
     },
     revalidate: '/portal/inbox',
@@ -162,10 +136,9 @@ export async function discardInboxUploadBatchAction(formData: FormData): Promise
     run: async (guard) => {
       const limited = await writeLimitFailure(guard.contactId);
       if (limited) return limited;
-      const discarded = await withTenantContext(guard.ctx, (tx) =>
+      await withTenantContext(guard.ctx, (tx) =>
         discardPortalInboxUploadBatchTx(tx, actorOf(guard), parsed.data.id),
       );
-      await releaseDiscardedAttachments(guard.tenantId, discarded.attachments);
     },
     revalidate: '/portal/inbox',
   });

@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { enqueueDirectMailTx, type MailOutboxTarget } from '@taxtronik/mail/outbox';
+import { enqueueSecretMailTx } from '@taxtronik/mail/outbox-secrets';
 
 vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -62,7 +63,7 @@ dbSuite('F-08 mail-outbox-deliver against PostgreSQL', () => {
 
   async function enqueue(): Promise<string> {
     return withWorkerTenantContext(tenantId, (tx) =>
-      enqueueDirectMailTx(tx, target(), {
+      enqueueSecretMailTx(tx, target(), {
         slug: 'handover-ready',
         to: 'max@example.test',
         vars: { label: 'Belege' },
@@ -400,7 +401,7 @@ dbSuite('F-08 mail-outbox-deliver against PostgreSQL', () => {
       })
     ).id;
     const id = await withWorkerTenantContext(tenantId, (tx) =>
-      enqueueDirectMailTx(
+      enqueueSecretMailTx(
         tx,
         {
           ...target(),

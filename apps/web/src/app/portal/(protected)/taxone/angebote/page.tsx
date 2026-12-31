@@ -4,7 +4,7 @@ import type { Metadata } from 'next';
 import { DocumentList, readDocumentList } from '@taxone/ui';
 import { BelegartQuerySchema } from '@taxtronik/fibu-contract';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite } from '@/server/fibu/portal-seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { TaxoneAnsicht } from '../_components/ansicht';
 import { queryAus, type Suchparameter } from '../_components/seite';

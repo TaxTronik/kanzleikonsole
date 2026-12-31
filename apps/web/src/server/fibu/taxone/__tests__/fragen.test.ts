@@ -2,19 +2,20 @@
 // F6 (ADR 0016): Texte der taxone-Fragen aus dem Portal-Postfach der Konsole.
 // Nur Threads des Mandanten der Seite; Frage = erste Nachricht der
 // Kontaktperson; Antwort = letzte Nachricht der Kanzlei, aber nur, wenn fibu
-// die Frage als beantwortet führt; Texte aus fibu bleiben.
+// die Frage als beantwortet führt; Texte aus fibu bleiben. Welche Nachrichten die
+// Datenbank dafür liefert, prüft rueckfragen-db.test.ts.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const m = vi.hoisted(() => ({ findMany: vi.fn(), tenantLesen: vi.fn() }));
+const m = vi.hoisted(() => ({ nachrichten: vi.fn(), tenantLesen: vi.fn() }));
 
 vi.mock('@/server/auth/rbac', () => ({ hasStaffPermission: () => true }));
 vi.mock('@/server/settings/portal-features', () => ({
   readPortalFeaturesTx: async () => ({ clientInbox: true }),
 }));
-vi.mock('@/server/fibu/seite', () => ({
+vi.mock('@/server/fibu/seitenabruf', () => ({
   fibuTenantLesen: (seite: unknown, fn: (tx: unknown) => unknown) => {
     m.tenantLesen(seite);
-    return fn({ portalInboxThread: { findMany: m.findMany } });
+    return fn({ $queryRaw: m.nachrichten });
   },
 }));
 
@@ -35,22 +36,15 @@ beforeEach(() => vi.clearAllMocks());
 
 describe('fragenMitTexten', () => {
   it('ergänzt leere Texte aus den Threads des Mandanten der Seite', async () => {
-    m.findMany.mockResolvedValue([
-      {
-        id: F1,
-        messages: [
-          { authorType: 'CLIENT_CONTACT', body: 'Wie buche ich das?', createdAt: new Date(1) },
-          { authorType: 'STAFF', body: 'Erste Antwort', createdAt: new Date(2) },
-          { authorType: 'STAFF', body: 'Berichtigte Antwort', createdAt: new Date(3) },
-        ],
-      },
-      {
-        id: F2,
-        messages: [
-          { authorType: 'CLIENT_CONTACT', body: 'Noch offen?', createdAt: new Date(4) },
-          { authorType: 'STAFF', body: 'Nicht von fibu vermerkt', createdAt: new Date(5) },
-        ],
-      },
+    const zeile = (threadId: string, authorType: string, body: string, zeit: number) => ({
+      ...{ threadId, authorType, body },
+      createdAt: new Date(zeit),
+    });
+    m.nachrichten.mockResolvedValue([
+      zeile(F1, 'CLIENT_CONTACT', 'Wie buche ich das?', 1),
+      zeile(F1, 'STAFF', 'Berichtigte Antwort', 3),
+      zeile(F2, 'CLIENT_CONTACT', 'Noch offen?', 4),
+      zeile(F2, 'STAFF', 'Nicht von fibu vermerkt', 5),
     ]);
     const ergebnis = await fragenMitTexten(
       SEITE as never,
@@ -60,11 +54,7 @@ describe('fragenMitTexten', () => {
         { id: F3, askedAt: 'c', text: 'Text aus fibu' },
       ]),
     );
-    expect(m.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { tenantId: TENANT, clientId: MANDANT, id: { in: [F1, F2] } },
-      }),
-    );
+    expect(m.nachrichten.mock.calls[0]!.slice(1)).toEqual([TENANT, MANDANT, [F1, F2]]);
     expect(ergebnis.ohneVerlauf).toBeNull();
     expect(ergebnis.liste.items).toEqual([
       {

@@ -36,15 +36,23 @@ export interface ActionErrorResult {
 export const UNEXPECTED_ACTION_ERROR =
   'Unerwarteter Fehler. Bitte erneut versuchen oder Admin kontaktieren.';
 
+/** Nichts wurde gespeichert; ein weiterer Versuch genügt. */
+export const SNAPSHOT_CONFLICT_MESSAGE =
+  'Gleichzeitig hat ein anderer Vorgang gespeichert. Bitte erneut versuchen.';
+
+export const TOO_LARGE_MESSAGE = 'Ihre Angaben sind zu umfangreich. Bitte kürzen Sie die Texte.';
+
 const DATABASE_MESSAGES: Record<DatabaseErrorKind, string> = {
   NOT_FOUND: 'Datensatz nicht gefunden oder bereits geändert.',
   UNIQUE_VIOLATION: 'Eintrag existiert bereits (Eindeutigkeits-Konflikt).',
   FOREIGN_KEY_VIOLATION: 'Referenz auf nicht existierenden Datensatz.',
+  SNAPSHOT_CONFLICT: SNAPSHOT_CONFLICT_MESSAGE,
   GWG_CLIENT_INACTIVE: 'Mandant ist nicht aktiv (GwG-Prüfung ausstehend).',
   TCMS_EVIDENCE_LOCKED:
     'Dieses Dokument ist im Tax-CMS verknüpft (Nachweis oder Anlage einer Ereignismeldung); die Änderung ist gesperrt, bis die Verknüpfung frei ist.',
   FIBU_DOCUMENT_LOCKED:
     'Dieses Dokument ist in der Finanzbuchführung verknüpft (Beleg oder abgelegte Datei); Löschen, neue Version und Umklassifizieren sind gesperrt, bis die Verknüpfung frei ist.',
+  ROW_TOO_LARGE: TOO_LARGE_MESSAGE,
   // Andere Datenbankfehler nicht durchreichen — könnten DB-Internals leaken.
   OTHER: 'Datenbankfehler.',
 };
@@ -56,6 +64,7 @@ const EXPECTED_DATABASE_ERRORS: ReadonlySet<DatabaseErrorKind> = new Set([
   'GWG_CLIENT_INACTIVE',
   'TCMS_EVIDENCE_LOCKED',
   'FIBU_DOCUMENT_LOCKED',
+  'ROW_TOO_LARGE',
 ]);
 
 const UPLOAD_REJECTION_MESSAGES: Partial<Record<UploadRejectedError['reason'], string>> =

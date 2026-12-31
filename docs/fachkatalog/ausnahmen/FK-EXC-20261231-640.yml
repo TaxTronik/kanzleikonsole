@@ -1,0 +1,19 @@
+id: FK-EXC-20261231-640
+date: '2026-12-31'
+paths:
+  - packages/db/prisma/migrations/20261231640000_offene_schritte_nach_faelligkeit/migration.sql
+  - packages/db/prisma/schema.prisma
+  - apps/web/src/app/portal/(protected)/dashboard/page.tsx
+  - apps/web/src/server/portal/rejected-answer.ts
+rule_ids:
+  - WORKFLOW-LIFECYCLE-001
+  - REQ-LIFECYCLE-001
+reason: >-
+  Ein Index auf workflow_item (done_at, due_date) beschleunigt die Zählung überfälliger Schritte auf
+  der Vorgangsliste. Die Startseite des Portals sucht abgewiesene Dateien nur noch, wenn der Mandant
+  eine hat. Statuswechsel, Zählregel, Anzeige, Sichtbarkeit und Berechtigungen bleiben gleich.
+  Keine fachliche Freigabe.
+tests:
+  - packages/db/src/__tests__/workflow-consistency-migration.test.ts
+  - apps/web/src/app/portal/(protected)/dashboard/__tests__/page.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

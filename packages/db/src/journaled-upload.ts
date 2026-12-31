@@ -112,7 +112,7 @@ export interface JournaledUpload<TResult, C extends CommittedStorageWrite> {
 }
 
 /** Führt `fn` aus und hüllt jeden Fehler in die Phase. */
-async function inPhase<T>(phase: JournaledUploadPhase, fn: () => Promise<T>): Promise<T> {
+export async function inPhase<T>(phase: JournaledUploadPhase, fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (cause) {
@@ -312,6 +312,9 @@ function versionsDaten(
   };
 }
 
+/** Rückgabe beim Anlegen; das Portal darf nicht jede Spalte des Dokuments lesen. */
+export const ANGELEGTES_DOKUMENT_SELECT = { id: true } as const;
+
 /**
  * Document + erste DocumentVersion (versionNo 1, CLEAN) aus einem
  * Storage-Commit anlegen. `documentData` trägt die aufruferspezifischen
@@ -332,9 +335,11 @@ export async function createDocumentWithVersion(
       // abweichend neu berechnen.
       retentionUntil: opts.commit.retentionUntil,
     },
+    select: ANGELEGTES_DOKUMENT_SELECT,
   });
   const version = await tx.documentVersion.create({
     data: versionsDaten(document.id, 1, { mimeType: opts.documentData.mimeType, ...opts }),
+    select: { id: true },
   });
   return { document, version };
 }
@@ -350,5 +355,6 @@ export async function createDocumentVersion(
 ) {
   return tx.documentVersion.create({
     data: versionsDaten(opts.documentId, opts.versionNo, opts),
+    select: { id: true },
   });
 }

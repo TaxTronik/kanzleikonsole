@@ -8,6 +8,7 @@ import { flushRedisDb } from '../tests/helpers/redis.ts';
 const originalEnv = {
   E2E_REDIS_URL: process.env.E2E_REDIS_URL,
   REDIS_URL: process.env.REDIS_URL,
+  E2E_PORTAL_REDIS_URL: process.env.E2E_PORTAL_REDIS_URL,
   E2E_PRESERVE_SHARED_SERVICES: process.env.E2E_PRESERVE_SHARED_SERVICES,
 };
 afterEach(() => {
@@ -84,6 +85,7 @@ async function fakeRedis(
 function configure(url: string) {
   process.env.E2E_REDIS_URL = url;
   delete process.env.E2E_PRESERVE_SHARED_SERVICES;
+  delete process.env.E2E_PORTAL_REDIS_URL;
 }
 
 test('SELECTs the requested database before flushing and preserves database zero', async (t) => {
@@ -106,6 +108,17 @@ test('defaults to database zero and uses REDIS_URL when no E2E override exists',
   assert.deepEqual(redis.commands, [['SELECT', '0'], ['FLUSHDB']]);
   assert.equal(redis.databases[0]!.size, 0);
   assert.equal(redis.databases[1]!.has('db1-sentinel'), true);
+});
+
+test('leert auch das Redis des Portals, wenn es ein eigenes hat', async (t) => {
+  const [kanzlei, portal] = [await fakeRedis(), await fakeRedis()];
+  t.after(kanzlei.close);
+  t.after(portal.close);
+  configure(kanzlei.url);
+  process.env.E2E_PORTAL_REDIS_URL = `${portal.url}/1`;
+  await flushRedisDb();
+  assert.deepEqual(kanzlei.commands, [['SELECT', '0'], ['FLUSHDB']]);
+  assert.deepEqual(portal.commands, [['SELECT', '1'], ['FLUSHDB']]);
 });
 
 test('failed SELECT never sends FLUSHDB and preserves every database', async (t) => {

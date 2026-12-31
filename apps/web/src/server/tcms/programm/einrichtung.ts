@@ -8,7 +8,7 @@
 // Die kanzleikonsole lässt zusätzlich nur Personen dieses Mandanten durch
 // (server/tcms/personen.ts) und bricht sonst vor dem Dienstaufruf ab:
 //   - Schritt 3: Empfänger der Zielfreigabe = Kontakt dieses Mandanten; ist
-//     die Freigabe angefordert, mit aktivem Portalzugang (kk-tcms-s11) – beim
+//     die Freigabe angefordert, mit aktivem Portalzugang – beim
 //     Speichern und erneut vor dem Anlegen (dann versendet der Dienst die
 //     Anforderung).
 //   - Schritt 5 / Version 1: durchführende Person und Vertretung je Partei
@@ -94,7 +94,7 @@ export async function pruefeKontrollPersonenTx(
 
 /**
  * Empfänger der Zielfreigabe (Schritt 3) gegen die Kontakte dieses Mandanten
- * prüfen; mit `anfordern` zusätzlich aktiver Portalzugang (kk-tcms-s11).
+ * prüfen; mit `anfordern` zusätzlich aktiver Portalzugang.
  */
 export async function pruefeFreigabeEmpfaengerTx(
   tx: TxClient,
@@ -112,7 +112,7 @@ export async function pruefeFreigabeEmpfaengerTx(
 /**
  * Vor dem Anlegen von Version 1 (der Dienst versendet dann die Zielfreigabe):
  * den im Entwurf gespeicherten Empfänger erneut prüfen, in eigener
- * Transaktion zwischen Lesen des Entwurfs und Anlegen (kk-tcms-s11). Wirft
+ * Transaktion zwischen Lesen des Entwurfs und Anlegen. Wirft
  * `TcmsPersonUnzulaessig` (Kontakt nicht mehr beim Mandanten bzw. ohne
  * aktiven Portalzugang).
  */

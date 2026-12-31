@@ -2,7 +2,7 @@
 import type { Metadata } from 'next';
 import { portalPage } from '@/components/portal-page';
 import { notFoundUnlessUuid } from '@/lib/page-uuid';
-import { fibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite } from '@/server/fibu/portal-seite';
 import { TaxoneZustand } from '../../_components/zustand';
 import { renderDocumentPage } from '../../belege/[id]/document-page';
 

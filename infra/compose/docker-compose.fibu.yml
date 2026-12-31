@@ -11,6 +11,7 @@
 # Netze:
 #   fibu-backend  (internal): fibu-db, fibu-migrate, fibu-api, fibu-worker
 #   fibu-frontend (internal): fibu-api, app, worker
+#   fibu-portal   (internal): fibu-api, portal
 #   fibu-egress   (nicht internal): nur fibu-worker — BillBee, Shop-Feed und
 #                 der KI-Lesedienst (AWS Bedrock,
 #                 https://bedrock-mantle.<region>.api.aws, mit Rolle zusaetzlich
@@ -18,7 +19,7 @@
 #                 https). Niemand sonst haengt in diesem Netz. Der Worker selbst
 #                 laesst fuer den Lesedienst nur den Bedrock-Endpunkt der Region
 #                 zu; eine Sperre auf Netzebene gibt es fuer dieses Netz nicht.
-# App und Worker der Konsole erreichen die fibu-Datenbank nie; fibu erreicht
+# Die Konsole erreicht die fibu-Datenbank nie; fibu erreicht
 # weder die Konsole-Datenbank noch Redis, den Object-Store, n8n oder die App
 # (jede Verbindung geht von der Konsole zu fibu-api, ADR 0016 Nr. 4).
 # scripts/tests/fibu-compose.test.mjs prueft das am Compose-Modell.
@@ -72,15 +73,18 @@ x-logging: &logging
       max-file: '5'
 
 services:
-  # App und Worker sprechen fibu-api im eigenen Frontend-Netz an. Compose
-  # vereinigt die Liste mit den Netzen aus docker-compose.app.yml (`dienste` mit
-  # ClamAV, `n8n`, bei app auch `proxy`); `daten` (Postgres, Redis, SeaweedFS)
-  # steht der Deutlichkeit halber mit da. Zugangswerte und Secrets der Konsole
-  # stehen in docker-compose.fibu-anbindung.yml.
+  # App und Worker sprechen fibu-api im Frontend-Netz an, das Portal in einem eigenen, in
+  # dem es app und worker nicht erreicht. Compose vereinigt die Listen mit den Netzen aus
+  # docker-compose.app.yml; `daten` (Postgres, Redis, SeaweedFS) steht der Deutlichkeit
+  # halber mit da. Zugangswerte und Secrets der Konsole stehen in
+  # docker-compose.fibu-anbindung.yml.
   app:
     networks:
       daten: {}
       fibu-frontend: {}
+  portal:
+    networks:
+      fibu-portal: {}
   worker:
     networks:
       daten: {}
@@ -240,6 +244,7 @@ services:
     networks:
       - fibu-backend
       - fibu-frontend
+      - fibu-portal
     healthcheck:
       # Wie im Image (HEALTHCHECK): /app/healthcheck.mjs liest das erste Token
       # aus FIBU_SERVICE_TOKENS_DATEI, ruft GET /v1/health lokal und endet mit
@@ -397,6 +402,9 @@ networks:
     internal: true
   fibu-frontend:
     name: taxtronik-fibu-frontend
+    internal: true
+  fibu-portal:
+    name: taxtronik-fibu-portal
     internal: true
   # Ausgang nur fuer fibu-worker (BillBee, Shop-Feed, AWS Bedrock). Kein anderer Dienst
   # haengt darin; veroeffentlichte Ports der Konsole binden an 127.0.0.1.

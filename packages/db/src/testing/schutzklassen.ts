@@ -25,12 +25,11 @@
 // Nachricht der Kanzlei ist lesbar, anlegen darf der Kontakt nur eigene). Wo eine
 // Zeile mit anderem Inhalt ein anderes Ziel hat, steht sie in SONDERZEILEN.
 //
-// ABWEICHUNGEN nennt, was die Datenbank heute darüber hinaus erlaubt und allein die
-// Anwendung verhindert. Die Liste darf nur kürzer werden: Etappe 3 des Umbauplans
-// trägt jede Zeile aus, die sie schließt. Eine neue Tabelle gehört nicht hinein.
+// ABWEICHUNGEN nennt, was die Datenbank darüber hinaus erlaubt und allein die Anwendung
+// verhindert. Die Liste ist leer und soll es bleiben; eine neue Tabelle bekommt Policies.
 // =============================================================================
 
-import { uuid } from './probewelt';
+import { feedUrl, LEITUNG, uuid } from './probewelt';
 import type { Probezeile, Schutzbild } from './schutzprobe';
 
 export type Schutzklasse = 'MANDANT' | 'PERSON' | 'LEITUNG' | 'KANZLEI' | 'GLOBAL' | 'GESPERRT';
@@ -44,14 +43,15 @@ export const SCHUTZKLASSEN: Record<
   // (absences/actions.ts:277-373, absences/page.tsx:125, ABSENCE-CALENDAR-001).
   absence: ['PERSON', 'r/rawd/', '', { fremd: 'r' }],
   appointment: ['MANDANT', 'rawd', 'r'],
+  // Anlegen und zurückziehen darf der Kontakt nur in bestimmtem Zustand; die Probezeile hat ihn nicht.
   appointment_request: ['MANDANT', 'rawd', 'r'],
   // Lesen die Leitung und der Prüflauf (admin/audit/audit-page-data.ts:64), Anlegen der Owner.
   audit_anchor: ['LEITUNG', 'r//r'],
   audit_anchor_lease: ['GESPERRT', ''],
   // admin/archive/page.tsx:24; geschrieben vom Owner.
   audit_archive: ['LEITUNG', 'r//'],
-  // Im Portal nur eigene Einträge, siehe SONDERZEILEN.
-  audit_log: ['KANZLEI', 'ra'],
+  // Anhängen nur über app.audit_record; im Portal nur Eigenes lesen, siehe SONDERZEILEN.
+  audit_log: ['KANZLEI', 'r'],
   // Nur Systemprozesse (worker/src/jobs/evidence-seal.ts:96).
   audit_seal: ['LEITUNG', '//ra'],
   // Kein Leser mit der App-Rolle außerhalb des Prüflaufs (evidence/src/verify-checkpoint.ts).
@@ -60,17 +60,21 @@ export const SCHUTZKLASSEN: Record<
   backup_record: ['LEITUNG', 'r//'],
   bwa_period: ['MANDANT', 'rawd', 'r'],
   // Der Mandant führt eigene Planungen (portal/bwa/plan/actions.ts:57,85,110).
-  bwa_plan: ['MANDANT', 'rawd', 'rawd'],
-  // Speichern löscht die Zeilen und legt sie neu an (server/bwa/plans.ts:170).
-  bwa_plan_line: ['MANDANT', 'rawd', 'rad'],
+  // Kontakte löschen nirgends selbst, das Portal nutzt Funktionen (portalrechte.ts).
+  bwa_plan: ['MANDANT', 'rawd', 'raw'],
+  // Speichern löscht die Zeilen und legt sie neu an (server/bwa/plans.ts).
+  bwa_plan_line: ['MANDANT', 'rawd', 'ra'],
   bwa_position: ['MANDANT', 'rawd', 'r'],
-  client: ['MANDANT', 'rawd', 'rw'],
-  client_assistance_case: ['MANDANT', 'rawd/rawd/r', 'raw'],
-  client_assistance_output: ['MANDANT', 'rawd/rawd/', 'raw'],
+  client: ['MANDANT', 'raw', 'r'],
+  client_assistance_case: ['MANDANT', 'raw/raw/r', 'raw'],
+  // Ausgaben aus dem Portal schließt der Worker nach der Virenprüfung ab.
+  client_assistance_output: ['MANDANT', 'raw/raw/r', 'raw'],
   client_assistance_revision: ['MANDANT', 'ra/ra/r', 'ra'],
   client_consent: ['MANDANT', 'rawd', 'ra'],
   client_contact: ['MANDANT', 'rawd', 'rw'],
-  client_custom_field_def: ['KANZLEI', 'rawd'],
+  // Vorlagen, Kategorien und Listen der Kanzlei pflegt überall nur die Leitung (requireAdmin,
+  // etwa admin/custom-fields/actions.ts:77, workflows/actions.ts:52, forms/actions.ts:70).
+  client_custom_field_def: ['KANZLEI', 'rawd/r/r'],
   client_custom_field_value: ['MANDANT', 'rawd'],
   client_handover: ['MANDANT', 'rawd', 'r'],
   client_interaction: ['MANDANT', 'raw/raw/r', 'rw'],
@@ -80,40 +84,43 @@ export const SCHUTZKLASSEN: Record<
   client_reminder_counter: ['GESPERRT', ''],
   client_reminder_note: ['MANDANT', 'rawd'],
   client_reminder_reference: ['MANDANT', 'ra'],
-  client_responsibility: ['MANDANT', 'rawd', 'r'],
+  // Vergabe nur mit requireAdmin (clients/[id]/edit/actions.ts:295-317); im Portal nie angezeigt.
+  client_responsibility: ['MANDANT', 'rawd/r/rawd'],
   client_tax_registration: ['MANDANT', 'raw/raw/r', 'r'],
   deadline_daily_review: ['LEITUNG', 'r//r'],
-  document: ['MANDANT', 'rawd', 'rawd'],
+  // Anlegen kann ein Kontakt nur eigene Uploads, siehe SONDERZEILEN.
+  document: ['MANDANT', 'rawd', 'rw'],
   document_folder: ['MANDANT', 'rawd'],
-  document_type: ['KANZLEI', 'rawd'],
-  // Eigener Upload: PENDING wird im selben Ablauf CLEAN (server/documents/upload-helpers.ts:165).
-  document_version: ['MANDANT', 'raw', 'raw'],
-  dsgvo_export: ['MANDANT', 'raw'],
+  document_type: ['KANZLEI', 'rawd/r/r'],
+  // Der Kontakt trägt seinen Upload als PENDING ein, das Ergebnis setzt der Worker.
+  document_version: ['MANDANT', 'raw', 'ra'],
+  // admin/dsgvo/actions.ts:354-404 mit requireAdmin; Paket baut der Worker (dsgvo-export.ts:119).
+  dsgvo_export: ['LEITUNG', 'raw//raw'],
   // admin/dsgvo/actions.ts:101,261; Export im Worker (dsgvo-export.ts:230).
   dsgvo_request: ['LEITUNG', 'raw//rw'],
   elster_kontoabfrage: ['MANDANT', 'rawd'],
   elster_privacy_acknowledgement: ['PERSON', '/ra/'],
   elster_uebermittlung: ['MANDANT', 'ra'],
   elster_uebermittlung_ereignis: ['MANDANT', 'ra'],
-  email_template: ['KANZLEI', 'rawd'],
+  email_template: ['KANZLEI', 'rawd/r/r'],
   fibu_abholung: ['GESPERRT', ''],
   fibu_document_reference: ['MANDANT', 'raw', 'ra'],
   fibu_systemakteur: ['GESPERRT', ''],
   fido_mds_trust_state: ['GESPERRT', ''],
   // Das Portal zeigt den eingefrorenen Stand (form_submission.schema_snapshot).
-  form_field: ['KANZLEI', 'rawd'],
+  form_field: ['KANZLEI', 'rawd/r/r'],
   form_submission: ['MANDANT', 'raw', 'rw'],
   form_submission_revision: ['MANDANT', 'ra/ra/r', 'r'],
   form_submission_revision_file: ['MANDANT', 'ra/ra/', 'r'],
   // wie form_field
-  form_template: ['KANZLEI', 'rawd'],
+  form_template: ['KANZLEI', 'rawd/r/r'],
   gwg_beneficial_owner: ['MANDANT', 'rawd'],
-  gwg_check: ['MANDANT', 'rawd', 'r'],
+  gwg_check: ['MANDANT', 'rawd'],
   gwg_id_document: ['MANDANT', 'rawd'],
   gwg_object_lock_extension: ['GESPERRT', ''],
   gwg_onboarding_draft: ['MANDANT', 'rawd'],
   gwg_onboarding_invite: ['MANDANT', 'rawd'],
-  gwg_person_anchor: ['MANDANT', 'rawd'],
+  gwg_person_anchor: ['MANDANT', 'raw'],
   gwg_person_link: ['MANDANT', 'rawd'],
   gwg_representative: ['MANDANT', 'rawd'],
   gwg_structure_binding: ['MANDANT', 'r/ra/r'],
@@ -121,13 +128,19 @@ export const SCHUTZKLASSEN: Record<
   inbound_mailbox: ['KANZLEI', 'raw'],
   inbound_message: ['MANDANT', 'r/r/raw'],
   invoice: ['MANDANT', 'rawd', 'r'],
-  invoice_category: ['KANZLEI', 'rawd'],
-  invoice_number_seq: ['KANZLEI', 'rawd'],
+  invoice_category: ['KANZLEI', 'rawd/r/r'],
+  // Geschrieben nur von app.invoice_number_allocate().
+  invoice_number_seq: ['KANZLEI', 'r'],
   invoice_position: ['MANDANT', 'rawd'],
-  kb_article: ['KANZLEI', 'rawd'],
-  kb_attachment: ['KANZLEI', 'rawd'],
-  kb_category: ['KANZLEI', 'rawd'],
-  magic_link: ['MANDANT', 'rawd'],
+  // Schreiben alle, löschen die Leitung (knowledge/actions.ts:135,237,321).
+  kb_article: ['KANZLEI', 'rawd/raw/r'],
+  kb_attachment: ['KANZLEI', 'rawd/raw/r'],
+  kb_category: ['KANZLEI', 'rawd/r/r'],
+  // Versand im Worker; Portal und Kanzlei legen Aufträge nur über Funktionen an.
+  login_link_request: ['LEITUNG', 'rd//rd'],
+  // Ausstellen im Worker, Einlösen über Funktionen; die App-Rolle entwertet beim Anonymisieren
+  // (server/dsgvo/anonymize-contact.ts:57) und liest für die Auskunft im Worker.
+  magic_link: ['LEITUNG', 'rw//rw'],
   // Pflichtspalte client_id; Neuversand verlangt Mandantenzugriff (server/mail/resend.ts:72).
   mail_outbox: ['MANDANT', 'ra'],
   mandate_artifact: ['MANDANT', 'rw/raw/rw'],
@@ -148,11 +161,12 @@ export const SCHUTZKLASSEN: Record<
   // Die Probezeile ist eine Meldung an alle mit Zugriff auf den Mandanten.
   notification: ['PERSON', 'rawd', '', { ohneEinzelrecht: 'rawd' }],
   notification_read: ['PERSON', '/ra/'],
-  payroll_attachment: ['MANDANT', 'rawd/rawd/'],
+  // Anlagen aus dem Portal schließt der Worker nach der Virenprüfung ab.
+  payroll_attachment: ['MANDANT', 'rawd/rawd/r'],
   payroll_employee_data: ['MANDANT', 'ra/ra/'],
   payroll_employee_invite: ['MANDANT', 'rawd/rawd/', 'raw'],
   payroll_employer_grant: ['MANDANT', 'rawd/rawd/', 'r'],
-  payroll_export: ['MANDANT', 'rawd/rawd/'],
+  payroll_export: ['MANDANT', 'raw/raw/'],
   payroll_external_task: ['MANDANT', 'rawd/rawd/'],
   payroll_guest_session: ['MANDANT', 'rawd/rawd/'],
   payroll_intake: ['MANDANT', 'raw/raw/', 'rw'],
@@ -160,19 +174,27 @@ export const SCHUTZKLASSEN: Record<
   pending_binder: ['MANDANT', 'rawd'],
   phone_note: ['MANDANT', 'rawd'],
   portal_inbox_attachment: ['MANDANT', 'rw/rw/rawd', 'raw'],
-  portal_inbox_message: ['MANDANT', 'r/r/rawd', 'r'],
+  portal_inbox_message: ['MANDANT', 'r/r/raw', 'r'],
   portal_inbox_read: ['MANDANT', 'r/r/rawd', 'raw'],
-  portal_inbox_thread: ['MANDANT', 'rw/rw/rawd', 'ra'],
-  portal_inbox_upload_batch: ['MANDANT', 'r/r/rawd', 'raw'],
-  power_of_attorney: ['MANDANT', 'raw', 'rw'],
-  request: ['MANDANT', 'rawd', 'rw'],
+  portal_inbox_thread: ['MANDANT', 'rw/rw/raw', 'ra'],
+  portal_inbox_upload_batch: ['MANDANT', 'r/r/raw', 'raw'],
+  // Geschrieben nur von app.poa_signing_*, gelöscht vom Owner.
+  poa_signing_code: ['GESPERRT', ''],
+  // Nur über app.portal_session_*: Die Datenbank kennt den Hash, der Prozess das Geheimnis.
+  portal_session: ['GESPERRT', ''],
+  // Unterschrieben wird über den Signaturlink (app.poa_signing_complete), nie direkt.
+  power_of_attorney: ['MANDANT', 'raw'],
+  // Ein Kontakt ändert nur den Status auf „beantwortet“; angriff-kontakt-vorgaenge.
+  request: ['MANDANT', 'rawd', 'r'],
   request_internal_comment: ['MANDANT', 'rawd'],
   request_response: ['MANDANT', 'rawd', 'ra'],
-  request_template: ['KANZLEI', 'rawd'],
+  request_template: ['KANZLEI', 'rawd/r/r'],
   risk_analysis: ['MANDANT', 'rawd'],
-  risk_los_ziehung: ['KANZLEI', 'ra'],
+  // Nennt Analysen aller Mandanten; Seite und Ziehung verlangen die Leitung (admin/quantenlos).
+  risk_los_ziehung: ['LEITUNG', 'ra//ra'],
   risk_marking: ['MANDANT', 'rawd'],
-  risk_prompt_template: ['KANZLEI', 'rawd'],
+  // Jede Person legt eigene an, siehe SONDERZEILEN; ändern und löschen kann sonst die Leitung.
+  risk_prompt_template: ['KANZLEI', 'rwd/r/r'],
   risk_research_request: ['MANDANT', 'rawd'],
   risk_research_result: ['MANDANT', 'rawd'],
   // Eigene Feeds; die Leitung legt Startfeeds neuer Personen an (server/rss/defaults.ts:39).
@@ -181,51 +203,57 @@ export const SCHUTZKLASSEN: Record<
   sanctions_source_state: ['KANZLEI', 'raw/r/raw'],
   screening_review: ['MANDANT', 'r/ra/r'],
   screening_run: ['MANDANT', 'r/ra/r'],
-  service_provider: ['KANZLEI', 'rawd'],
+  service_provider: ['KANZLEI', 'rawd/r/r'],
   // Nur die eigene Person (dashboard/bookmark-actions.ts, dashboard/note-actions.ts).
   staff_bookmark: ['PERSON', '/rawd/'],
   staff_note: ['PERSON', '/rawd/'],
   // Vergabe nur mit requireAdmin (admin/users/actions.ts:1148-1241); im Portal nie angezeigt.
   staff_permission: ['KANZLEI', 'rawd/r/r'],
   staff_role: ['KANZLEI', 'rawd/r/r'],
-  staff_skill: ['KANZLEI', 'rawd'],
-  staff_skill_assignment: ['KANZLEI', 'rawd'],
+  staff_skill: ['KANZLEI', 'rawd/r/r'],
+  staff_skill_assignment: ['KANZLEI', 'rawd/r/r'],
   staff_step_up_grant: ['PERSON', '/raw/'],
   // Eigene Zeile: Anzeige und Anmeldung (profile/actions.ts:200,634); fremde nur die Leitung.
   staff_user: ['KANZLEI', 'raw/rw/r', '', { fremd: 'r' }],
   staff_webauthn_credential: ['PERSON', 'r/raw/raw'],
   stbvv_quote: ['MANDANT', 'r/ra/r'],
   stbvv_quote_export: ['MANDANT', 'ra/ra/r'],
-  storage_orphan: ['KANZLEI', 'rawd'],
-  tax_deadline: ['MANDANT', 'rawd', 'r'],
+  // Der Worker; Lohnberechtigte merken nur den eigenen offenen Upload vor
+  // (server/payroll/service.ts, geprüft in angriff-personal-protokoll.test.ts).
+  storage_orphan: ['LEITUNG', '//raw'],
+  tax_deadline: ['MANDANT', 'rawd'],
   tax_deadline_notification_history: ['GESPERRT', ''],
   tax_filing: ['MANDANT', 'rawd', 'r'],
-  // Bestand aller Kanzleien; ändern und löschen kann die Anwendung nicht.
+  // Bestand aller Kanzleien; anlegen nur aus dem eigenen Feed, siehe SONDERZEILEN.
   tax_news_item: ['GLOBAL', 'r'],
   tax_notice: ['MANDANT', 'raw', 'r'],
   tax_schedule_config: ['MANDANT', 'rawd'],
   tcms_document_reference: ['MANDANT', 'raw', 'raw'],
   tcms_nachricht_zustellung: ['GESPERRT', ''],
-  tcms_portal_report: ['MANDANT', 'rawd', 'rawd'],
+  tcms_portal_report: ['MANDANT', 'rawd', 'raw'],
   tcms_systemakteur: ['GESPERRT', ''],
-  tenant: ['KANZLEI', 'r', 'r'],
+  // Name und Kennung der Kanzlei braucht jede Anmeldung.
+  tenant: ['KANZLEI', 'r', 'r', { pruefer: 'r', gesperrt: 'r', kontaktGesperrt: 'r' }],
   // Die Probezeile ist portal.features; andere Schlüssel siehe SONDERZEILEN.
-  tenant_setting: ['KANZLEI', 'rawd/r/rawd', 'r'],
+  // Das Portal liest über app.portal_settings().
+  tenant_setting: ['KANZLEI', 'rawd/r/rawd'],
   time_entry: ['MANDANT', 'rawd'],
-  // Antrag nur für sich selbst; entschieden mit ABSENCE_DECIDE (absences/actions.ts:153-232).
-  vacation_request: ['PERSON', 'rw/raw/', '', { fremd: 'rw' }],
+  // Antrag nur für sich selbst; entschieden mit ABSENCE_DECIDE, nie von der Person selbst
+  // (absences/actions.ts:153-232). Den eigenen zieht sie zurück, siehe SONDERZEILEN.
+  vacation_request: ['PERSON', 'rw/ra/', '', { fremd: 'rw' }],
   vdb_record: ['MANDANT', 'ra'],
   workflow_dependency: ['MANDANT', 'rawd'],
   workflow_email_recipient: ['MANDANT', 'rawd'],
-  workflow_instance: ['MANDANT', 'rawd', 'r'],
+  workflow_instance: ['MANDANT', 'rawd'],
   workflow_instance_member: ['MANDANT', 'rawd'],
-  workflow_item: ['MANDANT', 'rawd', 'rw'],
+  workflow_item: ['MANDANT', 'rawd'],
   workflow_item_comment: ['MANDANT', 'rawd'],
   workflow_n8n_dispatch: ['MANDANT', 'rawd'],
-  workflow_step: ['KANZLEI', 'rawd'],
-  workflow_template: ['KANZLEI', 'rawd'],
-  year_end_campaign: ['KANZLEI', 'rawd/rawd/'],
-  year_end_campaign_entry: ['MANDANT', 'rawd/rawd/'],
+  workflow_step: ['KANZLEI', 'rawd/r/r'],
+  workflow_template: ['KANZLEI', 'rawd/r/r'],
+  // year-end/actions.ts:60; Systemprozesse haben hier nichts zu tun.
+  year_end_campaign: ['KANZLEI', 'raw/r/'],
+  year_end_campaign_entry: ['MANDANT', 'raw/raw/'],
 };
 
 /**
@@ -243,7 +271,7 @@ export const NUR_MIT_EINZELRECHT: Record<string, string> = {
   payroll_employee_data: 'ra',
   payroll_employee_invite: 'rawd',
   payroll_employer_grant: 'rawd',
-  payroll_export: 'rawd',
+  payroll_export: 'raw',
   payroll_external_task: 'rawd',
   payroll_guest_session: 'rawd',
   payroll_intake: 'raw',
@@ -260,258 +288,18 @@ export const NUR_MIT_EINZELRECHT: Record<string, string> = {
 };
 
 /**
- * Rechte über das Ziel hinaus, je Gruppe von Tabellen. `vertretung`, `fachlich`,
- * `pruefer`, `gesperrt` und `ohneEinzelrecht` folgen `fremd`, `kontaktZweitprofil` und
- * `kontaktGesperrt` folgen `kontaktFremd`, solange sie nicht selbst genannt sind.
+ * Rechte über das Ziel hinaus, je Tabelle. `vertretung`, `fachlich`, `pruefer`, `gesperrt`
+ * und `ohneEinzelrecht` folgen `fremd`, `kontaktZweitprofil` und `kontaktGesperrt` folgen
+ * `kontaktFremd`, solange sie nicht selbst genannt sind. Leer heißt: Die Policies setzen
+ * das Ziel durch.
  */
-const UEBERSCHUSS: ReadonlyArray<readonly [Partial<Schutzbild>, readonly string[]]> = [
-  [
-    { fremd: 'rawd', kontakt: 'rawd', kontaktFremd: 'rawd' },
-    [
-      'client_custom_field_value',
-      'client_reminder',
-      'client_reminder_assignee',
-      'client_reminder_note',
-      'document_folder',
-      'elster_kontoabfrage',
-      'gwg_beneficial_owner',
-      'gwg_id_document',
-      'gwg_onboarding_draft',
-      'gwg_onboarding_invite',
-      'gwg_person_anchor',
-      'gwg_person_link',
-      'gwg_representative',
-      'invoice_position',
-      'magic_link',
-      'mandate_offboarding_document',
-      'pending_binder',
-      'phone_note',
-      'risk_analysis',
-      'risk_marking',
-      'risk_research_request',
-      'risk_research_result',
-      'tax_schedule_config',
-      'time_entry',
-      'workflow_dependency',
-      'workflow_instance_member',
-      'workflow_item_comment',
-    ],
-  ],
-  [
-    { kontakt: 'rawd', kontaktFremd: 'rawd' },
-    [
-      'client_custom_field_def',
-      'document_type',
-      'email_template',
-      'form_field',
-      'form_template',
-      'invoice_category',
-      'invoice_number_seq',
-      'kb_article',
-      'kb_attachment',
-      'kb_category',
-      'request_template',
-      'risk_prompt_template',
-      'service_provider',
-      'staff_skill',
-      'staff_skill_assignment',
-      'workflow_step',
-      'workflow_template',
-    ],
-  ],
-  [
-    { fremd: 'rawd', kontakt: 'awd', kontaktFremd: 'rawd' },
-    [
-      'bwa_period',
-      'bwa_position',
-      'client_handover',
-      'client_responsibility',
-      'gwg_check',
-      'invoice',
-      'tax_deadline',
-      'tax_filing',
-      'workflow_instance',
-    ],
-  ],
-  [
-    { fremd: 'rawd', kontakt: 'ad', kontaktFremd: 'rawd' },
-    ['client', 'client_contact', 'request', 'workflow_item'],
-  ],
-  [
-    { fremd: 'rawd' },
-    [
-      'appointment',
-      'appointment_request',
-      'request_internal_comment',
-      'workflow_email_recipient',
-      'workflow_n8n_dispatch',
-    ],
-  ],
-  [{ kontakt: 'ra', kontaktFremd: 'ra' }, ['audit_log', 'risk_los_ziehung']],
-  [
-    { fremd: 'ra', kontakt: 'ra', kontaktFremd: 'ra' },
-    [
-      'mail_outbox',
-      'mandate_structure_edge',
-      'mandate_structure_node',
-      'mandate_structure_version',
-      'vdb_record',
-    ],
-  ],
-  [
-    { kontakt: 'd' },
-    ['client_assistance_case', 'client_assistance_output', 'payroll_employee_invite'],
-  ],
-  [
-    { fremd: 'rawd', kontakt: 'wd', kontaktFremd: 'rawd' },
-    ['client_consent', 'client_master_change_request', 'request_response'],
-  ],
-  [{ fremd: 'rawd', kontaktFremd: 'rawd' }, ['bwa_plan', 'document', 'tcms_portal_report']],
-  [{ fremd: 'raw', kontakt: 'w', kontaktFremd: 'raw' }, ['fibu_document_reference']],
-  [{ fremd: 'raw', kontakt: 'raw', kontaktFremd: 'raw' }, ['dsgvo_export', 'mandate_offboarding']],
-  [{ fremd: 'raw', kontakt: 'aw', kontaktFremd: 'raw' }, ['tax_notice']],
-  [{ fremd: 'raw', kontakt: 'a', kontaktFremd: 'raw' }, ['form_submission', 'power_of_attorney']],
-  [{ fremd: 'ra' }, ['client_reminder_reference']],
-  [{ fremd: 'raw', kontaktFremd: 'raw' }, ['document_version', 'tcms_document_reference']],
-  [
-    {
-      leitung: 'awd',
-      system: 'rawd',
-      fremd: 'awd',
-      ohneEinzelrecht: 'rawd',
-      pruefer: 'rawd',
-      gesperrt: 'rawd',
-      kontakt: 'rawd',
-      kontaktFremd: 'rawd',
-    },
-    ['absence'],
-  ],
-  [
-    { leitung: 'a', zustaendig: 'ra', system: 'a', fremd: 'ra', kontakt: 'ra', kontaktFremd: 'ra' },
-    ['audit_anchor'],
-  ],
-  [
-    {
-      leitung: 'a',
-      zustaendig: 'ra',
-      system: 'ra',
-      fremd: 'ra',
-      kontakt: 'ra',
-      kontaktFremd: 'ra',
-    },
-    ['audit_archive'],
-  ],
-  [
-    { leitung: 'ra', zustaendig: 'ra', fremd: 'ra', kontakt: 'ra', kontaktFremd: 'ra' },
-    ['audit_seal'],
-  ],
-  [{ zustaendig: 'r', fremd: 'r', kontakt: 'r', kontaktFremd: 'r' }, ['audit_verify_checkpoint']],
-  [
-    {
-      leitung: 'awd',
-      zustaendig: 'rawd',
-      system: 'rawd',
-      fremd: 'rawd',
-      kontakt: 'rawd',
-      kontaktFremd: 'rawd',
-    },
-    ['backup_record'],
-  ],
-  [{ fremd: 'rawd', kontakt: 'w', kontaktFremd: 'rawd' }, ['bwa_plan_line']],
-  [
-    {
-      zustaendig: 'raw',
-      system: 'a',
-      fremd: 'raw',
-      kontakt: 'raw',
-      kontaktFremd: 'raw',
-    },
-    ['dsgvo_request'],
-  ],
-  [{ fremd: 'a', ohneEinzelrecht: '', pruefer: '', gesperrt: '' }, ['inbound_attachment']],
-  [
-    {
-      leitung: 'rawd',
-      zustaendig: 'rawd',
-      system: 'd',
-      fremd: 'rawd',
-      kontakt: 'rawd',
-      kontaktFremd: 'rawd',
-    },
-    ['n8n_callback_receipt'],
-  ],
-  [
-    { zustaendig: 'rawd', fremd: 'rawd', kontakt: 'rawd', kontaktFremd: 'rawd' },
-    [
-      'n8n_connection',
-      'n8n_delivery',
-      'n8n_event_subscription',
-      'n8n_outbox',
-      'n8n_webhook_endpoint',
-    ],
-  ],
-  [
-    { leitung: 'rwd', system: 'awd', fremd: 'rawd', kontakt: 'rawd', kontaktFremd: 'rawd' },
-    ['rss_feed'],
-  ],
-  [
-    { leitung: 'rawd', system: 'rawd', fremd: 'rawd', kontakt: 'rawd', kontaktFremd: 'rawd' },
-    ['staff_bookmark', 'staff_note'],
-  ],
-  [
-    { zustaendig: 'awd', system: 'awd', fremd: 'awd', kontakt: 'rawd', kontaktFremd: 'rawd' },
-    ['staff_permission', 'staff_role'],
-  ],
-  [
-    {
-      leitung: 'd',
-      zustaendig: 'ad',
-      system: 'awd',
-      fremd: 'awd',
-      kontakt: 'rawd',
-      kontaktFremd: 'rawd',
-    },
-    ['staff_user'],
-  ],
-  [
-    {
-      leitung: 'awd',
-      zustaendig: 'awd',
-      system: 'awd',
-      fremd: 'awd',
-      kontakt: 'rawd',
-      kontaktFremd: 'rawd',
-      andereKanzlei: 'awd',
-      ohneKontext: 'awd',
-    },
-    ['tax_news_item'],
-  ],
-  [{ zustaendig: 'awd', fremd: 'awd', kontakt: 'awd', kontaktFremd: 'awd' }, ['tenant_setting']],
-  [
-    {
-      leitung: 'ad',
-      zustaendig: 'd',
-      system: 'rawd',
-      fremd: 'ad',
-      ohneEinzelrecht: 'rawd',
-      pruefer: 'rawd',
-      gesperrt: 'rawd',
-      kontakt: 'rawd',
-      kontaktFremd: 'rawd',
-    },
-    ['vacation_request'],
-  ],
-];
-
-export const ABWEICHUNGEN: Record<string, Partial<Schutzbild>> = Object.fromEntries(
-  UEBERSCHUSS.flatMap(([mehr, tabellen]) => tabellen.map((tabelle) => [tabelle, mehr])),
-);
+export const ABWEICHUNGEN: Record<string, Partial<Schutzbild>> = {};
 
 export interface Sonderzeile extends Probezeile {
   fall: string;
   /** Wer nicht genannt ist, darf nichts; `vertretung` und `fachlich` folgen `fremd`. */
   ziel: Partial<Schutzbild>;
-  /** Heute darüber hinaus erlaubt, Bezugspersonen wie bei UEBERSCHUSS. */
+  /** Heute darüber hinaus erlaubt, Bezugspersonen wie bei ABWEICHUNGEN. */
   mehr?: Partial<Schutzbild>;
 }
 
@@ -522,28 +310,61 @@ const alleMitarbeitenden = (rechte: string): Partial<Schutzbild> => ({
   ohneEinzelrecht: rechte,
   system: rechte,
 });
+const ZUGEORDNETE = (rechte: string): Partial<Schutzbild> => ({
+  ...alleMitarbeitenden(rechte),
+  fremd: '',
+});
+const rechteDerKanzlei = (tabelle: string): string => SCHUTZKLASSEN[tabelle]![1];
 const ZUSTAENDIG = uuid('vertraulich', 'staff_user');
 
 /** Zeilen, deren Inhalt das Ziel ändert. */
+/** Ein Dokument, wie es das Portal anlegt: freigegeben, ohne Angaben der Kanzlei. */
+const EIGENER_UPLOAD = {
+  origin: 'PORTAL_UPLOAD',
+  classification: 'GENERAL',
+  shared_with_client_at: '2099-01-15',
+  ...Object.fromEntries(
+    [
+      'owner_staff_id',
+      'shared_by_staff',
+      'acknowledged_by_staff',
+      'deleted_by_staff',
+      'workflow_item_id',
+      'analysis_id',
+      'reminder_id',
+      'folder_id',
+      'gwg_onboarding_invite_id',
+      'gwg_destruction_requested_by',
+    ].map((spalte) => [spalte, null]),
+  ),
+};
+
 export const SONDERZEILEN: readonly Sonderzeile[] = [
   // Ohne Mandanten sind diese Zeilen Kanzleiinterna (server/auth/client-access-filter.ts:45).
   ...['appointment', 'document', 'document_folder', 'phone_note'].map((tabelle) => ({
     fall: `${tabelle} ohne Mandant`,
     tabelle,
-    werte: { client_id: null },
+    werte: { client_id: null, ...(tabelle === 'document' ? { analysis_id: null } : {}) },
     ziel: alleMitarbeitenden('rawd'),
-    mehr: {
-      pruefer: 'rawd',
-      gesperrt: 'rawd',
-      ...(tabelle === 'appointment' ? {} : { kontakt: 'rawd', kontaktFremd: 'rawd' }),
-    },
   })),
+  {
+    // Die Anwendung lehnt das ab (ANALYSIS_CLIENT_MISMATCH).
+    fall: 'document ohne Mandant an der Subsumtion eines vertraulichen Mandanten',
+    tabelle: 'document',
+    werte: { client_id: null },
+    ziel: ZUGEORDNETE('rawd'),
+  },
   {
     fall: 'interne Aufgabe: nur Anlegende, Zugewiesene und Leitung (server/reminders/access.ts:29)',
     tabelle: 'client_reminder',
     werte: { client_id: null },
     ziel: { leitung: 'rawd', zustaendig: 'rawd', system: 'rawd' },
-    mehr: { fremd: 'rawd', kontakt: 'rawd', kontaktFremd: 'rawd' },
+  },
+  {
+    fall: 'interne Aufgabe einer anderen Person: Zugewiesene bearbeiten sie',
+    tabelle: 'client_reminder',
+    werte: { client_id: null, created_by_staff: LEITUNG },
+    ziel: { leitung: 'rawd', zustaendig: 'rwd', system: 'rawd' },
   },
   {
     // Die Anwendung kennt diesen Zustand nicht, er entsteht nur durch SET NULL. Das Ziel ist
@@ -552,14 +373,6 @@ export const SONDERZEILEN: readonly Sonderzeile[] = [
     tabelle: 'risk_analysis',
     werte: { client_id: null },
     ziel: { leitung: 'rawd', system: 'rawd' },
-    mehr: { zustaendig: 'rawd', fremd: 'rawd', kontakt: 'rawd', kontaktFremd: 'rawd' },
-  },
-  {
-    fall: 'selbst angeforderter Link vor der Wahl des Profils (server/auth/magic-link.ts:312)',
-    tabelle: 'magic_link',
-    werte: { contact_id: null },
-    ziel: { leitung: 'rawd', system: 'rawd' },
-    mehr: { zustaendig: 'rawd', fremd: 'rawd', kontakt: 'rawd', kontaktFremd: 'rawd' },
   },
   {
     fall: 'noch nicht zugeordnete Anlage im E-Mail-Eingang, mit INBOUND_MAIL_MANAGE',
@@ -574,10 +387,10 @@ export const SONDERZEILEN: readonly Sonderzeile[] = [
     tabelle: 'time_entry',
     werte: { client_id: null },
     ziel: { leitung: 'rawd', zustaendig: 'rawd', system: 'rawd' },
-    mehr: { fremd: 'rawd', kontakt: 'rawd', kontaktFremd: 'rawd' },
   },
   {
-    // Entfällt der Zugriff, bleibt der eigene Timer sichtbar und beendbar (time/actions.ts).
+    // Entfällt der Zugriff, bleibt der eigene Timer sichtbar; beenden lässt er sich über
+    // app.time_entry_stop_own (time/access.ts), sonst wäre die Zeit frei umbuchbar.
     fall: 'eigene Zeit am gesperrten Mandanten',
     tabelle: 'time_entry',
     werte: { staff_id: uuid('vertraulich', 'vertretung') },
@@ -586,10 +399,9 @@ export const SONDERZEILEN: readonly Sonderzeile[] = [
       zustaendig: 'rawd',
       ohneEinzelrecht: 'rawd',
       system: 'rawd',
-      vertretung: 'rw',
+      vertretung: 'r',
       fachlich: '',
     },
-    mehr: { fremd: 'rawd', vertretung: 'ad', kontakt: 'rawd', kontaktFremd: 'rawd' },
   },
   {
     fall: 'Sanktions-Folgeprüfung des Workers ohne Person (worker/src/jobs/sanctions-refresh.ts:60)',
@@ -604,63 +416,118 @@ export const SONDERZEILEN: readonly Sonderzeile[] = [
     tabelle: 'workflow_dependency',
     werte: { successor_item_id: uuid('offen', 'workflow_item') },
     ziel: { ...alleMitarbeitenden('rawd'), fremd: 'r' },
-    mehr: {
-      fremd: 'awd',
-      pruefer: 'rawd',
-      gesperrt: 'rawd',
-      kontakt: 'rawd',
-      kontaktFremd: 'rawd',
-    },
   },
   {
     fall: 'eigener Protokolleintrag eines Kontakts',
     tabelle: 'audit_log',
     werte: { actor_type: 'CLIENT_CONTACT', actor_id: uuid('vertraulich', 'client_contact') },
-    ziel: { ...alleMitarbeitenden('ra'), kontakt: 'ra' },
-    mehr: { kontaktFremd: 'ra' },
+    ziel: { ...alleMitarbeitenden('r'), system: 'r', kontakt: 'r' },
   },
   {
-    fall: 'Planung der Kanzlei im Portal (server/bwa/plans.ts:55)',
-    tabelle: 'bwa_plan',
-    werte: { created_by_type: 'STAFF' },
-    ziel: {
-      leitung: 'rawd',
-      zustaendig: 'rawd',
-      ohneEinzelrecht: 'rawd',
-      system: 'rawd',
-      kontakt: 'r',
-    },
-    mehr: { fremd: 'rawd', kontakt: 'awd', kontaktFremd: 'rawd' },
+    fall: 'Lohnunterlage, mit PAYROLL_MANAGE',
+    tabelle: 'document',
+    werte: { requires_payroll_access: 'true' },
+    ziel: { leitung: 'rawd', zustaendig: 'rawd', system: 'rawd' },
   },
+  // Was der Kontakt von der Kanzlei sieht, hängt vom Zustand der Zeile ab.
+  ...(
+    [
+      [
+        'Planung der Kanzlei (server/bwa/plans.ts:55)',
+        'bwa_plan',
+        { created_by_type: 'STAFF' },
+        'r',
+      ],
+      ['Rechnungsentwurf', 'invoice', { status: 'DRAFT' }, ''],
+      ['nicht freigegebene Erklärung', 'tax_filing', { shared_with_client: 'false' }, ''],
+      ['interner Termin des Mandanten', 'appointment', { kind: 'INTERNAL' }, ''],
+      [
+        'Dokument der Kanzlei, nicht freigegeben',
+        'document',
+        { form_submission_id: null, shared_with_client_at: null, origin: 'STAFF_UPLOAD' },
+        '',
+      ],
+      ['eigener Upload zum offenen Formular', 'document', EIGENER_UPLOAD, 'raw'],
+      [
+        'eigener Upload ohne Formular',
+        'document',
+        { ...EIGENER_UPLOAD, form_submission_id: null },
+        'ra',
+      ],
+      [
+        'Rückfrage der Kanzlei an einer Anforderung',
+        'request_response',
+        { author_type: 'STAFF', author_id: ZUSTAENDIG },
+        'r',
+      ],
+      [
+        'Einwilligung eines anderen Ansprechpartners',
+        'client_consent',
+        { signed_by_contact: uuid('offen', 'client_contact') },
+        'r',
+      ],
+      [
+        'Meldung eines anderen Ansprechpartners',
+        'tcms_portal_report',
+        { contact_id: uuid('offen', 'client_contact') },
+        'r',
+      ],
+      [
+        'Fassung der Kanzlei an einem Dokument',
+        'document_version',
+        { created_by_id: ZUSTAENDIG },
+        'r',
+      ],
+    ] as const
+  ).map(([fall, tabelle, werte, kontakt]) => ({
+    fall: `${fall} im Portal`,
+    tabelle,
+    werte,
+    ziel: { ...ZUGEORDNETE(rechteDerKanzlei(tabelle)), kontakt },
+  })),
   {
-    // Das Portal liest branding, modules und portal.features, sonst nichts.
     fall: 'Einstellung mit Zugangsdaten',
     tabelle: 'tenant_setting',
     werte: { key: 'mail.smtp' },
     ziel: { ...alleMitarbeitenden('r'), leitung: 'rawd', system: 'rawd' },
-    mehr: { zustaendig: 'awd', fremd: 'awd', kontakt: 'rawd', kontaktFremd: 'rawd' },
+  },
+  {
+    // Ein Prüferkonto fragt nur, ob die FIBU-Anbindung läuft (server/fibu/akteur.ts).
+    fall: 'Einstellung der Module',
+    tabelle: 'tenant_setting',
+    werte: { key: 'modules' },
+    ziel: { ...alleMitarbeitenden('r'), leitung: 'rawd', system: 'rawd', pruefer: 'r' },
   },
   {
     fall: 'eigener Abrufzeitpunkt der Steuernachrichten (server/tax-news/fetcher.ts:83)',
     tabelle: 'tenant_setting',
     werte: { key: `tax-news.last-fetch-at.${ZUSTAENDIG}` },
     ziel: { ...alleMitarbeitenden('r'), leitung: 'rawd', zustaendig: 'raw', system: 'rawd' },
-    mehr: { zustaendig: 'd', fremd: 'awd', kontakt: 'rawd', kontaktFremd: 'rawd' },
   },
   {
     // FIBU_AUDITOR_MANAGE legt Prüferkonten an und sperrt sie (server/fibu/prueferkonto.ts:159).
+    // Die Zeile ist zugleich das Konto der zuständigen Person: Anlegen kann sie es nicht.
     fall: 'Prüferkonto',
     tabelle: 'staff_user',
     werte: { account_kind: 'FIBU_AUDITOR' },
-    ziel: { ...alleMitarbeitenden('raw'), ohneEinzelrecht: 'r', system: 'r' },
-    mehr: {
-      leitung: 'd',
-      zustaendig: 'd',
-      fremd: 'd',
-      ohneEinzelrecht: 'awd',
-      system: 'awd',
-      kontakt: 'rawd',
-      kontaktFremd: 'rawd',
-    },
+    ziel: { ...alleMitarbeitenden('raw'), zustaendig: 'rw', ohneEinzelrecht: 'r', system: 'r' },
+  },
+  {
+    fall: 'eigener zurückgezogener Urlaubsantrag (absences/actions.ts:238)',
+    tabelle: 'vacation_request',
+    werte: { status: 'CANCELLED' },
+    ziel: { leitung: 'rw', zustaendig: 'rw', fremd: 'rw' },
+  },
+  {
+    fall: 'eigene Promptvorlage (server/risk/prompt-templates.ts:52,75)',
+    tabelle: 'risk_prompt_template',
+    werte: { created_by_id: ZUSTAENDIG },
+    ziel: { ...alleMitarbeitenden('r'), leitung: 'rwd', zustaendig: 'rad' },
+  },
+  {
+    fall: 'Steuernachricht aus dem eigenen Feed (server/tax-news/fetcher.ts:72)',
+    tabelle: 'tax_news_item',
+    werte: { source: feedUrl('vertraulich') },
+    ziel: { ...alleMitarbeitenden('r'), zustaendig: 'ra', andereKanzlei: 'r' },
   },
 ];

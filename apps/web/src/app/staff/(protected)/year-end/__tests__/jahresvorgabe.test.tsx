@@ -10,7 +10,7 @@ vi.mock('@taxtronik/db', () => ({
 vi.mock('@/server/auth/staff-page', () => ({
   requireStaffPage: async () => ({ user: { tenantId: 'tenant', staffId: 'staff' } }),
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn() }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: vi.fn() }));
 vi.mock('@/server/workflows/year-end-overview', () => ({
   CAMPAIGNS_PER_PAGE: 20,
   ENTRIES_PER_PAGE: 50,

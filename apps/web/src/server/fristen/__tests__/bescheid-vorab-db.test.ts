@@ -104,6 +104,7 @@ const BEGRUENDUNG = 'Fristablauf und Aktenlage fachlich geprüft.';
 
 dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
   let db: typeof import('@taxtronik/db');
+  let owner: typeof import('@taxtronik/db/owner-client').prismaOwner;
   let tenantId: string;
   let staffId: string;
   let adminId: string;
@@ -122,14 +123,15 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
-      await db.prismaOwner.tenant.create({
+      await owner.tenant.create({
         data: { slug: `fristen-vorab-${randomUUID()}`, name: 'Fristen-Vorabfragen' },
       })
     ).id;
     const person = async (role: 'EMPLOYEE' | 'ADMIN') =>
       (
-        await db.prismaOwner.staffUser.create({
+        await owner.staffUser.create({
           data: {
             tenantId,
             email: `${randomUUID()}@example.test`,
@@ -142,14 +144,14 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
     staffId = await person('EMPLOYEE');
     adminId = await person('ADMIN');
     clientId = (
-      await db.prismaOwner.client.create({
+      await owner.client.create({
         data: { tenantId, kind: 'NATPERS', name: 'Fristen-Testmandant' },
       })
     ).id;
     for (const fall of FAELLE) {
       const filedAt = new Date(fall.filed);
       const deadline = tag(fall.deadline);
-      const einspruch = await db.prismaOwner.taxNotice.create({
+      const einspruch = await owner.taxNotice.create({
         data: {
           ...basis('E'),
           noticeDate: tag('2026-01-02'),
@@ -159,7 +161,7 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
           appealFiledBy: staffId,
         },
       });
-      const klage = await db.prismaOwner.taxNotice.create({
+      const klage = await owner.taxNotice.create({
         data: {
           ...basis('K'),
           noticeDate: tag('2026-01-02'),
@@ -186,8 +188,8 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
 
   afterAll(async () => {
     if (!db) return;
-    if (tenantId) await db.prismaOwner.tenant.delete({ where: { id: tenantId } });
-    await Promise.all([db.prisma.$disconnect(), db.prismaOwner.$disconnect()]);
+    if (tenantId) await owner.tenant.delete({ where: { id: tenantId } });
+    await Promise.all([db.prisma.$disconnect(), owner.$disconnect()]);
   });
 
   it('erkennt verspätete Einlegungen in jeder Sitzungszeitzone wie filingWithinDeadline', async () => {
@@ -255,7 +257,7 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
   async function geprueft(fristende: string) {
     const appealDeadline = tag(fristende);
     const noticeDate = new Date(appealDeadline.getTime() - 40 * TAG_MS);
-    return db.prismaOwner.taxNotice.create({
+    return owner.taxNotice.create({
       data: {
         ...basis('G'),
         ...BESTAETIGTE_KONTEXTE,
@@ -293,7 +295,7 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
   it('lässt Bestandskraft ohne Einspruch erst nach Ablauf des Fristtags in Berliner Zeit zu', async () => {
     for (const [fristende, bestandskraft, zulaessig] of BESTANDSKRAFT) {
       const notice = await geprueft(fristende);
-      const update = db.prismaOwner.taxNotice.update({
+      const update = owner.taxNotice.update({
         where: { id: notice.id },
         data: {
           status: 'BESTANDSKRAEFTIG',
@@ -315,7 +317,7 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
       const appealDeadline = tag(fristende);
       const noticeDate = new Date(appealDeadline.getTime() - 40 * TAG_MS);
       // Direkter Insert: Der Statusübergangs-Trigger greift nicht, nur die Constraint.
-      const insert = db.prismaOwner.taxNotice.create({
+      const insert = owner.taxNotice.create({
         data: {
           ...basis('B'),
           ...BESTAETIGTE_KONTEXTE,
@@ -354,7 +356,7 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
     for (const [fristende, bestandskraft, zulaessig] of faelle) {
       const klageDeadline = tag(fristende);
       const entscheidung = new Date(klageDeadline.getTime() - 30 * TAG_MS);
-      const notice = await db.prismaOwner.taxNotice.create({
+      const notice = await owner.taxNotice.create({
         data: {
           ...basis('Z'),
           noticeDate: new Date(entscheidung.getTime() - 60 * TAG_MS),
@@ -367,7 +369,7 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
           klageDeadline,
         },
       });
-      const update = db.prismaOwner.taxNotice.update({
+      const update = owner.taxNotice.update({
         where: { id: notice.id },
         data: {
           status: 'BESTANDSKRAEFTIG',
@@ -388,7 +390,7 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
     // 23:30 Uhr UTC am 28.03. ist 00:30 Uhr MEZ am 29.03.
     const eingelegtAm = new Date('2026-03-28T23:30:00.000Z');
     const einspruch = (data: Record<string, unknown>) =>
-      db.prismaOwner.taxNotice.create({
+      owner.taxNotice.create({
         data: {
           ...basis('R'),
           noticeDate: tag('2026-03-02'),
@@ -420,7 +422,7 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
 
   it('vergleicht die Abhilfe nach Teilabhilfe mit dem Berliner Tag', async () => {
     const teilabhilfe = () =>
-      db.prismaOwner.taxNotice.create({
+      owner.taxNotice.create({
         data: {
           ...basis('T'),
           noticeDate: tag('2026-01-02'),
@@ -433,7 +435,7 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
       });
     const abhilfe = async (resolvedAt: string) => {
       const notice = await teilabhilfe();
-      return db.prismaOwner.taxNotice.update({
+      return owner.taxNotice.update({
         where: { id: notice.id },
         data: { status: 'ABGEHOLFEN', appealResolvedAt: new Date(resolvedAt) },
       });
@@ -499,22 +501,22 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
     const { createVerifiedLegalEntityGwgFixture } =
       await import('@taxtronik/db/testing/gwg-fixture');
     const aktiv = (
-      await db.prismaOwner.client.create({
+      await owner.client.create({
         data: { tenantId, kind: 'JURPERS', name: 'Fristen-Seitenmandant GmbH' },
       })
     ).id;
-    await createVerifiedLegalEntityGwgFixture(db.prismaOwner as never, {
+    await createVerifiedLegalEntityGwgFixture(owner as never, {
       tenantId,
       clientId: aktiv,
       verifiedBy: staffId,
     });
-    await db.prismaOwner.client.update({ where: { id: aktiv }, data: { allowActive: true } });
+    await owner.client.update({ where: { id: aktiv }, data: { allowActive: true } });
     const vertraulich = (
-      await db.prismaOwner.client.create({
+      await owner.client.create({
         data: { tenantId, kind: 'NATPERS', name: 'Vertraulicher Mandant', vertraulich: true },
       })
     ).id;
-    await db.prismaOwner.clientResponsibility.create({
+    await owner.clientResponsibility.create({
       data: { tenantId, clientId: aktiv, staffId, role: 'HAUPTBEARBEITER' },
     });
 
@@ -527,7 +529,7 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
     const erledigtAm = new Date('2026-07-01T09:00:00.000Z');
     for (let i = 0; i < 39; i++) {
       const variante = i % 4;
-      await db.prismaOwner.taxDeadline.create({
+      await owner.taxDeadline.create({
         data: {
           tenantId,
           clientId: mandanten[i % 3]!,
@@ -540,7 +542,7 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
           completedByStaff: variante === 0 ? staffId : null,
         },
       });
-      await db.prismaOwner.clientReminder.create({
+      await owner.clientReminder.create({
         data: {
           tenantId,
           clientId: mandanten[(i + 1) % 3]!,
@@ -554,7 +556,7 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
     }
     for (let i = 0; i < 26; i++) {
       const status = (['CLOSED', 'OPEN', 'RESPONDED', 'CANCELLED', 'CLOSED'] as const)[i % 5]!;
-      await db.prismaOwner.request.create({
+      await owner.request.create({
         data: {
           tenantId,
           clientId: aktiv,

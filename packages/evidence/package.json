@@ -10,8 +10,10 @@
     ".": "./src/index.ts",
     "./archive": "./src/archive.ts",
     "./chain": "./src/chain.ts",
+    "./recorder": "./src/recorder.ts",
     "./service": "./src/service.ts",
     "./canonical-json": "./src/canonical-json.ts",
+    "./testing/gestellte-uhr": "./src/testing/gestellte-uhr.ts",
     "./ports/timestamp": "./src/ports/timestamp.ts",
     "./tsa-policy": "./src/tsa-policy.ts"
   },

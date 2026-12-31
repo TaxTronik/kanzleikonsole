@@ -16,18 +16,18 @@ ausfällt? Dieses Runbook beschreibt den Wiederherstellungs-Pfad.
 
 ## 1. Was wird gesichert?
 
-| Datenklasse                 | Wo liegt es?                                                     | Wie wird es gesichert?                                                                                               | Wie wird es wiederhergestellt?                         |
-| --------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| Stammdaten + Bewegungsdaten | Postgres                                                         | täglicher Worker-`pg_dump --format=custom --compress=6` → Bucket `backups`; manuelle Operator-Läufe zusätzlich lokal | `./taxtronik restore` (siehe Schritt 3)                |
-| Dokumente / Belege          | Object-Store-Bucket `gobd` / `gwg` / `general` / `staff-private` | `backup-full` mit quiesziertem SeaweedFS-Cold-Snapshot; `backup-files` nur zusätzliche Byte-Kopie                    | Cold-Volume-Restore aus verschlüsseltem Offsite-Backup |
-| Audit-Log (aktuell)         | Postgres `audit_log`                                             | im pg_dump enthalten                                                                                                 | mit pg_restore zurück                                  |
-| Audit-Archive (gerollt)     | SeaweedFS `gobd/tenants/.../audit-archive/...ndjson`             | Object-Lock COMPLIANCE 10 J.                                                                                         | bleibt erhalten — `verify:chain` rekonstruiert Chain   |
-| Tagesversiegelungen         | Postgres `audit_seal`                                            | im pg_dump enthalten                                                                                                 | mit pg_restore zurück                                  |
-| Tax-CMS (verwaltet)         | eigene Datenbank `tcms` im Container `tcms-db`                   | `backup`, `update`, `tcms backup`: Custom-Dump lokal + Bucket `backups` (`tcmsdump/…`); im `backup-full` quiesziert  | `./taxtronik tcms restore` (Abschnitt 3.7)             |
-| fibu (verwaltet)            | eigene Datenbank `fibu` im Container `fibu-db` (mit Prüfkette)   | `backup`, `update`, `fibu backup`, täglich per Host-Cron: Dump lokal + Bucket (`fibudump/…`); im `backup-full`       | `./taxtronik fibu restore` nach 3.5 (Abschnitt 3.8)    |
-| fibu-Ablage (Ring, Secrets) | `.taxtronik/fibu-geheim/` am Server (nie im Dump)                | im `backup-full` age-verschlüsselt, samt Sicherungsstempel; zusätzlich Tresor                                        | zurücklegen vor dem ersten `deploy` (Abschnitt 3.8)    |
-| Konfiguration (.env)        | Datei am Server                                                  | außerhalb taxtronik (z. B. Ansible-Vault)                                                                            | manuell                                                |
-| TLS-Zertifikate             | Reverse-Proxy                                                    | außerhalb taxtronik                                                                                                  | manuell                                                |
+| Datenklasse                 | Wo liegt es?                                                                 | Wie wird es gesichert?                                                                                               | Wie wird es wiederhergestellt?                         |
+| --------------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Stammdaten + Bewegungsdaten | Postgres                                                                     | täglicher Worker-`pg_dump --format=custom --compress=6` → Bucket `backups`; manuelle Operator-Läufe zusätzlich lokal | `./taxtronik restore` (siehe Schritt 3)                |
+| Dokumente / Belege          | Object-Store-Bucket `gobd` / `gwg` / `general` / `staff-private` / `eingang` | `backup-full` mit quiesziertem SeaweedFS-Cold-Snapshot; `backup-files` nur zusätzliche Byte-Kopie                    | Cold-Volume-Restore aus verschlüsseltem Offsite-Backup |
+| Audit-Log (aktuell)         | Postgres `audit_log`                                                         | im pg_dump enthalten                                                                                                 | mit pg_restore zurück                                  |
+| Audit-Archive (gerollt)     | SeaweedFS `gobd/tenants/.../audit-archive/...ndjson`                         | Object-Lock COMPLIANCE 10 J.                                                                                         | bleibt erhalten — `verify:chain` rekonstruiert Chain   |
+| Tagesversiegelungen         | Postgres `audit_seal`                                                        | im pg_dump enthalten                                                                                                 | mit pg_restore zurück                                  |
+| Tax-CMS (verwaltet)         | eigene Datenbank `tcms` im Container `tcms-db`                               | `backup`, `update`, `tcms backup`: Custom-Dump lokal + Bucket `backups` (`tcmsdump/…`); im `backup-full` quiesziert  | `./taxtronik tcms restore` (Abschnitt 3.7)             |
+| fibu (verwaltet)            | eigene Datenbank `fibu` im Container `fibu-db` (mit Prüfkette)               | `backup`, `update`, `fibu backup`, täglich per Host-Cron: Dump lokal + Bucket (`fibudump/…`); im `backup-full`       | `./taxtronik fibu restore` nach 3.5 (Abschnitt 3.8)    |
+| fibu-Ablage (Ring, Secrets) | `.taxtronik/fibu-geheim/` am Server (nie im Dump)                            | im `backup-full` age-verschlüsselt, samt Sicherungsstempel; zusätzlich Tresor                                        | zurücklegen vor dem ersten `deploy` (Abschnitt 3.8)    |
+| Konfiguration (.env)        | Datei am Server                                                              | außerhalb taxtronik (z. B. Ansible-Vault)                                                                            | manuell                                                |
+| TLS-Zertifikate             | Reverse-Proxy                                                                | außerhalb taxtronik                                                                                                  | manuell                                                |
 
 ## 2. Disaster-Szenarien
 
@@ -64,10 +64,11 @@ den gesondert bestätigten `--production-target`-Pfad. Einen impliziten Fallback
 auf die produktive `DATABASE_URL` aus `.env` gibt es nicht.
 
 Der Dump enthält PostgreSQL-ACLs und sicherheitsrelevante REVOKEs. Die
-clusterweiten Rollen `taxtronik_app` und `taxtronik_owner` (S-01) müssen
+clusterweiten Rollen `taxtronik_app`, `taxtronik_owner` (S-01) und
+`taxtronik_portal` müssen
 deshalb **vor** `pg_restore` aus der gesicherten `.env` angelegt/synchronisiert
 sein. Der Operator-Wrapper `./taxtronik restore` erledigt dies für alle Rollen
-einschließlich `taxtronik_drill`. `restore.ts` prüft beide Rollen vor
+einschließlich `taxtronik_drill`. `restore.ts` prüft die drei genannten Rollen vor
 `pg_restore` und bricht ab, bevor die Ziel-DB verändert wird, wenn eine fehlt
 oder unzulässige Attribute trägt: `taxtronik_app` ohne Superuser-,
 Clusterrechte und BYPASSRLS, `taxtronik_owner` mit genau den Attributen der
@@ -111,27 +112,24 @@ stoppt die Dienste vor dem Austausch und sperrt ihren Start bis zum passenden
 Release.
 
 Datenbankbezogene Rolleneinstellungen (`ALTER ROLE … IN DATABASE … SET`,
-derzeit nur `lock_timeout = 5s` für `taxtronik_app` aus Migration
-`20261007140000`, F-06) liegen in `pg_db_role_setting` des Clusters und sind
-nicht Teil des `pg_dump`. Nach einem Restore in eine neu angelegte Datenbank
-oder einen neuen Cluster fehlten sie bisher, obwohl das Migrationsledger die
-Migration als angewendet führt. Seit Welle 15 setzt `restore.ts` sie nach allen
-Vorprüfungen und unmittelbar vor `pg_restore` selbst in der Ziel-DB (Ausgabe
+etwa `lock_timeout = 5s` für `taxtronik_app` und die Zeitgrenzen von `taxtronik_portal`)
+liegen in `pg_db_role_setting` des Clusters und sind nicht Teil des `pg_dump`. `restore.ts`
+setzt sie nach allen Vorprüfungen und unmittelbar vor `pg_restore` selbst in der Ziel-DB (Ausgabe
 `Rolleneinstellungen gesetzt: …` bzw. `… bereits kanonisch`). Einzige Quelle ist
 `CANONICAL_ROLE_SETTINGS` in `packages/db/src/restore-security.ts`; ein Test
 bindet sie an alle Migrationen und an eine frisch migrierte Datenbank. Die
-Sicherheitsabnahme nach `pg_restore` verlangt für `taxtronik_app` und
-`taxtronik_owner` in der Ziel-DB genau diesen Satz (fail-closed bei fehlender,
-abweichender oder zusätzlicher Einstellung). Die Restore-Verbindung braucht dafür
+Sicherheitsabnahme nach `pg_restore` verlangt für die Dienstrollen genau diesen Satz, in der
+Ziel-DB und serverweit (fail-closed bei fehlender, abweichender oder zusätzlicher Einstellung). Die Restore-Verbindung braucht dafür
 das Recht auf `ALTER ROLE` (Migrationsrolle `taxtronik` bzw. Superuser, wie bei
 `./taxtronik restore`); ohne dieses Recht bricht der Restore **vor**
-`pg_restore` ab. Zusätzliche Einstellungen der Dienstrollen entfernt die CLI
-nicht still; sie bricht mit dem passenden
-`ALTER ROLE <rolle> IN DATABASE <db> RESET <parameter>` als Hinweis ab.
+`pg_restore` ab. Andere Einstellungen der Dienstrollen entfernt der Restore vorher, ebenso jedes
+`./taxtronik deploy`, und nach dem Einspielen ihre Default-Privilegien: Jede Rolle darf sich selbst welche setzen, auch die eines übernommenen
+Webprozesses. Dazu gehört das eigene Passwort; nach einem Vorfall zuerst neue Passwörter
+([Secret-Rotation](secret-rotation.md#db-passwörter)), dann der Restore.
 
 Der Restore selbst läuft als Superuser `taxtronik` mit der `DATABASE_URL` der
-Host-`.env`; app und worker verbinden danach als `taxtronik_owner` und
-benötigen die im Dump enthaltenen Grants. Die verbindliche Sicherheitsabnahme
+Host-`.env`; Kanzlei, Portal und Worker verbinden danach mit ihren eigenen Rollen
+und benötigen die im Dump enthaltenen Grants. Die verbindliche Sicherheitsabnahme
 nach `pg_restore` prüft deshalb zuerst die Owner-Rolle: dieselben Attribute,
 kein Objektbesitz und kein CREATE, SELECT auf allen öffentlichen Tabellen und
 DML auf `tenant` aus dem Dump, keine UPDATE-/DELETE-/TRUNCATE-Rechte auf
@@ -167,8 +165,8 @@ Ausgabe (gekürzt):
 
 ```
 Verfügbare Backups (12, neueste zuerst):
-  2026-05-11T03:00:00.000Z  142,4 MB  pgdump/2026/05/11/taxtronik-20260511-0300.sql.gz
-  2026-05-10T03:00:00.000Z  141,9 MB  pgdump/2026/05/10/taxtronik-20260510-0300.sql.gz
+  2026-05-11T01:00:07.000Z  142,4 MB  pgdump/2026/05/11/taxtronik-20260511-010004-3fa91c.sql.gz
+  2026-05-10T01:00:06.000Z  141,9 MB  pgdump/2026/05/10/taxtronik-20260510-010003-b27e40.sql.gz
   …
 ```
 
@@ -198,7 +196,7 @@ wird dann [ersetzt](#gefüllte-zieldatenbank):
 
 ```bash
 ./taxtronik restore \
-  --key pgdump/2026/05/10/taxtronik-20260510-0300.sql.gz \
+  --key pgdump/2026/05/10/taxtronik-20260510-010003-b27e40.sql.gz \
   --target-url postgresql://taxtronik:...@localhost:5432/taxtronik_restore
 ```
 
@@ -210,7 +208,7 @@ nicht, meldet der Wrapper das und startet nur die Datenbank:
 
 ```bash
 ./taxtronik restore \
-  --file /opt/taxtronik/backups/taxtronik-20260510-0300.dump \
+  --file /opt/taxtronik/backups/taxtronik-20260510-091512-c81d05.sql.gz \
   --target-url postgresql://taxtronik:...@localhost:5432/taxtronik_restore
 ```
 
@@ -239,8 +237,8 @@ Stopp. Ein neuer Server hat noch keinen Release-Vertrag (`.taxtronik.state`);
 dort gilt die [Checkliste](#8-checkliste-server-kompletter-neuaufbau) mit
 `--target-url`.
 
-Danach stoppt der Wrapper App, Worker und n8n vor `pg_restore`, verifiziert deren
-Stillstand und lässt alle drei Dienste auch bei Fehler oder Erfolg gestoppt.
+Danach stoppt der Wrapper Kanzlei, Portal, Worker und n8n vor `pg_restore`,
+verifiziert deren Stillstand und lässt alle vier Dienste auch bei Fehler oder Erfolg gestoppt.
 `--release-version` ist die explizite Betreiberbestätigung, zu welchem
 Release-Vertrag das gewählte Backup gehört. Noch vor der Restore-Mutation wird
 `.taxtronik.database-restored` mit Status `pending` angelegt. Ein Fehler lässt
@@ -259,7 +257,7 @@ von vor der Migration einzuspielen. Der Vermerk über diese Migration
 Nach dem Restore zuerst Audit-Chain, RLS/Rollen und Migrationsstand prüfen;
 anschließend aktiviert `./taxtronik rollback 1.2.3` genau diesen einmalig
 autorisierten, signierten Release-Vertrag. Das Rollback-Kommando startet
-App/Worker/n8n selbst und entfernt die Autorisierung erst nach bestandenem
+Kanzlei, Portal, Worker und n8n selbst und entfernt die Autorisierung erst nach bestandenem
 Health-/Readiness-Gate. Die Zielversion darf nach einem Restore nicht
 weggelassen oder abweichend angegeben werden. `./taxtronik up`, `restart`,
 `backup-full` und `deploy`/`update` bleiben bis dahin gesperrt. Direkte
@@ -306,6 +304,8 @@ frei, sondern hält sie nach dem Einspielen an und meldet die Anzahl:
 | --------------------------------------------------------- | -------------------------------------------------------------------------- |
 | Mandanten-E-Mail (wartend, Wiederholung geplant)          | „Versandstatus unklar“ mit Hinweis an die Kanzlei                          |
 | Mail zu einer automatischen Anforderung (Steuertermin)    | Versand unklar, mit Hinweis an die Kanzlei                                 |
+| Anmeldelink (bestellt, Versand begonnen)                  | fehlgeschlagen; Aufträge der Kanzlei mit Hinweis, im Portal neu anfordern  |
+| Bestätigungscode zur Unterschrift (angefordert)           | fehlgeschlagen; die Unterschriftsseite bietet einen neuen an               |
 | n8n-Zustellung (wartend, in Arbeit)                       | fehlgeschlagen; wiederholen oder quittieren unter Einstellungen → n8n      |
 | n8n-Ereignis ohne Zustellung, auch aus Workflow-Schritten | nicht zugeordnet; neu zustellen oder abschließen unter Einstellungen → n8n |
 
@@ -467,10 +467,13 @@ einem beschädigten Dump mit einem anderen.
 
 **Vollständiges DR.** Alle Dumps vom **selben** Sicherungszeitpunkt: fibu
 referenziert Tenant-, Personen- und Mandanten-IDs der Konsole, und Dateien aus
-fibu übernimmt die Konsole über die Abholtabelle. Reihenfolge:
+fibu übernimmt die Konsole über die Abholtabelle. Auf einem neuen Server führt die
+[Checkliste](#8-checkliste-server-kompletter-neuaufbau) mit `--target-url` direkt
+zum Ziel. Die folgende Reihenfolge gilt, wenn die Konsole-Datenbank stattdessen mit 3.5
+eingespielt wird; beide Wege nicht mischen:
 
 1. Auf einem neuen Host zuerst die Werkzeuge selbst installieren: Docker Engine
-   mit Compose v2, Git, Node.js und `curl`
+   mit Compose ab 2.24.4, Git, Node.js und `curl`
    ([Voraussetzungen](initial-deploy.md#voraussetzungen)), dazu `cron` für die
    tägliche Sicherung. Mit zurückgelegtem `.taxtronik.state` prüft `deploy` sie
    nur noch, auch beim 1-Klick-Weg mit Traefik.
@@ -518,7 +521,7 @@ offene Zeitstempel der Siegel stempelt die Konsole nach (Abschnitt 10 dort).
 ### Bevorzugt: versiegeltes Full-Backup (Single-Node)
 
 `./taxtronik backup-full` erzeugt einen gemeinsamen Recovery Point: Während
-App, Worker und n8n gestoppt sind, werden beide Postgres-Datenbanken und die
+Kanzlei, Portal, Worker und n8n gestoppt sind, werden beide Postgres-Datenbanken und die
 sichtbaren Bucket-Bytes gesichert; danach folgen Cold-Snapshots von
 `seaweed_data`, `redis_data` und `n8n_data`. Beim verwalteten Traefik-Weg kommt
 das kurz gestoppte ACME-Volume hinzu. Die gesamte Nutzlast einschließlich `.env`
@@ -593,34 +596,47 @@ Für `redis-data.tar.gz`, `n8n-data.tar.gz` und – falls vorhanden –
 Postgres-Infrastruktur mit der wiederhergestellten `.env` starten, den
 TaxTronik-Dump über `./taxtronik restore --file … --target-url …` und den
 n8n-Dump per `pg_restore --single-transaction --exit-on-error` einspielen.
-Vor dem Start von App und Worker `./taxtronik revoke-all-sessions` ausführen
+<a id="n8n-datenbank-einspielen"></a>
+Die leere Datenbank `n8n` samt Rolle legt der Datenbankserver beim ersten Start an:
+
+```bash
+docker exec -i taxtronik-postgres pg_restore -U taxtronik -d n8n \
+  --single-transaction --exit-on-error < /restore/<id>/database/n8n-db-<Zeit>.dump
+```
+
+Vor dem Start der Dienste `./taxtronik revoke-all-sessions` ausführen
 (siehe [Redis-Stand und Sitzungen](#redis-stand-und-sitzungen)).
-Erst danach App/Worker/n8n starten. Pflichtprüfungen: `restore-selftest`/
+Erst danach Kanzlei, Portal, Worker und n8n starten. Pflichtprüfungen: `restore-selftest`/
 Audit-Chain, App-Health + Deploy-Readiness, Login, n8n-Credential-Entschlüsselung,
 Dokument-Download sowie Stichproben von VersionId/Retention/Delete Markern.
 
 ### Redis-Stand und Sitzungen
 
-`redis_data` enthält neben den BullMQ-Queues die Sitzungswiderrufe, den
+`redis_data` enthält neben den BullMQ-Queues die Sitzungswiderrufe des Personals, den
 TOTP-Wiederholschutz und Anmeldesperren. Ein älterer Redis-Stand kennt
 spätere Abmeldungen, Deaktivierungen und Sperren nicht mehr. Bereits
-widerrufene Mitarbeiter- und Portalsitzungen wären dann bis zum Ende ihrer
+widerrufene Mitarbeitersitzungen wären dann bis zum Ende ihrer
 24-Stunden-Lebensdauer wieder gültig; die CVP-Nachprüfung vom 20.11.2026 hat
-das mit zwei Webinstanzen nachgewiesen.
+das mit zwei Webinstanzen nachgewiesen. Portalsitzungen stehen in der Datenbank; eine Sicherung
+enthält sie nicht.
 
 Nach jedem Zurückspielen von `redis_data` und nach jedem Redis-Failover deshalb
-vor dem Start von App und Worker:
+vor dem Start von Kanzlei, Portal und Worker:
 
 ```bash
 ./taxtronik revoke-all-sessions
 ```
 
-Das Kommando setzt im laufenden Redis-Container den globalen Stichtag
-`revoke:all` auf die Redis-Serverzeit und liest ihn nach. Alle bis dahin
-ausgestellten Sitzungen beider Oberflächen sind danach ungültig; neue
+Das Kommando setzt im laufenden Redis der Kanzlei den globalen Stichtag
+`revoke:all` auf die Redis-Serverzeit und liest ihn nach. Portalsitzungen löscht es in der
+Datenbank. Alle bis dahin ausgestellten Sitzungen beider Oberflächen sind danach ungültig; neue
 Anmeldungen funktionieren sofort. Der Stichtag gilt 30 Tage und wird nie
 zurückgesetzt. Den TOTP-Wiederholschutz (90 Sekunden) und abgelaufene
 Anmeldesperren stellt das Kommando nicht wieder her.
+
+Das Redis des Portals (`redis-portal`) hat kein Volume und gehört nicht in die Sicherung; es
+startet leer. Uploads, die beim Sichern noch im Bucket `eingang` lagen, schließt der Worker nach
+dem Restore ab.
 
 Das Verfahren stellt Werkzeuge und eine versionstreue Cold-Quelle bereit. Eine
 belastbare Wiederanlaufgarantie entsteht erst durch den unten beschriebenen
@@ -645,6 +661,7 @@ backups/
       gwg/
       general/
       staff-private/
+      eingang/
       manifest.txt
 ```
 
@@ -664,9 +681,10 @@ docker run --rm --network taxtronik-daten \
   --endpoint-url http://seaweedfs:8333 s3 sync /backup/gobd s3://gobd --only-show-errors
 ```
 
-Für `gwg`, `general` und `staff-private` analog wiederholen. `S3_ACCESS_KEY` und
+Für `gwg`, `general` und `staff-private` analog wiederholen, ebenso für
+`eingang`: Dort liegen Uploads aus dem Portal, die der Worker noch nicht geprüft hatte. `S3_ACCESS_KEY` und
 `S3_SECRET_KEY` sind der Zugang des Betriebs; er darf in alle Buckets schreiben. Die
-Zugänge von Web-App und Worker eignen sich dafür nicht.
+Zugänge von Kanzlei, Portal und Worker eignen sich dafür nicht.
 
 Grenze: Dieser Export ist eine Datei-Byte-Kopie. Er erhält nicht zuverlässig
 alle Object-Lock-/Versioning-Metadaten des Object-Stores. Für GoBD-/GwG-
@@ -873,7 +891,9 @@ auf ein getrenntes Medium übertragen und später per `--file` wiederherstellen:
 ## 8. Checkliste „Server kompletter Neuaufbau"
 
 - [ ] Frische VM/Server bereitgestellt
-- [ ] Docker + Compose installiert
+- [ ] [Voraussetzungen der Erstinstallation](initial-deploy.md#voraussetzungen)
+      installiert (Docker mit Compose, Git, Node.js, `curl`), dazu `age` und bei
+      verwaltetem Tax-CMS oder fibu `cron`
 - [ ] taxtronik-Repo ausgecheckt; `TAXTRONIK_VERSION` aus der gesicherten `.env`
       pinnt das passende Release-Image (Registry-Modus: kein Build nötig)
 - [ ] Full-Backup mit offline Public Key verifiziert und mit offline age-Identity
@@ -890,21 +910,25 @@ auf ein getrenntes Medium übertragen und später per `--file` wiederherstellen:
       Version-/Retention-Stichprobe vorbereitet
 - [ ] `./taxtronik --infra up -d --wait postgres redis seaweedfs clamav` (Infra);
       nur so verwendet Compose die rehydrierten Volumes
-- [ ] `./taxtronik revoke-all-sessions` nach dem Rehydrieren von `redis_data`
-      ([Redis-Stand und Sitzungen](#redis-stand-und-sitzungen))
 - [ ] `./taxtronik restore --latest --target-url <postgres-url>` mit
-      `--expect-sha256 <hex>` aus dem getrennten Manifest. Das Schema kommt aus
-      dem Dump; vorher keine Migrationen ausführen
+      `--expect-sha256 <hex>` aus dem getrennten Manifest. Aus einem versiegelten
+      Full-Backup liefert ihn `sha256sum /restore/<id>/database/taxtronik-*.sql.gz`:
+      Die geprüfte Signatur deckt diesen Dump ab. `<postgres-url>` ist
+      `postgresql://taxtronik:<POSTGRES_PASSWORD>@localhost:5432/taxtronik`. Das
+      Schema kommt aus dem Dump; vorher keine Migrationen ausführen
+- [ ] `./taxtronik revoke-all-sessions` erst nach dem Restore: Der Befehl löscht auch die
+      Portalsitzungen in der Datenbank, und einer leeren fehlt deren Tabelle
+      ([Redis-Stand und Sitzungen](#redis-stand-und-sitzungen))
 - [ ] Ist das Release neuer als der Dump, holt `./taxtronik deploy` (unten) die
       fehlenden Migrationen nach
-- [ ] Rolleneinstellung `lock_timeout=5s` für `taxtronik_app` gesetzt: Sie
-      liegt im Cluster, nicht im Dump. `./taxtronik restore` setzt und prüft sie
-      seit Welle 15 selbst (Ausgabe „Rolleneinstellungen gesetzt“ oder „bereits
+- [ ] Rolleneinstellungen für `taxtronik_app` und `taxtronik_portal` gesetzt: Sie
+      liegen im Cluster, nicht im Dump. `./taxtronik restore` setzt und prüft sie
+      selbst (Ausgabe „Rolleneinstellungen gesetzt“ oder „bereits
       kanonisch“, danach „Rollenrechte, Rolleneinstellungen und RLS geprüft“);
       ein manuelles `ALTER ROLE` entfällt. Kontrollabfrage unter
       [Datenbankverbindungen](day-2-operations.md#datenbankverbindungen)
-- [ ] n8n-DB-Dump eingespielt; n8n-Volume und `N8N_ENCRYPTION_KEY` gehören zum
-      gleichen Recovery Point
+- [ ] n8n-DB-Dump eingespielt (Befehl in [Abschnitt 4](#n8n-datenbank-einspielen));
+      n8n-Volume und `N8N_ENCRYPTION_KEY` gehören zum gleichen Recovery Point
 - [ ] Verwaltetes Tax-CMS: TCMS-Dump desselben Recovery Points mit
       `./taxtronik tcms restore` eingespielt (Schritt 3.7)
 - [ ] Verwaltetes fibu: `.taxtronik/fibu-geheim/` (Siegel-Schlüsselring, Geheimnisse) aus dem
@@ -913,9 +937,12 @@ auf ein getrenntes Medium übertragen und später per `--file` wiederherstellen:
       `./taxtronik fibu restore` eingespielt; doctor ohne `FEHLT FIBU_SIEGEL` (Schritt 3.8)
 - [ ] SeaweedFS-Cold-Snapshot gestartet; Byte-Export nur als Notfallalternative
 - [ ] `./taxtronik werkzeug verify-chain` läuft sauber durch
-- [ ] App + Worker starten: `./taxtronik deploy`
+- [ ] Beim eigenen Proxy zuerst DNS, Zertifikate und Proxy auf den neuen Server
+      umstellen; `deploy` prüft beide öffentlichen Adressen
+- [ ] Kanzlei, Portal und Worker starten: `./taxtronik deploy`
 - [ ] Angehaltenen Versand laut Ausgabe des Restores mit der Kanzlei geklärt
       ([Wartender Versand](#wartender-versand))
+- [ ] Anmeldung im Mandantenportal unter dessen eigener Adresse
 - [ ] Manueller Passwort/TOTP-Login und ggf. Hardware-only-Login mit passender
       RP-ID/Origin, wiederhergestellter AAGUID-Allowlist (App und Worker),
       erfolgreichem FIDO-MDS-/CA-CRL-Egress und erfolgreichem Lauf von
@@ -942,21 +969,56 @@ Registry-Images sind versioniert — das ist ein reiner Re-Pin, die Datenbank
 bleibt unangetastet. Dank Expand/Contract-Konvention verträgt die N-DB den
 N−1-Code.
 
+`./taxtronik rollback` ohne Version führt auch aus einem Update zurück, das vor der ersten
+Migration endete. Hatte es den Objektspeicher noch nicht neu erzeugt, entfallen Umzug der internen
+Dateien, Aussetzen der Versionierung (9.2) und Abschlussprüfung: An ihm hat sich nichts geändert.
+Endete es mitten im Neuaufbau der Infrastruktur, holt `rollback` den zuerst nach.
+
 ### 9.2 Rollback über Migrationen hinweg (letzte Option)
 
 `./taxtronik deploy`/`update` legen vor jeder Migration automatisch ein Backup an
-(Skip nur beim Erstdeploy). Pfad zurück:
+(Skip nur beim Erstdeploy).
+
+Kennt die vorherige Version den Dienst `portal` nicht, sperrt sie die Ersteinrichtung von n8n nicht.
+Dann zuerst [prüfen, wem n8n gehört](release.md#eigentümer-von-n8n-prüfen), solange n8n noch läuft;
+ohne Eigentümer das Konto anlegen.
+
+Pfad zurück:
 
 1. Backup von **vor** der Migration einspielen (Abschnitt 3; bei gefüllter
    Produktiv-DB ausschließlich mit `--production-target`, exakter
    Produktionsbestätigung, `--confirm-overwrite` und passender
-   `--release-version`). Der Stand nach der Migration bleibt als gesperrte
-   Datenbank erhalten ([Einzelheiten](#gefüllte-zieldatenbank))
-2. `./taxtronik rollback <vorherige-version>` explizit ausführen; die CLI prüft Tag,
-   Commit sowie Web- und Worker-Digest gemeinsam und startet keine Migration
-3. `./taxtronik werkzeug verify-chain` — Audit-Kette muss intakt sein
+   `--release-version`). Mit `--file` den Dump angeben, den das Update vor seinen
+   Migrationen angelegt hat, nicht `--latest`: Auch jedes spätere `deploy` und `update` legt
+   einen an, der neueste ist deshalb oft der falsche, und die CLI bemerkt die Verwechslung
+   nicht. Der Stand nach der Migration bleibt als gesperrte Datenbank erhalten
+   ([Einzelheiten](#gefüllte-zieldatenbank)). Bei verwaltetem Tax-CMS und fibu danach deren
+   Dumps aus demselben Pflichtbackup einspielen (Schritte 3.7 und 3.8), sonst nennen sie
+   Vorgänge und Belege, die es in der Konsole nicht mehr gibt.
+   Gegenprobe vor Schritt 3, beide Zahlen müssen gleich sein:
+
+   ```bash
+   docker exec taxtronik-postgres psql -U taxtronik -d taxtronik -Atc \
+     'select count(distinct migration_name) from _prisma_migrations'
+   git ls-tree -d --name-only v<vorherige-version>:packages/db/prisma/migrations | wc -l
+   ```
+
+2. `./taxtronik werkzeug verify-chain` — Audit-Kette muss intakt sein. Vor dem Wechsel der
+   Version, weil ältere CLIs den Befehl nicht kennen
+3. `./taxtronik rollback <vorherige-version>` explizit ausführen; die CLI prüft Tag,
+   Commit sowie Web- und Worker-Digest gemeinsam und startet keine Migration. Kennt die
+   Version den Bucket `staff-private` nicht, legt sie vorher die internen Dokumente und
+   DSGVO-Pakete nach `general` zurück und startet dafür die Infrastruktur. Dateien, die
+   in beiden Buckets fehlen, nennt die Ausgabe. Die Kopien in `staff-private` löscht die
+   Speicherbereinigung frühestens nach einer halben Stunde; sie läuft alle sechs Stunden. Die
+   Versionierung von `general` setzt `rollback` aus, bis wieder ein neuer Stand startet: Ältere
+   Versionen löschen ohne Angabe der Fassung, und das verdeckt eine Datei in einem versionierten
+   Bucket nur. Die Abschlussprüfung verlangt hier genau das; nach `deploy` und `update` ist ein
+   ausgesetzter Bucket ein Fehler
 4. Angehaltenen Versand mit der Kanzlei klären
    ([Wartender Versand](#wartender-versand))
+5. Kennt die Version den Lesedienst nicht, läuft sein Container ohne Aufsicht weiter:
+   `docker rm -f taxtronik-lesedienst`
 
 > **Achtung:** Alle Daten, die nach dem Backup entstanden sind, gehen
 > verloren. Vorher prüfen, ob ein Fix-Forward (Patch-Release) der bessere Weg
@@ -964,24 +1026,79 @@ N−1-Code.
 
 ### 9.3 Nur die Policies zurück
 
-Zeigt sich nach dem Update auf Migration `20261228180200_policies_je_anweisung` eine
-falsche Sichtbarkeit oder eine deutlich langsamere Abfrage, stellt eine SQL-Datei die
-vorherigen Policies her. Daten, Funktionen und Anwendung bleiben, wie sie sind; es
-braucht weder Backup noch Rollback der App.
+Zeigt sich nach einem Update auf eine der folgenden Migrationen eine falsche Sichtbarkeit
+oder eine deutlich langsamere Abfrage, stellt je eine SQL-Datei unter
+`packages/db/prisma/rollback/` die vorherigen Policies her. Daten und Anwendung bleiben, wie
+sie sind; es braucht weder Backup noch Rollback der App.
 
-1. App und Worker anhalten: Die Datei sperrt kurz fast alle Tabellen.
-2. Als Migrationsnutzer ausführen (eine Transaktion):
+Die Dateien bauen aufeinander auf. Zurück geht es deshalb immer von der ersten Zeile an bis
+einschließlich der gesuchten, eine einzelne Datei mittendrin schriebe eine alte Fassung über
+eine neuere:
+
+| Rücknahme                                            | Danach                                                                                                                                      | Gesperrt    |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| `20261230234900_kontakt_nur_eigene_angaben`          | Ein Kontakt kann in seinen Vorgängen auch Angaben der Kanzlei schreiben                                                                     | 18 Tabellen |
+| `20261230234800_protokoll_ziehungen_speicherjournal` | Personal liest Los-Ziehungen und Speicherjournal                                                                                            | 3 Tabellen  |
+| `20261230234700_verweise_nur_sichtbare`              | Verweise auf verborgene Vorgänge sind möglich und verraten, ob es sie gibt                                                                  | 82 Tabellen |
+| `20261230233400_zustaendigkeit_anlage_als_menge`     | Zuständigkeiten und Anlagen: gleiche Sichtbarkeit, langsamer                                                                                | 2 Tabellen  |
+| `20261230233300_analysen_und_stapel_je_anweisung`    | Vertrauliche Analysen, eingereichte Anlagen: gleiche Sichtbarkeit, langsamer                                                                | 3 Tabellen  |
+| `20261230233200_eigene_mandanten_als_menge`          | Eigene Mandanten im Modus RESTRICTED: gleiche Sichtbarkeit, langsamer                                                                       | 16 Tabellen |
+| `20261230233100_posteingang_mail_je_anweisung`       | Eingegangene E-Mails: gleiche Sichtbarkeit, langsamer                                                                                       | 1 Tabelle   |
+| `20261230233000_zugriffsumfang_guenstiger`           | Funktionen des Mandantenumfangs und ihre Indizes: gleiche Sichtbarkeit, langsamer                                                           | 2 Tabellen  |
+| `20261229200000_personal_und_kanzlei`                | Nur noch Kanzleitrennung bei Personal, Abwesenheiten, Vorlagen, Einstellungen und Protokoll; gilt für `20261229200000` bis `20261229200400` | 43 Tabellen |
+| `20261229100600_mandantengrenze_postausgang`         | Nur noch Kanzleitrennung bei Versandaufträgen                                                                                               | 1 Tabelle   |
+| `20261229100500_mandantengrenze_gwg_risiko`          | … bei GwG-Akte und Risikoanalyse                                                                                                            | 12 Tabellen |
+| `20261229100400_mandantengrenze_steuern_rechnungen`  | … bei Fristen, Bescheiden, Rechnungen, BWA, Lohn                                                                                            | 13 Tabellen |
+| `20261229100300_mandantengrenze_vorgaenge`           | … bei Workflows, Anforderungen, Formularen, Terminen                                                                                        | 17 Tabellen |
+| `20261229100200_mandantengrenze_dokumente`           | … bei Dokumenten, Ordnern, Postfachanlagen                                                                                                  | 8 Tabellen  |
+| `20261229100100_mandantengrenze_akte`                | … bei Mandant, Kontakten, Zuständigkeiten, Stammdaten                                                                                       | 22 Tabellen |
+| `20261229100000_mandantengrenze_hilfen`              | Ohne Schreibschutz im Profil der Kontakte und ohne die Hilfsfunktionen                                                                      | 1 Tabelle   |
+
+Nur noch Kanzleitrennung heißt: Mandant, Rolle und Person prüft bei diesen Tabellen allein die
+Anwendung. **Das Portal bleibt deshalb ab `20261229200000_personal_und_kanzlei` angehalten**, bis
+es wieder vorwärts ging. Ein Fehler im Portal zeigte sonst Daten anderer Mandanten, und auf die
+alten Policies hat seine Datenbankrolle nicht alle Rechte. `deploy`, `update` und `rollback` starten
+es trotzdem und spielen die Policies nicht wieder ein; `backup-full` startet es, wenn auch die
+Kanzlei steht ([Übersicht](day-2-operations.md#das-portal-überlastet-die-datenbank)).
+
+1. Kanzlei, Portal und Worker anhalten (`./taxtronik compose stop app portal worker`): Jede Datei
+   sperrt ihre Tabellen vollständig, auch gegen Lesen. Alle zusammen laufen unter einer Sekunde.
+   Bei laufender App wartet die Datei auf offene Transaktionen, und neue Abfragen warten hinter
+   ihr.
+2. Als Migrationsnutzer von oben nach unten ausführen, je Datei eine Transaktion:
 
    ```bash
    docker exec -i taxtronik-postgres psql -U taxtronik -d taxtronik -v ON_ERROR_STOP=1 \
-     < packages/db/prisma/rollback/20261228180200_policies_je_anweisung.sql
+     < packages/db/prisma/rollback/20261230234900_kontakt_nur_eigene_angaben.sql
    ```
 
-3. App und Worker starten und den Anlass melden. `pnpm db:sql:check` weicht bis zur
-   nächsten Migration ab.
+3. Die Dienste mit `./taxtronik up -d` starten (ohne Portal, wenn es angehalten bleibt, mit
+   `./taxtronik compose up -d app worker`) und den Anlass melden. Wer die Datenbank an einem
+   Entwicklungsrechner mit `pnpm db:sql:check` prüft, sieht bis zur nächsten Migration
+   Abweichungen.
 
-Wieder vorwärts geht es mit der `migration.sql` derselben Migration. Sobald eine spätere
-Migration eine dieser Policies ändert, gilt die Datei nicht mehr.
+Wieder vorwärts geht es mit der `migration.sql` derselben Migrationen in umgekehrter Reihenfolge,
+die älteste zuerst. Zu `20261229200000_personal_und_kanzlei` gehören alle fünf Migrationen bis
+`20261229200400`. Vier spätere Migrationen ändern dieselben Regeln noch einmal und sind deshalb
+ebenfalls erneut auszuführen, jeweils direkt nach der genannten:
+
+- nach `20261229100100_mandantengrenze_akte`: `20261231220300_vollmacht_ohne_kontaktzugriff`, sonst
+  erreichen Kontakte wieder ihre Vollmachten;
+- nach `20261229100400_mandantengrenze_steuern_rechnungen`: `20261231600000_portaltexte_begrenzt`,
+  sonst nimmt eine Planung im Portal wieder beliebig viele Zeilen an;
+- nach `20261230234900_kontakt_nur_eigene_angaben`: `20261231610000_portal_widerruft_nur`, sonst
+  lassen sich im Portal wieder Einwilligungen erteilen, und
+  `20261231620000_portal_fassungen_begrenzt`, sonst nimmt der Beleg eines offenen Formulars wieder
+  beliebig viele Fassungen an.
+
+Danach gelten dieselben Policies, Trigger, Funktionen, Indizes und Rechte wie vorher.
+
+Sind alle Dateien eingespielt, entsprechen Policies und Trigger dem Stand von Migration
+`20261228180200`; Funktionen, die neuere Migrationen noch brauchen, bleiben. Was
+`20261230120000_zugriffsliste_schneller`, `20261230120100_sortierung_rechnungen_mandanten`,
+`20261230233500_zaehlung_aus_dem_index`, `20261230233600_steuertermine_monat_index` und
+`20261230233700_fristenzaehlung_aus_dem_index` geändert haben, bleibt ebenfalls: Sie beschleunigen
+Abfragen, ohne die Sichtbarkeit zu ändern.
 
 ### 9.4 Zurück auf `v0.2.1`
 
@@ -989,10 +1106,34 @@ Der aktuelle Stand lehnt Sicherungen von vor der Trennung der Datenbankrollen
 (S-01) ab. Den Dump von vor dem Update spielt deshalb die CLI von `v0.2.1` ein. Sie
 braucht pnpm 11.20.0 auf dem Host, übergibt die Optionen des Restores falsch und kann
 eine Datenbank mit neueren Migrationen nicht ersetzen. Der Weg legt deshalb eine leere
-Datenbank an; die bisherige bleibt unter neuem Namen erhalten:
+Datenbank an; die bisherige bleibt unter neuem Namen erhalten.
+
+`v0.2.1` kennt weder Tax-CMS noch fibu. Sind sie verwaltet, vorher noch mit der neuen
+CLI `./taxtronik tcms disable` und `./taxtronik fibu disable` ausführen, sonst laufen
+ihre Container ohne Aufsicht weiter. Ihre Daten bleiben erhalten; die Zugangsdaten der
+Konsole legt ein späteres `setup` neu an.
+
+`v0.2.1` sperrt die Ersteinrichtung von n8n auch hinter dem verwalteten Traefik nicht. Vorher
+[prüfen, wem n8n gehört](release.md#eigentümer-von-n8n-prüfen); ohne Eigentümer zuerst das Konto anlegen.
+
+`v0.2.1` sucht interne Dokumente im Bucket `general`. Der neue Stand legt sie deshalb
+vor dem Wechsel dorthin zurück und setzt die Versionierung des Buckets aus
+(`interne-ablage-zurueck`).
+
+Wurde `SECRET_BOX_KEY` erst für das Update gesetzt, sind `SECRET_BOX_KEY` und
+`SECRET_BOX_KEYRING` in `.env` vor dem letzten Befehl zu leeren. Mit ihnen kann `v0.2.1` die
+Zugangsdaten für SMTP, n8n und IBM aus dem alten Dump nicht lesen. Nicht früher leeren:
+`./taxtronik werkzeug` verlangt den Schlüssel noch.
+
+Der richtige Dump ist der, den das Update vor seinen Migrationen angelegt hat. Auch jedes spätere
+`deploy` und `update` legt einen an, der neueste ist deshalb oft der falsche. `v0.2.1` bemerkt die
+Verwechslung nicht und startet auf der Datenbank des neuen Stands. Vor dem letzten Befehl prüfen,
+hier muss 159 stehen:
+`docker exec taxtronik-postgres psql -U taxtronik -d taxtronik -Atc 'select count(*) from _prisma_migrations'`
 
 ```bash
-docker stop taxtronik-app taxtronik-worker taxtronik-n8n
+docker stop taxtronik-app taxtronik-portal taxtronik-worker taxtronik-n8n
+./taxtronik werkzeug interne-ablage-zurueck
 docker exec taxtronik-postgres psql -U taxtronik -d postgres \
   -c 'ALTER DATABASE taxtronik RENAME TO taxtronik_nach_update' \
   -c 'CREATE DATABASE taxtronik'
@@ -1003,25 +1144,35 @@ sed -i 's/backup:restore -- "\$@"/backup:restore "$@"/' scripts/ops-lib.sh
   --confirm-production-restore RESTORE_TAXTRONIK_PRODUCTION_DATABASE \
   --release-version 0.2.1
 git restore scripts/ops-lib.sh
+# Nur wenn SECRET_BOX_KEY erst für das Update gesetzt wurde:
+#   sed -i -E 's/^(SECRET_BOX_KEY|SECRET_BOX_KEYRING)=.*/\1=/' .env
 ./taxtronik rollback 0.2.1
 ```
 
-Danach laufen wieder alle Dienste mit den Netzen und Host-Ports von `v0.2.1`. Der
-n8n-Runner des neueren Stands bleibt übrig: `docker rm -f taxtronik-n8n-runner`.
+Danach laufen wieder alle Dienste mit den Netzen und Host-Ports von `v0.2.1`. Portal, sein Redis,
+Lesedienst und n8n-Runner des neueren Stands bleiben übrig:
+`docker rm -f taxtronik-portal taxtronik-redis-portal taxtronik-lesedienst taxtronik-n8n-runner`.
+
+Auch die Kopien der internen Dateien in `staff-private` bleiben liegen; `v0.2.1` kennt kein
+Speicherjournal. Das nächste Update verwendet sie wieder. Kopien von Dateien, die `v0.2.1` in der
+Zwischenzeit gelöscht hat, bleiben auch danach im Bucket: Ihr Schlüssel steht in keiner Zeile von
+`document_version` mehr. Sie sind dort von Hand zu löschen.
 
 ## Volume-Inventar & Backup-Status
 
-| Volume / DB          | Inhalt                                          | Backup                                                           |
-| -------------------- | ----------------------------------------------- | ---------------------------------------------------------------- |
-| Postgres `taxtronik` | App-Daten (Mandanten, Rechnungen, Audit-Chain)  | `backup` (DB-only) und quiesziertes `backup-full`                |
-| Postgres `n8n`       | n8n-Credentials + Ausführungshistorie           | quieszierter Custom-Dump im `backup-full`                        |
-| `seaweed_data`       | GoBD-/GwG-Objekte inkl. Store-Metadaten         | Cold-Volume-Snapshot im `backup-full`; Byte-Export zusätzlich    |
-| `n8n_data`           | n8n-Config inkl. `encryptionKey`                | Cold-Volume-Snapshot im gleichen `backup-full`                   |
-| `redis_data`         | BullMQ-Queues, Sitzungswiderrufe, Sperren (AOF) | Cold-Volume-Snapshot im gleichen `backup-full`                   |
-| `traefik_acme`       | ACME-Konto und TLS-Zertifikate                  | bei verwaltetem Traefik im gleichen `backup-full`                |
-| `clamav_data`        | Virensignaturen                                 | bewusst NICHT gesichert (Auto-Download)                          |
-| `eric_logs`          | ERiC-Protokolle (Lizenzpflicht)                 | Volume-Snapshot beim Betreiber                                   |
-| `tcms-db-data`       | Tax-CMS-Datenbank `tcms` (verwaltet)            | Custom-Dump in `backup`/`update`/`tcms backup` und `backup-full` |
+| Volume / DB          | Inhalt                                             | Backup                                                                             |
+| -------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Postgres `taxtronik` | App-Daten (Mandanten, Rechnungen, Audit-Chain)     | `backup` (DB-only) und quiesziertes `backup-full`                                  |
+| Postgres `n8n`       | n8n-Credentials + Ausführungshistorie              | quieszierter Custom-Dump im `backup-full`                                          |
+| `seaweed_data`       | GoBD-/GwG-Objekte inkl. Store-Metadaten            | Cold-Volume-Snapshot im `backup-full`; Byte-Export zusätzlich                      |
+| `n8n_data`           | n8n-Config inkl. `encryptionKey`                   | Cold-Volume-Snapshot im gleichen `backup-full`                                     |
+| `redis_data`         | BullMQ-Queues, Sitzungswiderrufe, Sperren (AOF)    | Cold-Volume-Snapshot im gleichen `backup-full`                                     |
+| `traefik_acme`       | ACME-Konto und TLS-Zertifikate                     | bei verwaltetem Traefik im gleichen `backup-full`                                  |
+| `clamav_data`        | Virensignaturen                                    | bewusst NICHT gesichert (Auto-Download)                                            |
+| `risk_layer_*`       | Signal (verwaltet): Definitionen, Suchindex, Cache | NICHT gesichert; Index und Cache entstehen neu, eigene Definitionen selbst sichern |
+| `eric_logs`          | ERiC-Protokolle (Lizenzpflicht)                    | Volume-Snapshot beim Betreiber                                                     |
+| `tcms-db-data`       | Tax-CMS-Datenbank `tcms` (verwaltet)               | Custom-Dump in `backup`/`update`/`tcms backup` und `backup-full`                   |
+| `fibu-db-data`       | fibu-Datenbank `fibu` (verwaltet)                  | Dump in `backup`/`update`/`fibu backup` und `backup-full`                          |
 
 Wiederherstellung n8n: Volume `n8n_data` + Postgres-`n8n`-Dump zusammen
 einspielen; `N8N_ENCRYPTION_KEY` in der `.env` muss zum gesicherten Stand passen

@@ -35,6 +35,7 @@ code_refs:
   - packages/db/prisma/migrations/20261228120000_workflow_vorleistung_benennen/migration.sql
   - packages/db/prisma/migrations/20261228150300_vorgangswaechter_verborgene_zeilen/migration.sql
   - packages/db/prisma/migrations/20261228160300_workflow_abhaengigkeiten_funktionen/migration.sql
+  - packages/db/prisma/migrations/20261231630000_anonymisierter_mandant_ohne_angaben/migration.sql
 test_refs:
   - packages/db/src/__tests__/workflow-lifecycle.test.ts
   - apps/web/src/server/mandate-expansion/__tests__/model.test.ts
@@ -43,6 +44,8 @@ test_refs:
   - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/abhaengigkeit-gesperrt-db.test.tsx
   - apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx
   - apps/web/src/server/auth/__tests__/client-access-filter-db.test.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
+  - apps/web/src/server/mandate-expansion/__tests__/service.test.ts
 feature_refs:
   - docs/development/module/mandate-expansion.md
 related_rules:
@@ -53,7 +56,6 @@ tags:
   - mandatsorganisation
   - arbeitsstand
   - menschliche-pruefung
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # WORKFLOW-DEPENDENCY-001 — Mandatsübergreifende Workflow-Bereitschaft aus ausdrücklich verbundenen Vorgängern anzeigen
@@ -73,13 +75,16 @@ Vorgänger- und Nachfolgerschritt mit bestehender Workflow- und Mandantenreferen
 ## Entscheidungslogik
 
 - Anlage und Entfernung prüfen Zugriff auf beide Mandanten.
-- Verbindungen verlangen dasselbe ausdrücklich bestätigte Veranlagungsjahr. Bestehende Vorgänge bleiben ohne Bestätigung unzugeordnet; Namen und Erstellungsdatum begründen keinen historischen Jahresbezug. Vor einer Änderung des Jahres müssen vorhandene Verbindungen ausdrücklich entfernt werden.
+- Verbindungen verlangen dasselbe ausdrücklich bestätigte Veranlagungsjahr. Bestehende Vorgänge bleiben ohne Bestätigung unzugeordnet; Namen und Erstellungsdatum begründen keinen historischen Jahresbezug. Vor einer Änderung des Jahres müssen vorhandene Verbindungen ausdrücklich entfernt werden. Führt eine zu einem Schritt eines gesperrten Mandanten, sagt die Meldung das ohne Namen und verweist an Partner oder Admin, die sie sehen und entfernen können.
+- Ist der Mandant eines der beiden Schritte anonymisiert, zeigt die Übersicht die Verbindung ohne Angabe zu diesem Mandanten allen, die beide Akten öffnen dürfen, und lässt sie entfernen. Neu verbinden lässt sich sein Schritt nicht. Ist er Vorgänger, bleibt die Bereitschaft nicht feststellbar, bis die Verbindung entfernt ist.
+- Bereitschaftsanzeige, Meldung bei einem Kreis und Nachricht nennen einen Schritt eines anonymisierten Mandanten nur „Anonymisierter Mandant“, ohne Vorgang, Schritt und Ansprechpartner. Das gilt für die Leitung ebenso wie für Personen ohne Zugriff auf diesen Mandanten. Hängt sein Schritt von einem zugänglichen ab, erfahren Personen ohne Zugriff davon nichts.
 - Selbstverknüpfungen, gleichmandatige Verbindungen und direkte oder mittelbare Zyklen werden abgewiesen.
 - Bei einem Zyklus nennt die Meldung jeden Schritt, der auf dem kürzesten Weg zwischen den beiden gewählten liegt: Mandant, Vorgang, Schritt und Ansprechpartner. Das gilt auch für Schritte gesperrter Mandanten.
 - Ansprechpartner sind die bearbeitende Person des Schritts und die Zuständigen des Mandanten, soweit sie aktiv sind und die Akte öffnen dürfen, sonst Admin und Partner.
 - Alle dokumentierten Vorgänger müssen erledigt sein. Ein wieder geöffneter, pausierter oder abgebrochener Vorgänger hebt die Bereitschaftsanzeige beim erneuten Laden auf.
 - Nicht zugängliche Vorgänger werden nicht aus der Bewertung weggelassen: der Nachfolger erhält keine positive Bereitschaftszusage. Die Bereitschaftsanzeige nennt sie mit Mandant, Vorgang, Schritt und Ansprechpartner als „nicht einsehbar“. Ob sie erledigt, pausiert oder abgebrochen sind, sagt sie nicht.
-- Ein hinzugefügter oder entfernter Zusammenhang wird auditiert; der fachliche Status beider Workflow-Schritte bleibt unverändert.
+- Ein hinzugefügter oder entfernter Zusammenhang wird auditiert; der fachliche Status beider Workflow-Schritte bleibt unverändert. Besteht eine gewählte Verbindung schon, ändert sich nichts, und es entsteht kein Protokolleintrag. Besteht eine zu entfernende nicht mehr, sagt die Meldung das.
+- Ein Schritt eines gesperrten Mandanten gilt bei Anlage und Entfernung als nicht gefunden.
 - Eine Wiederöffnung eines erledigten Vorgängerschritts erzeugt bei aktivem Modul eine interne Nachricht an den aktuell zugänglichen, aktiven Bearbeiter des Nachfolgers, hilfsweise dessen Workflow-Ersteller. Die Nachricht nennt Mandant, Vorgang, Schritt und Ansprechpartner des Vorgängers, auch bei einem gesperrten Mandanten. Entfällt der Mandantenzugriff, wird kein neuer Hinweis erzeugt; alte Hinweise werden durch die vorhandene Empfänger-RLS unsichtbar.
 
 ## Ausnahmen und Grenzfälle
@@ -107,7 +112,7 @@ Der Arbeitsstand hat sich zwischen Anzeige und Bestätigung geändert oder ein e
 
 WORKFLOW-LIFECYCLE-001 vereinheitlicht die technische Schritterledigung. Parallele letzte Schritte und automatische Abschlüsse stimmen den Elternstatus atomar ab. Pausierte oder abgebrochene Vorgänger behalten ihre organisatorische Entscheidung auch bei einer verspäteten Quellantwort; die Bereitschaft wird dadurch nicht unbeabsichtigt positiv. Eine spätere ausdrückliche Wiederaufnahme bewertet den aktuellen Erledigungsstand erneut.
 
-Eine normalisierte Kante referenziert beide bestehenden WorkflowItem-Datensätze. Tenant-RLS, Scope- und Perioden-Trigger sowie ein serialisierter Zykluscheck schützen die Beziehungen. Jahresbestätigungen werden mit erwartetem Altstand auditiert. Die Übersicht verlinkt auf die vorhandenen Workflow-Akten. Ein nicht öffentlich aufrufbarer DB-Trigger erkennt ausschließlich den Übergang von erledigt zu offen und erstellt einen an den Nachfolgermandanten gebundenen Hinweis. Modulaktivierung und Empfängerzugriff werden vor dem Insert erneut geprüft. Die Bezeichnung eines Schritts mit Ansprechpartnern bildet an allen drei Stellen derselbe Baustein in der Datenbank.
+Eine normalisierte Kante referenziert beide bestehenden WorkflowItem-Datensätze. Tenant-RLS, Scope- und Perioden-Trigger sowie ein serialisierter Zykluscheck schützen die Beziehungen. Jahresbestätigungen werden mit erwartetem Altstand auditiert. Die Übersicht verlinkt auf die vorhandenen Workflow-Akten. Ein nicht öffentlich aufrufbarer DB-Trigger erkennt ausschließlich den Übergang von erledigt zu offen und erstellt einen an den Nachfolgermandanten gebundenen Hinweis. Modulaktivierung und Empfängerzugriff werden vor dem Insert erneut geprüft. Die Bezeichnung eines Schritts mit Ansprechpartnern bildet an allen drei Stellen derselbe Baustein in der Datenbank; er lässt bei einem anonymisierten Mandanten alles andere weg.
 
 Kreissuche, Bereitschaft und Bezeichnungen hängen seit dem 28. Dezember 2026 nicht mehr davon ab, welche Schritte die handelnde Person lesen kann. `app.workflow_dependency_list` liefert Verbindungen, deren abhängiger Schritt zugänglich ist, samt Stand der Vorleistung. `app.workflow_dependency_cycle` sucht über alle Verbindungen der Kanzlei und nennt die Schritte dazwischen nur, wenn beide gewählten zugänglich sind. `app.workflow_step_label` antwortet Personen der Kanzlei nur für zugängliche Schritte und deren unmittelbare Vorleistungen, für Kontakte im Portal nie. `app.workflow_instance_linked` sagt nur, ob ein zugänglicher Vorgang verbunden ist; davon hängt ab, ob sein Jahr geändert werden darf.
 
@@ -127,8 +132,8 @@ Die Nachricht hält den Text vom Zeitpunkt der Wiederöffnung fest; spätere Umb
 
 ## Fachliche Prüffragen
 
-Welcher Vorgängerschritt dokumentiert tatsächlich die erforderliche Vorleistung? Muss ein konkreter Prozess über die Anzeige hinaus organisatorisch gesperrt werden? Gibt es vertrauliche Mandate, deren Name auch in Meldung, Bereitschaftsanzeige und Nachricht nicht erscheinen darf?
+Welcher Vorgängerschritt dokumentiert tatsächlich die erforderliche Vorleistung? Muss ein konkreter Prozess über die Anzeige hinaus organisatorisch gesperrt werden? Gibt es vertrauliche Mandate, deren Name auch in Meldung, Bereitschaftsanzeige und Nachricht nicht erscheinen darf? Soll auch die Meldung beim Ändern des Jahres den gesperrten Mandanten mit Ansprechpartner nennen?
 
 ## Technische Nachweise
 
-Tests prüfen Zyklen, mehrere Vorgänger, pausierte/abgebrochene Vorgänge und fehlenden Zugriff auf einen Endpunkt. Echte PostgreSQL-Tests belegen fehlende beziehungsweise unterschiedliche Jahre, gesperrte nachträgliche Jahresänderungen, Wiederöffnungsnachrichten, Modulpausen und aktuellen Empfängerzugriff. Der Test der Meldung bei einem Kreis läuft über Seite und Action gegen PostgreSQL: verborgener Schritt samt Ansprechpartnern, Ersatz durch Admin und Partner, Reihenfolge mehrerer Schritte, keine Nennung unbeteiligter Vorgänge, ausgeschiedener oder nicht berechtigter Personen und nur die allgemeine Ablehnung, wenn ein gewählter Schritt gesperrt ist. Dieselbe Datei läuft auch mit einer Probe, die Schritte und Verbindungen gesperrter Mandanten in der Datenbank verbirgt. Sie prüft die Bereitschaftsanzeige (gesperrter Vorgänger ohne Stand und ohne dessen eigene Vorgänger), die Nachricht (Wortlaut, nur für die adressierte Person) und den abgebrochenen Nachfolger. Sie vergleicht Auswahl und Reihenfolge der Ansprechpartner aus der Datenbankfunktion mit der Empfängerauswahl der übrigen Hinweise und belegt, dass eine andere Kanzlei nichts erhält. Die Tests belegen keine steuerrechtliche Abhängigkeit.
+Tests prüfen Zyklen, mehrere Vorgänger, pausierte/abgebrochene Vorgänge und fehlenden Zugriff auf einen Endpunkt. Echte PostgreSQL-Tests belegen fehlende beziehungsweise unterschiedliche Jahre, gesperrte nachträgliche Jahresänderungen, Wiederöffnungsnachrichten, Modulpausen und aktuellen Empfängerzugriff. Für beide Richtungen ist belegt, dass die Leitung eine Verbindung zu einem anonymisierten Mandanten ohne dessen Namen und Schritt sieht, sie entfernt und das Jahr danach änderbar ist. Für Leitung und Personen ohne Zugriff ist belegt, dass Anzeige, Meldung bei einem Kreis und Nachricht zu ihm weder Vorgang noch Schritt noch Ansprechpartner nennen. Der Test der Meldung bei einem Kreis läuft über Seite und Action gegen PostgreSQL: verborgener Schritt samt Ansprechpartnern, Ersatz durch Admin und Partner, Reihenfolge mehrerer Schritte, keine Nennung unbeteiligter Vorgänge, ausgeschiedener oder nicht berechtigter Personen und nur die allgemeine Ablehnung, wenn ein gewählter Schritt gesperrt ist. Dieselbe Datei läuft auch mit einer Probe, die Schritte und Verbindungen gesperrter Mandanten in der Datenbank verbirgt. Sie prüft die Bereitschaftsanzeige (gesperrter Vorgänger ohne Stand und ohne dessen eigene Vorgänger), die Nachricht (Wortlaut, nur für die adressierte Person) und den abgebrochenen Nachfolger. Sie vergleicht Auswahl und Reihenfolge der Ansprechpartner aus der Datenbankfunktion mit der Empfängerauswahl der übrigen Hinweise und belegt, dass eine andere Kanzlei nichts erhält. Die Tests belegen keine steuerrechtliche Abhängigkeit.

@@ -53,7 +53,10 @@ export async function anonymizeContactInTx(
       active: false,
     },
   });
-  // Magic-Links der Person ungültig machen (consumed)
+  // Offene Anforderungen löschen und Magic-Links der Person ungültig machen (consumed)
+  await tx.loginLinkRequest.deleteMany({
+    where: { tenantId, OR: [{ contactId }, { email: before.email }] },
+  });
   await tx.magicLink.updateMany({
     where: {
       tenantId,

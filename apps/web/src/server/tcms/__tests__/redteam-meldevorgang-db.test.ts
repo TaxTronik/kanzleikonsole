@@ -1,8 +1,8 @@
 // =============================================================================
-// Red-Team kk-tcms-rt3c (TCMS stage 3): Angriffe auf die idempotente
-// Portal-Meldung (kk-tcms-s10nach) gegen echtes PostgreSQL, App-Rolle unter RLS.
+// Angriffe auf die idempotente
+// Portal-Meldung gegen echtes PostgreSQL, App- und Portalrolle unter RLS.
 //
-// RT3C-K-01 (Lease-Grenzfall, s10nach offener Punkt 5): `faelligeBeanspruchen`
+// RT3C-K-01 (Lease-Grenzfall): `faelligeBeanspruchen`
 // (offeneMeldungenKlaeren) liest die Kandidaten mit `findMany`, beansprucht sie
 // danach aber nur über `{ id, frei }` – ohne `sent_at`/Inhalt erneut zu prüfen,
 // anders als `meldevorgangBeanspruchen`, das im Nie-gesendet-Zweig `sent_at IS
@@ -12,13 +12,13 @@
 // (null) weiter als „nie gesendet“ und die Klärung gibt seine Anlagen frei –
 // obwohl das Tax-CMS die Meldung erhalten (und das Ereignis angelegt haben)
 // kann. Damit wird ein gebundener Nachweis eines existierenden Ereignisses
-// freigegeben (TCMS-NACHWEIS-001 verletzt). Der s10nach-Bericht hatte „eine
-// falsche Freigabe entsteht nicht“ behauptet.
+// freigegeben (TCMS-NACHWEIS-001 verletzt).
 //
 //   DB_TESTS=1 (db_suite_env) pnpm exec vitest run --config vitest.db.config.ts \
 //     src/server/tcms/__tests__/redteam-meldevorgang-db.test.ts
 // Fachkatalog: TCMS-NACHWEIS-001
 // =============================================================================
+import '@taxtronik/db/testing/portalprozess';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
@@ -43,9 +43,9 @@ vi.mock('@/server/tcms/portal/anlagen', () => ({
 }));
 
 import { withTenantContext } from '@taxtronik/db/tenant-context';
-import { encryptSecret, SECRET_SLOTS, secretSlotContext } from '@/server/crypto/secret-box';
 import { meldungsAnlageVerknuepfenTx } from '../durchfuehrung/verweis';
 import { meldevorgangBeanspruchen, offeneMeldungenKlaeren } from '../portal/meldevorgang';
+import { inhaltVerschluesseln } from '../portal/meldungsinhalt';
 
 const INHALT = {
   typ: 'T-01',
@@ -135,7 +135,7 @@ dbSuite('RT3C: idempotente Portal-Meldung – Angriffe', () => {
   const datei = (name: string) => new File(['a;b\n1;2\n'], name, { type: 'text/csv' });
 
   beforeAll(async () => {
-    ({ prismaOwner: owner } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({
         data: { slug: `rt3c-meldevorgang-${randomUUID()}`, name: 'RT3C Meldevorgang' },
@@ -226,11 +226,12 @@ dbSuite('RT3C: idempotente Portal-Meldung – Angriffe', () => {
     });
 
     // Der Inhalt, den `meldevorgangGesendet` unmittelbar vor dem Dienstaufruf
-    // speichert (gültiges Secret-Box-v3-Format; Inhalt egal, der Freigabe-Zweig
+    // speichert (gültiges v3-Format; Inhalt egal, der Freigabe-Zweig
     // entschlüsselt nie).
-    const payloadEnc = encryptSecret(
+    const payloadEnc = inhaltVerschluesseln(
+      tenantId,
+      v!.id,
       JSON.stringify({ ...INHALT, anlagen: [] }),
-      secretSlotContext(SECRET_SLOTS.tcmsPortalReportPayload, { tenantId, rowId: v!.id }),
     );
 
     // Eine gehaltene Transaktion simuliert das nebenläufige „Senden“: Sie setzt

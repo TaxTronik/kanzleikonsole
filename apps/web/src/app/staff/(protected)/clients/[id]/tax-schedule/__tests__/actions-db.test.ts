@@ -30,7 +30,7 @@ vi.mock('@/server/container', async () => {
   return { evidenceService: new EvidenceService(new LocalTimestampAdapter()) };
 });
 
-import { prismaOwner as owner } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { formRevision } from '@/server/actions/form-revision';
 import { taxScheduleState } from '@/server/actions/record-states';
 import { saveScheduleConfigAction, type ActionResult } from '../actions';
@@ -423,8 +423,51 @@ dbSuite('Umplanung offener Steuertermine', () => {
       where: { clientId, period: '2027-01' },
       data: { autoRequestSuppressedAt: new Date(), autoRequestSuppressedByStaff: staffId },
     });
+    // Beantwortet, die Datei der Antwort ist abgewiesen.
+    const offen = await termin(clientId, '2027-02');
+    const request = await owner.$transaction(async (tx) => {
+      const angelegt = await tx.request.create({
+        data: {
+          tenantId,
+          clientId,
+          title: 'Belege Februar',
+          description: 'Bitte hochladen.',
+          status: 'RESPONDED',
+          createdByStaff: staffId,
+          taxDeadlineId: offen.id,
+        },
+      });
+      await tx.taxDeadline.update({
+        where: { id: offen.id },
+        data: {
+          requestId: angelegt.id,
+          status: 'REMINDED',
+          autoRequestNotificationStatus: 'QUEUED',
+          autoRequestNotificationNextAttemptAt: new Date(),
+        },
+      });
+      return angelegt;
+    });
+    const hinweis = await owner.notification.create({
+      data: {
+        tenantId,
+        staffId,
+        kind: 'UPLOAD_REJECTED',
+        title: 'Datei abgewiesen',
+        resourceType: 'request',
+        resourceId: request.id,
+        href: `/staff/requests/${request.id}`,
+      },
+    });
 
     await speichere('2027-02-05T09:00:00Z', clientId, 'USTA_MONATLICH', { aktiv: false });
+
+    expect(await owner.request.findUniqueOrThrow({ where: { id: request.id } })).toMatchObject({
+      status: 'CANCELLED',
+    });
+    expect(await owner.notification.findUniqueOrThrow({ where: { id: hinweis.id } })).toMatchObject(
+      { readAt: expect.any(Date) },
+    );
 
     expect(await termine(clientId)).toEqual([
       '2026-12 2027-02-10 DONE',

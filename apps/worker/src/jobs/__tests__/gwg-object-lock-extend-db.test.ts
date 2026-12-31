@@ -1,6 +1,6 @@
-// Fachkatalog: TCMS-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001
+// Fachkatalog: TCMS-NACHWEIS-001, FIBU-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001
 // =============================================================================
-// RT3D-K-01 (kk-tcms-fix5): gwg-object-lock-extend gegen echtes PostgreSQL.
+// RT3D-K-01: gwg-object-lock-extend gegen echtes PostgreSQL.
 //
 // Belegt die Kandidatenauswahl (nur Versionen im GwG-Bucket eines nicht
 // vernichteten, nicht vorgemerkten GwG-Belegs mit Verweis des Tax-CMS, dessen
@@ -95,7 +95,7 @@ dbSuite('RT3D-K-01 gwg-object-lock-extend gegen PostgreSQL', () => {
     o: {
       anlage?: Date;
       versionen?: Array<{ bucket: string; versionId: string | null }>;
-      gebunden?: boolean;
+      gebunden?: false | 'fibu';
       mandant?: string;
       aufbewahrung?: Date;
     } = {},
@@ -117,7 +117,7 @@ dbSuite('RT3D-K-01 gwg-object-lock-extend gegen PostgreSQL', () => {
     );
     const versionen: Beleg['versionen'] = [];
     for (const [index, spec] of specs.entries()) {
-      const key = `tenants/${tenantId}/${spec.bucket}/${doc.id}/v${index + 1}`;
+      const key = `tenants/${tenantId}/${spec.bucket === 'gwg' ? 'gwg' : 'none'}/${doc.id}/v${index + 1}`;
       const version = await prismaOwner.documentVersion.create({
         data: {
           documentId: doc.id,
@@ -135,23 +135,38 @@ dbSuite('RT3D-K-01 gwg-object-lock-extend gegen PostgreSQL', () => {
       });
       versionen.push({ id: version.id, key });
       if (index === 0 && o.gebunden !== false) {
-        await prismaOwner.tcmsDocumentReference.create({
-          data: {
-            tenantId,
-            clientId,
-            documentId: doc.id,
-            documentVersionId: version.id,
-            sha256: Buffer.alloc(32, 0x3d),
-            tcmsSubject: 'EXECUTION',
-            tcmsExecutionId: 'cmvfobjectlock',
-            createdBy: staffId,
-            releasedAt: null,
-          },
-        });
-        await prismaOwner.tcmsDocumentReference.updateMany({
-          where: { documentId: doc.id },
-          data: { releasedAt: new Date(), releasedBy: staffId, releaseReason: 'REMOVED' },
-        });
+        const verweis = {
+          tenantId,
+          clientId,
+          documentId: doc.id,
+          documentVersionId: version.id,
+          sha256: Buffer.alloc(32, 0x3d),
+          createdBy: staffId,
+        };
+        const freigabe = { releasedAt: new Date(), releasedBy: staffId };
+        if (o.gebunden === 'fibu') {
+          await prismaOwner.fibuDocumentReference.create({
+            data: {
+              ...verweis,
+              fibuSubject: 'BELEG',
+              fibuBelegZweck: 'FIBU_BELEG',
+              vonArt: 'KANZLEI',
+              vonId: staffId,
+            },
+          });
+          await prismaOwner.fibuDocumentReference.updateMany({
+            where: { documentId: doc.id },
+            data: { ...freigabe, releaseReason: 'ENTFERNT' },
+          });
+        } else {
+          await prismaOwner.tcmsDocumentReference.create({
+            data: { ...verweis, tcmsSubject: 'EXECUTION', tcmsExecutionId: 'cmvfobjectlock' },
+          });
+          await prismaOwner.tcmsDocumentReference.updateMany({
+            where: { documentId: doc.id },
+            data: { ...freigabe, releaseReason: 'REMOVED' },
+          });
+        }
       }
     }
     await prismaOwner.document.update({
@@ -297,6 +312,18 @@ dbSuite('RT3D-K-01 gwg-object-lock-extend gegen PostgreSQL', () => {
     h.aufrufe.length = 0;
     await lauf();
     expect(h.aufrufe.map((a) => a.key)).toEqual([ohneVersion.versionen[0]!.key]);
+  });
+
+  it('verlängert auch den Lock eines Belegs, der an fibu gebunden war', async () => {
+    const b = await beleg({ gebunden: 'fibu' });
+    await lauf();
+    expect(h.aufrufe.filter((a) => a.key === b.versionen[0]!.key)).toEqual([
+      expect.objectContaining({ ziel: '2030-01-01T00:00:00.000Z' }),
+    ]);
+    expect(await stand(b.versionen[0]!.id)).toMatchObject({
+      retainUntil: new Date('2030-01-01T00:00:00Z'),
+      lastError: null,
+    });
   });
 
   it('zieht nach, wenn die Datenbank das Aufbewahrungsende anhebt (Mandatsende), und hält ein längeres Lock-Ende fest', async () => {

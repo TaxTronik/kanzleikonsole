@@ -140,6 +140,18 @@ describe('berlinWallClockToUtc', () => {
     );
   });
 
+  // Fachkatalog: APPT-BERLIN-WALLCLOCK-001
+  it.each([
+    ['2026-12-31T23:00:00Z', '2027-01-01T00:00'],
+    ['2026-07-01T22:30:59Z', '2026-07-02T00:30'],
+    ['2026-03-29T00:59:00Z', '2026-03-29T01:59'],
+    ['2026-03-29T01:00:00Z', '2026-03-29T03:00'],
+    ['2026-10-25T00:30:00Z', '2026-10-25T02:30'],
+    ['2026-10-25T01:30:00Z', '2026-10-25T02:30'],
+  ])('Berliner Wanduhrzeit von %s ist %s', (instant, wanduhr) => {
+    expect(berlinWallClock(new Date(instant))).toBe(wanduhr);
+  });
+
   it('Roundtrip: Berlin-Wanduhrzeit bleibt bei Berlin-Formatierung erhalten', () => {
     const utc = berlinWallClockToUtc('2026-07-15T14:30')!;
     expect(fmtTimeShort(utc)).toBe('14:30');

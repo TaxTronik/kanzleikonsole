@@ -11,7 +11,7 @@
 // Nachweise (TCMS-NACHWEIS-001): Upload über die Dokumentenpipeline der
 // kanzleikonsole, Auswahl nur gescannter Dokumente dieses Mandanten; der
 // Verweis an das Tax-CMS entsteht aus der gespeicherten Version
-// (server/tcms/durchfuehrung/nachweis-aktion.ts, verweis.ts).
+// (server/tcms/durchfuehrung/nachweis-aktion.ts, nachweis-binden.ts, verweis.ts).
 // =============================================================================
 
 import { redirect } from 'next/navigation';
@@ -35,15 +35,17 @@ import { readUploadFile } from '@/server/documents/upload-file';
 import { tcmsKanzleiAktion } from '@/server/tcms/aktion';
 import { befundAusFormular, speichernAusFormular } from '@/server/tcms/durchfuehrung/formular';
 import {
-  nachweisAnhaengenUndBinden,
   nachweisDateiAblegen,
   nachweisDokumentVerknuepfen,
-  nachweisEntfernenUndFreigeben,
   nachweisNichtAngehaengt,
   nachweisVorpruefung,
   sha256Hex,
   vorhandenerNachweis,
 } from '@/server/tcms/durchfuehrung/nachweis-aktion';
+import {
+  nachweisAnhaengenUndBinden,
+  nachweisEntfernenUndFreigeben,
+} from '@/server/tcms/durchfuehrung/nachweis-binden';
 import { nachweisQuelleTx } from '@/server/tcms/durchfuehrung/verweis';
 import { gesehenFehlt } from '@/server/tcms/gesehen';
 import { entwurfOhneFolgeschritt } from '@/server/tcms/zustand';
@@ -200,7 +202,7 @@ export async function nachweisHochladenAction(
         };
       }
       const d = await nachweisVorpruefung(dienst, id);
-      const doppelt = vorhandenerNachweis(d, { sha256: sha256Hex(datei.bytes) });
+      const doppelt = vorhandenerNachweis(d, { sha256: await sha256Hex(datei.bytes) });
       if (doppelt) {
         return {
           ok: false,

@@ -1,6 +1,10 @@
 import { z } from 'zod';
+import type { DocumentVersionReadiness } from '@taxtronik/db/document-version-ready';
 import { leseZahl, pruefeZahl, type Zahlregel } from '@/lib/betrag';
 import { berlinYmd, fmtDecimal, fmtEUR, fmtIsoDate, isCalendarDay } from '@/lib/fmt';
+/** Anlagen je Vorgang; mehr nimmt kein Upload an. */
+export const PAYROLL_MAX_ATTACHMENTS = 60;
+
 export type PayrollField = {
   key: string;
   label: string;
@@ -129,9 +133,13 @@ export function payrollAnswerText(field: PayrollField, answers: Record<string, s
 }
 export const DATEV_GATE_MESSAGE =
   'DATEV Lohn und Gehalt: Mitarbeiterneuanlage gesperrt. Die Feldspezifikation der installierten Version und ein dokumentierter Probeimport fehlen. Es wird keine vermeintlich importfähige ASCII-/CSV-Datei erzeugt.';
-/** Ein eigener offener Upload hält die Abgabe des Beteiligten auf. */
+/** Ein eigener ungeprüfter Upload hält die Abgabe des Beteiligten auf. */
 export const OPEN_UPLOAD_MESSAGE =
-  'Offenen Upload zuerst abschließen. Fehlt die Originaldatei, verwirft ihn die Lohnbearbeitung.';
+  'Die Virenprüfung einer Anlage läuft noch. Bitte in einer Minute erneut absenden.';
+export function payrollScanState(status: string): DocumentVersionReadiness {
+  if (status === 'COMPLETE') return 'ready';
+  return status === 'PENDING' ? 'scan_pending' : 'scan_rejected';
+}
 export const answerRecord = z.record(z.string(), z.string().max(4000));
 export function validIban(raw: string): boolean {
   const value = raw.replace(/\s/g, '').toUpperCase();

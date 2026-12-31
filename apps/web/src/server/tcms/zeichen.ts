@@ -37,6 +37,7 @@ import {
   UNZULAESSIG_KLASSE,
 } from '@taxtronik/tcms-contract';
 import { germanFieldError } from '@/server/actions/form-data';
+import { kuerzen } from '@/server/dienstanbindung/akteur';
 
 /** Alle Zeichen der Regel des Vertrags (global, für das Bereinigen). */
 const UNZULAESSIG_ALLE = new RegExp(`[${UNZULAESSIG_KLASSE}]`, 'gu');
@@ -47,20 +48,6 @@ const TRENNER = /[\t\n\v\f\r\u0085\u2028\u2029]/gu;
 const PFADTRENNER = /[/\\]/gu;
 
 export type TcmsTextArt = 'EINZEILIG' | 'DATEINAME' | 'FREITEXT';
-
-/**
- * Kürzt auf höchstens `max` UTF-16-Codeeinheiten (wie `max` im Vertrag), ohne
- * ein Ersatzpaar zu trennen.
- */
-export function tcmsKuerzen(text: string, max: number): string {
-  if (text.length <= max) return text;
-  let ergebnis = '';
-  for (const zeichen of text) {
-    if (ergebnis.length + zeichen.length > max) break;
-    ergebnis += zeichen;
-  }
-  return ergebnis;
-}
 
 /**
  * Bereinigt einen Text aus der kanzleikonsole für ein Feld des Vertrags
@@ -84,7 +71,7 @@ export function tcmsTextBereinigen(roh: string, art: TcmsTextArt, max?: number):
     if (art === 'DATEINAME') text = text.replace(PFADTRENNER, '_');
     text = text.replace(/\s+/gu, ' ').trim();
   }
-  return max === undefined ? text : tcmsKuerzen(text, max).trim();
+  return max === undefined ? text : kuerzen(text, max).trim();
 }
 
 /** Meldung des Vertrags zu einer Eingabe (aus dessen Schema, nicht kopiert). */

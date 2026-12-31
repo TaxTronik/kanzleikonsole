@@ -42,6 +42,7 @@ import {
   canOtherStaffAccessClientTx,
   filterStaffAccessClientTx,
   accessibleClientsWhereFor,
+  CLIENT_ACCESS_LIST_LIMIT,
   hasStaffPermission,
 } from '../rbac';
 import type { StaffSession } from '../staff';
@@ -150,14 +151,19 @@ describe('toActionError', () => {
   });
 
   it('Prisma-Timeout, Serialisierungskonflikt, Pool → error im Log, UI bleibt generisch', () => {
-    for (const code of ['P2028', 'P2034', 'P2024']) {
+    for (const [code, meldung] of [
+      ['P2028', 'Datenbankfehler.'],
+      // Der Vorgang ist zurückgerollt und gelingt beim nächsten Versuch.
+      ['P2034', 'Gleichzeitig hat ein anderer Vorgang gespeichert. Bitte erneut versuchen.'],
+      ['P2024', 'Datenbankfehler.'],
+    ] as const) {
       const r = toActionError(
         new Prisma.PrismaClientKnownRequestError(`Fehler ${code}`, {
           code,
           clientVersion: 'test',
         }),
       );
-      expect(r).toEqual({ ok: false, error: 'Datenbankfehler.' });
+      expect(r).toEqual({ ok: false, error: meldung });
     }
     expect(log.warn).not.toHaveBeenCalled();
     expect(vi.mocked(log.error).mock.calls.map(([fields]) => fields)).toEqual(
@@ -262,24 +268,43 @@ interface StubTxConfig {
   mode?: 'OPEN' | 'RESTRICTED';
   client?: { vertraulich: boolean } | null;
   responsible?: boolean;
+  /** Eigene Mandanten bzw. Antwort auf die Frage nach den gesperrten. */
+  own?: string[];
+  locked?: { scope: string | null; ids: string[] };
 }
 
 function makeTx(cfg: StubTxConfig) {
-  const responsibilityFindFirst = vi.fn(async () => (cfg.responsible ? { id: 'r1' } : null));
+  const responsibilityFindFirst = vi.fn(async (_args: unknown) =>
+    cfg.responsible ? { id: 'r1' } : null,
+  );
+  const clientFindUnique = vi.fn(async () => cfg.client ?? null);
   const settingFindUnique = vi.fn(async () =>
     cfg.mode ? { value: { clientAccessMode: cfg.mode } } : null,
   );
   const clientFindMany = vi.fn(async () => []);
+  const responsibilityGroupBy = vi.fn(async (_args: unknown) =>
+    (cfg.own ?? []).map((clientId) => ({ clientId })),
+  );
+  const queryRaw = vi.fn(async () => (cfg.locked ? [cfg.locked] : []));
   const tx = {
     tenantSetting: { findUnique: settingFindUnique },
     client: {
-      findUnique: vi.fn(async () => cfg.client ?? null),
+      findUnique: clientFindUnique,
       findMany: clientFindMany,
     },
-    clientResponsibility: { findFirst: responsibilityFindFirst },
+    clientResponsibility: { findFirst: responsibilityFindFirst, groupBy: responsibilityGroupBy },
+    $queryRaw: queryRaw,
   };
   // Cast über never: Stub deckt nur die von den Helfern berührte Tx-Fläche ab.
-  return { tx: tx as never, clientFindMany, responsibilityFindFirst, settingFindUnique };
+  return {
+    tx: tx as never,
+    clientFindMany,
+    clientFindUnique,
+    responsibilityFindFirst,
+    responsibilityGroupBy,
+    queryRaw,
+    settingFindUnique,
+  };
 }
 
 describe('canAccessClientTx', () => {
@@ -343,6 +368,24 @@ describe('canAccessClientTx', () => {
     );
   });
 
+  it('RESTRICTED fragt nur die eigene Zuordnung in dieser Kanzlei', async () => {
+    const { tx, clientFindUnique, responsibilityFindFirst } = makeTx({
+      mode: 'RESTRICTED',
+      responsible: true,
+    });
+    await canAccessClientTx(tx, makeSession(['STAFF']), clientId);
+    expect(responsibilityFindFirst).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        tenantId: 't1',
+        clientId,
+        staffId: 's1',
+        role: { in: ['BERUFSTRAEGER', 'HAUPTBEARBEITER'] },
+      },
+      select: { id: true },
+    });
+    expect(clientFindUnique).not.toHaveBeenCalled();
+  });
+
   it('Mandant existiert nicht (oder fremder Tenant via RLS) → kein Zugriff', async () => {
     const { tx } = makeTx({ mode: 'OPEN', client: null });
     await expect(canAccessClientTx(tx, makeSession(['STAFF']), clientId)).resolves.toBe(false);
@@ -359,43 +402,73 @@ describe('accessibleClientsWhereFor', () => {
     }
   });
 
-  it('lädt keine Mandanten-IDs (keine NOT-IN-Liste, P-09)', async () => {
-    for (const mode of ['OPEN', 'RESTRICTED'] as const) {
-      const { tx, clientFindMany, settingFindUnique } = makeTx({ mode });
-      const where = await accessibleClientsWhereFor(tx, makeSession(['STAFF']));
-      expect(clientFindMany).not.toHaveBeenCalled();
-      expect(settingFindUnique).toHaveBeenCalledTimes(1);
-      expect(JSON.stringify(where)).not.toContain('notIn');
-    }
-  });
+  const eigeneZuordnung = {
+    responsibilities: {
+      some: { staffId: 's1', role: { in: ['BERUFSTRAEGER', 'HAUPTBEARBEITER'] } },
+    },
+  };
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => `c${i}`);
 
-  it('OPEN erlaubt öffentliche Mandanten oder eine eigene Verantwortung', async () => {
-    const { tx } = makeTx({ mode: 'OPEN' });
-    await expect(accessibleClientsWhereFor(tx, makeSession(['STAFF']))).resolves.toEqual({
-      OR: [
-        { vertraulich: false },
-        {
-          responsibilities: {
-            some: {
-              staffId: 's1',
-              role: { in: ['BERUFSTRAEGER', 'HAUPTBEARBEITER'] },
-            },
-          },
-        },
-      ],
+  it('RESTRICTED nennt die eigenen Mandanten', async () => {
+    const { tx, responsibilityGroupBy, queryRaw } = makeTx({
+      mode: 'RESTRICTED',
+      own: ['c1', 'c2'],
     });
-  });
-
-  it('RESTRICTED filtert positiv auf eigene Verantwortungen', async () => {
-    const { tx } = makeTx({ mode: 'RESTRICTED' });
     await expect(accessibleClientsWhereFor(tx, makeSession(['STAFF']))).resolves.toEqual({
-      responsibilities: {
-        some: {
+      id: { in: ['c1', 'c2'] },
+    });
+    expect(responsibilityGroupBy).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        by: ['clientId'],
+        where: {
+          tenantId: 't1',
           staffId: 's1',
           role: { in: ['BERUFSTRAEGER', 'HAUPTBEARBEITER'] },
         },
-      },
+      }),
+    );
+    expect(queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('RESTRICTED ohne eigenen Mandanten zeigt nichts', async () => {
+    const { tx } = makeTx({ mode: 'RESTRICTED' });
+    await expect(accessibleClientsWhereFor(tx, makeSession(['STAFF']))).resolves.toEqual({
+      id: { in: [] },
     });
+  });
+
+  it.each(['EXCEPT', 'ALL'])(
+    'OPEN schließt die gesperrten Mandanten aus (Umfang der Datenbank %s)',
+    async (scope) => {
+      const { tx, clientFindMany } = makeTx({ mode: 'OPEN', locked: { scope, ids: ['c9'] } });
+      await expect(accessibleClientsWhereFor(tx, makeSession(['STAFF']))).resolves.toEqual({
+        id: { notIn: ['c9'] },
+      });
+      expect(clientFindMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['anderer Umfang', { scope: 'ONLY', ids: ['c9'] }],
+    ['kein Umfang', { scope: null, ids: [] }],
+    ['keine Antwort', undefined],
+    ['zu lange Liste', { scope: 'EXCEPT', ids: ids(CLIENT_ACCESS_LIST_LIMIT + 1) }],
+  ])('OPEN filtert über die Zuordnung statt über eine Liste: %s', async (_fall, locked) => {
+    const { tx } = makeTx({ mode: 'OPEN', locked });
+    await expect(accessibleClientsWhereFor(tx, makeSession(['STAFF']))).resolves.toEqual({
+      OR: [{ vertraulich: false }, eigeneZuordnung],
+    });
+  });
+
+  it('RESTRICTED mit zu vielen eigenen Mandanten filtert über die Zuordnung (P-09)', async () => {
+    const grenze = makeTx({ mode: 'RESTRICTED', own: ids(CLIENT_ACCESS_LIST_LIMIT) });
+    await expect(accessibleClientsWhereFor(grenze.tx, makeSession(['STAFF']))).resolves.toEqual({
+      id: { in: ids(CLIENT_ACCESS_LIST_LIMIT) },
+    });
+    const { tx } = makeTx({ mode: 'RESTRICTED', own: ids(CLIENT_ACCESS_LIST_LIMIT + 1) });
+    await expect(accessibleClientsWhereFor(tx, makeSession(['STAFF']))).resolves.toEqual(
+      eigeneZuordnung,
+    );
   });
 });
 

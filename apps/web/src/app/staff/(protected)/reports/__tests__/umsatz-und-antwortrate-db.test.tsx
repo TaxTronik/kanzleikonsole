@@ -15,7 +15,7 @@ import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-f
 const h = vi.hoisted(() => ({ session: vi.fn() }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: h.session }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: async () => ({}) }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: async () => ({}) }));
 
 import ReportsPage from '../page';
 
@@ -43,7 +43,7 @@ dbSuite('Auswertungen: Umsatz und Antwortrate (PostgreSQL)', () => {
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
-    owner = db.prismaOwner;
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     const suffix = randomUUID();
     const tenantId = (
       await owner.tenant.create({ data: { slug: `umsatz-${suffix}`, name: 'Kanzlei Beispiel' } })

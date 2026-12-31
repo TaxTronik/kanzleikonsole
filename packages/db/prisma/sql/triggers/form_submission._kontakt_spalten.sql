@@ -1,0 +1,1 @@
+CREATE TRIGGER _kontakt_spalten BEFORE UPDATE ON public.form_submission FOR EACH ROW EXECUTE FUNCTION app.guard_kontakt_spalten('answers', 'status', 'submitted_at', 'submitted_by_contact', 'answer_progress_at', 'answer_progress_filled', 'answer_progress_total', 'answer_progress_required_filled', 'answer_progress_required_total');

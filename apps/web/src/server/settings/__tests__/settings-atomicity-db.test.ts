@@ -22,11 +22,10 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => fixture.session }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn() } }));
-vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: {} }));
 vi.mock('@taxtronik/config', () => ({
   riskLayerConfig: { url: 'https://engine.example.test', token: 'synthetic-engine-token' },
   env: {
-    AUTH_SECRET: 'settings-regression-test-secret-with-more-than-32-characters',
+    SECRET_BOX_KEY: 'settings-regression-test-secret-with-more-than-32-characters',
     NODE_ENV: 'test',
     SMTP_HOST: '',
     SMTP_FROM: '',

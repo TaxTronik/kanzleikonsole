@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF endpoint_id ON public.n8n_event_subscription FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('endpoint_id', 'n8n_webhook_endpoint');

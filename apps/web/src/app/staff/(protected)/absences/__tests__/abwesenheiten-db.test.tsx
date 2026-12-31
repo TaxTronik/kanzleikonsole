@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 import { mandantengrenze } from '@taxtronik/db/testing/mandantengrenze';
 import type { PrismaClient } from '@taxtronik/db';
 import type { StaffSession } from '@/server/auth/staff';
@@ -98,7 +99,8 @@ dbSuite.each([
   const hinweise = (staffId: string) => owner.notification.findMany({ where: { staffId } });
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     const suffix = randomUUID();
     tenantId = (
       await owner.tenant.create({ data: { slug: `abw-${suffix}`, name: 'Kanzlei Beispiel' } })
@@ -196,6 +198,34 @@ dbSuite.each([
       reportAbsenceAction(null, form({ kind: 'OTHER', startDate: '2026-12-21', endDate })),
     );
     expect((await hinweise(staff.leitung)).map((h) => h.body)).toEqual([erwartet]);
+  });
+
+  describe('Ende und Beginn', () => {
+    const melde = (startDate: string, endDate: string) =>
+      as('antrag', () => reportAbsenceAction(null, form({ kind: 'SICKNESS', startDate, endDate })));
+    const anzahl = async () =>
+      (await owner.vacationRequest.count({ where: { tenantId } })) +
+      (await owner.absence.count({ where: { tenantId } }));
+
+    it.each([
+      ['Urlaub', beantrage],
+      ['Abwesenheit', melde],
+    ])('%s: ein Ende vor dem Beginn wird am Enddatum abgelehnt', async (_name, sende) => {
+      expect(await sende('2026-12-21', '2026-12-20')).toMatchObject({
+        ok: false,
+        error: 'Bitte prüfen Sie die markierten Angaben.',
+        fieldErrors: { endDate: ['Das Enddatum darf nicht vor dem Beginn liegen.'] },
+      });
+      expect(await anzahl()).toBe(0);
+    });
+
+    it.each([
+      ['Urlaub', beantrage],
+      ['Abwesenheit', melde],
+    ])('%s: derselbe Tag wird angenommen', async (_name, sende) => {
+      expect(await sende('2026-12-21', '2026-12-21')).toMatchObject({ ok: true });
+      expect(await anzahl()).toBe(1);
+    });
   });
 
   describe('Beenden einer offenen Abwesenheit', () => {
@@ -426,6 +456,39 @@ dbSuite.each([
       expect(uebersicht).toContain('Person leitung');
       expect(uebersicht).not.toContain('Vertraulicher Grund');
       expect(uebersicht).not.toContain('Meldungen im Team');
+    });
+
+    it('zählt nur zugängliche Mandanten und sagt es dazu', async () => {
+      const { id } = await owner.client.create({
+        data: { tenantId, kind: 'JURPERS', name: 'Muster GmbH', vertraulich: true },
+      });
+      await createVerifiedLegalEntityGwgFixture(owner, {
+        tenantId,
+        clientId: id,
+        verifiedBy: staff.leitung,
+      });
+      await owner.client.update({ where: { id }, data: { allowActive: true } });
+      await owner.clientResponsibility.create({
+        data: { tenantId, clientId: id, staffId: staff.leitung, role: 'HAUPTBEARBEITER' },
+      });
+      await owner.request.create({
+        data: {
+          tenantId,
+          clientId: id,
+          title: 'Kontoauszüge',
+          description: 'x',
+          createdByStaff: staff.leitung,
+        },
+      });
+      const html = await seite('antrag');
+      expect(html).toContain('0 offen');
+      expect(html).not.toContain('Kontoauszüge');
+      expect(html).toContain(
+        'Gezählt werden offene Anforderungen bei Mandanten, auf die Sie Zugriff haben.',
+      );
+      expect(html).toContain(
+        'Keine offenen Anforderungen bei Mandanten, auf die Sie Zugriff haben.',
+      );
     });
 
     it('liefert Prüferkonten, dem Portal und Systemprozessen nichts', async () => {

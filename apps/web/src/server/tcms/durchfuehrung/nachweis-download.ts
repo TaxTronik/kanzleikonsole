@@ -24,7 +24,7 @@ import {
   type TcmsMandantRoute,
 } from '@/server/tcms/route';
 
-/** Feste Antworten des Abrufs (zusätzlich zu TCMS_ROUTE_ANTWORTEN). */
+/** Feste Antworten des Abrufs (zusätzlich zu denen aus `tcmsRouteAntwort`). */
 export const NACHWEIS_ABRUF_ANTWORTEN = {
   ABWEICHUNG: {
     status: 409,

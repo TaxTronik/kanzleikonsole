@@ -1,23 +1,7 @@
-// =============================================================================
-// Unit-Tests: PoA-Signatur-Flow — OTP-Fehlversuchszähler (poa/actions.ts).
-// Fachkatalog: POA-SIGNING-CONFIRMATION-001
+// Fachkatalog: POA-SIGNING-CONFIRMATION-001, POA-SIGNING-SNAPSHOT-001, POA-LIFECYCLE-001
 //
-// Audit 2026-06 Befund 2: Der pro-OTP-Zähler (signingOtpAttempts, max 5) wird
-// beim Re-Issue bewusst auf 0 gesetzt (UX) — mit dem Issue-Cap von 10 ergab
-// das ~50 Gesamtversuche pro Signatur-Token. Seit iter84 zählt
-// signingOtpAttemptsTotal über den GANZEN Token-Lebenszyklus (Cap 15) und
-// überlebt Re-Issues; Reset nur beim Versand eines neuen Signatur-Tokens.
-//
-// Prisma/Mail/Rate-Limit/Headers komplett gemockt (Muster magic-link.test.ts).
-// Abgedeckt:
-//   - signPoaAction: falsches OTP inkrementiert BEIDE Zähler; Invalidierung
-//     bei pro-OTP-Cap (5) UND bei Lebenszyklus-Cap (15, auch wenn der
-//     pro-OTP-Zähler frisch ist); Erfolg setzt beide zurück
-//   - requestSigningOtpAction: Re-Issue resettet NUR den pro-OTP-Zähler,
-//     niemals den Total-Zähler
-//   - sendForSignatureAction: neuer Signatur-Token = neuer Lebenszyklus →
-//     beide Zähler auf 0
-// =============================================================================
+// Vollmacht in der Kanzlei: anlegen, versenden, widerrufen. Prisma, Mail und Rate-Limit sind
+// gemockt. Den Signaturweg prüfen app/poa/sign und server/poa/__tests__/signing-link-db.test.ts.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ActionError } from '@/server/actions/action-error';
@@ -26,10 +10,6 @@ import { createHash } from 'node:crypto';
 const m = vi.hoisted(() => {
   return {
     sendTemplateMail: vi.fn(),
-    checkRateLimit: vi.fn(),
-    checkIpOrGlobalLimit: vi.fn(),
-    getClientIp: vi.fn(),
-    notify: vi.fn(),
     withTenantContext: vi.fn(),
     evidenceRecord: vi.fn(),
     staffActionGuard: vi.fn(),
@@ -42,7 +22,6 @@ const m = vi.hoisted(() => {
     recoverPreparedBytesCommit: vi.fn(),
     redirect: vi.fn(),
     revalidatePath: vi.fn(),
-    headers: vi.fn(),
     prismaOwner: {
       powerOfAttorney: { findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
       documentVersion: { findFirst: vi.fn() },
@@ -55,7 +34,6 @@ const m = vi.hoisted(() => {
 
 vi.mock('next/navigation', () => ({ redirect: m.redirect }));
 vi.mock('next/cache', () => ({ revalidatePath: m.revalidatePath }));
-vi.mock('next/headers', () => ({ headers: m.headers }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: m.withTenantContext }));
 // storage muss gemockt werden: das echte Paket lädt seine injizierte
 // @taxtronik/config-Kopie (anderer Modulpfad), die der Config-Mock unten nicht
@@ -81,12 +59,6 @@ vi.mock('@taxtronik/config', () => ({
 }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.evidenceRecord } }));
 vi.mock('@/server/mail/dispatch', () => ({ sendTemplateMail: m.sendTemplateMail }));
-vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: m.prismaOwner }));
-vi.mock('@/server/rate-limit', () => ({
-  checkRateLimit: m.checkRateLimit,
-  checkIpOrGlobalLimit: m.checkIpOrGlobalLimit,
-  getClientIp: m.getClientIp,
-}));
 vi.mock('@/server/auth/rbac', async () => ({
   // F-03: echtes Fehler-Mapping statt Nachbau (toActionError, Fehlerklassen).
   ...(await import('@/server/actions/to-action-error')),
@@ -109,14 +81,8 @@ vi.mock('@/server/actions/staff-action', async () => {
   };
 });
 vi.mock('@/server/settings/modules', () => ({ readModules: m.readModules }));
-vi.mock('@/server/notifications/service', () => ({ notifyMany: m.notify }));
-vi.mock('@/server/notifications/client-recipients', () => ({
-  BETREUENDE_ROLLEN: [],
-  resolveClientEventRecipientsTx: async () => ['staff-1'],
-}));
 
 import { createPoaAction, revokePoaAction, sendForSignatureAction } from '../actions';
-import { loadPoaForSigning, requestSigningOtpAction, signPoaAction } from '../sign-actions';
 
 function sha256(s: string): string {
   return createHash('sha256').update(s).digest('hex');
@@ -219,10 +185,6 @@ function poaRecord(overrides: Partial<Record<string, unknown>> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  m.checkRateLimit.mockResolvedValue({ ok: true });
-  m.checkIpOrGlobalLimit.mockResolvedValue({ ok: true });
-  m.getClientIp.mockReturnValue('198.51.100.7');
-  m.headers.mockResolvedValue(new Headers({ 'user-agent': 'vitest' }));
   m.prismaOwner.powerOfAttorney.findFirst.mockResolvedValue(poaRecord());
   m.prismaOwner.powerOfAttorney.update.mockResolvedValue({
     signingOtpAttempts: 1,
@@ -235,208 +197,11 @@ beforeEach(() => {
     fn(m.prismaOwner),
   );
   m.evidenceRecord.mockResolvedValue({});
-  m.notify.mockResolvedValue(undefined);
   m.isStaffAdmin.mockReturnValue(true);
   m.readModules.mockResolvedValue({ poaMode: 'MARKDOWN_OTP' });
   m.prepareBytesCommitWithTier.mockResolvedValue(PREPARED_PDF);
   m.commitPreparedBytes.mockResolvedValue(COMMITTED_PDF);
   m.recoverPreparedBytesCommit.mockResolvedValue(null);
-});
-
-// -----------------------------------------------------------------------------
-// signPoaAction — Fehlversuchszähler
-// -----------------------------------------------------------------------------
-
-describe('signPoaAction — falsches OTP', () => {
-  it('inkrementiert BEIDE Zähler (pro-OTP + Lebenszyklus)', async () => {
-    const res = await signPoaAction({ rawToken: RAW_TOKEN, otp: '999999', consentAccepted: true });
-    expect(res.ok).toBe(false);
-    expect(m.prismaOwner.powerOfAttorney.update).toHaveBeenCalledTimes(1);
-    expect(m.prismaOwner.powerOfAttorney.update).toHaveBeenCalledWith({
-      where: expect.objectContaining({
-        id: 'poa-1',
-        signingTokenHash: sha256(RAW_TOKEN),
-        signingOtpHash: sha256(OTP),
-      }),
-      data: {
-        signingOtpAttempts: { increment: 1 },
-        signingOtpAttemptsTotal: { increment: 1 },
-      },
-      select: { signingOtpAttempts: true, signingOtpAttemptsTotal: true },
-    });
-  });
-
-  it('unter beiden Caps → KEINE Token-Invalidierung', async () => {
-    m.prismaOwner.powerOfAttorney.update.mockResolvedValueOnce({
-      signingOtpAttempts: 4,
-      signingOtpAttemptsTotal: 14,
-    });
-    await signPoaAction({ rawToken: RAW_TOKEN, otp: '999999', consentAccepted: true });
-    // Nur der Increment-Call — kein zweiter Update zur Invalidierung.
-    expect(m.prismaOwner.powerOfAttorney.update).toHaveBeenCalledTimes(1);
-  });
-
-  it('pro-OTP-Cap (5) erreicht → Token + OTP entwertet, Zähler zurückgesetzt', async () => {
-    m.prismaOwner.powerOfAttorney.update.mockResolvedValueOnce({
-      signingOtpAttempts: 5,
-      signingOtpAttemptsTotal: 5,
-    });
-    await signPoaAction({ rawToken: RAW_TOKEN, otp: '999999', consentAccepted: true });
-    expect(m.prismaOwner.powerOfAttorney.update).toHaveBeenCalledTimes(2);
-    expect(m.prismaOwner.powerOfAttorney.update).toHaveBeenLastCalledWith({
-      where: { id: 'poa-1' },
-      data: {
-        signingTokenHash: null,
-        signingOtpHash: null,
-        signingOtpAttempts: 0,
-        signingOtpAttemptsTotal: 0,
-      },
-    });
-  });
-
-  it('Lebenszyklus-Cap (15) erreicht → Invalidierung AUCH bei frischem pro-OTP-Zähler', async () => {
-    // Kern von Befund 2: 14 Fehlversuche über frühere OTP-Zyklen, frisches
-    // OTP (Re-Issue hat signingOtpAttempts resettet) — der 15. Fehlversuch
-    // beendet den Lebenszyklus, obwohl pro-OTP erst 1/5 erreicht ist.
-    m.prismaOwner.powerOfAttorney.update.mockResolvedValueOnce({
-      signingOtpAttempts: 1,
-      signingOtpAttemptsTotal: 15,
-    });
-    await signPoaAction({ rawToken: RAW_TOKEN, otp: '999999', consentAccepted: true });
-    expect(m.prismaOwner.powerOfAttorney.update).toHaveBeenCalledTimes(2);
-    expect(m.prismaOwner.powerOfAttorney.update).toHaveBeenLastCalledWith({
-      where: { id: 'poa-1' },
-      data: {
-        signingTokenHash: null,
-        signingOtpHash: null,
-        signingOtpAttempts: 0,
-        signingOtpAttemptsTotal: 0,
-      },
-    });
-  });
-});
-
-describe('signPoaAction — korrektes OTP', () => {
-  it('signiert atomar und setzt beide Zähler zurück', async () => {
-    const res = await signPoaAction({ rawToken: RAW_TOKEN, otp: OTP, consentAccepted: true });
-    expect(res).toEqual({ ok: true });
-    expect(m.prismaOwner.powerOfAttorney.updateMany).toHaveBeenCalledWith({
-      where: expect.objectContaining({
-        id: 'poa-1',
-        status: 'SENT',
-        signingTokenHash: sha256(RAW_TOKEN),
-        signingOtpHash: sha256(OTP),
-      }),
-      data: expect.objectContaining({
-        status: 'SIGNED',
-        signingTokenHash: null,
-        signingOtpHash: null,
-        signingOtpAttempts: 0,
-        signingOtpAttemptsTotal: 0,
-      }),
-    });
-    expect(m.evidenceRecord).toHaveBeenCalledTimes(1);
-    expect(m.evidenceRecord.mock.calls[0]![0]).toBe(m.prismaOwner);
-    expect(m.evidenceRecord.mock.calls[0]![1]).toEqual(
-      expect.objectContaining({
-        action: 'poa.sign',
-        after: expect.objectContaining({ explicitContentConsent: true }),
-      }),
-    );
-  });
-});
-
-describe('explizite Inhaltsbestätigung', () => {
-  it('signiert serverseitig nicht ohne ausdrückliche Bestätigung', async () => {
-    const res = await signPoaAction({ rawToken: RAW_TOKEN, otp: OTP, consentAccepted: false });
-    expect(res).toEqual({
-      ok: false,
-      error: 'Bitte bestätigen Sie den Vollmachtsinhalt ausdrücklich.',
-    });
-    expect(m.prismaOwner.powerOfAttorney.findFirst).not.toHaveBeenCalled();
-    expect(m.evidenceRecord).not.toHaveBeenCalled();
-  });
-
-  it('versendet auch den Code nicht ohne ausdrückliche Bestätigung', async () => {
-    const res = await requestSigningOtpAction({
-      rawToken: RAW_TOKEN,
-      consentAccepted: false,
-    });
-    expect(res.ok).toBe(false);
-    expect(m.sendTemplateMail).not.toHaveBeenCalled();
-  });
-});
-
-describe('Ablauf-Gate', () => {
-  it('signiert einen abgelaufenen Versand-Snapshot nicht', async () => {
-    m.prismaOwner.powerOfAttorney.findFirst.mockResolvedValue(
-      poaRecord({
-        validUntil: new Date('2020-01-01T00:00:00.000Z'),
-        ...snapshotFields('2020-01-01'),
-      }),
-    );
-    const res = await signPoaAction({ rawToken: RAW_TOKEN, otp: OTP, consentAccepted: true });
-    expect(res.ok).toBe(false);
-    expect(m.prismaOwner.powerOfAttorney.updateMany).not.toHaveBeenCalled();
-    expect(m.evidenceRecord).not.toHaveBeenCalled();
-  });
-});
-
-describe('loadPoaForSigning — gebundene Anzeige', () => {
-  it('zeigt Snapshot-Werte statt nachträglich veränderter Live-Felder', async () => {
-    m.prismaOwner.powerOfAttorney.findFirst.mockResolvedValue(
-      poaRecord({
-        subject: 'Nachträglich geänderter Betreff',
-        scope: 'Nachträglich geänderter Umfang',
-        signerName: 'Andere Person',
-      }),
-    );
-
-    const result = await loadPoaForSigning(RAW_TOKEN);
-
-    expect(result.ok).toBe(true);
-    if (!result.ok) throw new Error('unerwarteter Fehler');
-    expect(result.poa).toEqual(
-      expect.objectContaining({
-        subject: 'Vollmacht Finanzamt',
-        scope: 'Vertretung gegenüber dem Finanzamt',
-        signerName: 'Sina Signer',
-      }),
-    );
-  });
-
-  it('verwirft einen manipulierten Snapshot', async () => {
-    const fields = snapshotFields();
-    m.prismaOwner.powerOfAttorney.findFirst.mockResolvedValue(
-      poaRecord({
-        ...fields,
-        signingContentSnapshot: fields.signingContentSnapshot.replace('Finanzamt', 'Finanzgericht'),
-      }),
-    );
-
-    const result = await loadPoaForSigning(RAW_TOKEN);
-    expect(result.ok).toBe(false);
-  });
-});
-
-// -----------------------------------------------------------------------------
-// requestSigningOtpAction — Re-Issue
-// -----------------------------------------------------------------------------
-
-describe('requestSigningOtpAction — Re-Issue', () => {
-  it('resettet NUR den pro-OTP-Zähler, niemals signingOtpAttemptsTotal', async () => {
-    const res = await requestSigningOtpAction({ rawToken: RAW_TOKEN, consentAccepted: true });
-    expect(res).toEqual({ ok: true });
-    expect(m.prismaOwner.powerOfAttorney.updateMany).toHaveBeenCalledTimes(1);
-    const { data } = m.prismaOwner.powerOfAttorney.updateMany.mock.calls[0]![0] as {
-      data: Record<string, unknown>;
-    };
-    expect(data.signingOtpAttempts).toBe(0);
-    // Der Lebenszyklus-Zähler überlebt das Re-Issue — sonst wäre der
-    // 15er-Cap per „neuen Code anfordern" umgehbar (zurück zu ~50 Versuchen).
-    expect(data).not.toHaveProperty('signingOtpAttemptsTotal');
-    expect(m.sendTemplateMail).toHaveBeenCalledTimes(1);
-  });
 });
 
 // -----------------------------------------------------------------------------
@@ -979,7 +744,7 @@ describe('createPoaAction — Datumsintervall', () => {
     });
     const tx = {
       $queryRaw: vi.fn().mockResolvedValue([{ id: 'client-1' }]),
-      client: { findFirst: vi.fn().mockResolvedValue({ id: 'client-1' }) },
+      client: { findFirst: vi.fn().mockResolvedValue({ id: 'client-1', allowActive: true }) },
       clientContact: { findFirst: vi.fn() },
       document: {
         create: vi.fn().mockImplementation(async () => {
@@ -1005,9 +770,9 @@ describe('createPoaAction — Datumsintervall', () => {
           events.push('version-pending');
           return { id: 'version-pending' };
         }),
-        updateMany: vi.fn().mockImplementation(async () => {
+        update: vi.fn().mockImplementation(async () => {
           events.push('version-clean');
-          return { count: 1 };
+          return { id: 'version-pending' };
         }),
         findFirst: vi.fn().mockResolvedValue({ id: 'version-pending' }),
       },
@@ -1038,7 +803,7 @@ describe('createPoaAction — Datumsintervall', () => {
       'version-clean',
       'poa-failed',
     ]);
-    expect(tx.$queryRaw).toHaveBeenCalledTimes(3);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(4);
     const lifecycleLocks = tx.$queryRaw.mock.calls.filter(([sql]) =>
       (sql as TemplateStringsArray).join('').includes('"mandate_ended_at" IS NULL'),
     );
@@ -1056,8 +821,9 @@ describe('createPoaAction — Datumsintervall', () => {
         immutable: true,
         scanStatus: 'PENDING',
       }),
+      select: { id: true },
     });
-    expect(tx.documentVersion.updateMany).toHaveBeenCalledWith(
+    expect(tx.documentVersion.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           storageVersionId: COMMITTED_PDF.storageVersionId,
@@ -1085,7 +851,7 @@ describe('createPoaAction — Datumsintervall', () => {
     m.commitPreparedBytes.mockRejectedValueOnce(new Error('storage unavailable'));
     const tx = {
       $queryRaw: vi.fn().mockResolvedValue([{ id: 'client-1' }]),
-      client: { findFirst: vi.fn().mockResolvedValue({ id: 'client-1' }) },
+      client: { findFirst: vi.fn().mockResolvedValue({ id: 'client-1', allowActive: true }) },
       clientContact: { findFirst: vi.fn() },
       document: {
         findFirst: vi.fn().mockResolvedValue(null),
@@ -1093,7 +859,7 @@ describe('createPoaAction — Datumsintervall', () => {
       },
       documentVersion: {
         create: vi.fn().mockResolvedValue({ id: 'version-pending' }),
-        updateMany: vi.fn(),
+        update: vi.fn(),
         findFirst: vi.fn(),
       },
       powerOfAttorney: { create: vi.fn() },
@@ -1116,8 +882,9 @@ describe('createPoaAction — Datumsintervall', () => {
         storageKey: PREPARED_PDF.targetKey,
         scanStatus: 'PENDING',
       }),
+      select: { id: true },
     });
-    expect(tx.documentVersion.updateMany).not.toHaveBeenCalled();
+    expect(tx.documentVersion.update).not.toHaveBeenCalled();
     expect(tx.powerOfAttorney.create).not.toHaveBeenCalled();
     expect(m.evidenceRecord).toHaveBeenCalledTimes(1);
     expect(m.evidenceRecord).toHaveBeenCalledWith(
@@ -1141,7 +908,7 @@ describe('createPoaAction — Datumsintervall', () => {
     m.recoverPreparedBytesCommit.mockResolvedValue(COMMITTED_PDF);
     const tx = {
       $queryRaw: vi.fn().mockResolvedValue([{ id: 'locked' }]),
-      client: { findFirst: vi.fn().mockResolvedValue({ id: 'client-1' }) },
+      client: { findFirst: vi.fn().mockResolvedValue({ id: 'client-1', allowActive: true }) },
       clientContact: { findFirst: vi.fn() },
       document: {
         create: vi.fn(),
@@ -1179,7 +946,8 @@ describe('createPoaAction — Datumsintervall', () => {
       },
       documentVersion: {
         create: vi.fn(),
-        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        findFirst: vi.fn().mockResolvedValue({ id: 'version-pending' }),
+        update: vi.fn(),
       },
       powerOfAttorney: {
         findFirst: vi.fn().mockResolvedValue(null),
@@ -1198,7 +966,7 @@ describe('createPoaAction — Datumsintervall', () => {
     expect(m.prepareBytesCommitWithTier).not.toHaveBeenCalled();
     expect(m.commitPreparedBytes).not.toHaveBeenCalled();
     expect(tx.document.create).not.toHaveBeenCalled();
-    expect(tx.documentVersion.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.documentVersion.update).toHaveBeenCalledTimes(1);
     expect(tx.powerOfAttorney.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ documentId: UPLOAD_INTENT_ID }),

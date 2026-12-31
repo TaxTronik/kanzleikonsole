@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF article_id, document_id ON public.kb_attachment FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('article_id', 'kb_article', 'document_id', 'document');

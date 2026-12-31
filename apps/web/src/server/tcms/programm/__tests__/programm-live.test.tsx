@@ -44,7 +44,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
 }));
 
-import * as db from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
 import { DEMO } from '@/__tests__/tcms-fixtures';
 import { renderServerMarkup } from '@/__tests__/render-helpers';
@@ -73,13 +73,11 @@ function formular(felder: Record<string, string | string[]>): FormData {
 }
 
 (enabled ? describe : describe.skip)('Bereich A gegen den laufenden Dienst', () => {
-  // Owner nur für synthetische Fixtures (wie tickets-db.test.ts), kein eigener PrismaClient.
-  const owner = db.prismaOwner;
   const neuerMandant = randomUUID();
   const neuerKontakt = randomUUID();
   const einrichtungMandant = randomUUID();
   const gerda = randomUUID();
-  // kk-tcms-s11 Punkt 4: Kontakt dieses Mandanten ohne Portalzugang (nie angemeldet).
+  // Kontakt dieses Mandanten ohne Portalzugang (nie angemeldet).
   const otto = randomUUID();
   const inEinerStunde = () => new Date(Date.now() + 3_600_000).toISOString();
   const staffSitzung = (staffId: string, roles: string[]) => ({
@@ -128,7 +126,7 @@ function formular(felder: Record<string, string | string[]>): FormData {
     for (const [id, name] of mandanten) {
       await owner.client.create({ data: { id, tenantId: DEMO.tenant, kind: 'JURPERS', name } });
       // Für das Portal zugelassen (verlangt eine verifizierte GwG-Prüfung): Freigaben
-      // gehen nur an Kontakte mit aktivem Portalzugang (kk-tcms-s11 Punkt 4).
+      // gehen nur an Kontakte mit aktivem Portalzugang.
       await createVerifiedLegalEntityGwgFixture(owner as never, {
         tenantId: DEMO.tenant,
         clientId: id,
@@ -259,7 +257,7 @@ function formular(felder: Record<string, string | string[]>): FormData {
       ok: false,
       error: 'Der gewählte Kontakt gehört nicht zu diesem Mandanten.',
     });
-    // kk-tcms-s11 Punkt 4: Kontakt dieses Mandanten ohne Portalzugang – abgewiesen.
+    // Kontakt dieses Mandanten ohne Portalzugang – abgewiesen.
     expect(
       await weiter(3, s3.gesehen, { ...ziele, freigabe: { anfordern: true, empfaengerId: otto } }),
     ).toMatchObject({ ok: false, error: TCMS_PERSON_UNZULAESSIG_TEXTE.PORTAL });
@@ -290,7 +288,7 @@ function formular(felder: Record<string, string | string[]>): FormData {
       ziel: 'speichern',
       schritt: 5,
     });
-    // kk-tcms-s11 Punkt 4: Verliert der gespeicherte Empfänger der Zielfreigabe
+    // Verliert der gespeicherte Empfänger der Zielfreigabe
     // den Portalzugang, legt die kanzleikonsole Version 1 nicht an (der Dienst
     // würde mit ihr die Freigabe anfordern) – erneut geprüft gegen den Entwurf
     // des Dienstes.

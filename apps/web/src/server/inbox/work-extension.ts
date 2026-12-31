@@ -1,5 +1,7 @@
-import { clientAccessFilter } from '@/server/auth/client-access-filter';
+import type { Prisma } from '@prisma/client';
+import { withClientAccess } from '@/server/auth/client-access-filter';
 import type { WorkBasketExtension, WorkBasketItem } from '@/server/work/basket';
+import { pendingAttachmentCountsTx } from './queries';
 
 // Fachkatalog: ACCESS-SEARCH-SCOPE-001 (Entwurf),
 // ACCESS-STAFF-PERMISSION-001, ACCESS-TENANT-RLS-001.
@@ -10,43 +12,29 @@ export function portalInboxWorkExtension(tenantId: string): WorkBasketExtension 
     slots: ['mine', 'team'],
     async load(context): Promise<WorkBasketItem[]> {
       const rows = await context.tx.portalInboxThread.findMany({
-        where: {
-          tenantId,
-          status: 'OPEN',
-          attention: 'STAFF',
-          ...(context.slot === 'mine'
-            ? { assignedStaffId: context.staffId }
-            : { assignedStaffId: null }),
-          // Sichtbarkeitsregel und Mandatsstatus in EINEM `client`-Filter.
-          ...clientAccessFilter(context.clientAccess, {
+        where: withClientAccess<Prisma.PortalInboxThreadWhereInput>(
+          {
             tenantId,
-            allowActive: true,
-            anonymizedAt: null,
-            mandateEndedAt: null,
-          }),
-        },
+            status: 'OPEN',
+            attention: 'STAFF',
+            assignedStaffId: context.slot === 'mine' ? context.staffId : null,
+          },
+          context.clientAccess,
+          { tenantId, allowActive: true, anonymizedAt: null, mandateEndedAt: null },
+        ),
         orderBy: [{ lastMessageAt: 'asc' }, { id: 'asc' }],
         take: context.limit,
         select: {
           id: true,
+          clientId: true,
           subject: true,
           lastMessageAt: true,
           client: { select: { name: true } },
-          messages: {
-            select: {
-              attachments: {
-                where: { decision: 'PENDING_REVIEW' },
-                select: { id: true },
-              },
-            },
-          },
         },
       });
+      const pending = await pendingAttachmentCountsTx(context.tx, tenantId, rows);
       return rows.map((row) => {
-        const pendingAttachments = row.messages.reduce(
-          (sum, message) => sum + message.attachments.length,
-          0,
-        );
+        const pendingAttachments = pending.get(row.id) ?? 0;
         return {
           key: `portal-inbox:${row.id}`,
           kind: 'portal-inbox',

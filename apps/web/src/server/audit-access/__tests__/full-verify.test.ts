@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ order: [] as string[], started: 0, failAt: 0 }));
 
-vi.mock('@/server/container', () => ({ evidenceService: {} }));
+vi.mock('../chain-service', () => ({ chainService: {} }));
 vi.mock('@taxtronik/db', () => ({
   withSystemContext: async (tenantId: string, work: (tx: object) => unknown) => {
     h.order.push(`tx:${tenantId}`);

@@ -46,35 +46,46 @@ export async function closeAbandonedInboxMailClaims(tenantId: string, now: Date)
 }
 
 async function closeBatch(tx: TxClient, tenantId: string, now: Date): Promise<number> {
+  // Wie im Versand (client-notification.ts) zählen nur Einträge des Systems, der Person, die
+  // geantwortet hat, und derer, die den Mandanten öffnen dürfen. Die Kennung kann jeder frei
+  // eintragen; eine ungültige darf den Lauf nicht abbrechen.
   const claims = await tx.$queryRaw<AbandonedClaim[]>`
+    WITH journal AS (
+      SELECT entry.id, entry.action, entry.actor_id, entry.occurred_at,
+             message.id AS message_id
+        FROM audit_log entry
+        JOIN portal_inbox_message message
+          ON message.id = CASE WHEN pg_input_is_valid(entry.resource_id, 'uuid')
+                               THEN entry.resource_id::uuid END
+         AND message.tenant_id = entry.tenant_id
+         AND message.author_type = 'STAFF'
+       WHERE entry.tenant_id = ${tenantId}::uuid
+         AND entry.resource_type = 'portal_inbox_message'
+         AND entry.action IN (
+           'portal_inbox.client_activity_mail_claimed',
+           'portal_inbox.client_activity_mail_completed',
+           'portal_inbox.client_activity_mail_failed'
+         )
+         AND entry.occurred_at > ${new Date(now.getTime() - LOOKBACK_MS)}
+         AND (entry.actor_type = 'SYSTEM' OR entry.actor_id = message.author_id
+              OR EXISTS (SELECT 1 FROM app.staff_client_access_pairs(
+                           ARRAY[message.client_id], ARRAY[entry.actor_id])))
+    )
     SELECT message.id::text AS "messageId",
            message.thread_id::text AS "threadId",
            message.client_id::text AS "clientId",
            claim.actor_id::text AS "staffId",
            (thread.status = 'OPEN' AND thread.attention = 'CLIENT') AS "awaitingClient"
-      FROM audit_log claim
-      JOIN portal_inbox_message message
-        ON message.id = claim.resource_id::uuid
-       AND message.tenant_id = claim.tenant_id
+      FROM journal claim
+      JOIN portal_inbox_message message ON message.id = claim.message_id
       JOIN portal_inbox_thread thread
         ON thread.id = message.thread_id
        AND thread.tenant_id = message.tenant_id
-     WHERE claim.tenant_id = ${tenantId}::uuid
-       AND claim.action = 'portal_inbox.client_activity_mail_claimed'
+     WHERE claim.action = 'portal_inbox.client_activity_mail_claimed'
        AND claim.occurred_at < ${new Date(now.getTime() - ABANDONED_AFTER_MS)}
-       AND claim.occurred_at > ${new Date(now.getTime() - LOOKBACK_MS)}
        AND NOT EXISTS (
-         SELECT 1
-           FROM audit_log later
-          WHERE later.tenant_id = claim.tenant_id
-            AND later.resource_type = claim.resource_type
-            AND later.resource_id = claim.resource_id
-            AND later.id > claim.id
-            AND later.action IN (
-              'portal_inbox.client_activity_mail_claimed',
-              'portal_inbox.client_activity_mail_completed',
-              'portal_inbox.client_activity_mail_failed'
-            )
+         SELECT 1 FROM journal later
+          WHERE later.message_id = claim.message_id AND later.id > claim.id
        )
      ORDER BY claim.id
      LIMIT ${BATCH_SIZE}

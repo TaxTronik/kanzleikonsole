@@ -61,7 +61,7 @@ function seite(staffId: string = DEMO.anna) {
     session: { user: { tenantId: DEMO.tenant, staffId } },
     akteur: {},
     mandantId: DEMO.talwind,
-    mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH', datevNo: null },
+    mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH' },
     basis: BASIS,
   };
 }
@@ -422,7 +422,7 @@ describe('Kontrollmatrix – Zustände', () => {
   });
 });
 
-// kk-tcms-qual (s9-Rest): Titel, Ziele, Nachweise und Begründungen der
+// Titel, Ziele, Nachweise und Begründungen der
 // Kontrollen mit Richtungsmarken bleiben isoliert (Liste, Matrix, Detail).
 describe('Kontrollen – Richtungsisolation', () => {
   it.each([

@@ -99,7 +99,7 @@ export interface BeschreibungModell {
   offeneFreigabe: Freigabe | null;
   /**
    * Gesetzliche Vertretungen: Kontakte dieses Mandanten mit Rolle im Tax-CMS,
-   * mit Kennzeichen für den aktiven Portalzugang (kk-tcms-s11).
+   * mit Kennzeichen für den aktiven Portalzugang.
    */
   gv: readonly Empfaenger[];
   /** Personen-ID der angemeldeten Person (klein). */

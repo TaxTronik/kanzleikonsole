@@ -21,16 +21,62 @@ render_s3_config() {
   local ak sk weitere
   ak="$(get_env S3_ACCESS_KEY)"; sk="$(get_env S3_SECRET_KEY)"
   [[ -n "$ak" && -n "$sk" ]] || die "S3_ACCESS_KEY/S3_SECRET_KEY nicht in .env."
-  # Fehlt einer der drei weiteren Schluessel, meldet das Compose mit Namen.
-  weitere="$(get_env S3_SECRET_KEY_WEB)$(get_env S3_SECRET_KEY_WORKER)$(get_env S3_SECRET_KEY_INIT)"
+  # Fehlt einer der vier weiteren Schluessel, meldet das Compose mit Namen.
+  weitere="$(get_env S3_SECRET_KEY_WEB)$(get_env S3_SECRET_KEY_PORTAL)$(get_env S3_SECRET_KEY_WORKER)$(get_env S3_SECRET_KEY_INIT)"
   [[ "$ak$sk$weitere" =~ ^[A-Za-z0-9._-]+$ ]] || \
     die "S3_ACCESS_KEY und S3_SECRET_KEY* duerfen nur A-Z, a-z, 0-9, Punkt, Unterstrich und Bindestrich enthalten."
   if [[ -d "$S3_GENERATED" ]]; then rmdir "$S3_GENERATED" 2>/dev/null || true; fi
   [[ ! -f "$S3_GENERATED" ]] || rm -f -- "$S3_GENERATED"
 }
 
+# Webdienste des ausgecheckten Stands: app (Kanzlei) und portal (Mandanten,
+# docs/adr/0027). Ein Rollback-Ziel vor der Trennung kennt nur app.
+portal_vorgesehen() { grep -Eq '^  portal:' "$APP"; }
+webdienste() {
+  printf 'app\n'
+  if portal_vorgesehen; then printf 'portal\n'; fi
+}
+# Alles, was in Datenbank und Object Store schreibt, vor Restore und Sicherung.
+stop_schreibdienste() {
+  local dienste
+  mapfile -t dienste < <(webdienste)
+  portal_entfernen_wenn_unbekannt || return
+  compose stop "${dienste[@]}" worker n8n || return
+  portal_sitzungen_beenden
+}
+# PostgreSQL merkt erst am Ende einer Anweisung, dass ihr Client weg ist. Ein
+# uebernommenes Portal hielte damit Sperren und Speicher ueber sein Anhalten hinaus
+# (docs/adr/0027). Beendet werden die Prozesse, nicht per SQL: Bei voller
+# Sperrtabelle nimmt PostgreSQL keine Anmeldung an. TERM wirkt nur an Stellen, die
+# PostgreSQL vorsieht; eine Anweisung in libxml2 hat keine. Bleibt nach 5 s ein
+# Prozess, folgt KILL: PostgreSQL trennt dann alle Verbindungen und stellt sich
+# wieder her, Kanzlei und Worker verbinden sich neu. Scheitert das, warnt der
+# Befehl nur: Ein Restore muss auch bei gestoertem PostgreSQL laufen.
+portal_sitzungen_beenden() {
+  [[ -z "$(docker ps -q --filter 'name=^/taxtronik-portal$')" ]] || return 0
+  [[ -n "$(docker ps -q --filter 'name=^/taxtronik-postgres$')" ]] || return 0
+  # shellcheck disable=SC2016 # Variablen des Containers
+  docker exec -u postgres taxtronik-postgres sh -c '
+    portal="^postgres: taxtronik_portal "
+    pkill -TERM -f "$portal"
+    for _ in 1 2 3 4 5; do pgrep -f "$portal" || exit 0; sleep 1; done
+    pkill -KILL -f "$portal" || exit 0
+    for _ in $(seq 60); do sleep 1; pg_isready -U "$POSTGRES_USER" && exit 0; done
+    exit 1' >/dev/null 2>&1 ||
+    warn "Die Datenbanksitzungen des Portals liessen sich nicht beenden, oder PostgreSQL nimmt danach keine Verbindung an. Pruefen: ./taxtronik logs postgres; Vorgehen: docs/operations/day-2-operations.md, 'Das Portal ueberlastet die Datenbank'."
+}
+# Compose raeumt einen Container nicht weg, dessen Dienst der ausgecheckte Stand
+# nicht kennt (Rollback vor die Trennung). Er bediente die Portaladresse sonst mit
+# dem neuen Stand weiter.
+portal_entfernen_wenn_unbekannt() {
+  ! portal_vorgesehen || return 0
+  [[ -n "$(docker ps -aq --filter 'name=^/taxtronik-portal$')" ]] || return 0
+  info "Portaldienst entfernen: Dieser Stand bedient das Mandantenportal im Dienst app"
+  docker rm -f taxtronik-portal >/dev/null
+}
+
 # compose [--infra] <docker-compose-subcommand> ...
-#   --infra: nur Basis-Services (Postgres/Redis/SeaweedFS/ClamAV), ohne app/worker/n8n
+#   --infra: nur Basis-Services (Postgres/Redis/SeaweedFS/ClamAV), ohne app/portal/worker/n8n
 ensure_compose_image_pinning() {
   local prefix version web_suffix worker_suffix commit
   prefix="${TAXTRONIK_IMAGE_PREFIX:-$(get_env TAXTRONIK_IMAGE_PREFIX)}"
@@ -180,7 +226,7 @@ compose_starts_writers() {
   compose_subcommand_starts "$subcommand" || return 1
   operands="$(compose_operands "$@")"
   if [[ "$subcommand" == "run" ]]; then
-    [[ -z "${_TAXTRONIK_INTERNAL_COMPOSE_OVERRIDE:-}" ]] && grep -qxE 'app|worker|n8n' <<<"$operands"
+    [[ -z "${_TAXTRONIK_INTERNAL_COMPOSE_OVERRIDE:-}" ]] && grep -qxE 'app|portal|worker|n8n' <<<"$operands"
     return
   fi
   [[ -n "$operands" ]] || return 0
@@ -190,19 +236,31 @@ compose_starts_writers() {
   return 1
 }
 
-# rc 0, wenn der Aufruf tcms-api oder tcms-migrate starten kann: beim Namen
-# genannt (`scale` mit =<Anzahl>) oder ohne Dienstliste (bei `up` nur mit dem
-# Profil tcms).
-compose_starts_tcms() {
-  local operands subcommand
+# compose_starts_dienst <dienst> <rolle|rolle...> <aufruf...>: rc 0, wenn der
+# Aufruf einen Container <dienst>-<rolle> starten kann: beim Namen genannt
+# (`scale` mit =<Anzahl>) oder ohne Dienstliste (bei `up` nur mit dem Profil des
+# Dienstes).
+compose_starts_dienst() {
+  local d="$1" rollen="$2" operands subcommand
+  shift 2
   subcommand="$(compose_subcommand "$@")"
   compose_subcommand_starts "$subcommand" || return 1
   operands="$(compose_operands "$@")"
   if [[ -n "$operands" ]]; then
-    grep -qxE 'tcms-(api|migrate)(=[0-9]+)?' <<<"$operands"
+    grep -qxE "$d-($rollen)(=[0-9]+)?" <<<"$operands"
     return
   fi
-  [[ "$subcommand" != "up" ]] || compose_profile_active tcms "$@"
+  [[ "$subcommand" != "up" ]] || compose_profile_active "$d" "$@"
+}
+
+compose_starts_tcms() { compose_starts_dienst tcms 'api|migrate' "$@"; }
+
+# rc 0, wenn der Aufruf den Container der API neu erzeugen kann, also mit dem Image
+# und den Listen von jetzt. start, restart und unpause behalten beides.
+compose_erzeugt_api() {
+  local d="$1"
+  shift
+  [[ "$(compose_subcommand "$@")" =~ ^(up|run|scale)$ ]] && compose_starts_dienst "$d" api "$@"
 }
 
 # Den Migrationsschritt startet nur tcms_migrate_lauf (setzt den Datenbanknamen):
@@ -223,13 +281,23 @@ compose() {
   if [[ "${1:-}" == "--infra" ]]; then
     shift
     render_s3_config
-    docker compose -f "$BASE" --env-file "$ENVFILE" "$@"
+    # Die Anwendungen stehen in anderen Dateien. Compose hielte sie fuer verwaist und riete
+    # zu --remove-orphans; das entfernte sie.
+    COMPOSE_IGNORE_ORPHANS=true docker compose -f "$BASE" --env-file "$ENVFILE" "$@"
   else
     local compose_files=(-f "$BASE" -f "$APP") method subcommand tcms_mode fibu_mode
     subcommand="$(compose_subcommand "$@")"
-    if compose_starts_writers "$@"; then assert_writer_start_authorized; fi
+    if compose_starts_writers "$@"; then
+      assert_writer_start_authorized
+      assert_getrennte_domains
+    fi
     render_s3_config
-    ensure_compose_image_pinning
+    # Nach einem abgebrochenen Update weicht der Vertrag ab. Anhalten, Nachsehen und
+    # Restore muessen dann trotzdem gehen; sie bestimmen kein Image.
+    case "$subcommand" in
+      config|down|exec|images|kill|logs|port|ps|rm|stats|stop|top|version|volumes|wait) ;;
+      *) ensure_compose_image_pinning ;;
+    esac
     method="$(deployment_method)" || die "DEPLOYMENT_METHOD muss standard oder traefik sein."
     # TCMS Stufe 2: Dienste, Netze und Pflichtwerte des Tax-CMS existieren fuer
     # Compose nur im verwalteten Modus (Begruendung im Kopf der Datei).
@@ -238,10 +306,13 @@ compose() {
     if [[ "$tcms_mode" == "managed" ]]; then
       if compose_starts_tcms "$@"; then tcms_assert_start_erlaubt "tcms-api und tcms-migrate starten nicht."; fi
       assert_tcms_migrate_nur_cli "$@"
+      # Auch bei einem Aufruf von Hand (./taxtronik compose --profile tcms up ...)
+      # bekommt die API Listen in der Form, die ihr Image liest.
+      if compose_erzeugt_api tcms "$@"; then dienst_listen_angleichen tcms "$(dienst_form_des_stands tcms)"; fi
       [[ -f "$TCMS_COMPOSE" ]] || die "TCMS-Compose-Datei fehlt im Checkout: $TCMS_COMPOSE"
       compose_files+=(-f "$TCMS_COMPOSE")
     fi
-    # fibu (ADR 0016): Zugang der Konsole (Secrets fuer app/worker) bei managed
+    # fibu (ADR 0016): Zugang der Konsole (Secrets fuer app/portal/worker) bei managed
     # und external, Dienste und Netze nur bei managed (wie beim Tax-CMS).
     fibu_mode="$(fibu_deployment_mode)" || \
       die "FIBU_DEPLOYMENT muss managed, external oder disabled sein (./taxtronik doctor)."
@@ -252,14 +323,20 @@ compose() {
     if [[ "$fibu_mode" == "managed" ]]; then
       [[ -f "$FIBU_COMPOSE" ]] || die "fibu-Compose-Datei fehlt im Checkout: $FIBU_COMPOSE"
       compose_files+=(-f "$FIBU_COMPOSE")
+      if compose_erzeugt_api fibu "$@"; then
+        fibu_assert_env_ohne_geheimnisse
+        fibu_geheimnisse_laden
+        dienst_listen_angleichen fibu "$(dienst_form_des_stands fibu)"
+      fi
     fi
     if [[ -n "${_TAXTRONIK_INTERNAL_COMPOSE_OVERRIDE:-}" ]]; then
       # Nur im dynamischen Scope von run_app_env_check gesetzt (interne
       # Variable, beim Laden bereinigt, nie aus .env gelesen). Die
-      # Konfigurationspruefung startet nur app/worker als Einmal-Container:
+      # Konfigurationspruefung startet nur app/portal/worker als Einmal-Container:
       # Traefik-File und dynamische Route bleiben unberuehrt, damit doctor
       # das laufende Routing nie veraendert.
       compose_files+=(-f "$_TAXTRONIK_INTERNAL_COMPOSE_OVERRIDE")
+      local -x COMPOSE_IGNORE_ORPHANS=true
     elif [[ "$method" == "traefik" ]]; then
       render_traefik_dynamic_config
       compose_files+=(-f "$TRAEFIK")

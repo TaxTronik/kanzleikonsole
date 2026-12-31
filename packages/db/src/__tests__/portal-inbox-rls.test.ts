@@ -47,6 +47,15 @@ async function asActor<T>(
   });
 }
 
+/** Ergebnis der Virenprüfung; nur der Worker trägt es ein. */
+const pruefungBestanden = (tenantId: string, attachmentId: string) =>
+  asActor(tenantId, null, 'SYSTEM', (tx) =>
+    tx.portalInboxAttachment.update({
+      where: { id: attachmentId },
+      data: { storageVersionId: `staging-${attachmentId}`, scanStatus: 'CLEAN' },
+    }),
+  );
+
 type ManifestItem = {
   position: number;
   sha256: Buffer;
@@ -217,18 +226,11 @@ describeWithDatabase('portal inbox staging, RLS and notification scope', () => {
           batchId: batch.id,
           originalName,
           mimeType,
-          storageBucket: 'portal-inbox-staging',
-          storageKey: `tenants/${tenantId}/portal-inbox/${batch.id}/0`,
+          storageBucket: 'general',
+          storageKey: `tenants/${tenantId}/none/2026/01/${randomUUID()}.bin`,
           sha256,
           sizeBytes,
           position: 0,
-        },
-      });
-      await tx.portalInboxAttachment.update({
-        where: { id: attachment.id },
-        data: {
-          storageVersionId: `staging-${attachment.id}`,
-          scanStatus: 'CLEAN',
         },
       });
       const rejectedAttachment = await tx.portalInboxAttachment.create({
@@ -238,18 +240,11 @@ describeWithDatabase('portal inbox staging, RLS and notification scope', () => {
           batchId: batch.id,
           originalName: rejectedOriginalName,
           mimeType,
-          storageBucket: 'portal-inbox-staging',
-          storageKey: `tenants/${tenantId}/portal-inbox/${batch.id}/1`,
+          storageBucket: 'general',
+          storageKey: `tenants/${tenantId}/none/2026/01/${randomUUID()}.bin`,
           sha256: rejectedSha256,
           sizeBytes: rejectedSizeBytes,
           position: 1,
-        },
-      });
-      await tx.portalInboxAttachment.update({
-        where: { id: rejectedAttachment.id },
-        data: {
-          storageVersionId: `staging-${rejectedAttachment.id}`,
-          scanStatus: 'CLEAN',
         },
       });
       return {
@@ -261,6 +256,8 @@ describeWithDatabase('portal inbox staging, RLS and notification scope', () => {
     batchId = draft.batchId;
     attachmentId = draft.attachmentId;
     rejectedAttachmentId = draft.rejectedAttachmentId;
+    await pruefungBestanden(tenantId, attachmentId);
+    await pruefungBestanden(tenantId, rejectedAttachmentId);
   });
 
   async function createPendingAcceptanceFixture(
@@ -290,18 +287,11 @@ describeWithDatabase('portal inbox staging, RLS and notification scope', () => {
           batchId: batch.id,
           originalName: fixtureOriginalName,
           mimeType,
-          storageBucket: 'portal-inbox-staging',
-          storageKey: `tenants/${tenantId}/portal-inbox/${batch.id}/0`,
+          storageBucket: 'general',
+          storageKey: `tenants/${tenantId}/none/2026/01/${randomUUID()}.bin`,
           sha256: fixtureSha256,
           sizeBytes: fixtureSizeBytes,
           position: 0,
-        },
-      });
-      await tx.portalInboxAttachment.update({
-        where: { id: attachment.id },
-        data: {
-          storageVersionId: `staging-${attachment.id}`,
-          scanStatus: 'CLEAN',
         },
       });
       const message = await tx.portalInboxMessage.create({
@@ -337,6 +327,7 @@ describeWithDatabase('portal inbox staging, RLS and notification scope', () => {
       });
       return { attachmentId: attachment.id, messageId: message.id };
     });
+    await pruefungBestanden(tenantId, fixture.attachmentId);
 
     const immutable = input.immutable === true;
     const document = await owner.document.create({
@@ -1112,7 +1103,7 @@ describeWithDatabase('portal inbox staging, RLS and notification scope', () => {
         versions: {
           create: {
             versionNo: 1,
-            storageBucket: 'general-archive',
+            storageBucket: 'general',
             storageKey: `tenants/${tenantId}/none/accepted-${attachmentId}`,
             storageVersionId: null,
             sha256,

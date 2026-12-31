@@ -22,7 +22,7 @@ export function PortalResponseForm({
   const [message, setMessage] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [progress, setProgress] = useState<'idle' | 'upload' | 'commit' | 'response'>('idle');
+  const [progress, setProgress] = useState<'idle' | 'upload' | 'response'>('idle');
   const [isPending, startTransition] = useTransition();
   // Schon abgelegte Anlage zur gewählten Datei. Scheitert nur das Speichern der
   // Antwort, geht sie beim nächsten Versuch ohne neuen Upload mit.
@@ -50,7 +50,6 @@ export function PortalResponseForm({
           upFd.set('title', file.name);
           upFd.set('mimeType', file.type || 'application/octet-stream');
 
-          setProgress('commit');
           const commitRes = await sendUpload('/api/portal/documents/commit', upFd);
           const commit = (await commitRes.json()) as { documentId: string };
           documentId = commit.documentId;
@@ -124,7 +123,6 @@ export function PortalResponseForm({
       {progress !== 'idle' && (
         <div className="alert-info-sm">
           {progress === 'upload' && 'Datei wird hochgeladen…'}
-          {progress === 'commit' && 'Virus-Scan läuft…'}
           {progress === 'response' && 'Antwort wird gespeichert…'}
         </div>
       )}

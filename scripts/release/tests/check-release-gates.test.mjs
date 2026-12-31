@@ -327,6 +327,14 @@ assert.throws(
   /Trivy muss im Forgejo-Job nativ/,
 );
 
+// ACCESS-TENANT-RLS-001: Kanzlei und Portal gehen nur zusammen und getrennt in einen Release.
+for (const smoke of [
+  workflows.smoke.replace(' app portal worker lesedienst n8n', ' app worker lesedienst n8n'),
+  workflows.smoke.replace(/^node "\$ROOT\/scripts\/ci\/check-prozesstrennung\.mjs".*$/m, 'true'),
+]) {
+  assert.throws(() => checkReleaseGates({ ...workflows, smoke }), /Kanzlei(?:,| und) Portal/);
+}
+
 // DOC-OBJECT-LOCK-001: Ein laufendes S3-Gateway allein bestätigt keine Schutz-Buckets.
 assert.throws(
   () =>
@@ -334,7 +342,7 @@ assert.throws(
       ...workflows,
       smoke: workflows.smoke.replace('run --rm --no-deps seaweedfs-init', 'ps seaweedfs-init'),
     }),
-  /Object Store vor App und Worker initialisieren/,
+  /Object Store vor Kanzlei, Portal und Worker initialisieren/,
 );
 
 process.stdout.write('Release-gate structure tests passed.\n');

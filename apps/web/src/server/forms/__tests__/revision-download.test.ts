@@ -8,7 +8,6 @@ const h = vi.hoisted(() => ({
   send: vi.fn(),
   rate: vi.fn(),
   evidence: vi.fn(),
-  access: vi.fn(),
   logWarn: vi.fn(),
   logError: vi.fn(),
 }));
@@ -19,12 +18,11 @@ vi.mock('@taxtronik/storage/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@taxtronik/storage/client')>()),
   s3: { send: h.send },
 }));
-vi.mock('@/server/actions/staff-action', () => ({ staffActionGuard: h.guard }));
 vi.mock('@/server/actions/portal-action', () => ({ portalActionGuard: h.guard }));
-vi.mock('@/server/auth/rbac', () => ({ assertClientAccessTx: h.access }));
 vi.mock('@/server/rate-limit', () => ({ checkRateLimit: h.rate }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: h.evidence } }));
 vi.mock('@/server/logger', () => ({ log: { warn: h.logWarn, error: h.logError } }));
+import { portalAccess } from '@/server/actions/portal-access';
 import { formRevisionDownload } from '../revision-download';
 const id = '11111111-1111-4111-8111-111111111111';
 const bytes = Buffer.from('original');
@@ -34,7 +32,10 @@ const source = () => ({
   revisionId: 'revision',
   fieldKey: 'file',
   sha256: hash.toString('hex'),
-  revision: { submission: { clientId: 'client' }, answers: { file: { fileName: 'old.pdf' } } },
+  revision: {
+    submission: { clientId: 'client' },
+    answers: { file: { documentId: '11111111-1111-4111-8111-111111111111', fileName: 'old.pdf' } },
+  },
   documentVersion: {
     id: 'old-version',
     storageBucket: 'bucket',
@@ -43,6 +44,7 @@ const source = () => ({
     sha256: hash,
     sizeBytes: BigInt(bytes.length),
     scanStatus: 'CLEAN',
+    scanCompletedAt: new Date() as Date | null,
     immutable: false,
     document: {
       id: 'document',
@@ -79,7 +81,7 @@ beforeEach(() => {
 });
 describe('FORM-SCHEMA-SNAPSHOT-001 historical file delivery', () => {
   it('delivers the exact old storage version with frozen filename and checks authorization twice', async () => {
-    const result = await formRevisionDownload('portal', id);
+    const result = await formRevisionDownload(portalAccess, id);
     expect(result.status).toBe(200);
     expect(Buffer.from(await result.arrayBuffer())).toEqual(bytes);
     expect(h.send.mock.calls[0]![0].input).toEqual({
@@ -106,7 +108,7 @@ describe('FORM-SCHEMA-SNAPSHOT-001 historical file delivery', () => {
         documentVersion: { ...source().documentVersion, ...binding },
       }));
 
-      const result = await formRevisionDownload('portal', id);
+      const result = await formRevisionDownload(portalAccess, id);
 
       expect(result.status).toBe(status);
       if (status === 200) {
@@ -121,7 +123,7 @@ describe('FORM-SCHEMA-SNAPSHOT-001 historical file delivery', () => {
   );
   it('withholds bytes if access is revoked while storage is read', async () => {
     h.guard.mockResolvedValueOnce(guard).mockResolvedValueOnce({ ok: false });
-    const result = await formRevisionDownload('portal', id);
+    const result = await formRevisionDownload(portalAccess, id);
     expect(result.status).toBe(404);
     expect(await result.text()).toBe('');
     expect(h.evidence).not.toHaveBeenCalled();
@@ -138,7 +140,7 @@ describe('FORM-SCHEMA-SNAPSHOT-001 historical file delivery', () => {
         h.send.mockImplementation(async () =>
           body(kind === 'wrong hash' ? Buffer.from('modified') : Buffer.alloc(17)),
         );
-      expect((await formRevisionDownload('portal', id)).status).toBe(404);
+      expect((await formRevisionDownload(portalAccess, id)).status).toBe(404);
       expect(h.evidence).not.toHaveBeenCalled();
       // F-05: eine nicht bestätigte Fassung bleibt für den Nutzer ein 404,
       // steht aber im Log (ohne Dateiname).
@@ -151,7 +153,7 @@ describe('FORM-SCHEMA-SNAPSHOT-001 historical file delivery', () => {
   );
   it('F-05: meldet und loggt einen Speicherausfall, aber keine fehlende Freigabe', async () => {
     h.send.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
-    const response = await formRevisionDownload('portal', id);
+    const response = await formRevisionDownload(portalAccess, id);
     expect(response.status).toBe(503);
     await expect(response.json()).resolves.toMatchObject({
       error: 'storage_unavailable',
@@ -164,15 +166,16 @@ describe('FORM-SCHEMA-SNAPSHOT-001 historical file delivery', () => {
 
     h.logError.mockClear();
     h.guard.mockResolvedValueOnce({ ok: false });
-    expect((await formRevisionDownload('portal', id)).status).toBe(404);
+    expect((await formRevisionDownload(portalAccess, id)).status).toBe(404);
     expect(h.logError).not.toHaveBeenCalled();
     expect(h.logWarn).not.toHaveBeenCalled();
   });
-  it.each(['unshared', 'deleted', 'quarantined'])(
+  it.each(['unshared', 'deleted', 'quarantined', 'unfinished'])(
     'does not fetch an %s historical source',
     async (kind) => {
       const row = source();
       if (kind === 'quarantined') row.documentVersion.scanStatus = 'INFECTED';
+      if (kind === 'unfinished') row.documentVersion.scanCompletedAt = null;
       h.source.mockResolvedValue({
         ...row,
         documentVersion: {
@@ -184,7 +187,7 @@ describe('FORM-SCHEMA-SNAPSHOT-001 historical file delivery', () => {
           },
         },
       });
-      expect((await formRevisionDownload('portal', id)).status).toBe(404);
+      expect((await formRevisionDownload(portalAccess, id)).status).toBe(404);
       expect(h.send).not.toHaveBeenCalled();
     },
   );

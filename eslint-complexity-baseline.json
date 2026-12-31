@@ -134,12 +134,6 @@
       "PoaDetailPage": 25
     }
   },
-  "apps/web/src/app/staff/(protected)/poa/sign-actions.ts": {
-    "complexity": {
-      "loadPoaForSigning": 21,
-      "signPoaAction > withTenantContext(…)": 23
-    }
-  },
   "apps/web/src/app/staff/(protected)/reports/page.tsx": {
     "complexity": {
       "ReportsPage": 27

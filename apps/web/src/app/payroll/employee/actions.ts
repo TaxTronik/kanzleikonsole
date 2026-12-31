@@ -1,21 +1,26 @@
 'use server';
 import { z } from 'zod';
+import { withEmptyContext } from '@taxtronik/db/tenant-context';
 import {
   guardPayrollEmployeeEntry,
   guardPayrollEmployee,
   guardPayrollEmployeeLogout,
-  withPayrollCapability,
 } from '@/server/payroll/capability';
+import { ANMELDEGRENZEN } from '@/lib/anfragegrenzen';
+import { formularPasst } from '@/server/actions/form-data';
 import { payrollAction } from '@/server/payroll/action-result';
 import { payrollAnswers } from '@/server/payroll/service';
 import { OPEN_UPLOAD_MESSAGE, validatePayrollAnswers } from '@/server/payroll/definition';
-import { persistPayrollFile } from '@/server/payroll/storage';
+import { persistPortalPayrollFile } from '@/server/payroll/storage';
 import { payrollUploadFromForm } from '@/server/payroll/upload-form';
 import { ActionError } from '@/server/actions/action-error';
 import { revalidatePath } from 'next/cache';
 export async function enterEmployeeAction(data: FormData) {
   return payrollAction(async () => {
-    if (!(await guardPayrollEmployeeEntry(data.get('token'))))
+    if (
+      !formularPasst(data, ANMELDEGRENZEN) ||
+      !(await guardPayrollEmployeeEntry(data.get('token')))
+    )
       throw new ActionError(
         'Link ungültig, verbraucht oder abgelaufen. Bitte einen neuen Link anfordern.',
       );
@@ -34,7 +39,7 @@ export async function saveEmployeeAction(data: FormData) {
     if (submit && item.attachments.some((attachment) => attachment.status === 'PENDING'))
       errors.push(OPEN_UPLOAD_MESSAGE);
     if (errors.length) throw new ActionError(errors.join(' '));
-    const saved = await withPayrollCapability(
+    const saved = await withEmptyContext(
       async (tx) =>
         (
           await tx.$queryRaw<
@@ -50,8 +55,8 @@ export async function saveEmployeeAction(data: FormData) {
 export async function uploadEmployeeAction(data: FormData) {
   return payrollAction(async () => {
     const { item } = await guardPayrollEmployee(data);
-    const result = await persistPayrollFile({
-      surface: 'employee',
+    const result = await persistPortalPayrollFile({
+      access: 'employee',
       intakeId: item.id,
       ...payrollUploadFromForm(data),
     });

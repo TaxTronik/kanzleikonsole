@@ -8,10 +8,9 @@
 
 import { NextResponse, type NextRequest } from 'next/server';
 import { portalBaseUrl } from '@taxtronik/config';
-import { portalSessionSubject, portalSignOut } from '@/server/auth/portal';
-import { revokeAllSessions } from '@/server/auth/revocation';
+import { portalSignOut } from '@/server/auth/portal';
 import { assertSameOrigin } from '@/server/http/assert-same-origin';
-import { portalSessionFactory } from '@/server/auth/portal-session';
+import { endPortalSessions, portalSessionFactory } from '@/server/auth/portal-session';
 import { log } from '@/server/logger';
 import { relativeRedirect } from '@/server/http/relative-redirect';
 
@@ -26,14 +25,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   let revocationFailed = false;
   try {
-    const contactId = await portalSessionSubject();
-    if (contactId) {
-      await revokeAllSessions('portal', contactId);
-    }
+    await endPortalSessions();
   } catch (error) {
     revocationFailed = true;
-    // F-05: Der Widerruf aller Sitzungen ist sicherheitsrelevant; der Client
-    // bekommt 503, das Log den Grund (ohne Kontakt-ID).
+    // F-05: Das Ende aller Sitzungen ist sicherheitsrelevant; der Client
+    // bekommt 503, das Log den Grund.
     log.warn(
       { component: 'portal-logout', err: (error as Error).message },
       'portal-logout: Sitzungswiderruf fehlgeschlagen',

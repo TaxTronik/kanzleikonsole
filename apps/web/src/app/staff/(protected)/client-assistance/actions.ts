@@ -1,11 +1,9 @@
 'use server';
 import { formText } from '@/server/actions/form-data';
+import { staffAccess } from '@/server/actions/staff-access';
 import { staffAction } from '@/server/actions/staff-action';
-import {
-  saveAssistance,
-  reviewAssistance,
-  reimportAssistance,
-} from '@/server/client-assistance/service';
+import { saveAssistance, reimportAssistance } from '@/server/client-assistance/service';
+import { reviewAssistance } from '@/server/client-assistance/review';
 import { archiveAssistance } from '@/server/client-assistance/outputs';
 import { assistanceFormInput } from '@/server/client-assistance/form-data';
 export async function saveAction(
@@ -13,7 +11,7 @@ export async function saveAction(
   data: FormData,
 ) {
   return staffAction({
-    run: () => saveAssistance('staff', assistanceFormInput(data)),
+    run: () => saveAssistance(staffAccess, assistanceFormInput(data)),
     revalidate: '/staff/client-assistance',
   });
 }
@@ -37,7 +35,7 @@ export async function reviewAction(data: FormData) {
 export async function archiveAction(data: FormData) {
   return staffAction({
     run: () =>
-      archiveAssistance('staff', {
+      archiveAssistance(staffAccess, {
         id: String(data.get('id')),
         clientId: String(data.get('clientId')),
         kind: String(data.get('kind')),
@@ -51,7 +49,7 @@ export async function archiveAction(data: FormData) {
 export async function reimportAction(data: FormData) {
   return staffAction({
     run: () =>
-      reimportAssistance('staff', {
+      reimportAssistance(staffAccess, {
         id: String(data.get('id')),
         clientId: String(data.get('clientId')),
         kind: String(data.get('kind')),

@@ -2,7 +2,7 @@
 // DB-Guard: jede PrismaClient-Instanz im Monorepo ist bewusst freigegeben
 //
 // Hintergrund (Security-Review, § 203 StGB): Der App-Request-Pfad MUSS über
-// den RLS-gefilterten App-Client (packages/db client.ts → resolveAppDatasourceUrl
+// den RLS-gefilterten App-Client (packages/db app-client.ts → resolveAppDatasourceUrl
 // → withTenantContext) laufen. Ein frei im Code instanziierter `new PrismaClient`
 // kann versehentlich die Owner-Verbindung (BYPASSRLS) nutzen oder den
 // Tenant-Kontext-Wrapper umgehen — beides hebelt die Mandantentrennung aus.
@@ -17,8 +17,17 @@
 // =============================================================================
 
 import { readdirSync, readFileSync, type Dirent } from 'node:fs';
-import { resolve, relative, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { describe, it, expect } from 'vitest';
+import {
+  importeure,
+  importhuelle,
+  importweg,
+  kurz,
+  laufzeitImporte,
+  WEB_SRC,
+} from '@/__tests__/importhuelle';
+import { walkProductSources } from '@/__tests__/use-server-sources';
 
 const REPO_ROOT = resolve(__dirname, '../../../../../');
 const SCAN_DIRS = ['apps', 'packages'];
@@ -80,11 +89,11 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // ACCESS-CLIENT-MODE-001: Owner-Fixtures in einem frischen Tenant; die App-Rolle
   // vergleicht Relationsfilter und frühere NOT-IN-Liste unter echter RLS (P-09).
   'apps/web/src/server/auth/__tests__/client-access-filter-db.test.ts',
-  // TCMS-NACHWEIS-001 / MAIL-OUTBOX-001 (kk-tcms-qual): Superuser-Fixtures in frischen
+  // TCMS-NACHWEIS-001 / MAIL-OUTBOX-001: Superuser-Fixtures in frischen
   // Tenants; jede Schutzregel der Tax-CMS-Tabellen einzeln, Trigger nur in
   // zurückgerollten Transaktionen abgeschaltet, die App-Rolle unter echter RLS.
   'packages/db/src/__tests__/tcms-db-regeln.test.ts',
-  // ACCESS-TENANT-RLS-001 (kk-tcms-qual): Prüfhilfen für Datenbankfehler gegen echte
+  // ACCESS-TENANT-RLS-001: Prüfhilfen für Datenbankfehler gegen echte
   // Fehler des Owner-Clients; ein Tenant nur in einer zurückgerollten Transaktion.
   'packages/db/src/__tests__/db-fehler.test.ts',
   // Prüfhilfe für Sperrtests: Zwei Owner-Verbindungen warten aufeinander über eine
@@ -133,6 +142,9 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // ACCESS-TENANT-RLS-001 / AUDIT-HASH-CHAIN-001: isolated restore-target
   // probes and deliberately unsafe privilege fixtures that always roll back.
   'packages/db/src/__tests__/restore-security.test.ts',
+  // BACKUP-DRILL-INTEGRITY-001: Jede Dienstrolle versucht, sich an der Wegwerf-DB des Drills
+  // anzumelden; Daten liest keine.
+  'apps/worker/src/jobs/__tests__/backup-drill-wegwerfdb-db.test.ts',
   // ACCESS-TENANT-RLS-001: Superuser-Verbindung in eine eigene Wegwerf-DB; die
   // Restore-Abnahme prüft dort jeden älteren Migrationsstand.
   'packages/db/src/__tests__/restore-security-altstand.test.ts',
@@ -150,6 +162,9 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // Bestandskorrektur an n8n-Verbindung und -Routen: Der Owner legt Fixtures an und
   // führt das SQL der Migration erneut aus. Kein App-Request-Pfad.
   'packages/db/src/__tests__/n8n-bestand-migration.test.ts',
+  // ACCESS-TENANT-RLS-001: Der Owner legt Ordner im alten Zustand an und führt das SQL der
+  // Migration in einer zurückgerollten Transaktion erneut aus. Kein App-Request-Pfad.
+  'packages/db/src/__tests__/document-folder-area-migration.test.ts',
   // Explicitly isolated expansion database: owner fixture, unchanged production services on the app role.
   'apps/web/src/server/mandate-expansion/__tests__/service-db.test.ts',
   // MAIL-INBOX-001: owner creates synthetic fixtures, app connection proves RLS.
@@ -218,7 +233,7 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   'packages/db/src/__tests__/payroll-part-guards.test.ts',
   'packages/db/src/__tests__/screening-fees-rls.test.ts',
   // Der App-Client selbst — fail-closed via resolveAppDatasourceUrl.
-  'packages/db/src/client.ts',
+  'packages/db/src/app-client.ts',
   // Owner-Verbindung (BYPASSRLS) ausschließlich für Migrationen/Verifikation.
   'packages/db/src/owner-client.ts',
   // Dev-Seed (NODE_ENV!=production erzwungen), Owner-Verbindung.
@@ -254,9 +269,12 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // auch gegen den privilegierten BYPASSRLS-Pfad.
   'packages/db/src/__tests__/dsgvo-evidence.test.ts',
   'packages/db/src/__tests__/gwg-destruction.test.ts',
-  // Invite-Discard-Regression: Owner für Fixtures und App-Rolle für den
-  // SECURITY-DEFINER-/RLS-Nachweis auf einer isolierten Testdatenbank.
-  'packages/db/src/__tests__/gwg-onboarding-document-discard.test.ts',
+  // Verweise auf Dokumentversionen: Owner-Client für Fixtures und Gegenlesen, die
+  // Vernichtung selbst läuft als taxtronik_app.
+  'packages/db/src/__tests__/gwg-vernichtung-verweise.test.ts',
+  // Selbstauskunft im Token-Kontext (GWG-SELF-ONBOARDING-001, ACCESS-TENANT-RLS-001):
+  // Owner für Fixtures und Gegenlesen, Portalrolle für alle geprüften Aufrufe.
+  'packages/db/src/__tests__/gwg-gast-testdaten.ts',
   // GWG-SELF-ONBOARDING-001: Owner für Fixtures und App-Rolle für den Nachweis
   // von RLS, CHECKs und Lösch-Trigger des Zwischenstands auf einer Test-DB.
   'packages/db/src/__tests__/gwg-onboarding-draft.test.ts',
@@ -269,6 +287,9 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // ACCESS-TENANT-RLS-001 (P-23): Owner prüft Ablage und Lesezugriff des globalen,
   // owner-only FIDO-MDS-Snapshots; die App-Verbindung belegt fehlende Rechte.
   'packages/db/src/__tests__/fido-mds-snapshot.test.ts',
+  // ACCESS-TENANT-RLS-001: Owner legt Kanzleien und Konten an; die App-Verbindung ruft
+  // die Funktionen vor dem Kanzleikontext mit richtigem und missbräuchlichem Kontext auf.
+  'packages/db/src/__tests__/vor-dem-kanzleikontext.test.ts',
   'packages/db/src/__tests__/tax-notice-evidence.test.ts',
   // TAX-MASTER-DATA-001: isolierte DB-Fixtures plus echte App-RLS-Grenzen.
   'packages/db/src/__tests__/tax-master-data.test.ts',
@@ -321,6 +342,8 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // S-01 / ACCESS-TENANT-RLS-001: echte Anmeldungen als taxtronik_owner,
   // taxtronik_drill und App-Rolle belegen Rollenattribute, Rechte und Sperren.
   'packages/db/src/__tests__/owner-role-privileges.test.ts',
+  // ACCESS-TENANT-RLS-001: liest die Rechte der Portalrolle aus dem Katalog, ohne Daten.
+  'packages/db/src/__tests__/portalrolle-rechte.test.ts',
   // F-03: echte Trigger-/Constraint-Fehler in einem frischen Tenant belegen die Fehlerklassen.
   'packages/db/src/__tests__/database-error-classification.test.ts',
   // TCMS-NACHWEIS-001 (RT3B-K-01): Superuser stellt Altbestand im Replikationsmodus her
@@ -344,7 +367,7 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // Red-Teams 3d gegen die Steuerfrist gebundener GwG-Belege – Superuser stellt
   // Altbestand im Replikationsmodus her, die App-Rolle greift unter RLS an.
   'packages/db/src/__tests__/redteam-gwg-retention-rt3d-db.test.ts',
-  // TCMS-NACHWEIS-001 / GWG-RETENTION-DESTRUCTION-001 (RT3D-K-01, kk-tcms-fix5):
+  // TCMS-NACHWEIS-001 / GWG-RETENTION-DESTRUCTION-001 (RT3D-K-01):
   // Superuser-Fixtures in frischen Tenants; jede Fristsperre für App-Rolle,
   // Owner-Rolle (SET ROLE) und Superuser, Tabelle gwg_object_lock_extension.
   'packages/db/src/__tests__/tcms-gwg-aufbewahrung.test.ts',
@@ -395,7 +418,6 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   'packages/db/src/__tests__/mandantensperre.test.ts',
   // B7: Owner-Fixtures in zwei Wegwerf-Tenants; Setzen, Auflisten und Compare-and-Set-
   // Löschen der Widerrufsmarker laufen wie im Worker als Rolle taxtronik_owner.
-  'packages/db/src/__tests__/portal-session-revocation-pending.test.ts',
   // P-01: Superuser-Fixtures in einer zurückgerollten Transaktion; bisherige und
   // aktuelle Dokument-Policy werden ausgewertet und mit der RLS der App-Rolle verglichen.
   'packages/db/src/__tests__/document-mandate-artifact-flag.test.ts',
@@ -431,6 +453,9 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // FIBU-AKTEUR-001 (E18): Owner-Fixtures in frischen Tenants; die App-Rolle prüft mit
   // Staff-, System- und Portal-Kontext den Trigger staff_user_auditor_account_guard.
   'packages/db/src/__tests__/staff-auditor-account-guard.test.ts',
+  // MANDATE-STRUCTURE-001: Migrationsrolle legt Struktur und Personen in frischen Tenants an;
+  // die App-Rolle fragt app.mandate_structure_accessible als Leitung, Person, SYSTEM und Portal.
+  'packages/db/src/__tests__/mandatsstruktur-zugriff.test.ts',
   // INV-TIME-ENTRY-CLAIM-001: Spaltenabbau an time_entry; Migrationstext und Fixtures
   // laufen als Superuser nur in zurückgerollten Transaktionen. Kein Request-Pfad.
   // FIBU-AKTEUR-001 (F5): Owner-Fixtures in frischen Tenants; die App-Rolle bildet unter
@@ -446,6 +471,11 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // FIBU-NACHWEIS-001 (NP-09): Owner legt Mandanten, Dokumente, Bindungen und Prüferkonto in
   // frischen Tenants an; Titel und Download der Prüferansicht laufen als App-Rolle unter RLS.
   'apps/web/src/app/staff/pruefer/__tests__/datei-db.test.ts',
+  // ACCESS-TENANT-RLS-001: Anmeldungen der einzelnen Datenbankrollen (Portal, Drill, App) an
+  // einer Wegwerfdatenbank, um ihre Rechte zu messen; jede Änderung wird zurückgenommen.
+  'packages/db/src/__tests__/angriff-portal-rolle.test.ts',
+  'packages/db/src/__tests__/zusammenfuehrung-drill-rolle.test.ts',
+  'packages/db/src/__tests__/zusammenfuehrung-vertrauliche-analyse.test.ts',
 ]);
 
 function walk(dir: string, acc: string[]): void {
@@ -506,186 +536,147 @@ describe('PrismaClient-Guard — keine ungeprüften DB-Clients', () => {
   });
 });
 
-const OWNER_IMPORT = /import\s*\{[^}]*\bprismaOwner\b[^}]*\}\s*from\s*['"]([^'"]+)['"]/gs;
+const OWNER_CLIENT = join(REPO_ROOT, 'packages/db/src/owner-client.ts');
+const OWNER_IMPORT =
+  /import\s*\{[^}]*\bprismaOwner\b[^}]*\}\s*from\s*['"]@taxtronik\/db\/owner-client['"]/;
 
-// Bewusst freigegebene Owner-Client-Importe. Neue Treffer muessen hier mit
-// fachlicher Begruendung landen, damit BYPASSRLS-Nutzung nicht versehentlich in
-// normale Request-Pfade rutscht.
-const ALLOWED_PRISMA_OWNER_IMPORTS = new Set<string>([
-  // Token-Feed ohne Session (S-01): der Owner löst nur den Tenant des Token-
-  // Kontakts auf; Kontakt, Fristen und Termine liest die App-Rolle im
-  // SYSTEM-Kontext dieses Tenants (route-db.test.ts).
-  'apps/web/src/app/api/portal/ical/[token]/route.ts <- @/server/db/prisma-owner',
-  // Browser-Backup-Trigger (P-22): Ein tenantgebundener Admin darf den globalen
-  // pg_dump-Job nur in einer nachweislichen Single-Tenant-Installation einreihen;
-  // dafür liest die Route alle Tenant-IDs (wie zuvor runner.ts), sonst nichts.
-  'apps/web/src/app/api/staff/admin/backups/run/route.ts <- @/server/db/prisma-owner',
-  // Oeffentlicher Audit-Nachweis per signiertem Token ohne Session: liest nur
-  // den Namen des im Token gebundenen Tenants.
-  'apps/web/src/app/audit-verify/[token]/page.tsx <- @/server/db/prisma-owner',
-  // Oeffentlicher GwG-Onboarding-Token-Flow ohne Session (wie service.ts).
-  'apps/web/src/app/gwg-onboarding/actions.ts <- @/server/gwg-onboarding/service',
-  // Unauthentifizierte, token-basierte PoA-Signatur-Dokumentansicht (kein
-  // Session-/Tenant-Kontext) — spiegelt loadPoaForSigning; liefert NUR das eine
-  // per Token freigeschaltete Dokument (scoped auf poa.tenantId + poa.documentId).
-  'apps/web/src/app/poa/sign/document/route.ts <- @/server/db/prisma-owner',
-  // Portal-Login vor jeder Session: Tenant-Aufloesung ueber den Slug.
-  'apps/web/src/app/portal/(auth)/login/actions.ts <- @/server/db/prisma-owner',
-  // Staff-Login vor jeder Session: Konto ueber Tenant-Slug und E-Mail; die
-  // TOTP-Einrichtung bleibt an genau dieses Konto gebunden.
-  'apps/web/src/app/staff/(auth)/login/actions.ts <- @/server/db/prisma-owner',
-  // Oeffentlicher Token-Sign-Flow (aus poa/actions.ts herausgeloest): kein
-  // Session-/Tenant-Kontext, Lookup ausschliesslich ueber den Token-Hash —
-  // dieselbe Begruendung wie zuvor fuer poa/actions.ts.
-  'apps/web/src/app/staff/(protected)/poa/sign-actions.ts <- @/server/db/prisma-owner',
-  // Fehlversuchszaehler und Audit eines Logins vor jeder Session (Tenant und
-  // Konto aus dem vorangegangenen Login-Lookup).
-  'apps/web/src/server/auth/login-audit.ts <- @/server/db/prisma-owner',
-  // Magic-Link-Ausgabe und -Einloesung vor jeder Session: Lookup ueber den
-  // Token-Hash, Tenant und Kontakt aus dem Link.
-  'apps/web/src/server/auth/magic-link.ts <- @/server/db/prisma-owner',
-  // Session-Callbacks ohne Tenant-Kontext: pruefen Kontakt bzw. Konto der
-  // Sitzung gegen Tenant, Status und Revision.
-  'apps/web/src/server/auth/portal.ts <- @/server/db/prisma-owner',
-  'apps/web/src/server/auth/staff.ts <- @/server/db/prisma-owner',
-  // Staff-Login-Service (R-04): Passwortschritt und Ticket-Einlösung laufen vor
-  // jedem Session-/Tenant-Kontext. Lookups sind an Tenant-Slug + E-Mail bzw.
-  // an die im Einmal-Ticket gebundene staffId + tenantId gebunden.
-  'apps/web/src/server/auth/staff-login.ts <- @/server/db/prisma-owner',
-  // Benutzerloser Hardware-Login hat vor der Assertion-Verifikation noch
-  // keinen vertrauenswürdigen Tenant-Kontext. Der globale Credential-Lookup
-  // wird anschließend kryptografisch, per userHandle und Konto-Tenant gebunden.
-  // (P-23: aus webauthn.ts in webauthn-login.ts verschoben.)
-  'apps/web/src/server/auth/webauthn-login.ts <- @/server/db/prisma-owner',
-  // Globaler, mandantenfreier FIDO-MDS-Vertrauensanker und Snapshot: beide
-  // Tabellen sind bewusst owner-only (die App-Rolle hat keine Tabellenrechte).
-  // Gelesen werden nur Serie, Policy-Bindung und öffentliche FIDO-Metadaten.
-  'apps/web/src/server/auth/webauthn-metadata.ts <- @/server/db/prisma-owner',
+// Werkzeuge der Betriebs-CLI und der Entwicklung, nie im Web-Prozess.
+const OWNER_IN_WERKZEUGEN = [
   // Backup und Restore sind Wartung ueber alle Tenants (installationsweite
   // Backup-Historie, pg_dump).
-  'apps/web/src/server/backup/restore.ts <- @/server/db/prisma-owner',
-  'apps/web/src/server/backup/runner.ts <- @/server/db/prisma-owner',
+  'apps/web/src/server/backup/restore.ts',
+  'apps/web/src/server/backup/runner.ts',
   // Dev-only Retention/Object-Lock-Fixtures; verweigert NODE_ENV=production.
-  'apps/web/src/server/demo/retention-fixtures.ts <- @/server/db/prisma-owner',
-  // Kompensationsjournal nach bereits erfolgreichem Object-Storage-Commit:
-  // der urspruengliche Tenant-Tx kann fehlgeschlagen oder sein ACK mehrdeutig
-  // sein. Der Owner-Pfad schreibt ausschliesslich den tenantgebundenen
-  // StorageOrphan-Recoverydatensatz; er liest oder liefert keine Mandantendaten.
-  'apps/web/src/server/documents/storage-compensation.ts <- @/server/db/prisma-owner',
-  // K-06 / DOC-UPLOAD-JOURNAL-001: Vorab-Journal der Speicherabsicht. Es muss
-  // einen Rollback der Fachtransaktion überleben und auch für Portal-/GwG-
-  // Akteure schreibbar sein, die storage_orphan per RLS nicht sehen. Der
-  // Owner-Pfad schreibt nur die tenantgebundene, tenant-präfixgeprüfte Absicht
-  // und bindet bei Fehlschlag die Objektversion; er liest keine Mandantendaten.
-  'apps/web/src/server/documents/storage-intent.ts <- @/server/db/prisma-owner',
-  // GwG-Onboarding-Token-Flow ohne Session: Einladung nur ueber den Token-Hash;
-  // Ablauf und Schreibpfad sind an Tenant und Mandant der Einladung gebunden.
-  'apps/web/src/server/gwg-onboarding/service.ts <- @/server/db/prisma-owner',
+  'apps/web/src/server/demo/retention-fixtures.ts',
   // Einmaliger Operator-Cutover: SQL-Migrationsmarker tenantübergreifend lesen
   // und idempotent auditieren. Kein Request-Import, keine externen Nachrichten.
-  'apps/web/src/server/gwg-onboarding/migrate-invite-v2-audit.ts <- @/server/db/prisma-owner',
+  'apps/web/src/server/gwg-onboarding/migrate-invite-v2-audit.ts',
+];
+
+// Testdateien, die den Owner-Client importieren. Neue Treffer landen hier mit
+// Begründung, damit die geprüften Wege selbst über App- oder Portalrolle laufen.
+const OWNER_IN_TESTS = new Set<string>([
   // DB-Suiten der Mandantenpost (PORTAL-INBOX-SUBMISSION-001), auch die Rückfragen aus
   // taxone, die dort ankommen (K-T01): Der Owner legt nur
   // Fixtures in frischen Tenants an und liest Ergebnisse gegen; die geprüften Wege
-  // laufen als App-Rolle im Kontakt- bzw. Kanzleikontext. Kein App-Request-Pfad.
-  'apps/web/src/server/inbox/__tests__/accept-attachment-db.test.ts <- @taxtronik/db',
-  'apps/web/src/server/inbox/__tests__/client-notification-db.test.ts <- @taxtronik/db',
-  'apps/web/src/server/inbox/__tests__/portal-flow-db.test.ts <- @taxtronik/db',
-  'apps/web/src/server/inbox/__tests__/staff-assignment-db.test.ts <- @taxtronik/db',
-  'apps/web/src/server/fibu/taxone/__tests__/rueckfragen-db.test.ts <- @taxtronik/db',
+  // laufen im Kontaktkontext als Portalrolle, im Kanzleikontext als App-Rolle. Kein
+  // App-Request-Pfad.
+  'apps/web/src/server/inbox/__tests__/accept-attachment-db.test.ts',
+  'apps/web/src/server/inbox/__tests__/angriff-portal-fremde-datei-db.test.ts',
+  'apps/web/src/server/inbox/__tests__/client-notification-db.test.ts',
+  'apps/web/src/server/inbox/__tests__/portal-flow-db.test.ts',
+  'apps/web/src/server/inbox/__tests__/staff-assignment-db.test.ts',
+  'apps/web/src/server/fibu/taxone/__tests__/rueckfragen-db.test.ts',
   // PAYROLL-INTAKE-001, CLIENT-ASSISTANCE-001, POA-SIGNING-SNAPSHOT-001: Owner nur für
   // synthetische Fixtures und Nachweise; Seiten und Actions laufen als taxtronik_app.
-  'apps/web/src/components/client-assistance/__tests__/assistance-page-db.test.tsx <- @taxtronik/db',
-  'apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx <- @taxtronik/db',
-  'apps/web/src/server/poa/__tests__/poa-resend-db.test.ts <- @taxtronik/db',
+  'apps/web/src/components/client-assistance/__tests__/assistance-page-db.test.tsx',
+  'apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx',
+  'apps/web/src/server/poa/__tests__/poa-resend-db.test.ts',
+  // POA-SIGNING-CONFIRMATION-001: Der Owner versendet Vollmachten und gibt Codes aus wie der
+  // Worker; der Signaturlink läuft als Portalrolle.
+  'apps/web/src/server/poa/__tests__/signaturprobe.ts',
+  'apps/web/src/server/poa/__tests__/signing-link-db.test.ts',
+  // TAX-CONTROL-STATUS-001: Der Owner legt eine Kanzlei mit 32.768 Fristen an; gelesen wird
+  // als App-Rolle im Kanzleikontext.
+  'apps/web/src/server/fristen/__tests__/kontrollbuch-grosser-bestand-db.test.ts',
+  // AUDIT-HASH-CHAIN-001: Der Owner legt eine Kanzlei an; Einträge schreibt die Portalrolle,
+  // exportiert wird als App-Rolle im Kanzleikontext.
+  'apps/web/src/app/api/staff/admin/audit/export/__tests__/export-lange-eintraege-db.test.ts',
   // ACCESS-TENANT-RLS-001: Der Owner legt Kanzleien, Kontakte und Dokumente an und liest
-  // Ergebnisse und Sperren gegen; Profilwechsel, Portalfunktionen und Ablage des
-  // Assistenten laufen als App-Rolle im Kontext des Kontakts.
-  'apps/web/src/server/auth/__tests__/portal-profiles-db.test.ts <- @taxtronik/db',
-  'apps/web/src/server/client-assistance/__tests__/portal-ablage-db.test.ts <- @taxtronik/db',
-  'apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts <- @taxtronik/db',
+  // Ergebnisse und Sperren gegen; Anmeldung per Link, Einstellungen, Profilwechsel,
+  // Portalfunktionen und Ablage des Assistenten laufen als Portalrolle.
+  'apps/web/src/server/auth/__tests__/portal-anmeldung-db.test.ts',
+  'apps/web/src/app/portal/(protected)/settings/__tests__/einstellungen-db.test.ts',
+  'apps/web/src/server/auth/__tests__/portal-profiles-db.test.ts',
+  'apps/web/src/server/client-assistance/__tests__/portal-ablage-db.test.ts',
+  'apps/web/src/server/__tests__/portal-schreibwege-db.test.ts',
+  'apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts',
+  // ACCESS-TENANT-RLS-001, DOC-UPLOAD-JOURNAL-001: Der Owner legt Kontakte und Vorgänge an und
+  // liest Journal und Ereignisse gegen; Uploads und Funktionen laufen als Portalrolle.
+  'apps/web/src/server/n8n/__tests__/portal-events-db.test.ts',
+  'apps/web/src/server/portal/__tests__/portal-kontakte.ts',
+  'apps/web/src/server/portal/__tests__/portal-uploads-db.test.ts',
   // DB-Suite der GwG-Freigabesperre (GWG-SCREENING-001): Der Owner legt nur Fixtures in
   // frischen Tenants an und liest Sperren aus pg_stat_activity; die Prüfung läuft als
   // App-Rolle im Kanzleikontext. Kein App-Request-Pfad.
-  'apps/web/src/server/gwg/__tests__/screening-gate-db.test.ts <- @taxtronik/db',
+  'apps/web/src/server/gwg/__tests__/screening-gate-db.test.ts',
   // DB-Suiten der GwG-Freigabe und der GwG-Einladung (GWG-ACTIVATION-GATE-001,
   // GWG-SELF-ONBOARDING-001): Der Owner legt nur Fixtures in frischen Tenants an und liest
   // Ergebnisse gegen; Services, Actions und Datenbankfunktionen laufen als App-Rolle.
-  'apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts <- @taxtronik/db',
-  'apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts <- @taxtronik/db',
+  'apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts',
+  'apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts',
+  'apps/web/src/server/gwg-onboarding/__tests__/einladung-bindung-db.test.ts',
+  'apps/web/src/server/gwg-onboarding/__tests__/gast-gleichstand-db.test.ts',
   // TAX-DEADLINE-AUTOREQUEST-001, TAX-CONTROL-STATUS-001: Der Owner legt Mandanten, Termine
   // und Anforderungen in frischen Tenants an und liest das Ergebnis gegen; Terminplan-Action
   // und Auswertung laufen als App-Rolle unter RLS. Kein App-Request-Pfad. Beim Erledigen
   // spielt der Owner außerdem die gleichzeitige Änderung des Termins.
-  'apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/__tests__/actions-db.test.ts <- @taxtronik/db',
-  'apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/erledigen-db.test.ts <- @taxtronik/db',
-  'apps/web/src/app/staff/(protected)/reports/__tests__/ueberfaellige-anforderungen-db.test.ts <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/__tests__/actions-db.test.ts',
+  'apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/erledigen-db.test.ts',
+  'apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/list-data-db.test.ts',
+  'apps/web/src/app/staff/(protected)/reports/__tests__/ueberfaellige-anforderungen-db.test.ts',
   // DB-Suiten zu Zugangsdaten von Mailversand, n8n und Postfach (AUDIT-HASH-CHAIN-001,
   // MAIL-INBOX-001): Der Owner legt nur Fixtures in frischen Tenants an und liest die
   // gespeicherten Geheimtexte gegen; Seiten und Actions laufen als App-Rolle unter RLS.
-  'apps/web/src/app/staff/(protected)/admin/settings/__tests__/n8n-unlesbar-db.test.ts <- @taxtronik/db',
-  'apps/web/src/server/n8n-settings/__tests__/rueckkanal-db.test.ts <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/admin/settings/__tests__/n8n-unlesbar-db.test.ts',
+  'apps/web/src/server/n8n-settings/__tests__/rueckkanal-db.test.ts',
   // n8n-Routen und Rückruf-Eingänge (AUDIT-HASH-CHAIN-001, ACCESS-TENANT-RLS-001): Der
   // Owner legt Fixtures an und liest gegen; Actions und Routen laufen als App-Rolle.
-  'apps/web/src/app/staff/(protected)/admin/settings/__tests__/n8n-routen-db.test.ts <- @taxtronik/db',
-  'apps/web/src/server/n8n/__tests__/rueckruf-eingang-db.test.ts <- @taxtronik/db',
-  'apps/web/src/app/staff/(protected)/admin/settings/__tests__/smtp-passwort-db.test.ts <- @taxtronik/db',
-  'apps/web/src/app/staff/(protected)/mailbox/__tests__/zugangsdaten-db.test.ts <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/admin/settings/__tests__/n8n-routen-db.test.ts',
+  'apps/web/src/server/n8n/__tests__/rueckruf-eingang-db.test.ts',
+  // Anmeldung, Lizenz, Upload-Journal und Outbox (ACCESS-TENANT-RLS-001, DOC-UPLOAD-JOURNAL-001):
+  // Der Owner legt Fixtures an und liest gegen; die Dienste laufen als App-Rolle.
+  'apps/web/src/server/auth/__tests__/anmeldung-personal-db.test.ts',
+  'apps/web/src/server/documents/__tests__/journal-eigene-transaktion-db.test.ts',
+  'apps/web/src/server/documents/__tests__/gwg-schranke-db.test.ts',
+  'apps/web/src/server/n8n/__tests__/outbox-je-kanzlei-db.test.ts',
+  'apps/web/src/server/license/__tests__/state-db.test.ts',
+  'apps/web/src/app/staff/(protected)/admin/settings/__tests__/smtp-passwort-db.test.ts',
+  'apps/web/src/app/staff/(protected)/mailbox/__tests__/zugangsdaten-db.test.ts',
   // DOC-VERSION-IMMUTABILITY-001, DOC-RETENTION-CLASS-001: Der Owner legt nur Fixtures in
   // frischen Tenants an und liest Ergebnisse gegen; Routen und Actions laufen als App-Rolle.
-  'apps/web/src/app/api/staff/clients/[id]/datev-belege-export/__tests__/route-db.test.ts <- @taxtronik/db',
-  'apps/web/src/app/staff/(protected)/documents/__tests__/folder-concurrency-db.test.ts <- @taxtronik/db',
-  'apps/web/src/app/staff/(protected)/documents/__tests__/folder-hidden-documents-db.test.ts <- @taxtronik/db',
+  'apps/web/src/app/api/staff/clients/[id]/datev-belege-export/__tests__/fremde-anfrage-db.test.ts',
+  'apps/web/src/app/api/staff/clients/[id]/datev-belege-export/__tests__/route-db.test.ts',
+  'apps/web/src/app/staff/(protected)/documents/__tests__/folder-concurrency-db.test.ts',
+  'apps/web/src/app/staff/(protected)/documents/__tests__/folder-hidden-documents-db.test.ts',
+  // TAX-CONTROL-STATUS-001: ebenso; der zweite Protokollschreiber läuft als Owner.
+  'apps/web/src/app/staff/(protected)/fristen/__tests__/tagesabschluss-ueberholt-db.test.ts',
   // ACCESS-INTERNAL-DOCUMENT-001: ebenso für vertrauliche Dokumente ohne Mandant.
-  'apps/web/src/app/staff/(protected)/documents/__tests__/vertraulich-db.test.ts <- @taxtronik/db',
-  'apps/web/src/app/staff/(protected)/mailbox/__tests__/import-db.test.ts <- @taxtronik/db',
-  'apps/web/src/app/staff/(protected)/mailbox/__tests__/page-db.test.tsx <- @taxtronik/db',
-  'apps/web/src/server/documents/__tests__/version-mime-db.test.ts <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/documents/__tests__/vertraulich-db.test.ts',
+  'apps/web/src/app/staff/(protected)/mailbox/__tests__/import-db.test.ts',
+  'apps/web/src/app/staff/(protected)/mailbox/__tests__/page-db.test.tsx',
+  'apps/web/src/server/documents/__tests__/version-mime-db.test.ts',
   // Speichermeldungen und offene Eingaben über den Neuaufbau der Seite (Mandantenhilfe, GwG,
   // Mandatsorganisation, Einwilligungskatalog): Der Owner legt nur Fixtures an und liest
   // gegen; Seiten und Actions laufen als App-Rolle.
-  'apps/web/src/components/__tests__/speichermeldung-db.test.tsx <- @taxtronik/db',
-  'apps/web/src/app/staff/(protected)/admin/privacy/__tests__/consent-options-db.test.tsx <- @taxtronik/db',
-  'apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx <- @taxtronik/db',
-  'apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/zwei-bearbeiter-db.test.tsx <- @taxtronik/db',
+  'apps/web/src/components/__tests__/speichermeldung-db.test.tsx',
+  'apps/web/src/app/staff/(protected)/admin/privacy/__tests__/consent-options-db.test.tsx',
+  'apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx',
+  'apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/zwei-bearbeiter-db.test.tsx',
   // GWG-BENEFICIAL-OWNERS-001 (Gegenprüfung 2026-12-23): Owner legt Kanzlei, Mandant und
   // Prüfungen an und liest sie; GwG-Seite und Actions laufen mit der App-Rolle.
-  'apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx',
   // GWG-SELF-ONBOARDING-001 (Gegenprüfung 2026-12-23): Owner legt Kanzlei, Mandant und
   // Prüfungen an; die Seite der Mandatsanlage und ihre Actions laufen mit der App-Rolle.
-  'apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/gwg-einladung-db.test.tsx <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/gwg-einladung-db.test.tsx',
   // GWG-RETENTION-DESTRUCTION-001 (Gegenprüfung 2026-12-23): Owner stellt vernichtete
   // Prüfungen her; die App-Rolle beginnt unter RLS und Triggern eine neue.
-  'apps/web/src/server/gwg/__tests__/vernichtete-pruefung-db.test.ts <- @taxtronik/db',
-  'apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/erfolgsmeldung-db.test.tsx <- @taxtronik/db',
+  'apps/web/src/server/gwg/__tests__/vernichtete-pruefung-db.test.ts',
+  'apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/erfolgsmeldung-db.test.tsx',
   // WORKFLOW-DEPENDENCY-001: Owner legt Mandanten, Schritte und Verbindungen an; Seite und
   // Action laufen als App-Rolle.
-  'apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/abhaengigkeit-gesperrt-db.test.tsx <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/abhaengigkeit-gesperrt-db.test.tsx',
   // INV-NUMBER-ALLOCATION-001 und FIBU-AKTEUR-001: Owner legt Kanzlei, Rechnungen und
   // Bindungen an; Vergabe, Ansicht und Download laufen als App-Rolle.
-  'apps/web/src/server/invoicing/__tests__/rechnungsnummern-db.test.ts <- @taxtronik/db',
-  'apps/web/src/app/staff/pruefer/__tests__/ansicht-db.test.tsx <- @taxtronik/db',
-  // Installationsbindung der Lizenz: Slug des aeltesten Tenants, sonst nichts.
-  'apps/web/src/server/license/state.ts <- @/server/db/prisma-owner',
-  // Externe n8n-Callbacks haben vor der Credential-Pruefung noch keinen
-  // vertrauenswuerdigen Tenant-Kontext. Der Owner-Lookup bindet Key-ID an
-  // Connection/Tenant. Danach lesen Operations und Crash-Recovery (S-01) ueber
-  // die App-Rolle im SYSTEM-Kontext des authentifizierten Tenants.
-  'apps/web/src/server/n8n/callback-auth.ts <- @/server/db/prisma-owner',
-  // n8n-Enqueue: tenantlose Ereignisse und global eindeutige Dedupe-Schluessel.
-  'apps/web/src/server/n8n/outbox.ts <- @/server/db/prisma-owner',
-  // Legacy-Recherche-Callback ohne authentifizierten Tenant: nur die
-  // Korrelations-ID -> Tenant-Aufloesung liest der Owner; Modulschalter und
-  // Schreibpfad sowie der v1-Callback laufen im SYSTEM-Kontext (S-01).
-  'apps/web/src/server/risk/research.ts <- @/server/db/prisma-owner',
-  // readLegalForSlug: oeffentlicher Reader fuer die Login-Seiten vor der
-  // Session; liefert nur die Rechtstext-Links des per Slug adressierten Tenants.
-  'apps/web/src/server/settings/legal.ts <- @/server/db/prisma-owner',
-  // readBrandingForSlug: oeffentlicher Reader fuer die Login-Seiten (Staff +
-  // Portal) — vor der Session gibt es keinen Tenant-Kontext; liefert nur
-  // Anzeige-Name/Akzentfarbe/Logo-Data-URLs des per Slug adressierten Tenants
-  // (Muster: readLegalForSlug in legal.ts).
-  'apps/web/src/server/settings/branding.ts <- @/server/db/prisma-owner',
+  'apps/web/src/server/invoicing/__tests__/rechnungsnummern-db.test.ts',
+  'apps/web/src/app/staff/pruefer/__tests__/ansicht-db.test.tsx',
+  // TCMS-AKTEUR-001: Der Owner legt Kanzleien, Personen und Mandanten an; Personenauswahl,
+  // Zuständigkeit und Programmseiten laufen als App-Rolle.
+  'apps/web/src/server/tcms/programm/__tests__/programm-live.test.tsx',
+  'apps/web/src/server/tcms/programm/__tests__/zustaendigkeit-db.test.ts',
+  // ACCESS-TENANT-RLS-001: Der Owner legt Kanzlei, Kontakt und Termine an; der Kalenderfeed
+  // läuft als Portalrolle.
+  'apps/web/src/app/api/portal/ical/[token]/__tests__/route-db.test.ts',
   // Zugriffsfälle (Testcode): legen Kanzlei und Mandanten an, lesen das
   // Schreibprotokoll aller Tabellen und schließen beide Clients am Ende.
   ...[
@@ -695,30 +686,42 @@ const ALLOWED_PRISMA_OWNER_IMPORTS = new Set<string>([
     'subsumtion-dashboard-db.test.ts',
     'uebergreifend-mandantenexport-db.test.ts',
     'workflows-exporte-db.test.ts',
-  ].map((name) => `apps/web/src/__tests__/zugriffsfaelle/${name} <- @taxtronik/db`),
+  ].map((name) => `apps/web/src/__tests__/zugriffsfaelle/${name}`),
 ]);
 
 describe('prismaOwner-Guard - BYPASSRLS-Importe bleiben explizit', () => {
-  it('jeder prismaOwner-Import steht auf der Allowlist', () => {
+  const webProzess = importhuelle([
+    ...walkProductSources(join(WEB_SRC, 'app')),
+    join(WEB_SRC, 'proxy.ts'),
+    join(WEB_SRC, 'instrumentation.ts'),
+  ]);
+
+  it('erreicht den Owner-Client aus der Weblaufzeit nicht', () => {
+    expect(
+      importeure(webProzess, OWNER_CLIENT).map((datei) => importweg(webProzess, datei)),
+      'Neuer Weg vom Web-Prozess zum Owner-Client (BYPASSRLS). Mandantenbezogene Pfade nutzen ' +
+        'prisma + withTenantContext; anderes gehört in eine Datenbankfunktion oder den Worker.',
+    ).toEqual([]);
+  });
+
+  it('kennt jedes Werkzeug mit Owner-Client', () => {
+    const werkzeuge = walkProductSources(WEB_SRC).filter(
+      (datei) => !webProzess.has(datei) && laufzeitImporte(datei).includes(OWNER_CLIENT),
+    );
+    expect(werkzeuge.map(kurz).sort()).toEqual([...OWNER_IN_WERKZEUGEN].sort());
+  });
+
+  it('jeder prismaOwner-Import einer Testdatei steht auf der Allowlist', () => {
     const files: string[] = [];
-    walk(resolve(REPO_ROOT, 'apps/web/src'), files);
-
-    const offenders: string[] = [];
-    for (const file of files) {
-      const content = readFileSync(file, 'utf-8');
-      const rel = relative(REPO_ROOT, file).split(sep).join('/');
-      for (const match of content.matchAll(OWNER_IMPORT)) {
-        const source = match[1]!;
-        const key = `${rel} <- ${source}`;
-        if (!ALLOWED_PRISMA_OWNER_IMPORTS.has(key)) offenders.push(key);
-      }
-    }
-
+    walk(WEB_SRC, files);
+    const offenders = files
+      .map(kurz)
+      .filter((datei) => /__tests__\/|\.test\./.test(datei) && !OWNER_IN_TESTS.has(datei))
+      .filter((datei) => OWNER_IMPORT.test(readFileSync(join(REPO_ROOT, datei), 'utf-8')));
     expect(
       offenders,
       `Neue prismaOwner-Importe gefunden:\n  ${offenders.join('\n  ')}\n\n` +
-        'Normale mandantenbezogene Pfade muessen prisma + withTenantContext nutzen. ' +
-        'Owner-Pfad wirklich noetig? Dann mit Begruendung in ALLOWED_PRISMA_OWNER_IMPORTS aufnehmen.',
+        'Der Owner legt nur Fixtures an und liest gegen; mit Begründung in OWNER_IN_TESTS aufnehmen.',
     ).toEqual([]);
   });
 });

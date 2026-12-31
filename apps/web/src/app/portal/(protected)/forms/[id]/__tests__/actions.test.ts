@@ -7,10 +7,9 @@ const h = vi.hoisted(() => {
     checkPortalWriteLimit: vi.fn(),
     checkRateLimit: vi.fn(),
     assertPortalFeature: vi.fn(),
-    deleteObject: vi.fn(),
-    deleteObjectVersion: vi.fn(),
+    kickJob: vi.fn(),
     evidenceRecord: vi.fn(),
-    emitN8nEvent: vi.fn(),
+    meldePortalEreignis: vi.fn(),
     recipients: vi.fn(),
     notifyMany: vi.fn(),
     notifyResponse: vi.fn(),
@@ -24,19 +23,18 @@ vi.mock('@taxtronik/storage', async () => {
   const { storageJournal } = await import('@/server/documents/__tests__/storage-journal-fake');
   return {
     prepareBytesCommitWithTier: storageJournal.prepare,
-    commitPreparedBytes: storageJournal.commit,
-    deleteObject: h.deleteObject,
-    deleteObjectVersion: h.deleteObjectVersion,
+    legeInEingang: storageJournal.legeInEingang,
   };
 });
-vi.mock('@/server/db/prisma-owner', async () => {
+vi.mock('@taxtronik/db/tenant-context', async () => {
   const { storageJournal } = await import('@/server/documents/__tests__/storage-journal-fake');
-  return { prismaOwner: storageJournal.owner };
+  return storageJournal.tenantContext;
 });
+vi.mock('@/server/mail/kick', () => ({ kickJob: h.kickJob }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: h.evidenceRecord } }));
 vi.mock('@/server/db/prisma-bytes', () => ({ prismaBytes: (value: unknown) => value }));
-vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: h.emitN8nEvent }));
+vi.mock('@/server/n8n/portal-events', () => ({ meldePortalEreignis: h.meldePortalEreignis }));
 // ACCESS-NOTIFICATION-RECIPIENT-001: Auswahl und Rückfall belegt portal-producers-db.test.ts.
 vi.mock('@/server/notifications/service', () => ({ notifyMany: h.notifyMany }));
 vi.mock('@/server/notifications/client-recipients', () => ({
@@ -200,10 +198,8 @@ describe('Formular-Lifecycle', () => {
     h.checkRateLimit.mockResolvedValue({ ok: true });
     h.assertPortalFeature.mockResolvedValue(undefined);
     storageJournal.reset();
-    h.deleteObject.mockResolvedValue(undefined);
-    h.deleteObjectVersion.mockResolvedValue(undefined);
     h.evidenceRecord.mockResolvedValue(undefined);
-    h.emitN8nEvent.mockResolvedValue(undefined);
+    h.meldePortalEreignis.mockResolvedValue(undefined);
     h.recipients.mockResolvedValue(['staff-1']);
   });
 
@@ -314,11 +310,9 @@ describe('Formular-Lifecycle', () => {
     expect(tx.formSubmission.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: { answers: { beleg: null }, ...PROGRESS_FILE_MISSING } }),
     );
-    expect(h.deleteObject).not.toHaveBeenCalled();
-    expect(h.deleteObjectVersion).not.toHaveBeenCalled();
     expect(
       tx.$queryRaw.mock.calls.some((call) =>
-        (call[0] as TemplateStringsArray).join('?').includes('journal_open_form_upload_discard'),
+        (call[0] as TemplateStringsArray).join('?').includes('discard_open_form_upload'),
       ),
     ).toBe(false);
   });
@@ -333,7 +327,7 @@ describe('Formular-Lifecycle', () => {
 
     expect(result).toEqual({ ok: false, error: 'Formular wurde bereits übermittelt.' });
     expect(h.evidenceRecord).not.toHaveBeenCalled();
-    expect(h.emitN8nEvent).not.toHaveBeenCalled();
+    expect(h.meldePortalEreignis).not.toHaveBeenCalled();
   });
 
   it('setzt die verknüpfte Anforderung in derselben Transaktion auf RESPONDED', async () => {
@@ -364,10 +358,9 @@ describe('Formular-Lifecycle', () => {
         after: expect.objectContaining({ status: 'RESPONDED', source: 'FORM_SUBMISSION' }),
       }),
     );
-    expect(h.emitN8nEvent).toHaveBeenCalledWith(
-      'request.responded',
-      expect.objectContaining({ requestId: 'request-1', formSubmissionId: SUBMISSION_ID }),
-      { tenantId: 'tenant-1' },
+    expect(h.meldePortalEreignis).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: 'tenant-1', actorType: 'CLIENT_CONTACT' }),
+      { art: 'formular-abgegeben', submissionId: SUBMISSION_ID, requestId: 'request-1' },
     );
     expect(h.notifyResponse).toHaveBeenCalledWith(
       tx,
@@ -395,7 +388,7 @@ describe('Formular-Lifecycle', () => {
         error: 'Diese Anforderung ist abgeschlossen. Das Formular ist gesperrt.',
       });
       expect(tx.formSubmission.updateMany).not.toHaveBeenCalled();
-      expect(h.emitN8nEvent).not.toHaveBeenCalled();
+      expect(h.meldePortalEreignis).not.toHaveBeenCalled();
     },
   );
 
@@ -465,7 +458,7 @@ describe('Formular-Lifecycle', () => {
     expect(result.ok).toBe(false);
     expect(result.error).toContain('gültige E-Mail-Adresse');
     expect(tx.formSubmission.updateMany).not.toHaveBeenCalled();
-    expect(h.emitN8nEvent).not.toHaveBeenCalled();
+    expect(h.meldePortalEreignis).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -499,7 +492,7 @@ describe('Formular-Lifecycle', () => {
           'Formulardateien wurden zwischenzeitlich geändert. Bitte laden Sie das Formular neu.',
       });
       expect(tx.formSubmission.updateMany).not.toHaveBeenCalled();
-      expect(h.emitN8nEvent).not.toHaveBeenCalled();
+      expect(h.meldePortalEreignis).not.toHaveBeenCalled();
     },
   );
 
@@ -530,10 +523,10 @@ describe('Formular-Lifecycle', () => {
   });
 
   // Fachkatalog: DOC-UPLOAD-JOURNAL-001
-  it('lehnt Folgeupload im belegten FILE-Feld vor Scan, Journal und Object-Write ab', async () => {
+  it('lehnt Folgeupload im belegten FILE-Feld vor der Ablage ab', async () => {
     const tx = mockTx();
     tx.formSubmission.findUnique.mockResolvedValue(fileSubmission());
-    tx.document.findFirst.mockResolvedValue({ id: 'document-existing' });
+    tx.document.findFirst.mockResolvedValue({ id: 'document-existing', versions: [] });
     const documentCreate = vi.fn();
     Object.assign(tx.document, { create: documentCreate });
 
@@ -561,7 +554,10 @@ describe('Formular-Lifecycle', () => {
       tx.formSubmission.findUnique.mockResolvedValue(
         fileSubmission(value === null ? { beleg: null } : {}),
       );
-      tx.document.findFirst.mockResolvedValue({ id: 'document-existing' });
+      tx.document.findFirst.mockResolvedValue({
+        id: 'document-existing',
+        versions: [{ versionNo: 2 }],
+      });
       tx.formSubmissionRevisionFile.findFirst.mockResolvedValue({ id: 'archived-file' } as never);
       const update = vi.fn().mockResolvedValue({ id: 'document-existing' });
       const create = vi.fn();
@@ -577,7 +573,7 @@ describe('Formular-Lifecycle', () => {
         versions: [{ versionNo: 2 }],
       });
       Object.assign(tx.document, { update, create, findUnique });
-      const versionCreate = vi.fn().mockResolvedValue({});
+      const versionCreate = vi.fn().mockResolvedValue({ id: 'version-3' });
       Object.assign(tx, { documentVersion: { create: versionCreate } });
       expect(
         await uploadFile({
@@ -593,9 +589,10 @@ describe('Formular-Lifecycle', () => {
         data: expect.objectContaining({
           documentId: 'document-existing',
           versionNo: 3,
-          storageVersionId: storageJournal.objects[0]!.versionId,
+          storageKey: storageJournal.eingang[0]!.key,
           mimeType: 'application/pdf',
         }),
+        select: { id: true },
       });
       // DOC-VERSION-IMMUTABILITY-001: Der Dokumenttyp bleibt der der ersten Fassung.
       expect(update).toHaveBeenCalledWith(
@@ -610,9 +607,28 @@ describe('Formular-Lifecycle', () => {
           },
         }),
       );
-      expect(h.deleteObjectVersion).not.toHaveBeenCalled();
     },
   );
+  // Mehr Fassungen nimmt die Datenbank vom Portal nicht an (ACCESS-TENANT-RLS-001).
+  it('lehnt die 101. Fassung vor der Ablage ab', async () => {
+    const tx = mockTx();
+    tx.formSubmission.findUnique.mockResolvedValue(fileSubmission({ beleg: null }));
+    tx.document.findFirst.mockResolvedValue({
+      id: 'document-existing',
+      versions: [{ versionNo: 100 }],
+    });
+    tx.formSubmissionRevisionFile.findFirst.mockResolvedValue({ id: 'archived-file' } as never);
+    expect(
+      await uploadFile({
+        submissionId: SUBMISSION_ID,
+        fieldKey: 'beleg',
+        fileName: 'correction.pdf',
+        mimeType: 'application/pdf',
+        base64: Buffer.from('test').toString('base64'),
+      }),
+    ).toEqual({ ok: false, error: 'Für dieses Feld sind keine weiteren Dateien möglich.' });
+    expect(storageJournal.events).toEqual([]);
+  });
   it('YEAR-END-CAMPAIGN-001 allows an explicitly detached optional historical file to stay absent, while retaining the source', async () => {
     const tx = mockTx();
     tx.formSubmission.findUnique.mockResolvedValue(fileSubmission({ beleg: null }));
@@ -628,16 +644,15 @@ describe('Formular-Lifecycle', () => {
         }),
       }),
     );
-    expect(h.deleteObjectVersion).not.toHaveBeenCalled();
   });
 
   // F-09: binärer FormData-Upload bis exakt zur Formular-Grenze; ein Byte mehr
-  // scheitert vor Scan, Journal und Object-Write.
+  // scheitert vor der Ablage.
   it('F-09: nimmt eine Datei genau an der Grenze an und lehnt ein Byte mehr vor dem Scan ab', async () => {
     const tx = mockTx();
     tx.formSubmission.findUnique.mockResolvedValue(fileSubmission());
     Object.assign(tx.document, { create: vi.fn().mockResolvedValue({ id: 'document-1' }) });
-    Object.assign(tx, { documentVersion: { create: vi.fn().mockResolvedValue({}) } });
+    Object.assign(tx, { documentVersion: { create: vi.fn().mockResolvedValue({ id: 'v' }) } });
     const limit = MAX_UPLOAD_BYTES_BY_KIND.portalFormFile;
     const send = (size: number) => {
       const upload = new FormData();
@@ -652,7 +667,7 @@ describe('Formular-Lifecycle', () => {
     expect(storageJournal.events).toEqual([]);
 
     await expect(send(limit)).resolves.toEqual({ ok: true, documentId: 'document-1' });
-    expect(storageJournal.objects).toEqual([expect.objectContaining({ sizeBytes: BigInt(limit) })]);
+    expect(storageJournal.eingang.map(({ bytes }) => bytes.length)).toEqual([limit]);
   });
 
   it('serialisiert parallele Uploads desselben Felds auf genau ein Dokument', async () => {
@@ -668,7 +683,7 @@ describe('Formular-Lifecycle', () => {
       return Promise.resolve(liveDocument);
     });
     Object.assign(tx.document, { create: documentCreate });
-    Object.assign(tx, { documentVersion: { create: vi.fn().mockResolvedValue({}) } });
+    Object.assign(tx, { documentVersion: { create: vi.fn().mockResolvedValue({ id: 'v' }) } });
     tx.formSubmission.updateMany.mockImplementation(({ data }: { data: { answers?: unknown } }) => {
       if (data.answers && typeof data.answers === 'object') {
         currentAnswers = data.answers as Record<string, unknown>;
@@ -710,15 +725,11 @@ describe('Formular-Lifecycle', () => {
         },
       ]),
     );
-    // Beide Vorpruefungen sehen das Feld noch frei; der Verlierer scheitert in
-    // der Nachpruefung, seine Speicherabsicht bleibt fuer den Worker offen.
-    expect(storageJournal.objects).toHaveLength(2);
+    // Beide Vorprüfungen sehen das Feld noch frei; der Verlierer scheitert in der
+    // Nachprüfung, seine Datei räumt der Worker aus dem Eingang.
+    expect(storageJournal.eingang).toHaveLength(2);
     expect(documentCreate).toHaveBeenCalledTimes(1);
-    expect(storageJournal.openIntents()).toEqual([
-      expect.objectContaining({ source: 'portal.form.file', storageVersionId: expect.any(String) }),
-    ]);
-    expect(storageJournal.rows.filter((row) => row.resolution === 'REFERENCED')).toHaveLength(1);
-    expect(storageJournal.events).not.toContain('compensate');
+    expect(h.kickJob.mock.calls).toEqual([['uploadAbschluss']]);
     expect(currentAnswers).toEqual({
       beleg: { documentId: 'document-winner', fileName: 'beleg.pdf' },
     });
@@ -742,7 +753,7 @@ describe('Formular-Lifecycle', () => {
       ]),
     });
     const documentCreate = vi.fn().mockResolvedValue({ id: 'document-1' });
-    const versionCreate = vi.fn().mockResolvedValue({});
+    const versionCreate = vi.fn().mockResolvedValue({ id: 'version-1' });
     Object.assign(tx.document, { create: documentCreate });
     Object.assign(tx, { documentVersion: { create: versionCreate } });
 
@@ -764,7 +775,13 @@ describe('Formular-Lifecycle', () => {
         mimeType: 'application/pdf',
         sharedWithClientAt: expect.any(Date),
       }),
+      select: { id: true },
     });
+    // Ergebnis, Fassung im Speicher und Sperre trägt erst der Worker ein.
+    const { data } = versionCreate.mock.calls[0]![0] as { data: Record<string, unknown> };
+    for (const spalte of ['scanStatus', 'scanCompletedAt', 'storageVersionId', 'immutable']) {
+      expect(data).not.toHaveProperty(spalte);
+    }
     expect(tx.formSubmission.updateMany).toHaveBeenCalledWith({
       where: {
         id: SUBMISSION_ID,
@@ -781,7 +798,7 @@ describe('Formular-Lifecycle', () => {
     });
   });
 
-  it('löscht einen eigenen Formular-Upload vor Submit physisch und trennt den Draft', async () => {
+  it('verwirft einen eigenen Formular-Upload vor Submit und trennt den Draft', async () => {
     const tx = mockTx();
     tx.formSubmission.findUnique.mockResolvedValue({
       ...submission(),
@@ -803,33 +820,11 @@ describe('Formular-Lifecycle', () => {
         },
       ]),
     });
-    const documentFindFirst = vi.fn().mockResolvedValue({
+    tx.document.findFirst.mockResolvedValue({
       id: '22222222-2222-4222-8222-222222222222',
       title: 'beleg.pdf',
-      versions: [
-        {
-          storageBucket: 'general',
-          storageKey: 'tenant-1/form-upload.bin',
-          storageVersionId: 'version-1',
-          immutable: false,
-          scanStatus: 'CLEAN',
-          sha256: Buffer.alloc(32, 2),
-          sizeBytes: 123n,
-        },
-      ],
+      versions: [{ immutable: false }],
     });
-    const documentDeleteMany = vi.fn().mockResolvedValue({ count: 1 });
-    Object.assign(tx.document, {
-      findFirst: documentFindFirst,
-      deleteMany: documentDeleteMany,
-    });
-    tx.$queryRaw.mockImplementation((query: TemplateStringsArray) =>
-      Promise.resolve(
-        query.join('?').includes('journal_open_form_upload_discard')
-          ? [{ orphanId: 'orphan-1' }]
-          : [{ id: 'request-1' }],
-      ),
-    );
 
     const result = await discardFormFileAction({
       submissionId: SUBMISSION_ID,
@@ -838,11 +833,6 @@ describe('Formular-Lifecycle', () => {
     });
 
     expect(result).toEqual({ ok: true });
-    expect(h.deleteObjectVersion).toHaveBeenCalledWith(
-      'general',
-      'tenant-1/form-upload.bin',
-      'version-1',
-    );
     expect(tx.formSubmission.updateMany).toHaveBeenCalledWith({
       where: {
         id: SUBMISSION_ID,
@@ -851,28 +841,20 @@ describe('Formular-Lifecycle', () => {
       },
       data: { answers: { beleg: null }, ...PROGRESS_FILE_MISSING },
     });
-    expect(documentDeleteMany).toHaveBeenCalledWith({
-      where: expect.objectContaining({
-        id: '22222222-2222-4222-8222-222222222222',
-        formSubmissionId: SUBMISSION_ID,
-        formFieldKey: 'beleg',
-      }),
-    });
     expect(h.evidenceRecord).toHaveBeenCalledWith(
       tx,
       expect.objectContaining({ action: 'form.submission.upload.discard' }),
     );
-    const journalCall = tx.$queryRaw.mock.calls.find((call) =>
-      (call[0] as TemplateStringsArray).join('?').includes('journal_open_form_upload_discard'),
+    const verwerfen = tx.$queryRaw.mock.calls.find((call) =>
+      (call[0] as TemplateStringsArray).join('?').includes('discard_open_form_upload'),
     );
-    expect(journalCall).toBeDefined();
-    expect(journalCall?.slice(1)).toEqual([
+    expect(verwerfen).toBeDefined();
+    expect(verwerfen?.slice(1)).toEqual([
       SUBMISSION_ID,
       'beleg',
       '22222222-2222-4222-8222-222222222222',
     ]);
-    // Das Portal erhaelt bewusst kein UPDATE-Recht auf das SYSTEM-Journal.
-    // Dessen Abschluss uebernimmt der idempotente Orphan-Cleanup-Worker.
+    // Die Datenbank merkt die Datei vor; gelöscht wird sie vom Worker (storage-orphan-cleanup).
     expect(tx.storageOrphan.updateMany).not.toHaveBeenCalled();
   });
 });

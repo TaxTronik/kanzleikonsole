@@ -2,21 +2,17 @@ import type { ReactNode } from 'react';
 // =============================================================================
 // Gemeinsamer Rahmen der Login-Seiten von Mandantenportal und Staff (R-14:
 // vorher zwei identische Layouts). Rendert Kanzlei-Branding (Logo/Name, wie in
-// der Sidebar) und den Pflicht-Footer (Impressum + Datenschutz). Branding und
-// Legal-Links werden public über tenantSlug='default' geladen.
+// der Sidebar) und den Pflicht-Footer (Impressum + Datenschutz), beides
+// öffentlich zu tenantSlug='default'.
 // =============================================================================
 
-import { readLegalForSlug } from '@/server/settings/legal';
-import { readBrandingForSlug } from '@/server/settings/branding';
+import { readLoginPageSettings } from '@/server/settings/login-page';
 import { LegalFooter } from '@/components/legal-footer';
 import { TenantLogo } from '@/components/tenant-logo';
 import { brandPaletteStyle } from '@/lib/brand-palette';
 
 export async function AuthShell({ children }: { children: ReactNode }) {
-  const [legal, branding] = await Promise.all([
-    readLegalForSlug('default'),
-    readBrandingForSlug('default'),
-  ]);
+  const { legal, branding } = await readLoginPageSettings('default');
   return (
     <main
       id="main-content"

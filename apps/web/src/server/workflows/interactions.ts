@@ -1,6 +1,6 @@
 import type { TxClient } from '@taxtronik/db';
 import type { StaffCtx } from '@/server/actions/staff-action';
-import { ActionError } from '@/server/actions/staff-action';
+import { ActionError } from '@/server/actions/action-error';
 import { evidenceService } from '@/server/container';
 import { createWorkflowFeedbackTx, type FeedbackOutcome } from '@taxtronik/db/workflow-feedback';
 import { z } from 'zod';

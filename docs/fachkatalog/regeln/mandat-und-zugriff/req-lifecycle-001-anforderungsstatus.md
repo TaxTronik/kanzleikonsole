@@ -38,12 +38,16 @@ code_refs:
   - apps/web/src/app/staff/(protected)/interactions/actions.ts
   - apps/web/src/server/n8n/operations.ts
   - apps/web/src/app/portal/(protected)/requests/[id]/page.tsx
+  - apps/web/src/app/portal/(protected)/dashboard/page.tsx
+  - apps/web/src/server/portal/rejected-answer.ts
+  - apps/worker/src/jobs/upload-abschluss.ts
   - apps/web/src/app/portal/(protected)/requests/[id]/actions.ts
   - apps/web/src/app/portal/(protected)/forms/[id]/actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/requests/actions.ts
   - apps/web/src/components/requests/new-request-form.tsx
   - apps/web/src/components/datetime-picker.tsx
   - apps/web/src/lib/fmt.ts
+  - packages/db/prisma/migrations/20261230234900_kontakt_nur_eigene_angaben/migration.sql
 test_refs:
   - apps/web/src/components/__tests__/berlin-form-defaults.test.tsx
   - apps/web/src/app/staff/(protected)/requests/__tests__/list-pagination.test.tsx
@@ -56,6 +60,13 @@ test_refs:
   - apps/web/src/server/requests/__tests__/close-db.test.ts
   - apps/web/src/app/staff/(protected)/requests/__tests__/bulk-actions.test.ts
   - apps/web/src/server/n8n/__tests__/inbound-mail-db.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-vorgaenge.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-spalten.test.ts
+  - apps/web/src/app/portal/(protected)/forms/__tests__/formularsperre-db.test.tsx
+  - apps/web/src/app/portal/(protected)/requests/[id]/__tests__/antwort-dokument-db.test.tsx
+  - apps/web/src/server/portal/__tests__/rejected-answer.test.ts
+  - apps/worker/src/jobs/__tests__/upload-abschluss-db.test.ts
+  - apps/e2e/tests/34-abgewiesene-datei.spec.ts
 feature_refs:
   - FEATURES.md
 related_rules:
@@ -144,7 +155,8 @@ in derselben Transaktion gespeichert; der Vorgang steht anschließend auf
 Eine geschlossene Anforderung ist mit einem noch nicht abgesendeten Formular
 verbunden. Die Kanzlei öffnet die Anforderung wieder; das PENDING-/DRAFT-
 Formular ist wieder bearbeitbar. Ein bereits abgesendetes Formular bleibt
-unverändert.
+unverändert. Löscht die Aufbewahrung die geschlossene Anforderung, bleibt das nicht
+abgesendete Formular gesperrt.
 
 ## Umsetzung in TaxTronik
 
@@ -159,9 +171,12 @@ entsteht auf beiden Wegen erst mit dem Wechsel auf `RESPONDED`.
 Ist das Modul Formulare ausgeschaltet, kann der Mandant das Formular nicht öffnen.
 Die Portalseite zeigt es dann nicht an, und die Nachricht beantwortet die
 Anforderung. Schließt die Kanzlei eine Anforderung, einzeln oder gesammelt, sind
-die Hinweise zur Antwort und zum abgegebenen Formular erledigt
+die Hinweise zur Antwort, zum abgegebenen Formular und zu einer abgewiesenen Datei erledigt
 (`ACCESS-NOTIFICATION-RECIPIENT-001`). Das gilt auch, wenn die Sichtung einer
-Rückmeldung sie schließt.
+Rückmeldung sie schließt oder das Abwählen einer Terminart sie abbricht. Ebenso beim
+Wiederöffnen (ergänzt am 30. Dezember 2026, ungeprüfter Entwurf): Bliebe der Hinweis zur ersten
+Antwort ungelesen stehen, meldete sich die nächste nicht. Der Hinweis auf eine nicht zugestellte
+Mail bleibt dabei offen, denn zugestellt ist sie damit nicht.
 
 Sammelabschluss und Sichtung schließen über `closeRequestsTx` und lesen den Status
 erst unter der Zeilensperre (Nachtrag 22. Dezember 2026, ungeprüfter Entwurf).
@@ -189,6 +204,19 @@ sie in die fehlende Frühjahrsstunde, rückt der Vorschlag um eine Stunde vor.
 Eine in Berlin gültige Uhrzeit bleibt auch dann im Feld bearbeitbar, wenn die
 Zeitzone des Browsers diese Stunde überspringt.
 
+Ungeprüfter Entwurf (30. Dezember 2026): Besteht eine Datei der Antwort oder des abgegebenen
+Formulars danach die Virenprüfung nicht, bleibt die Anforderung `RESPONDED`. Die Kanzlei erhält
+einen Hinweis, sieht den Stand an der Datei und öffnet die Anforderung wieder, wenn der Mandant sie
+neu schicken soll (`DOC-UPLOAD-JOURNAL-001`). Bis dahin nennt das Portal die Anforderung nicht erledigt: Auf ihrer
+Seite und in der Übersicht steht, dass die Datei abgewiesen und die Kanzlei informiert ist und dass
+sie sich meldet, falls die Datei noch einmal gebraucht wird. Maßgeblich ist die letzte Nachricht,
+dazu das Formular, solange nach seiner Abgabe keine Nachricht kam. Der Satz entfällt, sobald die
+Kanzlei die Anforderung wieder öffnet oder schließt.
+
+Ungeprüfter Entwurf (29. Dezember 2026): Ein Kontakt ändert an einer Anforderung in der Datenbank
+nur den Status, und nur von `OPEN` oder `IN_PROGRESS` auf `RESPONDED`. Titel, Zieltermin,
+Zuständigkeit und Abschluss bleiben der Kanzlei.
+
 ## Bekannte Abweichungen und Grenzen
 
 Keine bekannte Abweichung im beschriebenen Statusworkflow. Der Workflow
@@ -198,6 +226,7 @@ bewertet weder fachliche Vollständigkeit noch Fristgerechtigkeit einer Antwort.
 
 - Welche Rollen dürfen Anforderungen schließen und wieder öffnen?
 - Soll eine Wiederöffnung eine erneute Mandantenbenachrichtigung auslösen?
+- Genügt dem Mandanten bei einer abgewiesenen Datei der Satz im Portal, oder soll er auch eine E-Mail erhalten?
 - Wann muss statt Reopen eine neue Anforderung angelegt werden?
 - Welche Nachweise sind für eine fachlich vollständige Antwort erforderlich?
 - Soll eine Nachricht die Anforderung auch dann beantworten, wenn das Modul Formulare erst nach dem Versand ausgeschaltet wurde?
@@ -212,8 +241,14 @@ CANCELLED und den GwG-Konflikt. Formular-Tests belegen atomaren Submit,
 Request-Bindung und fail-closed Verhalten bei parallelem Abschluss.
 `portal-producers-db.test.ts` und `inbound-mail-db.test.ts` führen Portalantwort und
 Mailantwort gegen PostgreSQL aus, mit und ohne ausstehendes Formular sowie bei
-ausgeschaltetem Modul Formulare. `form-hint-db.test.ts` belegt die erledigten
-Hinweise beim Schließen.
+ausgeschaltetem Modul Formulare. `form-hint-db.test.ts` belegt gegen PostgreSQL die
+erledigten Hinweise beim Schließen und Wiederöffnen und dass sich die nächste Antwort meldet;
+`upload-abschluss-db.test.ts`, dass der Worker den Hinweis auf eine abgewiesene Datei an
+Anforderung oder Formular hängt.
+`antwort-dokument-db.test.tsx` belegt den Hinweis auf eine abgewiesene Datei auf der Seite der
+Anforderung und in der Übersicht, auch beim Formular, nach dem Wiederöffnen, nach einer sauberen
+zweiten Datei und nach dem Schließen; `rejected-answer.test.ts`, welche Datei zählt;
+`34-abgewiesene-datei.spec.ts` beide Fälle im Browser.
 Der Anlagetest prüft, dass die fehlende Frühjahrsstunde als Feldfehler vor
 der Transaktion zurückkommt.
 Der Vorlagentest prüft den sichtbaren und den übertragenen Zieltermin an der

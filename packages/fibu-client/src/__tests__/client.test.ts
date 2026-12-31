@@ -22,6 +22,7 @@ import {
   FibuNichtBerechtigt,
   FibuNichtGefunden,
   FibuNichtVerfuegbar,
+  FibuNichtZugelassen,
   FibuProtokollFehler,
   FibuUngueltig,
 } from '../fehler';
@@ -691,6 +692,26 @@ describe('Datei-Antworten (x-fibu-datei)', () => {
 describe('Fehlerabbildung', () => {
   const GEHEIM = 'Sachverhalt-Mandant-Geheim';
 
+  it('trennt den nicht zugelassenen Zugang vom fehlenden Recht der Person (FIBU-DIENST-001)', async () => {
+    const srv = await mitServer(() => undefined);
+    const client = new FibuClient(
+      clientOptionen(srv.url, neueSchluessel(), { schutzschalter: ohnePause() }),
+    );
+    const antwortAuf = (fehler: Record<string, unknown>) => {
+      srv.setze((_a, res) => json(res, 403, { ok: false, fehler }));
+      return fehlerVon(festschreiben(client));
+    };
+    const zugang = await antwortAuf({ code: 'ZUGANG_NICHT_ZUGELASSEN' });
+    expect(zugang).toBeInstanceOf(FibuNichtZugelassen);
+    expect(zugang).not.toBeInstanceOf(FibuNichtBerechtigt);
+    expect(zugang.message).toBe(
+      'fibu: Zugang nicht zugelassen, Dienst-Token und Akteursschlüssel dieses Prozesses prüfen (HTTP 403, ZUGANG_NICHT_ZUGELASSEN)',
+    );
+    // Der Dienst nennt den Anlass nie: Ein Grund an diesem Code verletzt den Vertrag.
+    const mitGrund = await antwortAuf({ code: 'ZUGANG_NICHT_ZUGELASSEN', grund: 'VIER_AUGEN' });
+    expect(mitGrund).toBeInstanceOf(FibuProtokollFehler);
+  });
+
   it('bildet jeden Fehlercode typisiert ab, ohne Rohkörper in message', async () => {
     const srv = await mitServer(() => undefined);
     const client = new FibuClient(
@@ -708,6 +729,7 @@ describe('Fehlerabbildung', () => {
         { code: 'NICHT_BERECHTIGT', meldung: GEHEIM, grund: 'VIER_AUGEN' },
         FibuNichtBerechtigt,
       ],
+      [403, { code: 'ZUGANG_NICHT_ZUGELASSEN', meldung: GEHEIM }, FibuNichtZugelassen],
       [404, { code: 'NICHT_GEFUNDEN' }, FibuNichtGefunden],
       [
         409,

@@ -1,7 +1,7 @@
 // =============================================================================
 // Dieselbe Regel in TypeScript und SQL: gemeinsame Fälle (Befund B4)
 // Fachkatalog: ACCESS-CLIENT-MODE-001, ACCESS-NOTIFICATION-RECIPIENT-001,
-// INV-LIFECYCLE-FREEZE-001, DSGVO-REQUEST-EVIDENCE-001, KNOWLEDGE-CONTEXT-001
+// INV-LIFECYCLE-FREEZE-001, DSGVO-REQUEST-EVIDENCE-001, KNOWLEDGE-CONTEXT-001, MAIL-INBOX-001
 //
 // Beide Fassungen beurteilen jede Kombination in derselben Transaktion. Bekannte
 // Abweichungen stehen beim Fall mit Befund; eine neue oder verschwundene ist rot.
@@ -67,7 +67,10 @@ dbSuite('Gleichstand von TypeScript und SQL', () => {
       ),
     );
     type Fall = (typeof FAELLE)[number];
-    type Urteil = Record<'sql' | 'umfang' | 'einzeln' | 'liste' | 'sitzung' | 'filter', boolean>;
+    type Urteil = Record<
+      'sql' | 'umfang' | 'menge' | 'einzeln' | 'liste' | 'sitzung' | 'filter',
+      boolean
+    >;
     /** Empfänger eines Hinweises; `gewuenscht` nennt die Person ausdrücklich. */
     type Hinweise = Record<'gewuenscht' | 'sql' | 'anwendung', string[]>;
     let urteile: Array<{ fall: Fall; urteil: Urteil; hinweise: Hinweise }>;
@@ -99,8 +102,8 @@ dbSuite('Gleichstand von TypeScript und SQL', () => {
           );
           const wer = sitzung(kanzlei, fall.rolle, []);
           const urteil = await als('zustaendig', async (): Promise<Urteil> => {
-            // `umfang`: wie die Policies, je Anweisung statt je Mandant.
-            const [datenbank] = await tx.$queryRaw<[Pick<Urteil, 'sql' | 'umfang'>]>`
+            // `umfang` und `menge`: wie die Policies, je Anweisung statt je Mandant.
+            const [datenbank] = await tx.$queryRaw<[Pick<Urteil, 'sql' | 'umfang' | 'menge'>]>`
               SELECT app.notification_staff_can_access_client(${kanzlei}::uuid, ${PERSON}::uuid,
                                                               ${MANDANT}::uuid) AS sql,
                      CASE app.client_scope()
@@ -108,7 +111,13 @@ dbSuite('Gleichstand von TypeScript und SQL', () => {
                        WHEN 'EXCEPT' THEN ${MANDANT}::uuid <> ALL (app.client_scope_list())
                        WHEN 'ONLY' THEN ${MANDANT}::uuid = ANY (app.client_scope_list())
                        ELSE false
-                     END AS umfang`;
+                     END AS umfang,
+                     CASE app.client_scope()
+                       WHEN 'ALL' THEN true
+                       WHEN 'EXCEPT' THEN ${MANDANT}::uuid <> ALL (app.client_scope_list())
+                       WHEN 'ONLY' THEN ${MANDANT}::uuid IN (SELECT app.own_client_id_set())
+                       ELSE false
+                     END AS menge`;
             const liste = await filterStaffAccessClientsTx(
               tx,
               kanzlei,
@@ -162,8 +171,8 @@ dbSuite('Gleichstand von TypeScript und SQL', () => {
 
     it('SQL, Umfang der Policies, Einzelprüfung und Liste urteilen gleich', () => {
       expect(
-        urteile.filter(({ urteil: { sql, umfang, liste, einzeln } }) =>
-          [sql, umfang, liste].some((andere) => andere !== einzeln),
+        urteile.filter(({ urteil: { sql, umfang, menge, liste, einzeln } }) =>
+          [sql, umfang, menge, liste].some((andere) => andere !== einzeln),
         ),
       ).toEqual([]);
     });
@@ -207,7 +216,16 @@ dbSuite('Gleichstand von TypeScript und SQL', () => {
   it('ohne bestimmbaren Akteur ist der Umfang leer und nie unbestimmt', async () => {
     const [kanzlei, person] = KONTEXT.leitung;
     const kontakt = KONTEXT.kontakt[1];
-    const leer = { umfang: null, liste: [], eigene: [], recht: false, mandant: null };
+    const leer = {
+      umfang: null,
+      liste: [],
+      eigene: [],
+      menge: [],
+      sichtbareMails: [],
+      sichtbareAnalysen: [],
+      recht: false,
+      mandant: null,
+    };
     const umfang = await inProbewelt(async ({ tx }) => {
       const je = async (...[k, a, art]: [string, string, string]) => {
         await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${k}, true),
@@ -216,6 +234,9 @@ dbSuite('Gleichstand von TypeScript und SQL', () => {
         const [zeile] = await tx.$queryRaw<[typeof leer]>`
           SELECT app.client_scope() AS umfang, app.client_scope_list()::text[] AS liste,
                  app.own_client_ids()::text[] AS eigene,
+                 ARRAY(SELECT app.own_client_id_set())::text[] AS menge,
+                 ARRAY(SELECT app.visible_inbound_message_ids())::text[] AS "sichtbareMails",
+                 ARRAY(SELECT app.visible_risk_analysis_ids())::text[] AS "sichtbareAnalysen",
                  app.staff_has_permission('PAYROLL_MANAGE') AS recht,
                  app.contact_client_id()::text AS mandant`;
         return zeile;
@@ -335,7 +356,7 @@ dbSuite('Gleichstand von TypeScript und SQL', () => {
         await sql('SAVEPOINT versuch');
         try {
           return await als(
-            'zustaendig',
+            'leitung',
             () =>
               tx.$executeRaw`
               UPDATE request_template

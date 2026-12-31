@@ -168,8 +168,12 @@ Titel, Rechercheaufträgen und Rechercheergebnissen, Workflows und nicht
 abgeschlossenen Anforderungen. Datensätze bleiben dabei erhalten; gelöscht
 werden Custom-Feld-Werte, Stammdatenanträge, Terminanfragen,
 Onboarding-Einladungen und Versandzeilen der Workflows. Die Admin-Actions
-sperren den Mandanten, revalidieren Fälligkeit und GwG-Vorbedingungen,
-widerrufen Sitzungen und schreiben nur Zähler in den Auditnachweis.
+sperren den Mandanten, revalidieren Fälligkeit und GwG-Vorbedingungen
+und schreiben nur Zähler in den Auditnachweis. Portalsitzungen beendet die Datenbank in
+derselben Transaktion (`ACCESS-TENANT-RLS-001`). Die
+Anonymisierung eines einzelnen Kontakts löscht außerdem offene Aufträge für einen
+Anmeldelink zu seiner Adresse; sonst löscht der Worker sie nach Minuten
+(DSGVO-OPERATIONAL-RETENTION-001).
 
 Offene Anforderungen erreicht die Löschklasse des Workers nie
 (DSGVO-OPERATIONAL-RETENTION-001 löscht nur abgeschlossene); sie werden deshalb

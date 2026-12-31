@@ -35,9 +35,9 @@ vi.mock('@taxtronik/storage', async () => {
     commitPreparedBytes: storageJournal.commit,
   };
 });
-vi.mock('@/server/db/prisma-owner', async () => {
+vi.mock('@taxtronik/db/tenant-context', async () => {
   const { storageJournal } = await import('@/server/documents/__tests__/storage-journal-fake');
-  return { prismaOwner: storageJournal.owner };
+  return storageJournal.tenantContext;
 });
 vi.mock('@/server/db/prisma-bytes', () => ({ prismaBytes: (value: Uint8Array) => value }));
 vi.mock('@/server/documents/upload-helpers', () => ({
@@ -495,6 +495,7 @@ describe('Neue Dokumentversion — PoA-Snapshot-Sperre', () => {
         storageKey: storageJournal.objects[0]!.key,
         storageVersionId: storageJournal.objects[0]!.versionId,
       }),
+      select: { id: true },
     });
     expect(storageJournal.rows).toEqual([
       expect.objectContaining({ resolution: 'REFERENCED', cleanedAt: expect.any(Date) }),

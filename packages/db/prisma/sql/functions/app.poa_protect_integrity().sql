@@ -460,19 +460,10 @@ BEGIN
           USING ERRCODE = 'check_violation';
       END IF;
 
-      IF app.current_actor_type() = 'CLIENT_CONTACT' THEN
-        -- Der Unterzeichner sieht das Dokument der Kanzlei nicht. Dokument und Fassung
-        -- der gespeicherten Zeile sind seit dem Versand unveränderlich (oben geprüft).
-        SELECT fassung.sha256 INTO version_sha256
-          FROM app.poa_signing_version(NEW."id") fassung
-         WHERE fassung.id = NEW."signing_document_version_id"
-           AND fassung.document_id = NEW."document_id";
-      ELSE
-        SELECT dv."sha256" INTO version_sha256
-          FROM public."document_version" dv
-         WHERE dv."id" = NEW."signing_document_version_id"
-           AND dv."document_id" = NEW."document_id";
-      END IF;
+      SELECT dv."sha256" INTO version_sha256
+        FROM public."document_version" dv
+       WHERE dv."id" = NEW."signing_document_version_id"
+         AND dv."document_id" = NEW."document_id";
       IF NOT FOUND
          OR encode(version_sha256, 'hex') <> snapshot_json#>>'{document,sha256}' THEN
         RAISE EXCEPTION 'PoA-Dokumentversion oder Dokumenthash stimmt nicht mit dem Snapshot überein.'

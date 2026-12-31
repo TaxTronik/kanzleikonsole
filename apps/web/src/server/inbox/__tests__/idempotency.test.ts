@@ -30,7 +30,7 @@ describe('PORTAL-INBOX-SUBMISSION-001 idempotente Doppel-Submits', () => {
   beforeEach(() => vi.resetAllMocks());
 
   it('serialisiert Portal-Writes vor dem Lookup und gibt den gespeicherten Erfolg zurück', async () => {
-    const executeRaw = vi.fn().mockResolvedValue(0);
+    const queryRaw = vi.fn().mockResolvedValue([]);
     const findFirst = vi.fn().mockResolvedValue({
       id: 'message-1',
       body: 'Guten Tag',
@@ -39,7 +39,7 @@ describe('PORTAL-INBOX-SUBMISSION-001 idempotente Doppel-Submits', () => {
     });
     const create = vi.fn();
     const tx = {
-      $executeRaw: executeRaw,
+      $queryRaw: queryRaw,
       portalInboxMessage: { findFirst, create },
       auditLog: { findFirst: h.auditFind },
     };
@@ -54,8 +54,8 @@ describe('PORTAL-INBOX-SUBMISSION-001 idempotente Doppel-Submits', () => {
       }),
     ).resolves.toEqual({ threadId: 'thread-1', messageId: 'message-1', idempotent: true });
 
-    expect(executeRaw).toHaveBeenCalledOnce();
-    expect(executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(queryRaw).toHaveBeenCalledOnce();
+    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
       findFirst.mock.invocationCallOrder[0]!,
     );
     expect(create).not.toHaveBeenCalled();
@@ -63,7 +63,7 @@ describe('PORTAL-INBOX-SUBMISSION-001 idempotente Doppel-Submits', () => {
 
   it('weist dieselbe Mutation-ID mit abweichendem Upload-Batch zurück', async () => {
     const tx = {
-      $executeRaw: vi.fn().mockResolvedValue(0),
+      $queryRaw: vi.fn().mockResolvedValue([]),
       portalInboxMessage: {
         findFirst: vi.fn().mockResolvedValue({
           id: 'message-1',

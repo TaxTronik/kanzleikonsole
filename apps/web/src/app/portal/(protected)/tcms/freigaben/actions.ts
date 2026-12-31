@@ -28,7 +28,7 @@ import {
 import { formFlag, parseActionInput, parseFormData } from '@/server/actions/form-data';
 import type { ActionFailure } from '@/server/actions/action-runner';
 import type { ActionResult } from '@/server/actions/types';
-import { tcmsPortalAktion } from '@/server/tcms/aktion';
+import { tcmsPortalAktion } from '@/server/tcms/portal-aktion';
 import { readPortalInstanzName } from '@/server/settings/portal-instanz-name';
 import { konfliktText } from '@/server/tcms/zustand';
 

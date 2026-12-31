@@ -12,7 +12,7 @@
 
 import { notFound, redirect } from 'next/navigation';
 import { DocumentDetail } from '@taxone/ui';
-import type { FibuPortalSeite } from '@/server/fibu/seite';
+import type { FibuPortalSeite } from '@/server/fibu/portal-seite';
 import { TAXONE_PORTAL_BASE } from '@/server/fibu/taxone/pfade';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import {

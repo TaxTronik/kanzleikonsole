@@ -22,7 +22,7 @@ export default async function BrandingSettingsPage() {
     <div className="space-y-6">
       <SectionCard
         title="Erscheinungsbild"
-        description={`Logo, Anzeigename und Akzentfarbe der Seitenleiste in Mitarbeiter- und Mandanten-Oberfläche. Texte und E-Mails an Mandantinnen nennen die Instanz mit dem Namen aus der Einrichtung: ${instanzName}.`}
+        description={`Logo, Anzeigename und Akzentfarbe der Seitenleiste in Mitarbeiter- und Mandanten-Oberfläche. Das Mandantenportal zeigt eine Änderung nach spätestens einer Minute. Texte und E-Mails an Mandantinnen nennen die Instanz mit dem Namen aus der Einrichtung: ${instanzName}.`}
       >
         <BrandingForm initial={branding} revision={formRevision(branding)} />
       </SectionCard>

@@ -291,8 +291,8 @@ dbSuite('production mandate services against the PostgreSQL app role', () => {
         data: {
           documentId: doc.id,
           versionNo: 1,
-          storageBucket: 'isolated-test',
-          storageKey: randomUUID(),
+          storageBucket: 'general',
+          storageKey: `tenants/${tenantId}/none/${randomUUID()}`,
           sha256: Buffer.alloc(32, 0x44),
           sizeBytes: 1n,
           scanStatus: 'CLEAN',

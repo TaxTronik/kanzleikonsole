@@ -117,7 +117,7 @@ async function loadResumableUpload(
     await options.guardMutationTx(tx);
     const locked = await tx.$queryRaw<Array<{ id: string }>>`
       SELECT "id"
-        FROM "document"
+        FROM public.document
        WHERE "id" = ${documentId}::uuid
          AND "tenant_id" = ${tenantId}::uuid
        FOR UPDATE

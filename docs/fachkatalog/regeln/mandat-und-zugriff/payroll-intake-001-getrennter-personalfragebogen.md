@@ -32,6 +32,7 @@ code_refs:
   - apps/web/src/server/payroll/definition.ts
   - apps/web/src/server/payroll/capability.ts
   - apps/web/src/server/payroll/service.ts
+  - apps/web/src/server/payroll/staff-service.ts
   - apps/web/src/lib/fmt.ts
   - apps/web/src/server/payroll/storage.ts
   - apps/web/src/server/payroll/upload-form.ts
@@ -56,6 +57,7 @@ code_refs:
   - packages/db/prisma/migrations/20261222115002_payroll_unversioned_uploads/migration.sql
   - packages/db/prisma/migrations/20261228130000_festschreibung_abweichungen/migration.sql
   - packages/db/prisma/migrations/20261228130400_lohnangaben_festschreibung/migration.sql
+  - packages/db/prisma/migrations/20261230234800_protokoll_ziehungen_speicherjournal/migration.sql
 test_refs:
   - apps/e2e/tests/17-expansion.spec.ts
   - apps/web/src/server/payroll/__tests__/definition.test.ts
@@ -75,6 +77,7 @@ test_refs:
   - apps/web/src/app/portal/(protected)/payroll/__tests__/page-forms.test.tsx
   - apps/web/src/app/payroll/employee/__tests__/page-switch.test.tsx
   - packages/db/src/__tests__/festschreibung-regeln.test.ts
+  - packages/db/src/__tests__/angriff-personal-protokoll.test.ts
 feature_refs:
   - docs/development/module/payroll-intake.md
 related_rules:
@@ -136,7 +139,10 @@ widerrufen, weil ihr Aussteller nicht gespeichert war.
 Die Angaben der beschäftigten Person schreibt allein ihr Gastzugang. Die
 Datenbankrolle der Anwendung legt die leere Zeile an und liest sie, hat aber kein
 Recht zum Ändern oder Löschen; ein Trigger sperrt die Angaben nach der Abgabe
-zusätzlich für jede Rolle.
+zusätzlich für jede Rolle. Der Gastzugang läuft ohne Kanzlei und Person im Kontext und ruft
+nur die Funktionen `app.payroll_guest_*` auf, die Geheimnis und Sitzung selbst prüfen. Angemeldet
+als `taxtronik_portal` gilt er der Datenbank als `PORTAL_GAST` und erreicht keine Tabelle
+(`ACCESS-TENANT-RLS-001`, Nachtrag 29. Dezember 2026, ungeprüfter Entwurf).
 
 Formulare gehören zum geöffneten Vorgang: Beim Wechsel der Person verfallen
 Entwürfe, Bestätigungen, Nachweistexte und angezeigte Links. Die Bestätigung
@@ -152,11 +158,21 @@ Vorgänge beendeter oder gesperrter Mandate bleiben in der Kanzleiliste. Ihr
 Detail zeigt neben der Liste den Hinweis „Mandat nicht aktiv.“. Die Listen
 blättern und führen damit zu jedem Vorgang.
 
-Lohnanlagen und Prüfexporte liegen im nicht versionierten Bucket. Vergibt der
-Speicher keine Objektversion, binden Schlüssel, Größe und SHA-256 den Stand;
-jeder Abruf prüft Größe und SHA-256. Beim Verwerfen eines begonnenen Uploads merkt
+Lohnanlagen und Prüfexporte liegen im Bucket `general`, der erst seit dem 30. Dezember 2026
+versioniert ist. Hat eine ältere Anlage keine Objektversion, binden Schlüssel, Größe und SHA-256
+den Stand; jeder Abruf prüft Größe und SHA-256. Beim Verwerfen eines begonnenen Uploads merkt
 die Anwendung das Objekt zur Bereinigung vor (`storage_orphan`) und schreibt
-`payroll.upload_discarded` mit dessen Herkunft ins Audit.
+`payroll.upload_discarded` mit dessen Herkunft ins Audit. Lohnberechtigte können in der
+Datenbank nur den Speicherort eines noch offenen Uploads vormerken, den sie sehen; lesen kann das
+Journal nur der Systemprozess (ungeprüfter Entwurf, 29. Dezember 2026).
+
+Anlagen von Arbeitgeber und beschäftigter Person legt das Portal ungeprüft an; abgeschlossen sind
+sie erst, wenn der Worker sie erneut geprüft hat (`DOC-UPLOAD-JOURNAL-001`, ungeprüfter Entwurf, 30. Dezember 2026). Bis dahin zeigt die Liste „Virenprüfung läuft“, und der Teil lässt sich nicht
+abgeben, damit die Kanzlei einen vollständigen Stand erhält. Eine abgewiesene Anlage ist zu
+entfernen.
+
+Hintergrundprozesse lesen nur diese Anlagen. Was die Kanzlei hochlädt oder als Prüfexport
+erzeugt, bleibt ihnen verborgen; `verify:client-access` prüft das je Zeile (ungeprüfter Entwurf, 30. Dezember 2026).
 
 Oberfläche, PDF-Kopf und Exporte zeigen Bezeichnungen statt interner Werte,
 Datumsangaben deutsch und Zeitpunkte in Kanzleizeit.
@@ -186,7 +202,7 @@ Prüfentscheidung und Exportformat besitzen zugeordnete sichtbare Beschriftungen
 Diese technische Layout- und Bedienkorrektur verändert keine Feldnamen,
 Auswahlwerte, Pflichtangaben, Zugriffsprüfung oder fachlichen Statusübergänge.
 
-Die Oberflächen liegen unter `/staff/payroll`, `/portal/payroll` und `/payroll/employee`. Kanzleizugriff verlangt `PAYROLL_MANAGE`. Fachlich relevante Antworten, Bestätigungen, externe Nachweise und Quellen werden privat revisionsgebunden; technische Audit-Evidenz enthält keine Antworttexte oder persönlichen Nummern. Lohnanlagen sind keine allgemein sichtbaren Dokumente. Private Vorgangsbestände gehören zum bestehenden Löschkonzept, ohne erfundene gesetzliche Frist oder zusätzlichen Massenlöschlauf.
+Die Oberflächen liegen unter `/staff/payroll`, `/portal/payroll` und `/payroll/employee`. Was auch der Arbeitgeberkontakt kann, steht in `server/payroll/service.ts` und erhält den Zugang der Oberfläche als Argument (`staffAccess` oder `portalAccess`); Schritte nur für die Kanzlei stehen in `staff-service.ts`. Kanzleizugriff verlangt `PAYROLL_MANAGE`. Fachlich relevante Antworten, Bestätigungen, externe Nachweise und Quellen werden privat revisionsgebunden; technische Audit-Evidenz enthält keine Antworttexte oder persönlichen Nummern. Lohnanlagen sind keine allgemein sichtbaren Dokumente. Private Vorgangsbestände gehören zum bestehenden Löschkonzept, ohne erfundene gesetzliche Frist oder zusätzlichen Massenlöschlauf.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -205,7 +221,7 @@ zum 20. November 2026. Ab Berliner Mitternacht werden der jeweils neue Tag
 akzeptiert und der Folgetag als zukünftig abgewiesen. Am Abend des 1. Juli
 ist der 2. Juli bis zum Tageswechsel noch eine zukünftige Eingabe.
 
-Die referenzierten Tests prüfen Plausibilitätsgrenzen, Revisionsbindung, Arbeitgebertrennung, Gastisolation, einmalige Einlösung, Widerruf und das gesperrte DATEV-Gate. `payroll-part-guards.test.ts` belegt, dass die Kanzlei die Angaben der beschäftigten Person nicht ändern oder löschen kann und dass sie ab der Abgabe bis zur Rückgabe feststehen. `payroll-part-guards.test.ts` und `payroll-flow-db.test.tsx` belegen als App-Rolle die Ersatzlinksperre, die Portaladresse im Link der Kanzlei, offene, abgeschlossene und verworfene Uploads, Anlagen ohne Objektversion auf allen drei Wegen, die Übersicht bei beendetem Mandat und das Blättern. Die Seitentests `page-switch.test.tsx` und `page-forms.test.tsx` belegen die mitgesendete Revision bei offenen Eingaben. Datenbanktests benötigen getrennte Owner-/App-Verbindungen einer isolierten Testdatenbank; ein übersprungener Test ist kein erfolgreicher Nachweis. Storage- und Bedienabnahme sowie fachliche Freigabe sind davon getrennt zu dokumentieren.
+Die referenzierten Tests prüfen Plausibilitätsgrenzen, Revisionsbindung, Arbeitgebertrennung, Gastisolation, einmalige Einlösung, Widerruf und das gesperrte DATEV-Gate. `payroll-part-guards.test.ts` belegt, dass die Kanzlei die Angaben der beschäftigten Person nicht ändern oder löschen kann und dass sie ab der Abgabe bis zur Rückgabe feststehen. `payroll-part-guards.test.ts` und `payroll-flow-db.test.tsx` belegen, die Kanzlei als App-Rolle und das Portal als Portalrolle, die Ersatzlinksperre, die Portaladresse im Link der Kanzlei, offene, abgeschlossene und verworfene Uploads, Anlagen ohne Objektversion auf allen drei Wegen, die Übersicht bei beendetem Mandat und das Blättern. Die Seitentests `page-switch.test.tsx` und `page-forms.test.tsx` belegen die mitgesendete Revision bei offenen Eingaben. Datenbanktests benötigen getrennte Owner-/App-Verbindungen einer isolierten Testdatenbank; ein übersprungener Test ist kein erfolgreicher Nachweis. Storage- und Bedienabnahme sowie fachliche Freigabe sind davon getrennt zu dokumentieren.
 
 `festschreibung-spalten.test.ts` belegt die festen Angaben eines geprüften Vorgangs und eines
 eingelösten Links, `festschreibung-regeln.test.ts` das fehlende Lösch- und Änderungsrecht.

@@ -13,10 +13,8 @@ const m = vi.hoisted(() => ({
   resetFailedLogin: vi.fn(),
   recordFailedLoginAudited: vi.fn(),
   evidenceRecord: vi.fn(),
-  tenantFindFirst: vi.fn(),
   staffFindFirst: vi.fn(),
   staffUpdateMany: vi.fn(),
-  transaction: vi.fn(),
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
   beginHardwareLogin: vi.fn(),
   tickets: new Map<string, string>(),
@@ -39,6 +37,7 @@ vi.mock('next/headers', () => ({
 vi.mock('next-auth', () => ({ AuthError: class AuthError extends Error {} }));
 vi.mock('qrcode', () => ({ default: { toDataURL: vi.fn() } }));
 vi.mock('@taxtronik/config', () => ({ env: { AUTH_SECRET: 'test-auth-secret' } }));
+vi.mock('@/server/auth/anti-timing', () => ({ antiTimingDelay: async () => {} }));
 vi.mock('@/server/auth/totp', () => ({
   generateTotpSecret: vi.fn(),
   buildTotpUri: vi.fn(),
@@ -58,13 +57,12 @@ vi.mock('@/server/auth/webauthn', () => ({
   isAuthenticationResponse: vi.fn(),
   isHardwareAccessConfigured: vi.fn(),
 }));
-vi.mock('@/server/db/prisma-owner', () => ({
-  prismaOwner: {
-    tenant: { findFirst: m.tenantFindFirst },
-    staffUser: { findFirst: m.staffFindFirst },
-    $transaction: m.transaction,
-  },
-}));
+vi.mock('@taxtronik/db/tenant-context', async () =>
+  (await import('@/server/auth/__tests__/anmelde-kontext')).anmeldeKontext({
+    tx: { staffUser: { findFirst: m.staffFindFirst, updateMany: m.staffUpdateMany } },
+    konto: m.staffFindFirst,
+  }),
+);
 // R-04: zustandsbehafteter Redis-Double für die Einmal-Tickets.
 vi.mock('@/server/redis', () => ({
   getRedis: () => ({
@@ -146,7 +144,6 @@ beforeEach(() => {
   m.checkIpOrGlobalLimit.mockResolvedValue(allowed);
   m.checkRateLimit.mockResolvedValue(allowed);
   m.checkStaffPasswordAccountLimit.mockResolvedValue(allowed);
-  m.tenantFindFirst.mockResolvedValue({ id: 'tenant-1' });
   m.staffFindFirst.mockResolvedValue(staff());
   m.compare.mockResolvedValue(true);
   m.decryptTotpSecret.mockReturnValue('raw-secret');
@@ -155,9 +152,6 @@ beforeEach(() => {
   m.resetFailedLogin.mockResolvedValue(undefined);
   m.staffUpdateMany.mockResolvedValue({ count: 1 });
   m.evidenceRecord.mockResolvedValue({});
-  m.transaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
-    fn({ staffUser: { updateMany: m.staffUpdateMany } }),
-  );
 });
 
 afterEach(() => {
@@ -172,7 +166,7 @@ describe('confirmTotpEnrollmentAction security gates', () => {
 
     expect(result).toEqual({ ok: false, error: 'TOTP ist bereits eingerichtet.' });
     expect(m.verifyTotpCode).not.toHaveBeenCalled();
-    expect(m.transaction).not.toHaveBeenCalled();
+    expect(m.staffUpdateMany).not.toHaveBeenCalled();
     expect(m.resetRateLimit).not.toHaveBeenCalled();
   });
 
@@ -185,7 +179,7 @@ describe('confirmTotpEnrollmentAction security gates', () => {
 
     expect(result).toEqual({ ok: false, error: 'TOTP-Setup-Fenster abgelaufen.' });
     expect(m.verifyTotpCode).not.toHaveBeenCalled();
-    expect(m.transaction).not.toHaveBeenCalled();
+    expect(m.staffUpdateMany).not.toHaveBeenCalled();
   });
 
   it('does not reset any limiter after an invalid TOTP code', async () => {
@@ -199,7 +193,7 @@ describe('confirmTotpEnrollmentAction security gates', () => {
       windowSec: 300,
     });
     expect(m.resetRateLimit).not.toHaveBeenCalled();
-    expect(m.transaction).not.toHaveBeenCalled();
+    expect(m.staffUpdateMany).not.toHaveBeenCalled();
   });
 
   it('resets the /64 bucket that the IPv6 limit counts', async () => {
@@ -266,7 +260,7 @@ describe('confirmTotpEnrollmentAction security gates', () => {
       ok: false,
       error: 'Anmeldung derzeit nicht möglich. Bitte später erneut versuchen.',
     });
-    expect(m.transaction).not.toHaveBeenCalled();
+    expect(m.staffUpdateMany).not.toHaveBeenCalled();
     expect(m.evidenceRecord).not.toHaveBeenCalled();
     expect(m.resetRateLimit).not.toHaveBeenCalled();
   });
@@ -291,7 +285,7 @@ describe('confirmTotpEnrollmentAction security gates', () => {
     await expect(confirmTotpEnrollmentAction('x'.repeat(43), '123456')).resolves.toMatchObject({
       ok: false,
     });
-    expect(m.transaction).not.toHaveBeenCalled();
+    expect(m.staffUpdateMany).not.toHaveBeenCalled();
   });
 
   it('bietet Hardware-only-Konten keinen Passwort-/TOTP-Enrollment-Fallback an', async () => {
@@ -305,7 +299,7 @@ describe('confirmTotpEnrollmentAction security gates', () => {
       error: 'Die Anmeldung ist abgelaufen. Bitte erneut anmelden.',
     });
     expect(m.compare).not.toHaveBeenCalled();
-    expect(m.transaction).not.toHaveBeenCalled();
+    expect(m.staffUpdateMany).not.toHaveBeenCalled();
   });
 
   it('loses a concurrent conditional claim without issuing backup codes', async () => {
@@ -324,10 +318,7 @@ describe('confirmTotpEnrollmentAction security gates', () => {
 
 describe('Hardware-only Passwort-Fallback', () => {
   it('weist bereits den Passwort-Vorschritt generisch und nur gegen den Dummy-Hash ab', async () => {
-    // Zweite Abfrage: Kein Konto kann sich noch mit einem alten Hash anmelden.
-    m.staffFindFirst
-      .mockResolvedValueOnce(staff({ hardwareOnlyEnabledAt: NOW }))
-      .mockResolvedValueOnce(null);
+    m.staffFindFirst.mockResolvedValue(staff({ hardwareOnlyEnabledAt: NOW }));
 
     const result = await checkPasswordAction('admin@example.test', 'correct-password');
 

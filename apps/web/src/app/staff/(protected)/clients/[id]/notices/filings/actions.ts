@@ -13,6 +13,7 @@ import {
   type StaffCtx,
 } from '@/server/actions/staff-action';
 import { runJournaledUpload, uploadFailureCause } from '@/server/documents/journaled-upload';
+import { assertDocumentReleaseTx } from '@/server/gwg/document-release';
 import { readUploadFile } from '@/server/documents/upload-file';
 import { audit } from '@/server/actions/audit';
 import { assertFormRevision } from '@/server/actions/form-revision';
@@ -151,8 +152,8 @@ export async function saveTaxFilingAction(
           // MITGESENDETE data.clientId, das Update greift aber allein über
           // data.filingId. Ohne diesen Abgleich könnte ein Mitarbeiter mit
           // Zugriff auf Mandant A per bekannter filingId die Erklärung eines
-          // fremden Mandanten B überschreiben (RLS trennt nur Tenants, nicht
-          // Mandanten). Vgl. shareTaxFilingAction, die genau so bindet.
+          // anderen, ihm ebenfalls zugänglichen Mandanten B überschreiben; das hält
+          // die Datenbank nicht auf. Vgl. shareTaxFilingAction, die genau so bindet.
           if (before?.clientId !== data.clientId)
             throw new ActionError('Erklärung nicht gefunden.');
           // Steuerart und Zeitraum benennen die Erklärung (eindeutiger Schlüssel,
@@ -211,7 +212,14 @@ export async function saveTaxFilingAction(
         const { result } = await runJournaledUpload({
           context: ctx,
           source: 'staff.tax_filing.pdf',
-          check: (tx) => checkTaxFilingTx(tx, session, tenantId, data),
+          check: async (tx) => {
+            await checkTaxFilingTx(tx, session, tenantId, data);
+            // GWG-ACTIVATION-GATE-001: nur das PDF ist ein Dokument.
+            await assertDocumentReleaseTx(tx, {
+              clientId: data.clientId,
+              classification: 'GOBD_TAX',
+            });
+          },
           readBytes: async () => pdfBytes,
           storage: () => ({ tier: 'GOBD', classification: 'GOBD_TAX' }),
           commitTx: async (tx, { commit: committed }) => {
@@ -297,23 +305,26 @@ export async function shareTaxFilingAction(
 
   return withTaxNoticesStaff(
     async (tx, { staffId, session, ctx }) => {
+      await tx.$queryRaw`SELECT id FROM tax_filing WHERE id = ${filingId}::uuid FOR NO KEY UPDATE`;
       const filing = await tx.taxFiling.findUnique({ where: { id: filingId } });
       if (filing?.clientId !== clientId) throw new ActionError('Erklärung nicht gefunden.');
       await assertClientAccessTx(tx, session, filing.clientId);
 
-      await tx.taxFiling.update({
-        where: { id: filingId },
-        data: share
-          ? { sharedWithClient: true, sharedAt: new Date(), sharedBy: staffId }
-          : { sharedWithClient: false },
-      });
-
-      await audit(tx, ctx, {
-        action: share ? 'tax_filing.share' : 'tax_filing.unshare',
-        resourceType: 'tax_filing',
-        resourceId: filingId,
-        after: { kind: filing.kind, period: filing.period },
-      });
+      // Der gleiche Stand schreibt nichts: „Freigegeben am“ nennt die erste Freigabe.
+      if (filing.sharedWithClient !== share) {
+        await tx.taxFiling.update({
+          where: { id: filingId },
+          data: share
+            ? { sharedWithClient: true, sharedAt: new Date(), sharedBy: staffId }
+            : { sharedWithClient: false },
+        });
+        await audit(tx, ctx, {
+          action: share ? 'tax_filing.share' : 'tax_filing.unshare',
+          resourceType: 'tax_filing',
+          resourceId: filingId,
+          after: { kind: filing.kind, period: filing.period },
+        });
+      }
 
       const hinweis = share ? await hinweisZumPdfTx(tx, filing.documentId, clientId) : undefined;
       return hinweis ? { hinweis } : undefined;

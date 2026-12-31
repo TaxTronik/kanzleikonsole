@@ -12,12 +12,15 @@ import { mandantMangel } from '../fibu/ablage';
 
 vi.setConfig({ testTimeout: 60_000 });
 
-const FAELLE = [true, false].flatMap((zugelassen) =>
-  [true, false].map((anonymisiert) => ({ zugelassen, anonymisiert })),
-);
+/** Zugelassen und anonymisiert zugleich gibt es nicht (client_anonymized_not_active). */
+const FAELLE = [
+  { zugelassen: true, anonymisiert: false },
+  { zugelassen: false, anonymisiert: true },
+  { zugelassen: false, anonymisiert: false },
+];
 
 dbSuite('Aktives Mandat bei der Ablage aus fibu', () => {
-  it('die Anwendung lässt nichts zu, was die Datenbank abweist', async () => {
+  it('Anwendung und Datenbank urteilen gleich', async () => {
     const [tenantId] = KONTEXT.system;
     const clientId = uuid('vertraulich', 'client');
     const urteile = await inProbewelt(async ({ sql, als, mitTriggern, tabellen, tx }) => {
@@ -43,8 +46,6 @@ dbSuite('Aktives Mandat bei der Ablage aus fibu', () => {
       meldung: expect.stringContaining('ist nicht aktiv (GwG-Schranke)'),
     });
     expect(urteile).toEqual([
-      // Die Datenbank kennt nur allow_active; die Anonymisierung prüft hier die Anwendung.
-      { zugelassen: true, anonymisiert: true, anwendung: 'MANDANT_INAKTIV', datenbank: null },
       { zugelassen: true, anonymisiert: false, anwendung: null, datenbank: null },
       {
         zugelassen: false,

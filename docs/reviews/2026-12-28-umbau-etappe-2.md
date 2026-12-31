@@ -123,7 +123,7 @@ Lokal, Node 24.24.0, PostgreSQL 18, am Endstand dieser Etappe. Ausnahmen stehen 
 
 - [x] **Update-Probe:** Eine Installation vom Stand `32b33fb1` mit Daten, Dokument und Sicherung wurde mit denselben Volumes auf den neuen Stand gehoben. Ohne die neuen Schlüssel bricht Compose ab, `doctor --fix` ergänzt sie und lässt den alten unverändert. Danach sind alle Dienste betriebsbereit, 354 Migrationen angewandt und Daten wie Dokument lesbar. Der Webdienst bekommt bei den Sicherungen 403, der Worker liest sie und sieht lokal nur noch `restore-drill`.
 - [x] **Migration der Entscheidungen am Bestand:** Eine Datenbank vom Stand davor mit zehn Dokumenten, eines davon kanzleiintern, wurde mit den ersten beiden Migrationen dieser Etappe auf 355 gehoben. Für die Anwendungsrolle sind dieselben zehn Dokumente sichtbar, keines ist vertraulich. Die dritte kam danach und ändert keine Daten.
-- [ ] Grenze der Probe: Sie wechselt die Images über Compose, nicht über `./taxtronik update`. Dieser Weg braucht ein signiertes Release; dass er die Schlüssel ergänzt, ist am Code nachgelesen (`continue_update_after_checkout`).
+- [ ] Grenze der Probe: Sie wechselt die Images über Compose, nicht über `./taxtronik update`. Dieser Weg braucht ein signiertes Release; dass er die Schlüssel ergänzt, ist am Code nachgelesen (`continue_update_after_checkout`). **Nachtrag 31. Dezember 2026:** Dieser Weg ist geprüft, siehe [Umstieg und Rückweg](2026-12-31-umstieg-und-rueckweg.md).
 - [x] **Ein E2E-Lauf dazwischen war rot, Ursache geklärt:** Der Läufer teilte sich das Netz des Rechners mit einem gleichzeitig gestarteten Job. Als dieser Netzwerkschnittstellen anlegte, brach Chromium drei Skripte mit `ERR_NETWORK_CHANGED` ab. Eine Anmeldeseite wurde deshalb nicht bedienbar, neun weitere Tests hingen daran. Die Aufzeichnung des Tests und das Kernelprotokoll zeigen dieselbe Sekunde; allein wiederholt war der Job grün.
 - [x] **Schwankender Test behoben:** `ops-fibu` war einmal rot, während nebenan Images gebaut wurden. Ursache: Beim Austausch der Laufzeitdateien fehlt deren Verzeichnis einen Moment lang, und die Warteschleife des Tests nahm das für „geleert“. Mit einer Pause an dieser Stelle war die alte Schleife jedes Mal rot, die neue grün. Das Produkt war nicht betroffen. Eine zweite Schleife dieser Art gibt es in den Ops-Tests nicht.
 - [x] **Zweiter schwankender Test behoben:** Bei der Wiederholung nach der Gegenprüfung war `schutzklassen.test.ts` im Job `db` einmal rot. Ursache: Die Probe legte ihre Audit-Zeile mit der Kennung 1 an. Hatte eine Suite im selben Prozess schon Audit-Einträge geschrieben, maß sie deren Zeile. Mit einer vorher belegten Kennung war der Test jedes Mal rot, jetzt ist er grün. `packages/db` lief danach mit 1, 2, 3, 4 und 6 Prozessen vollständig durch.
@@ -183,3 +183,10 @@ Bereitschaftsanzeige und Nachricht kamen zuletzt dazu, wieder mit zwei Prüfläu
 - [ ] Alle offenen Punkte aus [Etappe 1](2026-12-28-umbau-etappe-1.md#übernommene-offene-punkte), soweit hier nicht abgehakt.
 - [x] Vor Etappe 3 zu entscheiden waren die Notiz zu Stammdaten-Anträgen (PS-2) und die kanzleiweiten Zahlen (SO-2). Beide sind [entschieden und umgesetzt](#entscheidungen-der-kanzlei).
 - [ ] Fachliche Freigabe: Alle Regeln sind ungeprüft.
+
+## Nachtrag 30. Dezember 2026: Vertretungssicht
+
+- [x] **„0 offen“ trotz offener Anforderung:** Die Vertretungssicht der Abwesenheiten zählt gewollt nur Mandanten, auf die die
+      Person Zugriff hat, sagte das aber nicht. Jetzt steht es über der Liste und in der leeren Meldung; Zahl und Abfrage sind
+      unverändert. Regeln: ABSENCE-CALENDAR-001, ACCESS-CLIENT-MODE-001. **Nachweis:** „zählt nur zugängliche Mandanten und
+      sagt es dazu“ in `abwesenheiten-db.test.tsx`.

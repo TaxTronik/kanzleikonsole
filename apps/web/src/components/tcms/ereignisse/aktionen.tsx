@@ -93,12 +93,12 @@ export function TcmsAktionsKnopf({
   felder?: Readonly<Record<string, string>>;
 }) {
   const id = useId();
-  const { ergebnis, laeuft, onSubmit } = useTcmsFormular(aktion, {
+  const { ergebnis, laeuft, formular } = useTcmsFormular(aktion, {
     zuruecksetzen: false,
     ...(bestaetigung ? { bestaetigung } : {}),
   });
   return (
-    <form onSubmit={onSubmit} className="inline-flex flex-col items-start gap-1">
+    <form {...formular} className="inline-flex flex-col items-start gap-1">
       {Object.entries(felder ?? {}).map(([name, wert]) => (
         <input key={name} type="hidden" name={name} value={wert} />
       ))}
@@ -218,7 +218,7 @@ function DialogInhalt({
 }) {
   const id = useId();
   const [text, setText] = useState('');
-  const { ergebnis, laeuft, onSubmit } = useTcmsFormular(
+  const { ergebnis, laeuft, formular } = useTcmsFormular(
     async (vorher, formData) => {
       const r = await aktion(vorher, formData);
       if (r.ok) nachErfolg(r);
@@ -234,7 +234,7 @@ function DialogInhalt({
       maxWidth={breit ? 'max-w-2xl' : 'max-w-lg'}
       closeDisabled={laeuft}
     >
-      <form onSubmit={onSubmit} className="space-y-4" aria-labelledby={`${id}-titel`}>
+      <form {...formular} className="space-y-4" aria-labelledby={`${id}-titel`}>
         <h2 id={`${id}-titel`} className="text-base font-semibold text-primary pr-8">
           {titel}
         </h2>
@@ -304,9 +304,9 @@ export function TcmsFormular({
   children: ReactNode;
 }) {
   const id = useId();
-  const { ergebnis, laeuft, onSubmit } = useTcmsFormular(aktion, { zuruecksetzen: false });
+  const { ergebnis, laeuft, formular } = useTcmsFormular(aktion, { zuruecksetzen: false });
   return (
-    <form onSubmit={onSubmit} className="space-y-3">
+    <form {...formular} className="space-y-3">
       {children}
       <TcmsErgebnisMeldung
         ergebnis={ergebnis}

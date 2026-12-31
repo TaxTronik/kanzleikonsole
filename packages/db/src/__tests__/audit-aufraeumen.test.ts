@@ -63,8 +63,8 @@ describeWithDatabase('auditFixturesEntfernen', () => {
         data: {
           documentId: document.id,
           versionNo: 1,
-          storageBucket: 'gwg-test',
-          storageKey: `gwg-test/${document.id}`,
+          storageBucket: 'gwg',
+          storageKey: `tenants/${tenantId}/gwg/${document.id}`,
           storageVersionId: randomUUID(),
           sha256: Buffer.alloc(32, 1),
           sizeBytes: 1n,

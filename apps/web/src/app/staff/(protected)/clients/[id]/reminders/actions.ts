@@ -47,11 +47,6 @@ const CreateSchema = z.object({
     (value) => String(value ?? 'NORMAL'),
     z.enum(REMINDER_PRIORITIES).default('NORMAL'),
   ),
-  /** Gesetzt, wenn dies eine Nachfrage zu einer bestehenden Aufgabe ist. */
-  predecessorId: z.preprocess(
-    (value) => String(value ?? '') || null,
-    z.string().uuid().nullable().optional(),
-  ),
 });
 
 export async function createReminderAction(
@@ -71,7 +66,6 @@ export async function createReminderAction(
 }
 
 const CloneSchema = IdSchema.extend({
-  alsNachfrage: z.boolean(),
   alsVerknuepftesTicket: z.boolean().optional(),
   dueDate: z.iso.date('Bitte ein gültiges Datum angeben.'),
   subject: z.string().max(200).optional(),
@@ -79,16 +73,9 @@ const CloneSchema = IdSchema.extend({
   assigneeStaffIds: z.array(z.string().uuid()).max(20).optional(),
 });
 
-/**
- * Klont eine Wiedervorlage — wahlweise als verkettete Nachfrage.
- *
- * Deckt zwei Wuensche mit einem Mechanismus ab: eine erledigte Aufgabe erneut
- * aufsetzen (Klon ohne Verweis) und die Rueckfrage zu einem gelieferten
- * Ergebnis (Folgestufe mit Verweis auf die vorige).
- */
+/** Klont eine Wiedervorlage, wahlweise als neues Ticket mit Verweis auf die alte. */
 export async function cloneReminderAction(input: {
   id: string;
-  alsNachfrage: boolean;
   alsVerknuepftesTicket?: boolean;
   dueDate: string;
   subject?: string;

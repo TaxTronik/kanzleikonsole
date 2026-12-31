@@ -81,14 +81,12 @@ vi.mock('@/server/rate-limit', () => ({
   resetRateLimit: async () => {},
   staffPasswordAccountRateLimitKey: (id: string) => id,
 }));
-vi.mock('@/server/db/prisma-owner', () => {
+vi.mock('@taxtronik/db/tenant-context', async () => {
+  const { anmeldeKontext } = await import('@/server/auth/__tests__/anmelde-kontext');
   const matches = (where: Record<string, unknown>): boolean =>
     Object.entries(where).every(([key, value]) => {
       if (value === undefined) return true;
       if (key === 'OR') return (value as Array<Record<string, unknown>>).some(matches);
-      if (value && typeof value === 'object' && 'startsWith' in value) {
-        return String(h.state[key]).startsWith(String(value.startsWith));
-      }
       if (value && typeof value === 'object' && !(value instanceof Date)) {
         const range = value as { gte?: Date; lte?: Date };
         const current = h.state[key];
@@ -126,13 +124,10 @@ vi.mock('@/server/db/prisma-owner', () => {
     },
     updateMany: async (input: Parameters<typeof update>[0]) => update(input),
   };
-  return {
-    prismaOwner: {
-      tenant: { findFirst: async () => ({ id: 'tenant' }) },
-      staffUser,
-      $transaction: async (fn: (tx: unknown) => unknown) => fn({ staffUser }),
-    },
-  };
+  return anmeldeKontext({
+    tx: { staffUser },
+    konto: (_slug, email) => staffUser.findFirst({ where: { email } }),
+  });
 });
 
 import { probeHash } from '@/__tests__/probe-hash';

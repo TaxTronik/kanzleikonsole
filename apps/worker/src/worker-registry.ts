@@ -27,7 +27,10 @@ import { dsgvoRetentionWorker } from './jobs/dsgvo-retention';
 import { poaExpiryWorker } from './jobs/poa-expiry-check';
 import { riskAnalyseLlmWorker } from './jobs/risk-analyse-llm';
 import { reminderDoneNotifyWorker } from './jobs/reminder-done-notify';
+import { poaSigningCodeWorker } from './jobs/poa-signing-code';
 import { mailOutboxDeliverWorker } from './jobs/mail-outbox-deliver';
+import { loginLinkDeliverWorker } from './jobs/login-link-deliver';
+import { uploadAbschlussWorker } from './jobs/upload-abschluss';
 import { mailOutboxRetentionWorker } from './jobs/mail-outbox-retention';
 import { dsgvoExportWorker } from './jobs/dsgvo-export';
 import { tcmsNachrichtenZustellenWorker } from './jobs/tcms-nachrichten-zustellen';
@@ -47,6 +50,7 @@ import { workflowAutoResumeWorker } from './jobs/workflow-auto-resume';
 import { storageOrphanCleanupWorker } from './jobs/storage-orphan-cleanup';
 import { portalInboxCleanupWorker } from './jobs/portal-inbox-cleanup';
 import { documentVersionMimeBackfillWorker } from './jobs/document-version-mime-backfill';
+import { interneAblageUmzugWorker } from './jobs/interne-ablage-umzug';
 import { pdfPageCountBackfillWorker } from './jobs/pdf-page-count-backfill';
 import { gwgObjectLockExtendWorker } from './jobs/gwg-object-lock-extend';
 import { mailboxPollWorker, sanctionsRefreshWorker } from './jobs/expansion';
@@ -84,13 +88,17 @@ const WORKERS_BY_QUEUE = {
   workflowAutoResume: workflowAutoResumeWorker,
   storageOrphanCleanup: storageOrphanCleanupWorker,
   portalInboxCleanup: portalInboxCleanupWorker,
+  interneAblageUmzug: interneAblageUmzugWorker,
   documentVersionMimeBackfill: documentVersionMimeBackfillWorker,
   pdfPageCountBackfill: pdfPageCountBackfillWorker,
   gwgObjectLockExtend: gwgObjectLockExtendWorker,
   n8nRetention: n8nRetentionWorker,
   riskAnalyseLlm: riskAnalyseLlmWorker,
   reminderDoneNotify: reminderDoneNotifyWorker,
+  poaSigningCode: poaSigningCodeWorker,
   mailOutboxDeliver: mailOutboxDeliverWorker,
+  loginLinkDeliver: loginLinkDeliverWorker,
+  uploadAbschluss: uploadAbschlussWorker,
   mailOutboxRetention: mailOutboxRetentionWorker,
   dsgvoExport: dsgvoExportWorker,
   tcmsNachrichtenZustellen: tcmsNachrichtenZustellenWorker,

@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { computeBwaKpis } from '@/server/bwa/addison-parser';
 import { bwaCalendarYear, type LegalForm } from '@/server/bwa/tax-estimator';
@@ -18,7 +18,7 @@ export default async function BwaPeriodDetailPage({
   const { id: clientId, periodId } = await params;
   const session = await requireClientPageAccess(clientId);
   notFoundUnlessUuid(periodId);
-  await requireModulePage('staff', 'bwa');
+  await requireStaffModulePage('bwa');
   const { tenantId, staffId } = session.user;
 
   const data = await withTenantContext(

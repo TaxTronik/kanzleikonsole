@@ -255,42 +255,6 @@ test('ohne Schalter oder mit einem Prozess entsteht keine Kopie', () => {
   for (const file of [...lauf.globalSetup, ...lauf.setupFiles]) assert.ok(existsSync(file), file);
 });
 
-test('DB_SICHTEN haengt den Vergleich zweier Policy-Staende an jeden Lauf', () => {
-  const env = { DB_TESTS: '1', DB_TEST_WORKERS: '2', DB_SICHTEN: 'vergleich' };
-  const dateien = (lauf) => [...lauf.globalSetup, ...lauf.setupFiles];
-  const zusaetzlich = dateien(dbSuiteLauf(env)).filter(
-    (file) => !dateien(dbSuiteLauf({ ...env, DB_SICHTEN: '' })).includes(file),
-  );
-  assert.deepEqual(
-    zusaetzlich.map((file) => file.split(/[\\/]/).slice(-2).join('/')),
-    ['sichten/aufbau.ts', 'sichten/einhaengen.setup.ts'],
-  );
-  for (const file of zusaetzlich) assert.ok(existsSync(file), file);
-  // Ohne Kopie je Prozess träfe der Umbau der Policies die angegebene Datenbank.
-  assert.throws(() => dbSuiteLauf({ ...env, DB_TEST_WORKERS: '1' }), /DB_SICHTEN/);
-});
-
-test('der Schalter fuer Policy-Staende steht in keiner Migration und keiner Quelle', () => {
-  // Die App-Rolle darf jede Einstellung mit Punkt selbst setzen: In einer Policy waere
-  // current_setting('test.…') ein Weg an der Zugriffsgrenze vorbei.
-  const sql = globSync('packages/db/prisma/{migrations,sql}/**/*.sql', { cwd: root });
-  assert.ok(sql.length > 300);
-  assert.deepEqual(
-    sql.filter((file) => /['"]test\./.test(read(file))),
-    [],
-  );
-  const quellen = globSync('{apps,packages}/*/src/**/*.{ts,tsx}', { cwd: root }).map((file) =>
-    file.replaceAll('\\', '/'),
-  );
-  assert.deepEqual(
-    quellen.filter(
-      (file) =>
-        !file.startsWith('packages/db/src/testing/sichten/') && read(file).includes('test.sicht'),
-    ),
-    [],
-  );
-});
-
 test('der db-Job gibt die Zahl der Prozesse vor', () => {
   // Ohne Angabe zaehlt der Runner alle Kerne des Rechners, auch die der anderen Jobs.
   assert.match(freshWorkflow().jobs.db.env.DB_TEST_WORKERS, /^[2-8]$/);

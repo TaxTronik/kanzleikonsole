@@ -20,29 +20,51 @@ import type { TxClient } from '@taxtronik/db';
 import { cache } from 'react';
 import { withTenantContext } from '@taxtronik/db/tenant-context';
 import type { TenantContext } from '@taxtronik/db';
-import { readAccessPolicyTx, type AccessPolicy } from '@taxtronik/db/staff-client-access';
+import {
+  accessPolicyFromSetting,
+  readAccessPolicyTx as readStoredAccessPolicyTx,
+  SETTING_KEY_ACCESS,
+  type AccessPolicy,
+} from '@taxtronik/db/staff-client-access';
 import { writeTenantSettingValue } from '@taxtronik/db/tenant-settings';
+import { loadedLayoutSettings } from './layout-settings';
 
 export {
   DEFAULT_ACCESS_POLICY,
   decideClientAccess,
-  readAccessPolicyTx,
   type AccessPolicy,
   type ClientAccessMode,
 } from '@taxtronik/db/staff-client-access';
 
-const KEY_ACCESS = 'access';
+/**
+ * Zugriffsmodell für eine Prüfung auf bestehender Transaktion. Mit `staffId` gilt der Wert,
+ * den dieselbe Anfrage beim Rendern schon gelesen hat (layout-settings.ts); in Server
+ * Actions und Routen gibt es ihn nicht, dort wird immer gelesen. Er überlebt die Anfrage
+ * nie, und die Policies der Datenbank lesen das Modell ohnehin je Anweisung selbst.
+ */
+export async function readAccessPolicyTx(
+  tx: TxClient,
+  tenantId: string,
+  staffId?: string,
+): Promise<AccessPolicy> {
+  const loaded =
+    staffId === undefined
+      ? undefined
+      : loadedLayoutSettings({ tenantId, actorId: staffId, actorType: 'STAFF' });
+  return loaded ? accessPolicyFromSetting(loaded.access) : readStoredAccessPolicyTx(tx, tenantId);
+}
 
 // Standalone-Variante (eigene Tx) — wird im Zugriffs-Gate pro Request u. U.
 // mehrfach gerufen. cache() request-scoped auf Primitiven (s. modules.ts).
-// readAccessPolicyTx (auf bestehender Tx, ein Round-Trip) bleibt ungecacht.
 const readAccessPolicyCached = cache(
   (
     tenantId: string,
     actorId: TenantContext['actorId'],
     actorType: TenantContext['actorType'],
   ): Promise<AccessPolicy> =>
-    withTenantContext({ tenantId, actorId, actorType }, (tx) => readAccessPolicyTx(tx, tenantId)),
+    withTenantContext({ tenantId, actorId, actorType }, (tx) =>
+      readStoredAccessPolicyTx(tx, tenantId),
+    ),
 );
 
 export function readAccessPolicy(ctx: TenantContext): Promise<AccessPolicy> {
@@ -57,7 +79,7 @@ export async function writeAccessPolicyTx(
 ): Promise<void> {
   await writeTenantSettingValue(tx, {
     tenantId: ctx.tenantId,
-    key: KEY_ACCESS,
+    key: SETTING_KEY_ACCESS,
     value: cfg as object,
     updatedBy: ctx.actorId,
   });

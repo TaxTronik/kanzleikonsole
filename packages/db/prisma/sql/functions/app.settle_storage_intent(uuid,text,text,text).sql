@@ -11,8 +11,8 @@ DECLARE
 BEGIN
   IF v_tenant_id IS NULL
      OR app.current_actor_type() IS NULL
-     OR app.current_actor_type() NOT IN ('STAFF', 'CLIENT_CONTACT', 'SYSTEM') THEN
-    RAISE EXCEPTION 'STORAGE_INTENT_CONTEXT: Speicherabsicht nur im Mandantenkontext abschliessbar.'
+     OR app.current_actor_type() NOT IN ('STAFF', 'SYSTEM') THEN
+    RAISE EXCEPTION 'STORAGE_INTENT_CONTEXT: Speicherabsicht nur für Kanzlei und System abschließbar.'
       USING ERRCODE = 'insufficient_privilege';
   END IF;
 

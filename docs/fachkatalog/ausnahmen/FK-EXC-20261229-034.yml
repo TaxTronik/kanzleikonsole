@@ -1,0 +1,13 @@
+id: FK-EXC-20261229-034
+date: '2026-12-29'
+paths:
+  - packages/db/src/like-pattern.ts
+rule_ids:
+  - ACCESS-SEARCH-SCOPE-001
+reason: >-
+  Der Filter für einen wörtlichen Textanfang ist entfallen. Ihn nutzte nur die Frage nach
+  Konten mit altem Passwort-Hash; sie beantwortet jetzt app.staff_bcrypt_in_use. Die
+  Filter der Suche bleiben unverändert. Keine fachliche Freigabe.
+tests:
+  - packages/db/src/__tests__/like-pattern.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

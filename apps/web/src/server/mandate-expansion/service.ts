@@ -2,7 +2,7 @@ import type { ClientKind, Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
 import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import type { StaffSession } from '@/server/auth/staff';
-import { ActionError, assertClientAccessTx } from '@/server/auth/rbac';
+import { ActionError, assertClientAccessTx, ForbiddenError } from '@/server/auth/rbac';
 import { clientPickerWhereTx, loadClientPickerOptionTx } from '@/server/clients/picker';
 import { evidenceService } from '@/server/container';
 import { StructureSchema, structureHash, type StructureInput } from './model';
@@ -115,6 +115,11 @@ export async function loadStructureTx(
   if (!version) return null;
   // Full-snapshot read is all-or-nothing. Hidden nodes cannot leak through labels, counts or paths.
   // Only the former name of an anonymized mandate is replaced; missing access still hides all.
+  // Asked first: the database hides those nodes, and the incomplete rest would look tampered with.
+  const [structure] = await tx.$queryRaw<Array<{ accessible: boolean }>>`
+    SELECT app.mandate_structure_accessible(${version.id}::uuid) AS accessible`;
+  if (structure?.accessible !== true)
+    throw new ForbiddenError('Kein Zugriff auf einen verknüpften Mandanten.');
   const anonymisiert = new Map<string, ClientKind>();
   for (const id of new Set(
     version.nodes.flatMap((n) => (n.linkedClientId ? [n.linkedClientId] : [])),
@@ -242,21 +247,25 @@ export async function changeDependencyTx(
   to: string,
   remove = false,
 ) {
+  if (from === to) throw new ActionError('Zwei unterschiedliche Workflow-Schritte auswählen.');
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`workflow-dependencies:${session.user.tenantId}`},0))`;
   const items = await tx.workflowItem.findMany({
     where: { id: { in: [from, to] }, instance: { tenantId: session.user.tenantId } },
     include: { instance: true },
   });
   if (items.length !== 2)
-    throw new ActionError('Zwei unterschiedliche Workflow-Schritte auswählen.');
+    throw new ActionError(
+      'Mindestens ein ausgewählter Workflow-Schritt wurde nicht gefunden. Bitte neu laden.',
+    );
   for (const item of items) await assertClientAccessTx(tx, session, item.instance.clientId);
   if (items[0]!.instance.clientId === items[1]!.instance.clientId)
     throw new ActionError('Diese Verbindung ist für Schritte verschiedener Mandanten vorgesehen.');
-  if (remove)
-    await tx.workflowDependency.deleteMany({
+  if (remove) {
+    const { count } = await tx.workflowDependency.deleteMany({
       where: { tenantId: session.user.tenantId, predecessorItemId: from, successorItemId: to },
     });
-  else {
+    if (count === 0) throw new ActionError('Diese Verbindung besteht nicht mehr. Bitte neu laden.');
+  } else {
     if (
       items.some((item) => item.instance.assessmentYear === null) ||
       items[0]!.instance.assessmentYear !== items[1]!.instance.assessmentYear
@@ -266,7 +275,7 @@ export async function changeDependencyTx(
       );
     const cycle = await dependencyCycleErrorTx(tx, from, to);
     if (cycle) throw new ActionError(cycle);
-    await tx.workflowDependency.createMany({
+    const { count } = await tx.workflowDependency.createMany({
       data: {
         tenantId: session.user.tenantId,
         predecessorItemId: from,
@@ -275,6 +284,8 @@ export async function changeDependencyTx(
       },
       skipDuplicates: true,
     });
+    // Bestand sie schon, ist nichts hinzugekommen, was zu protokollieren wäre.
+    if (count === 0) return;
   }
   await evidenceService.record(tx, {
     tenantId: session.user.tenantId,
@@ -325,7 +336,8 @@ function dependencyStepSearch(search: string): Prisma.WorkflowItemWhereInput[] {
 /**
  * WORKFLOW-DEPENDENCY-001: alle Verbindungen, deren abhängigen Schritt die Person
  * sieht, dazu je Auswahlfeld die neuesten Schritte, die zu seiner Suche passen.
- * Nicht zugängliche Vorleistungen kommen nur mit ihrer Bezeichnung.
+ * Nicht zugängliche Vorleistungen kommen nur mit ihrer Bezeichnung, Schritte
+ * anonymisierter Mandanten ohne jede Angabe.
  */
 export async function loadDependenciesTx(
   tx: TxClient,
@@ -368,7 +380,31 @@ export async function loadDependenciesTx(
     const successor = successors.get(d.successorItemId);
     return successor ? [{ ...d, successor }] : [];
   });
-  const visiblePredecessors = await loadSteps(connections.map((c) => c.predecessorItemId));
+  const visiblePredecessors = await loadSteps(existing.map((d) => d.predecessorItemId));
+  // Schritte zugänglicher, aber anonymisierter Mandanten. Fehlten ihre Verbindungen, könnte sie
+  // niemand entfernen, und das Jahr des anderen Vorgangs stünde für immer fest.
+  const anonymizedSteps = await tx.workflowItem.findMany({
+    where: {
+      id: {
+        in: existing
+          .flatMap((d) => [d.predecessorItemId, d.successorItemId])
+          .filter((id) => !successors.has(id) && !visiblePredecessors.has(id)),
+      },
+      instance: {
+        tenantId: session.user.tenantId,
+        client: {
+          AND: [await clientPickerWhereTx(tx, session, []), { anonymizedAt: { not: null } }],
+        },
+      },
+    },
+    select: { id: true },
+  });
+  const anonymized = new Set(anonymizedSteps.map((step) => step.id));
+  const anonymizedDependencies = existing.filter(
+    (d) =>
+      (anonymized.has(d.predecessorItemId) && successors.has(d.successorItemId)) ||
+      (anonymized.has(d.successorItemId) && visiblePredecessors.has(d.predecessorItemId)),
+  );
   const hidden = connections.filter((c) => !visiblePredecessors.has(c.predecessorItemId));
   // Ist der abhängige Vorgang abgebrochen, wartet niemand mehr: Vorleistung ohne Namen.
   const waiting = hidden.filter((c) => c.successor.instance.status !== 'CANCELLED');
@@ -409,6 +445,11 @@ export async function loadDependenciesTx(
       id,
       successorItemId,
       label: hiddenLabels.get(id) ?? 'Vorleistung',
+    })),
+    /** Verbindungen zwischen einem sichtbaren Schritt und einem anonymisierten Mandanten. */
+    anonymizedDependencies: anonymizedDependencies.map((d) => ({
+      ...d,
+      waits: successors.has(d.successorItemId),
     })),
   };
 }

@@ -34,7 +34,8 @@ BEGIN
   END IF;
   target_document := COALESCE(new_document, old_document);
 
-  -- Verborgene Belege und Zuordnungen zählen mit; ohne Mandantenkontext (Wartung) sind alle Zeilen sichtbar.
+  -- Verborgene Belege und Zuordnungen der eigenen Kanzlei zählen mit. Ohne RLS (Owner,
+  -- Wartung ohne Mandantenkontext) kommen unten die übrigen dazu.
   SELECT * INTO beleg FROM app.gwg_beleg_sperre(old_document, new_document);
   PERFORM d."id"
     FROM public."document" d
@@ -57,29 +58,35 @@ BEGIN
           SELECT pg_get_userbyid(p.proowner)
             FROM pg_catalog.pg_proc p
            WHERE p.oid = pg_catalog.to_regprocedure(
-             'app.discard_open_gwg_onboarding_document(uuid,uuid)'
+             'app.gwg_guest_discard(uuid)'
            )
         )
       )
     ), FALSE);
   END IF;
 
-  IF (beleg.zugeordnet OR EXISTS (
-    SELECT 1
-      FROM public."gwg_id_document" gid
-      JOIN public."gwg_check" gc ON gc."id" = gid."gwg_check_id"
-      JOIN public."tenant" t ON t."id" = gc."tenant_id"
-     WHERE gid."document_id" = old_document OR gid."document_id" = new_document
-  )) AND NOT authorized_delete AND NOT protected_copy THEN
+  -- Eigene Anweisungen: Das Portal darf Zuordnungen und Vormerkung nicht lesen, auch nicht als
+  -- Teil eines Ausdrucks, der schon vorher entschieden ist.
+  IF NOT row_security_active('public.gwg_id_document') THEN
+    beleg.zugeordnet := beleg.zugeordnet OR EXISTS (
+      SELECT 1
+        FROM public."gwg_id_document" gid
+        JOIN public."gwg_check" gc ON gc."id" = gid."gwg_check_id"
+        JOIN public."tenant" t ON t."id" = gc."tenant_id"
+       WHERE gid."document_id" = old_document OR gid."document_id" = new_document
+    );
+    beleg.vorgemerkt := beleg.vorgemerkt OR EXISTS (
+      SELECT 1 FROM public."document" d
+       WHERE (d."id" = old_document OR d."id" = new_document)
+         AND d."gwg_destruction_requested_at" IS NOT NULL
+    );
+  END IF;
+  IF beleg.zugeordnet AND NOT authorized_delete AND NOT protected_copy THEN
     RAISE EXCEPTION 'Zugeordneter GwG-Beweisinhalt ist unveraenderlich; neues Dokument anlegen und erneut zuordnen.'
       USING ERRCODE = 'restrict_violation';
   END IF;
 
-  IF (beleg.vorgemerkt OR EXISTS (
-    SELECT 1 FROM public."document" d
-     WHERE (d."id" = old_document OR d."id" = new_document)
-       AND d."gwg_destruction_requested_at" IS NOT NULL
-  )) AND NOT authorized_delete THEN
+  IF beleg.vorgemerkt AND NOT authorized_delete THEN
     RAISE EXCEPTION 'GwG-Dokument befindet sich in Vernichtung; neue Version nicht zulässig.'
       USING ERRCODE = 'restrict_violation';
   END IF;

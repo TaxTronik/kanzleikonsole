@@ -4,9 +4,10 @@
 // FIBU-NACHWEIS-001, ungeprüfter Entwurf).
 //
 // Minütlich wie tcms-nachrichten-zustellen. Owner-Client für Tenantliste,
-// Lease, Abholstand und Journal der Speicherabsichten (die App-Rolle hat auf
-// fibu_systemakteur und fibu_abholung bewusst keine Rechte: Systemakteur und
-// Koordination gehören allein dem Worker). Die Ablage selbst (Dokument,
+// Lease und Abholstand (die App-Rolle hat auf fibu_systemakteur und
+// fibu_abholung bewusst keine Rechte: Systemakteur und Koordination gehören
+// allein dem Worker). Das Journal der Speicherabsichten schreibt die App-Rolle
+// im Systemkontext der Kanzlei. Die Ablage selbst (Dokument,
 // Version, Bindung, Abholstand, Prüfeintrag) läuft in EINER
 // Tenant-Transaktion (withWorkerTenantContext, SYSTEM), weil der Abholstand
 // Owner-only ist und mit dem Dokument atomar entstehen muss; die Datenbank
@@ -15,6 +16,7 @@
 // =============================================================================
 
 import { JOB_QUEUES } from '@taxtronik/config/job-queues';
+import { withSystemContext } from '@taxtronik/db/tenant-context';
 import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
 import { createWorker } from '../worker-factory';
 import { connection } from '../queues';
@@ -40,7 +42,7 @@ export function fibuAbholDeps(): FibuAbholDeps {
     abholdienst: fibuAbholdienst,
     meldeZustand: (lauf) => meldeZustaende(fibuStammdatenDeps(), lauf),
     fortsetzung,
-    speicher: konsolenSpeicher(prismaOwner, log),
+    speicher: konsolenSpeicher(withSystemContext, log),
     audit: (tx, event) => evidence.record(tx, event),
     log,
   };

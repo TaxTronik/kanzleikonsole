@@ -86,6 +86,15 @@ export async function loadOpenFirstPage<T, Where>(
   return { rows, page, pageSize, totalCount, openCount };
 }
 
+/** Gesamtzahl zu den ersten Zeilen einer Liste; ein Ausschnitt, der nicht voll ist, enthält alle. */
+export async function totalOfFirstRows(
+  rows: readonly unknown[],
+  limit: number,
+  count: () => Promise<number>,
+): Promise<number> {
+  return rows.length < limit ? rows.length : count();
+}
+
 /** Vorhandene Seite zur angefragten; ohne brauchbare Angabe die erste. */
 export function clampListPage(
   page: number | undefined,

@@ -41,9 +41,6 @@ vi.mock('@/server/inbox/portal-mutations', () => ({
   discardPortalInboxUploadBatchTx: vi.fn(),
   markPortalInboxThreadReadTx: h.markRead,
 }));
-vi.mock('@/server/documents/storage-compensation', () => ({
-  compensateStorageCommit: vi.fn(),
-}));
 
 import {
   addInboxMessageAction,

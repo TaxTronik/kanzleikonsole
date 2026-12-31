@@ -1,0 +1,1 @@
+CREATE TRIGGER _kontakt_angaben BEFORE INSERT OR UPDATE ON public.form_submission FOR EACH ROW EXECUTE FUNCTION app.guard_kontakt_angaben('{submitted_at,answer_progress_at}', '{submitted_by_contact}');

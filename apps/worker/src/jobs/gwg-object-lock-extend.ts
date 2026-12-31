@@ -1,11 +1,12 @@
 // =============================================================================
 // gwg-object-lock-extend: Object-Lock gebundener GwG-Belege verlängern
-// (RT3D-K-01, kk-tcms-fix5; TCMS-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001).
+// (RT3D-K-01; TCMS-NACHWEIS-001, FIBU-NACHWEIS-001,
+// GWG-RETENTION-DESTRUCTION-001).
 //
-// Ein GwG-Beleg mit Verweis des Tax-CMS gilt zugleich als steuerliche
-// Unterlage; die Datenbank hebt sein Aufbewahrungsende (document.retention_
-// until) auf die Steuerfrist bzw. das Ende der GwG-Frist und lässt es nie mehr
-// sinken (Migrationen 20261021150000, 20261021171000). Der GOVERNANCE-Lock
+// Ein GwG-Beleg mit Verweis des Tax-CMS oder früherer Bindung an fibu gilt
+// zugleich als steuerliche Unterlage (app.steuerliche_unterlage); die Datenbank
+// hebt sein Aufbewahrungsende (document.retention_until) auf die Steuerfrist
+// bzw. das Ende der GwG-Frist und lässt es nie mehr sinken (Migrationen 20261021150000, 20261021171000). Der GOVERNANCE-Lock
 // seiner Objektversionen im GwG-Bucket blieb bei 5 Jahren und 1 Tag ab Upload;
 // allein die Datenbank hielt die längere Frist. Dieser Job zieht den Lock
 // jeder Objektversion bis zum Aufbewahrungsende nach – als zweite Linie neben
@@ -14,7 +15,7 @@
 //
 // Ablauf: nach dem Commit (der Job liest nur festgeschriebene Stände), stündlich
 // und idempotent. Kandidaten sind die Versionen im GwG-Bucket eines nicht
-// vernichteten und nicht vorgemerkten GwG-Belegs mit Verweis, dessen
+// vernichteten und nicht vorgemerkten GwG-Belegs dieser Art, dessen
 // Aufbewahrungsende in der Zukunft liegt und dessen nachgelesenes Lock-Ende
 // (gwg_object_lock_extension.retain_until) davor liegt oder fehlt. Je Kandidat
 // verlängert @taxtronik/storage den Lock der exakten Version (nur verlängern,
@@ -82,10 +83,7 @@ function openCandidates(bucket: string, now: Date, scope: GwgObjectLockScope): P
        AND d."gwg_destroyed_at" IS NULL
        AND d."gwg_destruction_requested_at" IS NULL
        AND d."retention_until" > ${now}::timestamptz AT TIME ZONE 'UTC'
-       AND EXISTS (
-         SELECT 1 FROM "tcms_document_reference" r
-          WHERE r."document_id" = d."id" AND r."tenant_id" = d."tenant_id"
-       )
+       AND app.steuerliche_unterlage(d."id")
        AND v."storage_bucket" = ${bucket}
        AND (s."retain_until" IS NULL OR s."retain_until" < d."retention_until")
        ${tenants}`;

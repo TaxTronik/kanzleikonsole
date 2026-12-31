@@ -1,23 +1,21 @@
 import { Fragment, type ReactNode } from 'react';
 import Form from 'next/form';
 import Link from 'next/link';
-import { notFound, redirect } from 'next/navigation';
-import { withTenantContext, type TxClient } from '@taxtronik/db';
-import { staffActionGuard } from '@/server/actions/staff-action';
-import { portalActionGuard } from '@/server/actions/portal-action';
-import { loginPath } from '@/server/auth/login-path';
-import { ActionError, ForbiddenError, hasStaffPermission } from '@/server/auth/rbac';
+import { notFound } from 'next/navigation';
+import type { TxClient } from '@taxtronik/db';
+import { ActionError, ForbiddenError } from '@/server/actions/action-error';
+import type { SurfaceAccess } from '@/server/actions/surface-access';
+import {
+  documentVersionReadiness,
+  type DocumentVersionReadiness,
+} from '@taxtronik/db/document-version-ready';
 import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
-import { hasClientPickerOptionTx } from '@/server/clients/picker';
-import { ClientCombobox } from '@/components/ui/client-combobox';
-import type { ClientPickerFilter } from '@/lib/client-picker';
-import { readModules } from '@/server/settings/modules';
+import type { ModuleConfig } from '@/server/settings/modules';
 import { SavedMessageScope } from '@/components/saved-message';
 import { ClientAssistanceForm } from '@/components/client-assistance-form';
 import { ActionForm } from '@/components/action-form';
 import { OffsetPagination } from '@/components/offset-pagination';
-import { ClientPrerequisiteEmptyState } from '@/components/client-prerequisite-empty-state';
-import { FilterForm } from '@/components/filter-form';
+import { ScanState } from '@/components/scan-state';
 import {
   CASE_DEFINITIONS,
   CASE_KINDS,
@@ -33,11 +31,14 @@ import {
 } from '@/server/client-assistance/service';
 import {
   ASSISTANCE_GENERATOR,
+  ASSISTANCE_GENERATORS,
+  caseFields,
   checkedAssistanceSnapshot,
   DOCX_VERSION_WHERE,
 } from '@/server/client-assistance/snapshot';
 import { fmtDateShort } from '@/lib/fmt';
 import { clampListPage, parseListPage, searchTerm } from '@/lib/list-page';
+import { textangaben } from '@/lib/textangaben';
 import { isUuid } from '@/lib/uuid';
 
 type FormAction = (data: FormData) => Promise<{ ok: boolean; error?: string }>;
@@ -47,15 +48,6 @@ type DocumentOption = { id: string; title: string };
 
 function selectedCaseKind(kinds: CaseKind[], requested: string | undefined): CaseKind {
   return kinds.includes(requested as CaseKind) ? (requested as CaseKind) : kinds[0]!;
-}
-
-function assistanceClientId(
-  guard: { clientId: string } | { staffId: string },
-  requested: string | undefined,
-): string | undefined {
-  if ('clientId' in guard) return guard.clientId;
-  // Eine ungültige Kennung gilt wie keine: Es folgt die Mandantenauswahl.
-  return requested && isUuid(requested) ? requested : undefined;
 }
 
 const CASES_PER_PAGE = 50;
@@ -72,7 +64,7 @@ async function loadCases(
   const page = clampListPage(parseListPage(search.page), total, CASES_PER_PAGE);
   const items = await tx.clientAssistanceCase.findMany({
     where: scope,
-    select: { id: true, title: true, status: true, revision: true },
+    select: { id: true, status: true, revision: true },
     orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
     skip: (page - 1) * CASES_PER_PAGE,
     take: CASES_PER_PAGE,
@@ -86,13 +78,13 @@ async function loadCases(
 
 /** Vorgänge des Mandanten aus der Adresse; er kann inzwischen gesperrt oder beendet sein. */
 async function openCases(
-  surface: Surface,
+  access: SurfaceAccess,
   kind: CaseKind,
   clientId: string,
   search: Record<string, string | undefined>,
 ) {
   try {
-    return await withAssistance(surface, kind, clientId, (tx) =>
+    return await withAssistance(access, kind, clientId, (tx) =>
       loadCases(tx, { clientId, kind }, search),
     );
   } catch (error) {
@@ -114,8 +106,12 @@ async function loadVersions(
     where: { caseId },
     include: {
       outputs: {
+        // Damit höchstens eine Ausgabe je Format und Stand, gleich was das Portal einträgt.
+        where: { generatorVersion: { in: ASSISTANCE_GENERATORS } },
         include: {
-          documentVersion: { include: { document: { select: { sharedWithClientAt: true } } } },
+          documentVersion: {
+            include: { document: { select: { sharedWithClientAt: true } } },
+          },
         },
       },
     },
@@ -204,68 +200,35 @@ function DocumentSearch({
   );
 }
 
-function outputStatus(output: { status: string; generatorVersion: string }): string {
+type OutputRow = Awaited<ReturnType<typeof loadVersions>>['rows'][number]['outputs'][number];
+
+/** Stand der Virenprüfung einer im Portal abgelegten Ausgabe, sonst `null`. */
+function outputScan(output: OutputRow): DocumentVersionReadiness | null {
+  const version = output.documentVersion;
+  if (output.status === 'READY' || !version || output.actorType !== 'CLIENT_CONTACT') return null;
+  return version.immutable ? null : documentVersionReadiness(version);
+}
+
+function outputStatus(output: OutputRow): string {
   if (output.status === 'READY') return 'abgelegt';
+  const scan = outputScan(output);
+  if (scan)
+    return scan === 'scan_rejected' ? 'nicht freigegeben, neue Fassung anlegen' : 'abgelegt';
   // Eine begonnene Ausgabe lässt sich nur mit demselben Erzeugungsstand fortsetzen.
   return output.generatorVersion === ASSISTANCE_GENERATOR
     ? 'nicht abgeschlossen, mit derselben Formatwahl unten fortsetzen'
     : 'nicht abgeschlossen, Ausgabe unten neu ablegen';
 }
 
-// Dieselbe Mandatsschranke wie `assistanceAccess` (service.ts): nur aktive,
-// nicht beendete und nicht anonymisierte Mandate sind auswählbar.
-const ASSISTANCE_CLIENT_FILTERS: ClientPickerFilter[] = ['active', 'notEnded', 'notAnonymized'];
-
-function AssistanceClientSelection({
-  hasClients,
-  canCreateClient,
-  prefix,
-}: {
-  hasClients: boolean;
-  canCreateClient: boolean;
-  prefix: string;
-}) {
-  return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-6xl space-y-6">
-      <h1 className="text-2xl font-bold">Mandanten-Assistenten</h1>
-      <p className="text-sm text-muted">
-        Mandant für Belegassistenten und Verfahrensdokumentation wählen.
-      </p>
-      {hasClients ? (
-        <FilterForm
-          werte={null}
-          action={prefix}
-          className="card flex flex-wrap items-end gap-3 p-5"
-        >
-          <div className="min-w-0 flex-1 sm:max-w-md">
-            <label className="label" htmlFor="assistance-client">
-              Mandant
-            </label>
-            <ClientCombobox
-              id="assistance-client"
-              name="clientId"
-              filters={ASSISTANCE_CLIENT_FILTERS}
-              required
-            />
-          </div>
-          <button type="submit" className="btn-primary">
-            Öffnen
-          </button>
-        </FilterForm>
-      ) : (
-        <ClientPrerequisiteEmptyState canCreateClient={canCreateClient} />
-      )}
-    </div>
-  );
-}
-
 function CaseList({
   cases,
+  kind,
   prefix,
   newHref,
   caseQs,
 }: {
   cases: Awaited<ReturnType<typeof loadCases>>;
+  kind: CaseKind;
   prefix: string;
   newHref: string;
   caseQs: (id?: string, page?: number) => URLSearchParams;
@@ -280,7 +243,7 @@ function CaseList({
         {cases.items.map((item) => (
           <li key={item.id}>
             <Link className="underline" href={`${prefix}?${caseQs(item.id, cases.page)}`}>
-              {item.title} · {caseStatusLabel(item.status)} · V{item.revision}
+              {CASE_DEFINITIONS[kind].title} · {caseStatusLabel(item.status)} · V{item.revision}
             </Link>
           </li>
         ))}
@@ -344,10 +307,8 @@ function CaseContent({
           item
             ? {
                 ...item,
-                answers: item.answers as Record<string, string>,
-                schemaSnapshot: item.schemaSnapshot as {
-                  fields: Array<{ key: string; label: string; type?: string; required?: boolean }>;
-                },
+                answers: textangaben(item.answers),
+                schemaSnapshot: { fields: caseFields(item.schemaSnapshot) },
               }
             : undefined
         }
@@ -459,45 +420,32 @@ function WordReimport({
   );
 }
 
+/** Vorgänge eines Mandanten; Oberfläche und Mandant bestimmt die Seite. */
 export async function AssistancePage({
-  surface,
+  access,
+  modules,
+  clientId,
   search,
   saveAction,
   reviewAction,
   archiveAction,
   reimportAction,
 }: {
-  surface: Surface;
+  access: SurfaceAccess;
+  modules: ModuleConfig;
+  clientId: string;
   search: Record<string, string | undefined>;
   saveAction: SaveAction;
   reviewAction?: FormAction;
   archiveAction: FormAction;
   reimportAction: FormAction;
 }) {
-  const guard = surface === 'staff' ? await staffActionGuard() : await portalActionGuard();
-  if (!guard.ok) redirect(await loginPath(surface));
-  const modules = await readModules(guard.ctx);
+  const { surface } = access;
   const kinds = CASE_KINDS.filter((kind) => modules[caseModule(kind)]);
   if (!kinds.length) notFound();
   const kind = selectedCaseKind(kinds, search.kind);
-  const clientId = assistanceClientId(guard, search.clientId);
   const prefix = '/' + surface + '/client-assistance';
-  if (!clientId) {
-    if (!('staffId' in guard)) notFound();
-    // Nur die Existenz prüfen; die Auswahl sucht serverseitig (früher: die
-    // ersten 500 Mandanten, alle weiteren waren hier nicht erreichbar).
-    const hasClients = await withTenantContext(guard.ctx, (tx) =>
-      hasClientPickerOptionTx(tx, guard.session, ASSISTANCE_CLIENT_FILTERS),
-    );
-    return (
-      <AssistanceClientSelection
-        hasClients={hasClients}
-        canCreateClient={hasStaffPermission(guard.session, 'CLIENT_CREATE')}
-        prefix={prefix}
-      />
-    );
-  }
-  const cases = await openCases(surface, kind, clientId, search);
+  const cases = await openCases(access, kind, clientId, search);
   if ('error' in cases)
     return (
       <p role="alert" className="alert-error-sm">
@@ -507,16 +455,22 @@ export async function AssistancePage({
   const { selected } = cases;
   if (search.id && !selected) notFound();
   const documentTitle = searchTerm(search.documents);
-  const { choices, history } = await withAssistance(surface, kind, clientId, async (tx) => ({
-    choices: choosesDocument(kind, selected)
-      ? await loadDocumentChoices(
-          tx,
-          { surface, tenantId: guard.ctx.tenantId, clientId, kind },
-          documentTitle,
-        )
-      : null,
-    history: await loadVersions(tx, selected?.id, search.versions),
-  }));
+  const { choices, history, actorId } = await withAssistance(
+    access,
+    kind,
+    clientId,
+    async (tx, ctx) => ({
+      choices: choosesDocument(kind, selected)
+        ? await loadDocumentChoices(
+            tx,
+            { surface, tenantId: ctx.tenantId, clientId, kind },
+            documentTitle,
+          )
+        : null,
+      history: await loadVersions(tx, selected?.id, search.versions),
+      actorId: ctx.actorId,
+    }),
+  );
   const caseQs = (id?: string, page = 1) =>
     new URLSearchParams({
       clientId,
@@ -567,6 +521,7 @@ export async function AssistancePage({
       <div className="grid gap-8 md:grid-cols-[1fr_2fr]">
         <CaseList
           cases={cases}
+          kind={kind}
           prefix={prefix}
           newHref={prefix + '?clientId=' + clientId + '&kind=' + kind}
           caseQs={caseQs}
@@ -677,7 +632,7 @@ export async function AssistancePage({
                         .filter(
                           (o) =>
                             surface === 'staff' ||
-                            o.createdBy === guard.ctx.actorId ||
+                            o.createdBy === actorId ||
                             o.documentVersion?.document.sharedWithClientAt,
                         )
                         .map((o) => (
@@ -687,7 +642,8 @@ export async function AssistancePage({
                               : o.format === 'pdf' && snapshot.externalVersionId
                                 ? 'Prüfprotokoll PDF'
                                 : o.format.toUpperCase()}{' '}
-                            · {outputStatus(o)} · {o.generatorVersion}
+                            · {outputStatus(o)} · {o.generatorVersion}{' '}
+                            <ScanState state={outputScan(o) ?? 'ready'} />
                             {o.status === 'READY' && (
                               <>
                                 {' '}

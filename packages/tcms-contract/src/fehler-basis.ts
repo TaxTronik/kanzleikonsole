@@ -14,6 +14,14 @@ export const FEHLER_STATUS = {
   UNGUELTIG: 400,
   NICHT_AUTHENTIFIZIERT: 401,
   NICHT_BERECHTIGT: 403,
+  /**
+   * Token und Signatur sind gültig, aber der Aufrufer darf das nicht: Sein
+   * Schlüssel ist für diese Akteursart nicht zugelassen, Token und Schlüssel
+   * gehören verschiedenen Aufrufern, oder der Endpunkt steht ihm nicht offen
+   * (ADR 0001 §3.5). Ein Einrichtungsfehler oder Missbrauch, nie ein fehlendes
+   * Recht der Person; ohne `grund`, der genaue Anlass steht nur im Log.
+   */
+  ZUGANG_NICHT_ZUGELASSEN: 403,
   NICHT_GEFUNDEN: 404,
   /** Pfad bekannt, Methode nicht (auch OPTIONS/HEAD); Antwort mit `Allow`. */
   METHODE_NICHT_ERLAUBT: 405,

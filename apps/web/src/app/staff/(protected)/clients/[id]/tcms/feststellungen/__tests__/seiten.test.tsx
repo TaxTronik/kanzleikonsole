@@ -68,7 +68,7 @@ const seiteVon = (staffId: string) => ({
   session: { user: { tenantId: DEMO.tenant, staffId } },
   akteur: {},
   mandantId: DEMO.talwind,
-  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH', datevNo: null },
+  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH' },
   basis: BASIS,
 });
 const NAMEN: Record<string, string> = {
@@ -616,7 +616,7 @@ describe('Feststellung – Detail', () => {
   });
 });
 
-// kk-tcms-qual (s9-Rest): Texte des Dienstes mit Richtungsmarken (RLM) am
+// Texte des Dienstes mit Richtungsmarken (RLM) am
 // Anfang und Ende ordnen die Anzeige nicht um – jeder steht in <bdi> bzw.
 // unter dir="auto".
 describe('Feststellungen – Richtungsisolation', () => {

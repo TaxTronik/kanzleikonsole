@@ -5,9 +5,14 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 
 import { documentVersionMime } from '@taxtronik/db/document-version-mime';
+import {
+  documentVersionReadiness,
+  isDocumentVersionReady,
+} from '@taxtronik/db/document-version-ready';
 import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import { DocumentPreviewButton } from '@/components/document-preview';
 import { OffsetPagination } from '@/components/offset-pagination';
+import { ScanState } from '@/components/scan-state';
 import { DOCUMENT_CLASSIFICATION_LABELS } from '@/lib/domain-labels';
 import { fmtBytes, fmtDateShort } from '@/lib/fmt';
 import { loginPath } from '@/server/auth/login-path';
@@ -37,18 +42,58 @@ const portalClassificationLabels: Readonly<Record<DocumentClassification, string
 const classifications = Object.keys(portalClassificationLabels) as DocumentClassification[];
 type SearchParams = Record<string, string | string[] | undefined>;
 
-/** Auge nur, wenn der Dialog die ausgelieferte (neueste) Fassung darstellt. */
-function hasPreview(document: {
+interface PortalDocument {
+  id: string;
   title: string;
   mimeType: string;
   classification: DocumentClassification;
-  versions: { mimeType: string | null }[];
-}): boolean {
-  return hasInlinePreview({
-    title: document.title,
-    classification: document.classification,
-    mimeType: documentVersionMime(document, document.versions[0]),
-  });
+  versions: { mimeType: string | null; scanStatus: string; scanCompletedAt: Date | null }[];
+}
+
+/** Auge nur, wenn der Dialog die ausgelieferte (neueste) Fassung darstellt. */
+function PortalPreview({ document }: { document: PortalDocument }) {
+  const version = document.versions[0];
+  if (
+    !isDocumentVersionReady(version) ||
+    !hasInlinePreview({
+      title: document.title,
+      classification: document.classification,
+      mimeType: documentVersionMime(document, version),
+    })
+  )
+    return null;
+  return (
+    <DocumentPreviewButton
+      documentId={document.id}
+      documentTitle={document.title}
+      apiPrefix="/api/portal"
+    />
+  );
+}
+
+/** Verlinkt erst nach bestandener Virenprüfung; vorher liefert die Route nichts aus. */
+function PortalDocumentLink({
+  document,
+  className,
+}: {
+  document: PortalDocument;
+  className: string;
+}) {
+  const version = document.versions[0];
+  if (version && !isDocumentVersionReady(version))
+    return (
+      <span className={className}>
+        {document.title} <ScanState state={documentVersionReadiness(version)} />
+      </span>
+    );
+  return (
+    <a
+      href={`/api/portal/documents/${document.id}/download`}
+      className={`${className} hover:underline`}
+    >
+      {document.title}
+    </a>
+  );
 }
 
 async function PortalDocumentsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
@@ -92,11 +137,16 @@ async function PortalDocumentsPage({ searchParams }: { searchParams: Promise<Sea
         orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         skip: (safePage - 1) * PORTAL_LIST_PAGE_SIZE,
         take: PORTAL_LIST_PAGE_SIZE,
-        include: {
+        select: {
+          id: true,
+          title: true,
+          classification: true,
+          mimeType: true,
+          createdAt: true,
           versions: {
             orderBy: { versionNo: 'desc' },
             take: 1,
-            select: { sizeBytes: true, mimeType: true },
+            select: { sizeBytes: true, mimeType: true, scanStatus: true, scanCompletedAt: true },
           },
         },
       });
@@ -185,20 +235,12 @@ async function PortalDocumentsPage({ searchParams }: { searchParams: Promise<Sea
                 return (
                   <li key={document.id} className="p-4">
                     <div className="flex min-w-0 items-start gap-2">
-                      {hasPreview(document) && (
-                        <DocumentPreviewButton
-                          documentId={document.id}
-                          documentTitle={document.title}
-                          apiPrefix="/api/portal"
-                        />
-                      )}
+                      <PortalPreview document={document} />
                       <div className="min-w-0">
-                        <a
-                          href={`/api/portal/documents/${document.id}/download`}
-                          className="block break-words font-medium text-primary hover:underline"
-                        >
-                          {document.title}
-                        </a>
+                        <PortalDocumentLink
+                          document={document}
+                          className="block break-words font-medium text-primary"
+                        />
                         <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted">
                           <div>
                             <dt className="sr-only">Typ</dt>
@@ -235,19 +277,8 @@ async function PortalDocumentsPage({ searchParams }: { searchParams: Promise<Sea
                     <tr key={document.id} className="hover:bg-gray-50">
                       <td className="px-6 py-4 font-medium text-primary">
                         <div className="flex items-center gap-2">
-                          {hasPreview(document) && (
-                            <DocumentPreviewButton
-                              documentId={document.id}
-                              documentTitle={document.title}
-                              apiPrefix="/api/portal"
-                            />
-                          )}
-                          <a
-                            href={`/api/portal/documents/${document.id}/download`}
-                            className="break-words hover:underline"
-                          >
-                            {document.title}
-                          </a>
+                          <PortalPreview document={document} />
+                          <PortalDocumentLink document={document} className="break-words" />
                         </div>
                       </td>
                       <td className="px-6 py-4 text-secondary">

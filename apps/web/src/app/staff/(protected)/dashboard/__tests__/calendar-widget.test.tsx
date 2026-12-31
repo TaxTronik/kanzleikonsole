@@ -38,7 +38,7 @@ describe('Dashboard-Kalender', () => {
       expect.objectContaining({
         where: expect.objectContaining({
           status: { not: 'CANCELLED' },
-          OR: [{ clientId: null }, { client: clientAccess }],
+          OR: [{ clientId: null }, { clientId: { in: ['client-1'] } }],
         }),
       }),
     );

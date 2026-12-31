@@ -77,7 +77,10 @@ vi.mock('@/server/auth/rbac', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/server/auth/rbac')>()),
   canWriteClientTx: async () => false,
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: async () => ({}) }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: async () => ({}) }));
+vi.mock('@/server/settings/portal-module-page', () => ({
+  requirePortalModulePage: async () => ({}),
+}));
 
 import { PageNotFound } from '@/components/shown-client';
 

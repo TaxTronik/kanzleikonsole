@@ -83,6 +83,7 @@ test_refs:
   - apps/web/src/server/dsgvo/__tests__/client-retention.test.ts
   - apps/worker/src/jobs/__tests__/risk-analyse-llm.test.ts
   - packages/db/src/__tests__/risk-archive-consistency.test.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 feature_refs:
   - docs/anwenderdoku/subsumtion-tcms-quantenlos.md
   - docs/assurance/known-limits.md
@@ -98,7 +99,6 @@ tags:
   - snapshot
   - object-lock
   - nachweis
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # RISK-ARCHIVE-SNAPSHOT-001 — Subsumtionsstand als geschützten Snapshot archivieren und Änderungen begrenzen

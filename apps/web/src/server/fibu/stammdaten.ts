@@ -27,7 +27,18 @@ import { ActionError } from '@/server/actions/action-error';
 
 export type FibuStammdaten = z.output<typeof MandantStammdatenBodySchema>;
 
-/** Mandant nicht übertragbar (anonymisiert, nicht zugelassen, Name passt nicht zum Vertrag). */
+/** Mandant ohne GwG-Freigabe: fibu bekommt seine Stammdaten erst danach (GWG-ACTIVATION-GATE-001). */
+export class FibuGwgAusstehendFehler extends ActionError {
+  constructor() {
+    super(
+      'Die GwG-Prüfung dieses Mandanten steht aus. Die Buchhaltung lässt sich erst nach der ' +
+        'GwG-Freigabe einrichten.',
+    );
+    this.name = 'FibuGwgAusstehendFehler';
+  }
+}
+
+/** Mandant nicht übertragbar (nicht vorhanden, anonymisiert, Name passt nicht zum Vertrag). */
 export class FibuStammdatenFehler extends ActionError {
   constructor() {
     super(
@@ -44,10 +55,11 @@ export async function fibuStammdatenTx(
   mandantId: string,
 ): Promise<FibuStammdaten> {
   const mandant = await tx.client.findFirst({
-    where: { id: mandantId, tenantId, allowActive: true, anonymizedAt: null },
-    select: { name: true },
+    where: { id: mandantId, tenantId, anonymizedAt: null },
+    select: { name: true, allowActive: true },
   });
   if (!mandant) throw new FibuStammdatenFehler();
+  if (!mandant.allowActive) throw new FibuGwgAusstehendFehler();
   const verbindungen = await tx.clientTaxRegistration.findMany({
     where: { tenantId, clientId: mandantId, archivedAt: null },
     select: { stateCode: true },

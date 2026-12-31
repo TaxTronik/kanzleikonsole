@@ -6,17 +6,31 @@ import { noticeDecisionSnapshot, validInteractionResponse } from '@/server/workf
 import { notify } from '@/server/notifications/service';
 import { checkPortalWriteLimit } from '@/server/rate-limit';
 import { createHash } from 'node:crypto';
-import type { ClientInteraction } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
 import type { PortalCtx } from '@/server/actions/portal-action';
 import { audit } from '@/server/actions/audit';
 import { formEntries } from '@/server/actions/form-data';
 import { readInstanzNameTx } from '@/server/settings/instanz-name';
 
+const INTERACTION_SELECT = {
+  id: true,
+  kind: true,
+  status: true,
+  clientId: true,
+  contactId: true,
+  sourceId: true,
+  requestId: true,
+  revision: true,
+  snapshot: true,
+  expiresAt: true,
+} satisfies Prisma.ClientInteractionSelect;
+type InteractionRow = Prisma.ClientInteractionGetPayload<{ select: typeof INTERACTION_SELECT }>;
+
 async function assertNoticeInteractionCurrentTx(
   tx: TxClient,
   g: PortalCtx,
-  row: ClientInteraction,
+  row: InteractionRow,
 ): Promise<void> {
   if (row.kind !== 'NOTICE') return;
   await assertModuleEnabledTx(tx, g.tenantId, 'taxNotices');
@@ -24,8 +38,16 @@ async function assertNoticeInteractionCurrentTx(
   await tx.$queryRaw`SELECT app.portal_lock_notice(${row.id}::uuid)::text`;
   const notice = await tx.taxNotice.findUnique({
     where: { id: row.sourceId },
-    include: {
-      document: { include: { versions: { orderBy: { versionNo: 'desc' }, take: 1 } } },
+    select: {
+      status: true,
+      updatedAt: true,
+      document: {
+        select: {
+          sharedWithClientAt: true,
+          deletedAt: true,
+          versions: { orderBy: { versionNo: 'desc' }, take: 1, select: { id: true } },
+        },
+      },
     },
   });
   if (
@@ -44,7 +66,7 @@ async function assertNoticeInteractionCurrentTx(
 async function notifyInteractionResponseTx(
   tx: TxClient,
   g: PortalCtx,
-  row: ClientInteraction,
+  row: InteractionRow,
   response: string,
 ): Promise<void> {
   if (!(row.kind === 'NOTICE' || Number(response) <= 2)) return;
@@ -79,8 +101,11 @@ export async function respondInteractionAction(data: FormData) {
     async (tx, g) => {
       if (!(await checkPortalWriteLimit(g.contactId)).ok)
         throw new ActionError('Zu viele Aktionen. Bitte später erneut versuchen.');
-      await tx.$queryRaw`SELECT id FROM client_interaction WHERE id=${parsed.data.id}::uuid FOR UPDATE`;
-      const row = await tx.clientInteraction.findUnique({ where: { id: parsed.data.id } });
+      await tx.$queryRaw`SELECT id FROM public.client_interaction WHERE id=${parsed.data.id}::uuid FOR UPDATE`;
+      const row = await tx.clientInteraction.findUnique({
+        where: { id: parsed.data.id },
+        select: INTERACTION_SELECT,
+      });
       if (!row || row.contactId !== g.contactId || row.clientId !== g.clientId)
         throw new ActionError('Anfrage nicht gefunden.');
       await assertModuleEnabledTx(
@@ -92,7 +117,7 @@ export async function respondInteractionAction(data: FormData) {
         throw new ActionError(
           `Anfrage ist nicht mehr offen. Bitte kontaktieren Sie ${await readInstanzNameTx(tx, g.tenantId)}.`,
         );
-      await tx.$queryRaw`SELECT id FROM request WHERE id=${row.requestId}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM public.request WHERE id=${row.requestId}::uuid FOR UPDATE`;
       const request = await tx.request.findUnique({
         where: { id: row.requestId },
         select: { status: true },

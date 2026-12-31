@@ -2,40 +2,33 @@
 //
 // Ansprechpartner anlegen und Login-Link senden gegen PostgreSQL (Rolle
 // taxtronik_app): echte Actions der Mandantenakte und des Onboarding-Assistenten
-// samt echter Versanddrossel. Ersetzt sind Sitzung samt Widerruf, Mailversand,
-// Redis (zählender Ersatz), next/cache und Logger.
+// samt echter Versanddrossel. Ersetzt sind Sitzung samt Widerruf, next/cache, Logger und
+// der Worker: Der Anstoß setzt den Ausgang (der Versand selbst: login-link-db.test.ts).
 //
 // Die Kanzlei erfährt, ob ein Link versendet wurde. Ein vorhandener
 // Ansprechpartner wird nur nach Bestätigung geändert oder reaktiviert.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
+import { withEmptyContext } from '@taxtronik/db/tenant-context';
 import { formRevision } from '@/server/actions/form-revision';
 import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const m = vi.hoisted(() => ({
   session: null as unknown,
   ziel: null as string | null,
-  sendTemplateMail: vi.fn(),
-  zaehler: new Map<string, number>(),
+  worker: vi.fn(),
+  workerAktiv: vi.fn(),
 }));
 
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
-vi.mock('@/server/redis', () => ({
-  getRedis: () => ({
-    eval: async (_skript: string, _anzahl: number, schluessel: string, fenster: string) => {
-      const anzahl = (m.zaehler.get(schluessel) ?? 0) + 1;
-      m.zaehler.set(schluessel, anzahl);
-      return [anzahl, Number(fenster)];
-    },
-  }),
-}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => m.session }));
-vi.mock('@/server/auth/revocation', () => ({ revokeAllSessions: vi.fn() }));
-vi.mock('@/server/mail/dispatch', () => ({ sendTemplateMail: m.sendTemplateMail }));
+vi.mock('@/server/mail/kick', () => ({ kickJob: m.worker }));
+vi.mock('@/server/jobs/worker-aktiv', () => ({ workerIsActive: m.workerAktiv }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
 vi.mock('next/navigation', () => ({
   redirect: (path: string) => {
@@ -61,14 +54,24 @@ dbSuite('Ansprechpartner einladen (PostgreSQL)', () => {
   let tenantId = '';
   let clientId = '';
 
+  /** Was der Worker aus dem nächsten Auftrag dieser Kanzlei macht. */
+  const workerMeldet = (status: 'SENT' | 'FAILED') =>
+    m.worker.mockReset().mockImplementation(async () => {
+      await owner.loginLinkRequest.updateMany({
+        where: { tenantId, status: 'QUEUED' },
+        data: { status, startedAt: new Date() },
+      });
+    });
+
   beforeAll(async () => {
     db = await import('@taxtronik/db');
-    owner = db.prismaOwner;
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
   });
 
   // Eigene Kanzlei je Fall: Die Versanddrossel zählt je Kanzlei und Adresse.
   beforeEach(async () => {
-    m.sendTemplateMail.mockReset().mockResolvedValue({ ok: true, sentViaTemplate: false });
+    m.workerAktiv.mockReset().mockResolvedValue(true);
+    workerMeldet('SENT');
     tenantId = (
       await owner.tenant.create({
         data: { slug: `einladung-${randomUUID()}`, name: 'Kanzlei Beispiel' },
@@ -141,7 +144,7 @@ dbSuite('Ansprechpartner einladen (PostgreSQL)', () => {
   };
   const kontakt = () =>
     owner.clientContact.findFirstOrThrow({ where: { tenantId, clientId, email: EMAIL } });
-  const links = () => owner.magicLink.count({ where: { tenantId } });
+  const auftraege = () => owner.loginLinkRequest.findMany({ where: { tenantId } });
   const letztesEreignis = (action: string) =>
     owner.auditLog.findFirstOrThrow({
       where: { tenantId, action },
@@ -165,17 +168,48 @@ dbSuite('Ansprechpartner einladen (PostgreSQL)', () => {
   describe('Ergebnis des Versands', () => {
     it('meldet den versendeten Link und beim nächsten Versuch die Wartezeit', async () => {
       expect(await einladen({ sendInvite: '1' })).toMatchObject({ ok: true, loginLink: 'sent' });
-      expect(m.sendTemplateMail).toHaveBeenCalledTimes(1);
-      expect(await links()).toBe(1);
-
       const { id } = await kontakt();
+      const beauftragt = await auftraege();
+      expect(beauftragt).toMatchObject([{ contactId: id, email: EMAIL, withoutIp: false }]);
+      expect(m.worker).toHaveBeenCalledExactlyOnceWith('loginLinkDeliver');
+
       expect(await sendLoginLinkAction({ contactId: id, clientId })).toMatchObject({
         ok: false,
         errorCode: 'RATE_LIMITED',
         error: expect.stringMatching(/Minute/),
       });
-      expect(m.sendTemplateMail).toHaveBeenCalledTimes(1);
-      expect(await links()).toBe(1);
+      expect(await auftraege()).toEqual(beauftragt);
+      expect(m.worker).toHaveBeenCalledTimes(1);
+
+      // Nach einer Minute ist der nächste Link möglich.
+      await owner.loginLinkRequest.updateMany({
+        where: { tenantId },
+        data: { createdAt: new Date(Date.now() - 61_000) },
+      });
+      expect(await sendLoginLinkAction({ contactId: id, clientId })).toEqual({
+        ok: true,
+        loginLink: 'sent',
+      });
+    });
+
+    it('teilt die Wartezeit mit der Anmeldung im Portal', async () => {
+      const { id } = await vorhanden();
+      const { slug } = await owner.tenant.findUniqueOrThrow({ where: { id: tenantId } });
+      await withEmptyContext(
+        (tx) =>
+          tx.$executeRaw`SELECT app.portal_login_link_request(${slug}, ${EMAIL.toUpperCase()}, NULL, true)`,
+      );
+      expect(await sendLoginLinkAction({ contactId: id, clientId })).toMatchObject({
+        errorCode: 'RATE_LIMITED',
+      });
+      expect(await auftraege()).toMatchObject([{ contactId: null, withoutIp: true }]);
+    });
+
+    it('meldet ohne laufenden Worker einen beauftragten, nicht versendeten Link', async () => {
+      m.worker.mockReset();
+      m.workerAktiv.mockResolvedValue(false);
+      expect(await einladen({ sendInvite: '1' })).toMatchObject({ ok: true, loginLink: 'pending' });
+      expect(await auftraege()).toMatchObject([{ status: 'QUEUED' }]);
     });
 
     it('meldet ohne Freigabe des Mandanten, dass kein Link versendet wurde', async () => {
@@ -189,45 +223,45 @@ dbSuite('Ansprechpartner einladen (PostgreSQL)', () => {
         ok: false,
         error: expect.stringMatching(/nicht freigegeben/),
       });
-      expect(m.sendTemplateMail).not.toHaveBeenCalled();
-      expect(await links()).toBe(0);
+      expect(m.worker).not.toHaveBeenCalled();
+      expect(await auftraege()).toEqual([]);
 
       // Der abgelehnte Versuch verbraucht die Drossel nicht.
       await owner.client.update({ where: { id: clientId }, data: { allowActive: true } });
       expect(await sendLoginLinkAction({ contactId: id, clientId })).toMatchObject({ ok: true });
-      expect(m.sendTemplateMail).toHaveBeenCalledTimes(1);
+      expect(m.worker).toHaveBeenCalledTimes(1);
     });
 
     it('meldet einen fehlgeschlagenen Mailversand', async () => {
-      m.sendTemplateMail.mockRejectedValue(new Error('SMTP nicht erreichbar'));
+      workerMeldet('FAILED');
       expect(await einladen({ sendInvite: '1' })).toMatchObject({ ok: true, loginLink: 'failed' });
-      expect(
-        await owner.notification.count({ where: { tenantId, kind: 'SYSTEM_MAIL_FAILED' } }),
-      ).toBe(1);
     });
 
     it('erwähnt ohne angeforderten Link keinen Versand', async () => {
       const ergebnis = await einladen();
       expect(ergebnis).toMatchObject({ ok: true });
       expect(ergebnis).not.toHaveProperty('loginLink');
-      expect(m.sendTemplateMail).not.toHaveBeenCalled();
+      expect(await auftraege()).toEqual([]);
     });
 
     it('sendet einem deaktivierten Ansprechpartner keinen Link', async () => {
       const { id } = await vorhanden({ active: false });
       expect(await sendLoginLinkAction({ contactId: id, clientId })).toMatchObject({ ok: false });
-      expect(m.sendTemplateMail).not.toHaveBeenCalled();
+      expect(await auftraege()).toEqual([]);
     });
 
     it.each([
-      ['sent', undefined],
-      ['failed', new Error('SMTP nicht erreichbar')],
-    ])('nennt im Assistenten nach der Weiterleitung den Ausgang %s', async (ausgang, fehler) => {
-      if (fehler) m.sendTemplateMail.mockRejectedValue(fehler);
-      expect(await imAssistenten({ sendPortalInvite: 'on' })).toBe(
-        `/staff/clients/onboarding/${clientId}?step=gwg&loginLink=${ausgang}`,
-      );
-    });
+      ['sent', 'SENT'],
+      ['failed', 'FAILED'],
+    ] as const)(
+      'nennt im Assistenten nach der Weiterleitung den Ausgang %s',
+      async (ausgang, status) => {
+        workerMeldet(status);
+        expect(await imAssistenten({ sendPortalInvite: 'on' })).toBe(
+          `/staff/clients/onboarding/${clientId}?step=gwg&loginLink=${ausgang}`,
+        );
+      },
+    );
 
     it('nennt im Assistenten eine seit dem Öffnen entzogene Freigabe', async () => {
       await owner.client.update({ where: { id: clientId }, data: { allowActive: false } });
@@ -239,6 +273,83 @@ dbSuite('Ansprechpartner einladen (PostgreSQL)', () => {
       expect(await imAssistenten({ prefilledContactId: id, prefilledRevision })).toBe(
         `/staff/clients/onboarding/${clientId}?step=gwg`,
       );
+    });
+  });
+
+  describe('Auftrag in der Datenbank', () => {
+    const beauftrage = (ctx: Parameters<typeof db.withTenantContext>[0], contactId: string) =>
+      db.withTenantContext(
+        ctx,
+        (tx) => tx.$queryRaw<{ outcome: string; request_id: string | null }[]>`
+          SELECT * FROM app.login_link_request_for_contact(${contactId}::uuid)`,
+      );
+    const stand = (ctx: Parameters<typeof db.withTenantContext>[0], requestId: string) =>
+      db.withTenantContext(
+        ctx,
+        async (tx) =>
+          (
+            await tx.$queryRaw<{ status: string | null }[]>`
+              SELECT app.login_link_request_status(${requestId}::uuid) AS status`
+          )[0]!.status,
+      );
+    const person = async (rolle: 'ADMIN' | 'EMPLOYEE', kanzlei = tenantId) => {
+      const { id } = await owner.staffUser.create({
+        data: {
+          tenantId: kanzlei,
+          email: `${randomUUID()}@example.test`,
+          fullName: 'Paul Probe',
+          passwordHash: 'unused',
+          roles: { create: [{ role: rolle }] },
+        },
+      });
+      return { tenantId: kanzlei, actorId: id, actorType: 'STAFF' as const };
+    };
+
+    it('nimmt nur Personen mit Zugriff auf den Mandanten an', async () => {
+      const { id } = await vorhanden();
+      await owner.client.update({ where: { id: clientId }, data: { vertraulich: true } });
+      const angestellte = await person('EMPLOYEE');
+      const { id: fremdeKanzlei } = await owner.tenant.create({
+        data: { slug: `einladung-${randomUUID()}`, name: 'Kanzlei Probe' },
+      });
+      tenantIds.push(fremdeKanzlei);
+      for (const ctx of [
+        angestellte,
+        await person('ADMIN', fremdeKanzlei),
+        { tenantId, actorId: null, actorType: 'SYSTEM' as const },
+        { tenantId, actorId: id, actorType: 'CLIENT_CONTACT' as const },
+      ]) {
+        await dbAbgewiesen(beauftrage(ctx, id), {
+          sqlState: '42501',
+          meldung: 'Kein Zugriff auf den Ansprechpartner',
+        });
+      }
+      const leitung = await person('ADMIN');
+      await dbAbgewiesen(beauftrage(leitung, randomUUID()), {
+        sqlState: '42501',
+        meldung: 'Kein Zugriff auf den Ansprechpartner',
+      });
+      expect(await auftraege()).toEqual([]);
+
+      await owner.clientResponsibility.create({
+        data: { tenantId, clientId, staffId: angestellte.actorId, role: 'HAUPTBEARBEITER' },
+      });
+      expect(await beauftrage(angestellte, id)).toMatchObject([{ outcome: 'QUEUED' }]);
+    });
+
+    it('nennt den Stand nur der Kanzlei und nur für ihre eigenen Aufträge', async () => {
+      const { id } = await vorhanden();
+      const leitung = await person('ADMIN');
+      const [auftrag] = await beauftrage(leitung, id);
+      const requestId = auftrag!.request_id!;
+      expect(await stand(leitung, requestId)).toBe('QUEUED');
+      expect(await stand({ ...leitung, tenantId: randomUUID() }, requestId)).toBeNull();
+      expect(
+        await stand({ tenantId, actorId: id, actorType: 'CLIENT_CONTACT' }, requestId),
+      ).toBeNull();
+      // Was das Portal angefordert hat, bleibt ohne Auskunft (S-09).
+      await owner.loginLinkRequest.update({ where: { id: requestId }, data: { contactId: null } });
+      expect(await stand(leitung, requestId)).toBeNull();
     });
   });
 

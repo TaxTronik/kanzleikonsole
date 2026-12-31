@@ -5,7 +5,7 @@ import { normalizeCountryIso } from '@/lib/countries';
 
 const GWG_RELEVANT_FIELDS = ['name', 'kind', 'street', 'postalCode', 'city', 'countryIso'] as const;
 
-export type GwgRelevantField = (typeof GWG_RELEVANT_FIELDS)[number];
+type GwgRelevantField = (typeof GWG_RELEVANT_FIELDS)[number];
 type MasterData = Partial<Record<GwgRelevantField, string | null>>;
 
 function comparable(field: GwgRelevantField, value: string | null | undefined): string | null {

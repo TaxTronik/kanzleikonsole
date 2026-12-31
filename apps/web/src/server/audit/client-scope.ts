@@ -15,7 +15,7 @@
 
 import { Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
-import type { ClientAccessWhere } from '@/server/auth/client-access-filter';
+import { clientsAmong, type ClientAccessWhere } from '@/server/auth/client-access-filter';
 import { isUuid } from '@/lib/uuid';
 
 /** Ressourcenarten, die wie ihre Tabelle heißen und dort `client_id` führen. */
@@ -81,6 +81,8 @@ const UEBER_BEZUG: Record<string, Prisma.Sql> = {
       SELECT id, gwg_check_id FROM gwg_beneficial_owner
       UNION ALL SELECT id, gwg_check_id FROM gwg_representative
     ) p JOIN gwg_check c ON c.id = p.gwg_check_id`,
+  payroll_attachment: Prisma.sql`SELECT a.id, i.client_id FROM payroll_attachment a
+    JOIN payroll_intake i ON i.id = a.intake_id`,
   request_internal_comment: Prisma.sql`SELECT k.id, r.client_id FROM request_internal_comment k
     JOIN request r ON r.id = k.request_id`,
   request_response: Prisma.sql`SELECT a.id, r.client_id FROM request_response a
@@ -162,6 +164,16 @@ const NICHT_FESTSTELLBAR: ReadonlySet<string> = new Set([
   'n8n_delivery',
   'n8n_outbox',
 ]);
+
+/**
+ * Alle Ressourcenarten für die Auswahl der Protokollseite. Nicht aus den Einträgen gelesen: Deren Art
+ * wählt ein übernommenes Portal frei, und löschen lässt sich keiner (docs/adr/0027).
+ */
+export const RESSOURCENARTEN: readonly string[] = [
+  ...MANDANTENBEZOGENE_ARTEN,
+  ...OHNE_MANDANT,
+  ...NICHT_FESTSTELLBAR,
+].sort();
 
 /** Zuordnung einer Ressourcenart; `null` = in keiner Liste (Guard-Test). */
 export function auditClientScopeKind(
@@ -277,7 +289,7 @@ export async function visibleAuditIdsTx(
       ? []
       : (
           await tx.client.findMany({
-            where: { AND: [{ id: { in: clientIds } }, access] },
+            where: clientsAmong(clientIds, access),
             select: { id: true },
           })
         ).map((client) => client.id),

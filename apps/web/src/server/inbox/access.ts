@@ -1,5 +1,4 @@
 import type { TxClient } from '@taxtronik/db';
-import { filterStaffAccessClientTx } from '@taxtronik/db/staff-client-access';
 import { readTenantSettingValue } from '@taxtronik/db/tenant-settings';
 import type { StaffSession } from '@/server/auth/staff';
 import { ActionError, assertClientAccessTx } from '@/server/auth/rbac';
@@ -95,36 +94,4 @@ export async function assertStaffInboxClientTx(
   if (!client) throw new ActionError('Das Mandat ist nicht aktiv.');
 }
 
-/**
- * Eine Zuweisung erweitert nie den Mandantenzugriff. Neben aktiver Identitaet
- * und Inbox-Recht gilt deshalb fuer den Zielmitarbeiter die aktuelle
- * OPEN/RESTRICTED-/Vertraulich-Policy des Mandanten.
- */
-export async function eligibleInboxStaffIdsTx(
-  tx: TxClient,
-  tenantId: string,
-  clientId: string,
-  candidateIds: readonly string[],
-): Promise<Set<string>> {
-  const unique = [...new Set(candidateIds)].filter(Boolean);
-  if (unique.length === 0) return new Set();
-
-  const staff = await tx.staffUser.findMany({
-    where: {
-      tenantId,
-      id: { in: unique },
-      active: true,
-      OR: [
-        { permissions: { some: { permission: 'PORTAL_INBOX_MANAGE' } } },
-        { roles: { some: { role: { in: ['ADMIN', 'PARTNER'] } } } },
-      ],
-    },
-    select: { id: true },
-  });
-  return filterStaffAccessClientTx(
-    tx,
-    tenantId,
-    staff.map((entry) => entry.id),
-    clientId,
-  );
-}
+export { eligibleInboxStaffIdsTx } from '@taxtronik/db/inbox-staff';

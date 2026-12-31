@@ -35,6 +35,10 @@ Durchsetzung) — werden im Admin-Bereich angezeigt.
 
 ## Setup
 
+Schlüssel und Token erzeugt der Lizenzgeber auf einem Entwicklungsrechner mit
+ausgechecktem Repository und installierten Abhängigkeiten, nicht auf dem Server der Kanzlei;
+dort gibt es weder pnpm noch den privaten Schlüssel.
+
 ### Variante 1: Eigene Lizenz für eine einzelne Installation
 
 ```bash

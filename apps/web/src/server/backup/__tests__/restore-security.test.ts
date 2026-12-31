@@ -12,7 +12,9 @@ import {
   assertRestoreRolesPresent,
   assertRestoreTargetSecurity,
   CANONICAL_ROLE_SETTINGS,
+  RESET_ROLE_SETTINGS_STATEMENT,
   RESTORE_GATE_LATER_TABLES,
+  REVOKE_TEMPORARY_STATEMENT,
 } from '@taxtronik/db/restore-security';
 
 const ACL_SELECT = "SELECT concat_ws('|',";
@@ -47,7 +49,14 @@ function aclInvariants(source: string, end: string): string[] {
 /** B6: Ergebnis der Owner-Rollen-Probe eines sicheren Ziels (läuft zuerst). */
 const OWNER_OK = [{ roleSafe: true, grantsPresent: true, writeLocks: true }];
 /** Welle 15: pg_db_role_setting der Ziel-DB mit genau den kanonischen Einstellungen. */
-const ROLE_SETTINGS_OK = [{ role: 'taxtronik_app', setting: 'lock_timeout=5s' }];
+const ROLE_SETTINGS_OK = [
+  { role: 'taxtronik_app', setting: 'lock_timeout=5s' },
+  { role: 'taxtronik_portal', setting: 'lock_timeout=5s' },
+  { role: 'taxtronik_portal', setting: 'idle_in_transaction_session_timeout=4s' },
+  { role: 'taxtronik_portal', setting: 'transaction_timeout=20s' },
+];
+/** Ergebnis der Portalrollen-Probe eines sicheren Ziels (läuft zuletzt). */
+const PORTAL_OK = [{ roleSafe: true, grantsPresent: true, locked: true }];
 /** Tabellen späterer Migrationen, hier alle vorhanden und im Ledger angewendet. */
 const LATER_TABLES_OK = RESTORE_GATE_LATER_TABLES.map(({ table }) => ({
   table,
@@ -76,15 +85,15 @@ const TCMS_OWNER_ONLY = [
   "(NOT has_table_privilege('taxtronik_app', to_regclass('public.tcms_nachricht_zustellung'), 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
 ];
 
-/** kk-tcms-s10nach: Meldevorgänge des Portals – die App-Rolle liest und schreibt, mehr nicht. */
+/** Meldevorgänge des Portals – die App-Rolle liest und schreibt, mehr nicht. */
 const TCMS_PORTAL_REPORT_DML_ONLY =
   "(NOT has_table_privilege('taxtronik_app', to_regclass('public.tcms_portal_report'), 'TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))";
 
-/** RT3D-K-01 (kk-tcms-fix5): Verweise des Tax-CMS – nie gelöscht, nur freigegeben. */
+/** RT3D-K-01: Verweise des Tax-CMS – nie gelöscht, nur freigegeben. */
 const TCMS_REFERENCE_NO_DELETE =
   "(NOT has_table_privilege('taxtronik_app', to_regclass('public.tcms_document_reference'), 'DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))";
 
-/** RT3D-K-01 (kk-tcms-fix5): Object-Lock-Stand gebundener GwG-Belege, nur für den Worker. */
+/** RT3D-K-01: Object-Lock-Stand gebundener GwG-Belege, nur für den Worker. */
 const GWG_OBJECT_LOCK_OWNER_ONLY =
   "(NOT has_table_privilege('taxtronik_app', to_regclass('public.gwg_object_lock_extension'), 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))";
 
@@ -165,13 +174,18 @@ describe('Restore security probe failures', () => {
   });
 
   it('accepts exactly 41 satisfied invariants with a safe owner role and a non-empty RLS inventory', async () => {
-    const probe = probeReturning(OWNER_OK, ROLE_SETTINGS_OK, LATER_TABLES_OK, ALL_41, [
-      { checked: 3, violations: 0 },
-    ]);
+    const probe = probeReturning(
+      OWNER_OK,
+      ROLE_SETTINGS_OK,
+      LATER_TABLES_OK,
+      ALL_41,
+      [{ checked: 3, violations: 0 }],
+      PORTAL_OK,
+    );
     await expect(
       assertRestoreTargetSecurity('postgresql://synthetic/test', probe.factory),
     ).resolves.toBeUndefined();
-    expect(probe.queryRaw).toHaveBeenCalledTimes(5);
+    expect(probe.queryRaw).toHaveBeenCalledTimes(6);
     const ownerSql = (probe.queryRaw.mock.calls[0]?.[0] as TemplateStringsArray).join(' ');
     expect(ownerSql).toContain("r.rolname = 'taxtronik_owner'");
     const settingsSql = (probe.queryRaw.mock.calls[1]?.[0] as TemplateStringsArray).join(' ');
@@ -179,13 +193,33 @@ describe('Restore security probe failures', () => {
     expect(settingsSql).toContain('pg_catalog.current_database()');
   });
 
+  it.each([
+    [[], /Portalrolle taxtronik_portal fehlt/],
+    [[{ ...PORTAL_OK[0], roleSafe: false }], /besitzt Clusterrechte/],
+    [[{ ...PORTAL_OK[0], grantsPresent: false }], /ohne die Grants der Migration 20261231100300/],
+    [[{ ...PORTAL_OK[0], locked: null }], /erreicht verschlossene Tabellen/],
+    [[PORTAL_OK[0], PORTAL_OK[0]], /besitzt Clusterrechte/],
+  ])('rejects an unsafe or missing portal role: %j', async (portalRows, message) => {
+    const probe = probeReturning(
+      OWNER_OK,
+      ROLE_SETTINGS_OK,
+      LATER_TABLES_OK,
+      ALL_41,
+      [{ checked: 3, violations: 0 }],
+      portalRows,
+    );
+    const failure = assertRestoreTargetSecurity('postgresql://synthetic/test', probe.factory);
+    await expect(failure).rejects.toThrow(message);
+    await expect(failure).rejects.toThrow('Dienste nicht starten');
+  });
+
   // Welle 15: Rolleneinstellungen liegen nicht im Dump; das Gate verlangt genau
-  // den kanonischen Satz für taxtronik_app und taxtronik_owner.
+  // den kanonischen Satz für die Dienstrollen.
   it.each([
     [[], /fehlend: taxtronik_app lock_timeout=5s/],
     [
       [{ role: 'taxtronik_app', setting: 'lock_timeout=10s' }],
-      /fehlend: taxtronik_app lock_timeout=5s; abweichend oder zusätzlich: taxtronik_app lock_timeout=10s/,
+      /fehlend: taxtronik_app lock_timeout=5s, taxtronik_portal lock_timeout=5s, .*; abweichend oder zusätzlich: taxtronik_app lock_timeout=10s/,
     ],
     [
       [...ROLE_SETTINGS_OK, { role: 'taxtronik_owner', setting: 'lock_timeout=5s' }],
@@ -207,6 +241,7 @@ describe('Restore security probe failures', () => {
       LATER_TABLES_OK,
       ALL_41,
       [{ checked: 3, violations: 0 }],
+      PORTAL_OK,
     );
     await expect(
       assertRestoreTargetSecurity('postgresql://synthetic/test', probe.factory),
@@ -223,9 +258,14 @@ describe('Restore security probe failures', () => {
     const run = (count: number) =>
       assertRestoreTargetSecurity(
         'postgresql://synthetic/test',
-        probeReturning(OWNER_OK, ROLE_SETTINGS_OK, older, acl(count), [
-          { checked: 3, violations: 0 },
-        ]).factory,
+        probeReturning(
+          OWNER_OK,
+          ROLE_SETTINGS_OK,
+          older,
+          acl(count),
+          [{ checked: 3, violations: 0 }],
+          PORTAL_OK,
+        ).factory,
       );
     await expect(run(39)).resolves.toBeUndefined();
     await expect(run(38)).rejects.toThrow('Dienste nicht starten');
@@ -272,9 +312,16 @@ describe('Restore security probe failures', () => {
 });
 
 describe('Restore roles before pg_restore (B6)', () => {
-  const SAFE = { appPresent: true, appSafe: true, ownerPresent: true, ownerSafe: true };
+  const SAFE = {
+    appPresent: true,
+    appSafe: true,
+    ownerPresent: true,
+    ownerSafe: true,
+    portalPresent: true,
+    portalSafe: true,
+  };
 
-  it('accepts safe app and owner roles', async () => {
+  it('accepts safe app, owner and portal roles', async () => {
     const probe = probeReturning([SAFE]);
     await expect(
       assertRestoreRolesPresent('postgresql://synthetic/test', probe.factory),
@@ -296,6 +343,11 @@ describe('Restore roles before pg_restore (B6)', () => {
     ],
     [[{ ...SAFE, ownerSafe: false }], /taxtronik_owner \(S-01\) besitzt unzulässige/],
     [[{ ...SAFE, ownerSafe: null }], /taxtronik_owner \(S-01\) besitzt unzulässige/],
+    [
+      [{ ...SAFE, portalPresent: false, portalSafe: false }],
+      /taxtronik_portal existiert nicht.*TAXTRONIK_PORTAL_PASSWORD/,
+    ],
+    [[{ ...SAFE, portalSafe: false }], /taxtronik_portal besitzt unzulässige/],
     [[SAFE, SAFE], /taxtronik_app existiert nicht oder besitzt/],
   ])('stops before pg_restore: %j', async (rows, message) => {
     const probe = probeReturning(rows);
@@ -391,7 +443,7 @@ describe('Canonical role settings before pg_restore (Welle 15)', () => {
     await expect(
       applyCanonicalRoleSettings('postgresql://synthetic/test', target.factory),
     ).resolves.toEqual([]);
-    expect(target.executeRawUnsafe).not.toHaveBeenCalled();
+    expect(target.executeRawUnsafe.mock.calls).toEqual([[REVOKE_TEMPORARY_STATEMENT]]);
     expect(target.disconnect).toHaveBeenCalledOnce();
   });
 
@@ -399,8 +451,9 @@ describe('Canonical role settings before pg_restore (Welle 15)', () => {
     const target = writer([], ROLE_SETTINGS_OK);
     await expect(
       applyCanonicalRoleSettings('postgresql://synthetic/test', target.factory),
-    ).resolves.toEqual(['taxtronik_app lock_timeout=5s']);
-    expect(target.executeRawUnsafe).toHaveBeenCalledOnce();
+    ).resolves.toEqual(ROLE_SETTINGS_OK.map(({ role, setting }) => `${role} ${setting}`));
+    expect(target.executeRawUnsafe).toHaveBeenCalledTimes(5);
+    expect(target.executeRawUnsafe.mock.calls[4]).toEqual([REVOKE_TEMPORARY_STATEMENT]);
     expect(target.executeRawUnsafe.mock.calls[0]?.[0]).toContain(
       "'ALTER ROLE %I IN DATABASE %I SET %I = %L', 'taxtronik_app', " +
         "pg_catalog.current_database(), 'lock_timeout', '5s'",
@@ -416,7 +469,8 @@ describe('Canonical role settings before pg_restore (Welle 15)', () => {
     await expect(
       applyCanonicalRoleSettings('postgresql://synthetic/test', extra.factory),
     ).rejects.toThrow(/zusätzlich: taxtronik_owner lock_timeout=5s.*Abbruch vor pg_restore/s);
-    expect(extra.executeRawUnsafe).not.toHaveBeenCalled();
+    expect(extra.executeRawUnsafe.mock.calls[0]).toEqual([RESET_ROLE_SETTINGS_STATEMENT]);
+    expect(extra.executeRawUnsafe.mock.calls).not.toContainEqual([REVOKE_TEMPORARY_STATEMENT]);
     expect(extra.disconnect).toHaveBeenCalledOnce();
 
     const denied = writer([]);

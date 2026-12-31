@@ -38,7 +38,6 @@ vi.mock('@/server/logger', () => ({
 }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => m.session }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: async () => m.session }));
-vi.mock('@/server/auth/revocation', () => ({ revokeAllSessions: async () => undefined }));
 vi.mock('@/server/rate-limit', async (original) => ({
   ...(await original<Record<string, unknown>>()),
   checkStaffExportLimit: async () => ({ ok: true, remaining: 1, retryAfter: 0 }),
@@ -94,7 +93,7 @@ dbSuite('Mandatsorganisation (PostgreSQL)', () => {
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
-    owner = db.prismaOwner;
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({
         data: { slug: `mandatsorga-${randomUUID()}`, name: 'Mandatsorganisation' },
@@ -162,7 +161,7 @@ dbSuite('Mandatsorganisation (PostgreSQL)', () => {
   const fassung = () => ({
     versionNo: 1,
     storageBucket: 'gobd',
-    storageKey: `tenants/${tenantId}/${randomUUID()}.pdf`,
+    storageKey: `tenants/${tenantId}/none/${randomUUID()}.pdf`,
     sha256: Buffer.alloc(32, 1),
     sizeBytes: 8n,
     createdById: staffId,

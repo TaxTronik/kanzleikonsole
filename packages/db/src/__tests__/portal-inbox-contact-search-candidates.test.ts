@@ -350,20 +350,24 @@ describeWithDatabase('Portal-Kandidatensuche: Datenbank', () => {
   });
 
   it('entspricht in ihren Bedingungen der Kontakt-Policy des Posteingangs', async () => {
-    // contact_inbox_client_id stützt sich auf contact_open_client_id und diese auf contact_client_id.
+    // contact_inbox_client_id stützt sich auf contact_open_client_id.
     const policy = await owner.$queryRaw<Array<{ body: string }>>`
       SELECT string_agg(pg_get_functiondef(oid), ' ') AS body FROM pg_proc
-       WHERE oid = ANY (ARRAY['app.contact_inbox_client_id()', 'app.contact_open_client_id()',
-                              'app.contact_client_id()']::regprocedure[])
+       WHERE oid = ANY (ARRAY['app.contact_inbox_client_id()',
+                              'app.contact_open_client_id()']::regprocedure[])
     `;
     const body = policy[0]!.body.replace(/\s+/g, ' ');
     for (const fragment of [
       'SELECT app.contact_open_client_id()',
-      'client.id = (SELECT app.contact_client_id())',
-      'AND client.tenant_id = app.current_tenant_id()',
-      "app.current_actor_type() = 'CLIENT_CONTACT'",
-      'contact.id = app.current_actor_id()',
-      'AND contact.tenant_id = app.current_tenant_id()',
+      'SELECT sitzung.tenant_id, sitzung.contact_id INTO kanzlei, kontakt FROM app.portal_session_current() sitzung;',
+      "ELSIF app.current_actor_type() = 'CLIENT_CONTACT' THEN",
+      'IF kontakt IS NULL THEN RETURN NULL;',
+      "kanzlei := nullif(current_setting('app.current_tenant_id', TRUE), '')::uuid;",
+      "kontakt := nullif(current_setting('app.current_actor_id', TRUE), '')::uuid;",
+      'JOIN public.client client ON client.id = contact.client_id',
+      'WHERE contact.id = kontakt',
+      'AND contact.tenant_id = kanzlei',
+      'AND client.tenant_id = kanzlei',
       'AND contact.active',
       'AND client.allow_active',
       'AND client.mandate_ended_at IS NULL',

@@ -62,6 +62,7 @@ code_refs:
   - apps/web/src/server/search/staff-candidates.ts
   - packages/db/prisma/migrations/20261228160600_kanzleisuche_nach_zugriff/migration.sql
   - packages/db/prisma/sql/functions/app.staff_search_candidates(text,text,int4,int4).sql
+  - packages/db/prisma/migrations/20261230234600_auskunft_nur_zugaengliches/migration.sql
 test_refs:
   - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/page-render.test.tsx
   - apps/e2e/tests/recent-clients-state.spec.ts
@@ -88,6 +89,7 @@ test_refs:
   - apps/web/src/__tests__/suchbegriffe-guard.test.ts
   - packages/db/src/__tests__/staff-search-candidates.test.ts
   - apps/web/src/server/search/__tests__/staff-candidates.test.ts
+  - packages/db/src/__tests__/angriff-personal-funktionen.test.ts
 feature_refs:
   - docs/development/module/zugriffsschutz.md
   - docs/development/module/portal-inbox.md
@@ -264,6 +266,11 @@ Die Suchfelddefinition ist nach Oberfläche getrennt. Portalabfragen enthalten
 nur Betreff und Mandantenname. DATEV- und Addison-Nummern werden ausschließlich
 der Staff-Abfrage hinzugefügt und können im Portal weder Treffer noch Zähler
 beeinflussen.
+
+Ungeprüfter Entwurf (29. Dezember 2026): Beide Vorauswahlfunktionen für Dokumente wenden die
+Bedingungen der Tabelle selbst an, auch für Lohnunterlagen, vertrauliche Analysen und
+Übergabeakten, und antworten keinem Prüferkonto. Zuvor filterte bei der Kanzleisuche erst die
+Anwendung die Treffer; die Vorauswahl nannte die Kennungen und verbrauchte Plätze der Seite.
 
 ## Bekannte Abweichungen und Grenzen
 

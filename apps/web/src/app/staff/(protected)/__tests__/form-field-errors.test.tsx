@@ -1,8 +1,9 @@
 // =============================================================================
 // Feldfehler in den Formularen aus Review C7: Benutzer, Telefonnotizen,
-// Dienstleister, Mandant bearbeiten, ELSTER und Wiedervorlagen. Mit einem
-// Action-Ergebnis mit `fieldErrors` zeigen sie die Zusammenfassung (Sprung zum
-// Feld) und den Fehler am Feld: `aria-invalid`, `aria-describedby` → Text.
+// Dienstleister, Mandant bearbeiten, ELSTER und Wiedervorlagen, dazu Urlaub,
+// Abwesenheit, Pendelordner und Anlieferungen. Mit einem Action-Ergebnis mit
+// `fieldErrors` zeigen sie die Zusammenfassung (Sprung zum Feld) und den Fehler
+// am Feld: `aria-invalid`, `aria-describedby` → Text.
 //
 // Ohne DOM-Testumgebung liefert ein Double von useActionState das Ergebnis der
 // letzten Übermittlung; aufklappbare Formulare (Wiedervorlagen, Cockpit-
@@ -27,6 +28,10 @@ vi.mock('react', async (importOriginal) => {
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/app/staff/(protected)/admin/users/actions', () => ({ createUserAction: vi.fn() }));
+vi.mock('@/app/staff/(protected)/absences/actions', () => ({
+  createVacationRequestAction: vi.fn(),
+  reportAbsenceAction: vi.fn(),
+}));
 vi.mock('@/app/staff/(protected)/phone-notes/actions', () => ({
   createPhoneNoteAction: vi.fn(),
 }));
@@ -38,6 +43,16 @@ vi.mock('@/app/staff/(protected)/clients/[id]/edit/actions', () => ({
   saveGwgFieldsAction: vi.fn(),
   setResponsibilitiesAction: vi.fn(),
   setMandateEndAction: vi.fn(),
+}));
+vi.mock('@/app/staff/(protected)/clients/[id]/binders/actions', () => ({
+  createBinderAction: vi.fn(),
+  updateBinderStatusAction: vi.fn(),
+  deleteBinderAction: vi.fn(),
+}));
+vi.mock('@/app/staff/(protected)/clients/[id]/handovers/actions', () => ({
+  createHandoverAction: vi.fn(),
+  updateHandoverStatusAction: vi.fn(),
+  deleteHandoverAction: vi.fn(),
 }));
 vi.mock('@/app/staff/(protected)/clients/[id]/elster/actions', () => ({
   kontoabfrageAction: vi.fn(),
@@ -51,10 +66,14 @@ vi.mock('@/app/staff/(protected)/clients/[id]/reminders/actions', () => ({
   archiveReminderAction: vi.fn(),
 }));
 
+import { AbsenceForm } from '../absences/absence-form';
+import { VacationForm } from '../absences/vacation-form';
 import { CreateUserForm } from '../admin/users/create-form';
 import { NewPhoneNoteForm } from '../phone-notes/new-form';
 import { QuickPhoneNote } from '../clients/[id]/quick-phone-note';
 import { NewProviderForm } from '../service-providers/new-form';
+import { BindersBlock } from '../clients/[id]/binders/binders-block';
+import { HandoversBlock } from '../clients/[id]/handovers/handovers-block';
 import {
   AdminFieldsForm,
   GwgFieldsForm,
@@ -139,6 +158,62 @@ describe('Feldfehler in den C7-Formularen', () => {
     expectFieldError(cockpit, 'callerName', 'Pflichtfeld.');
     expectSummaryLink(cockpit, 'qpn-caller', 'Pflichtfeld.');
     expect(cockpit).toContain('id="qpn-callerName-error"');
+  });
+
+  it('Urlaub und Abwesenheit', () => {
+    const urlaub = render(<VacationForm />, {
+      startDate: ['Bitte ein gültiges Datum angeben.'],
+      reason: ['Höchstens 1.000 Zeichen.'],
+    });
+    expectFieldError(urlaub, 'startDate', 'Bitte ein gültiges Datum angeben.');
+    expectFieldError(urlaub, 'reason', 'Höchstens 1.000 Zeichen.');
+    expectSummaryLink(urlaub, 'vac-startDate', 'Bitte ein gültiges Datum angeben.');
+    expect(control(urlaub, 'endDate')).not.toContain('aria-invalid');
+
+    // Beide Formulare stehen auf derselben Seite; gleiche Feldnamen teilen sich keine ID.
+    const abwesenheit = render(<AbsenceForm />, {
+      startDate: ['Bitte ein gültiges Datum angeben.'],
+      notes: ['Höchstens 1.000 Zeichen.'],
+    });
+    expectFieldError(abwesenheit, 'startDate', 'Bitte ein gültiges Datum angeben.');
+    expectFieldError(abwesenheit, 'notes', 'Höchstens 1.000 Zeichen.');
+    expect(urlaub).toContain('id="vac-startDate-error"');
+    expect(abwesenheit).toContain('id="absence-startDate-error"');
+  });
+
+  it.each([
+    ['Urlaub', <VacationForm key="u" />, 'vac-endDate'],
+    ['Abwesenheit', <AbsenceForm key="a" />, 'absence-endDate'],
+  ])('%s: ein Ende vor dem Beginn steht am Enddatum', (_name, formular, fieldId) => {
+    const html = render(formular, { endDate: ['Das Enddatum darf nicht vor dem Beginn liegen.'] });
+    expectFieldError(html, 'endDate', 'Das Enddatum darf nicht vor dem Beginn liegen.');
+    expectSummaryLink(html, fieldId, 'Das Enddatum darf nicht vor dem Beginn liegen.');
+    expect(control(html, 'startDate')).not.toContain('aria-invalid');
+  });
+
+  it('Pendelordner und Anlieferung: Beschriftung und Fehler an jedem Feld', () => {
+    h.openForms = true;
+    const texte = {
+      label: 'Bitte eine Bezeichnung angeben.',
+      expectedReturnAt: 'Bitte ein gültiges Datum angeben.',
+      contents: 'Höchstens 4.000 Zeichen.',
+    };
+    const { expectedReturnAt: _ohneDatum, ...anlieferung } = texte;
+    for (const [formular, prefix, meldungen] of [
+      [<BindersBlock key="p" clientId="client-1" initial={[]} />, 'binder', texte],
+      [<HandoversBlock key="a" clientId="client-1" initial={[]} />, 'handover', anlieferung],
+    ] as const) {
+      const html = render(
+        formular,
+        Object.fromEntries(Object.entries(meldungen).map(([name, text]) => [name, [text]])),
+      );
+      for (const [name, text] of Object.entries(meldungen)) {
+        expectFieldError(html, name, text);
+        expectSummaryLink(html, `${prefix}-${name}`, text);
+        expect(control(html, name)).toContain(`id="${prefix}-${name}"`);
+        expect(html).toContain(`<label class="label" for="${prefix}-${name}">`);
+      }
+    }
   });
 
   it('Dienstleister anlegen', () => {

@@ -14,15 +14,15 @@
 //     (Fremdschlüssel; Mandant ohne GwG-Belege, nur mit Superuser herstellbar –
 //     ein aktiver Mandant hat sonst immer GwG-Belege, deren Schranke vorher
 //     abweist, siehe redteam-dokumente-db.test.ts RT3B-D2).
-//   - kk-tcms-s11 (Produktentscheidung Rey Koxha, 21.10.2026): Ein GwG-Beleg
+//   - Produktentscheidung Rey Koxha, 21.10.2026: Ein GwG-Beleg
 //     mit (auch freigegebenem) Verweis gilt zugleich als steuerliche
 //     Unterlage. app.raise_tcms_gwg_evidence_retention hebt sein
 //     Aufbewahrungsende auf die GoBD-Frist der Steuerunterlage (Migration für
 //     Altbestand, Trigger bei jeder Bindung), nie herab; der Claim weist vor
 //     Ablauf dieser Frist ab, auch ohne angehobenes Aufbewahrungsende; die
 //     DB-Vernichtung entfernt freigegebene Verweise mit (Fremdschlüssel).
-// Datenbankfehler prüft die gemeinsame Prüfhilfe (testing/db-fehler.ts,
-// kk-tcms-qual): SQLSTATE, Meldung und Prisma-Code der Datenbank, nie die
+// Datenbankfehler prüft die gemeinsame Prüfhilfe (testing/db-fehler.ts):
+// SQLSTATE, Meldung und Prisma-Code der Datenbank, nie die
 // zusammengesetzte Prisma-Meldung.
 // Die Web-Suiten (Owner-/App-Rolle) belegen Aktionen, Retag und Nebenläufigkeit:
 // apps/web/src/server/tcms/__tests__/nachweis-bindung-db.test.ts.
@@ -115,7 +115,7 @@ async function dokument(
       documentId: doc.id,
       versionNo: 1,
       storageBucket: classification === 'GENERAL' ? 'general' : 'gwg',
-      storageKey: `tenants/${tenantId}/${doc.id}.pdf`,
+      storageKey: `tenants/${tenantId}/none/${doc.id}.pdf`,
       storageVersionId: 'v1',
       sha256: Buffer.alloc(32, 0x4b),
       sizeBytes: 812n,
@@ -264,7 +264,7 @@ describeWithDatabase('Bindung an das Tax-CMS in der Datenbank (RT3B-K-01)', () =
     });
 
     // Nach der Freigabe sperrt nicht mehr die Bindung, sondern die steuerliche
-    // Frist des früheren Nachweises (kk-tcms-s11: Anlage 2019 → bis 1.1.2030);
+    // Frist des früheren Nachweises (Anlage 2019 → bis 1.1.2030);
     // die Vernichtung nach Ablauf beider Fristen belegt der Test unten.
     await owner.tcmsDocumentReference.updateMany({
       where: { documentId: beleg.id },
@@ -277,7 +277,7 @@ describeWithDatabase('Bindung an das Tax-CMS in der Datenbank (RT3B-K-01)', () =
       {
         sqlState: '23514',
         meldung:
-          /^GwG-Beleg ist als Nachweis des Tax-CMS zugleich steuerliche Unterlage; deren Aufbewahrungsfrist ist nicht abgelaufen\.$/,
+          /^GwG-Beleg ist zugleich steuerliche Unterlage; deren Aufbewahrungsfrist ist nicht abgelaufen\.$/,
       },
       'Claim nach der Freigabe',
     );
@@ -307,7 +307,7 @@ describeWithDatabase('Bindung an das Tax-CMS in der Datenbank (RT3B-K-01)', () =
     );
   });
 
-  it('kk-tcms-s10nach: der Scope-Trigger sperrt den Mandanten- und Tenantwechsel auch für den Superuser', async () => {
+  it('der Scope-Trigger sperrt den Mandanten- und Tenantwechsel auch für den Superuser', async () => {
     const d = await dokument('GENERAL');
     const verknuepfung = await binden(d);
     const fremdTenant = (
@@ -371,7 +371,7 @@ describeWithDatabase('Bindung an das Tax-CMS in der Datenbank (RT3B-K-01)', () =
         INSERT INTO document_version
           (id, document_id, version_no, storage_bucket, storage_key, sha256, size_bytes,
            scan_status, created_by_id)
-        VALUES (${version}::uuid, ${dok}::uuid, 1, 'general', ${`tenants/${tenantId}/${dok}.pdf`},
+        VALUES (${version}::uuid, ${dok}::uuid, 1, 'general', ${`tenants/${tenantId}/none/${dok}.pdf`},
                 ${Buffer.alloc(32, 0x4b)}, 812, 'CLEAN', ${staffId}::uuid)`;
       await tx.$executeRaw`
         INSERT INTO tcms_document_reference
@@ -380,7 +380,7 @@ describeWithDatabase('Bindung an das Tax-CMS in der Datenbank (RT3B-K-01)', () =
         VALUES (${tenantId}::uuid, ${mandant}::uuid, ${dok}::uuid, ${version}::uuid,
                 ${Buffer.alloc(32, 0x4b)}, 'EXECUTION', 'cmvfohnegwg', ${staffId}::uuid)`;
     });
-    // kk-tcms-s10nach: Das Löschen setzt document.client_id per ON DELETE SET
+    // Das Löschen setzt document.client_id per ON DELETE SET
     // NULL; dieses Update weist zuerst der Scope-Trigger ab (Mandantenwechsel
     // eines gebundenen Dokuments).
     await erwarteBindungssperre(
@@ -414,7 +414,7 @@ describeWithDatabase('Bindung an das Tax-CMS in der Datenbank (RT3B-K-01)', () =
     expect(await owner.document.count({ where: { id: dok, clientId: mandant } })).toBe(1);
   });
 
-  it('kk-tcms-s11: GwG-Beleg mit Verweis – Aufbewahrung steigt auf die Steuerfrist, nie herab, nicht bei NULL, Vormerkung oder ohne Verweis', async () => {
+  it('GwG-Beleg mit Verweis – Aufbewahrung steigt auf die Steuerfrist, nie herab, nicht bei NULL, Vormerkung oder ohne Verweis', async () => {
     const steuerfrist = new Date('2030-01-01T00:00:00Z'); // Anlage 2019: 2019 + 10 + 1
     // Offen gebundener Altbestand: angehoben.
     const offen = await dokument('GWG_EVIDENCE');
@@ -458,7 +458,7 @@ describeWithDatabase('Bindung an das Tax-CMS in der Datenbank (RT3B-K-01)', () =
     }
   });
 
-  it('kk-tcms-s11: die Migration hebt den Altbestand an (Datenschritt der Migration 20261021150000)', async () => {
+  it('die Migration hebt den Altbestand an (Datenschritt der Migration 20261021150000)', async () => {
     const migration = readFileSync(
       new URL(
         '../../prisma/migrations/20261021150000_tcms_gwg_evidence_tax_retention/migration.sql',
@@ -484,7 +484,7 @@ describeWithDatabase('Bindung an das Tax-CMS in der Datenbank (RT3B-K-01)', () =
     expect(await aufbewahrung(ohneVerweis.id)).toEqual(new Date('2025-01-01T00:00:00Z'));
   });
 
-  it('kk-tcms-s11: die Bindung eines GwG-Belegs hebt die Aufbewahrung an (Trigger, ohne den Guard der Verknüpfung)', async () => {
+  it('die Bindung eines GwG-Belegs hebt die Aufbewahrung an (Trigger, ohne den Guard der Verknüpfung)', async () => {
     // Heute weist der Guard GwG-Belege ab; der Trigger hält die Regel für jeden
     // Pfad, der sie künftig zulässt (zurückgerollte Superuser-Transaktion).
     const beleg = await dokument('GWG_EVIDENCE');
@@ -512,7 +512,7 @@ describeWithDatabase('Bindung an das Tax-CMS in der Datenbank (RT3B-K-01)', () =
     expect(await aufbewahrung(beleg.id)).toEqual(new Date('2025-01-01T00:00:00Z'));
   });
 
-  it('kk-tcms-s11: der Claim weist einen früheren Nachweis vor Ablauf der Steuerfrist ab, auch ohne angehobenes Aufbewahrungsende', async () => {
+  it('der Claim weist einen früheren Nachweis vor Ablauf der Steuerfrist ab, auch ohne angehobenes Aufbewahrungsende', async () => {
     const beleg = await dokument('GWG_EVIDENCE');
     await altbestandBinden(beleg, { releasedAt: new Date('2024-05-01T00:00:00Z') });
     const claim = () =>
@@ -541,7 +541,7 @@ describeWithDatabase('Bindung an das Tax-CMS in der Datenbank (RT3B-K-01)', () =
       }),
       {
         sqlState: '23001',
-        meldung: /^document: GwG-Beleg mit Verweis des Tax-CMS, Aufbewahrungsende nie früher$/,
+        meldung: /^document: GwG-Beleg und steuerliche Unterlage, Aufbewahrungsende nie früher$/,
       },
       'Superuser ohne abgeschaltete Trigger',
     );
@@ -554,7 +554,7 @@ describeWithDatabase('Bindung an das Tax-CMS in der Datenbank (RT3B-K-01)', () =
       {
         sqlState: '23514',
         meldung:
-          /^GwG-Beleg ist als Nachweis des Tax-CMS zugleich steuerliche Unterlage; deren Aufbewahrungsfrist ist nicht abgelaufen\.$/,
+          /^GwG-Beleg ist zugleich steuerliche Unterlage; deren Aufbewahrungsfrist ist nicht abgelaufen\.$/,
       },
       'Claim ohne angehobenes Aufbewahrungsende',
     );
@@ -564,7 +564,7 @@ describeWithDatabase('Bindung an das Tax-CMS in der Datenbank (RT3B-K-01)', () =
     });
   });
 
-  it('kk-tcms-s11: nach Ablauf beider Fristen vernichtet die Datenbank einen früheren Nachweis samt freigegebener Verweise', async () => {
+  it('nach Ablauf beider Fristen vernichtet die Datenbank einen früheren Nachweis samt freigegebener Verweise', async () => {
     // Anlage 2014: Steuerfrist 1.1.2025, GwG-Frist (Mandatsende 2019) 1.1.2025 – beide abgelaufen.
     const beleg = await dokument('GWG_EVIDENCE', {
       createdAt: new Date('2014-03-01T00:00:00Z'),

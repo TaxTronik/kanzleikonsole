@@ -79,7 +79,7 @@ vi.mock('@/server/fibu/seite', () => ({
     art: 'MANDANT',
     akteur: { rechte: h.rechte, ltg: h.leitung },
     mandantId: id,
-    mandant: { id, name: 'Beispiel GmbH', datevNo: null },
+    mandant: { id, name: 'Beispiel GmbH' },
     session: { user: { tenantId: 'tenant-a', staffId: 'staff-a' } },
     basis: `/staff/clients/${id}/fibu`,
   }),

@@ -36,8 +36,11 @@ env:
   REDIS_URL: redis://localhost:6379
   REDIS_PASSWORD: ci-redis
   REDIS_PASSWORD_WEB: ci-redis-web
+  REDIS_PASSWORD_PORTAL: ci-redis-portal
   REDIS_PASSWORD_WORKER: ci-redis-worker
+  REDIS_PASSWORD_PORTAL_WORKER: ci-redis-portal-worker
   AUTH_SECRET: ci-auth-secret-with-at-least-thirty-two-chars
+  SECRET_BOX_KEY: ci-secret-box-key-with-at-least-thirty-two-chars
   NEXTAUTH_URL: http://localhost:3000
   NEXTAUTH_TRUST_HOST: 'true'
   TRUST_PROXY_REQUIRED: 'false'
@@ -45,8 +48,9 @@ env:
   S3_REGION: us-east-1
   S3_ACCESS_KEY: ci
   S3_SECRET_KEY: ci-secret
-  # Vier Zugaenge wie im Betrieb (infra/scripts/seaweedfs-s3.template.json).
+  # Fuenf Zugaenge wie im Betrieb (infra/scripts/seaweedfs-s3.template.json).
   S3_SECRET_KEY_WEB: ci-secret-web
+  S3_SECRET_KEY_PORTAL: ci-secret-portal
   S3_SECRET_KEY_WORKER: ci-secret-worker
   S3_SECRET_KEY_INIT: ci-secret-init
   SMTP_HOST: localhost
@@ -151,6 +155,15 @@ jobs:
 
       - name: Guard migration line endings
         run: pnpm verify:migration-line-endings
+
+      # Vorhandene Datenbanken haben veröffentlichte Migrationen mit ihrer Prüfsumme
+      # ausgeführt; eine nachträgliche Änderung bricht dort migrate:deploy ab.
+      - name: Guard veröffentlichte Migrationen
+        env:
+          FACHKATALOG_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          FACHKATALOG_PUSH_BASE: ${{ github.event.before }}
+          FACHKATALOG_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: pnpm guard:migrationen
 
       # D-01/D-07: Die Regeln des Migrations-Ledgers (bekannte Checksummen,
       # Reparaturzustaende, CRLF-Varianten) sind reine Node-Tests ohne
@@ -368,7 +381,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Schema drift check
-        # A reused shadow DB must also rebuild custom app-schema functions.
+        # A reused shadow DB must also rebuild the schemas app and portal.
         run: |
           pnpm verify:schema-drift
           pnpm verify:schema-drift
@@ -802,10 +815,18 @@ jobs:
       DATABASE_URL: postgresql://taxtronik:taxtronik@localhost:15436/taxtronik?schema=public
       DATABASE_APP_URL: postgresql://taxtronik_app:taxtronik_app@localhost:15436/taxtronik?schema=public
       REDIS_URL: redis://localhost:6379
+      # Eigenes Redis des Portals (ADR 0019), Schritt „Redis des Portals starten“.
+      E2E_PORTAL_REDIS_URL: redis://localhost:6381
       ADMIN_PASSWORD: dev-password-123
       DEV_SKIP_TOTP: 'true'
       E2E_ALLOW_DEV_SKIP_TOTP_IN_PRODUCTION: 'true'
+      # Zwei Webprozesse mit zwei Adressen wie im Betrieb (docs/adr/0027). Die Hosts
+      # müssen verschieden sein: Ports trennen Cookies nicht, und die Kanzlei
+      # antwortet unter dem Host des Portals mit 404.
       E2E_BASE_URL: http://localhost:3000
+      E2E_PORTAL_BASE_URL: http://127.0.0.1:3001
+      PORTAL_PUBLIC_URL: https://127.0.0.1:3001
+      PORTAL_AUTH_SECRET: e2e-portal-auth-secret-with-more-than-32-chars
       E2E_IDENTITY_FIXTURE_URL: http://127.0.0.1:4319
       E2E_MAILHOG_URL: http://127.0.0.1:8025
       # ELSTER-PRIVACY-NOTICE-001, FIBU-ELSTER-USTVA-001: Mit gesetzter
@@ -835,9 +856,10 @@ jobs:
       # lehnt die Dev-Defaults ci/ci-secret* ab (dev-default-secrets.json).
       S3_ACCESS_KEY: e2e-access-key
       S3_SECRET_KEY: e2e-s3-secret-with-more-than-32-chars
-      # Web-App und Worker starten mit ihren eigenen Zugängen wie im Betrieb:
+      # Kanzlei, Portal und Worker starten mit ihren eigenen Zugängen wie im Betrieb:
       # Ein fehlendes Recht fällt hier auf, nicht erst nach dem Deploy.
       S3_SECRET_KEY_WEB: e2e-s3-secret-web-with-more-than-32-chars
+      S3_SECRET_KEY_PORTAL: e2e-s3-secret-portal-with-more-than-32-chars
       S3_SECRET_KEY_WORKER: e2e-s3-secret-worker-with-more-than-32-chars
       S3_SECRET_KEY_INIT: e2e-s3-secret-init-with-more-than-32-chars
       S3_BUCKET_GOBD: gobd
@@ -863,18 +885,44 @@ jobs:
       - name: Setup (Abhängigkeiten, Prisma-Client, PostgreSQL-Client, Bootstrap)
         run: bash scripts/ci/setup.sh install prisma pg-client pg-bootstrap
 
-      # Aufträge und Zeitpläne aus BullMQ 5 unter der installierten Version.
-      # Datenbank 15 gehört dem Test; Anwendung und Specs nutzen Datenbank 0.
-      - name: Queue-Bestand aus BullMQ 5 übernehmen
+      # Kein Service-Container: Im Host-Netz des Runners belegten zwei Redis denselben
+      # Port. Der Entrypoint des Betriebs schaltete den Standardnutzer ab, mit dem Tests
+      # und Fixtures ihre Daten verwalten; ihn prüft der Release-Smoke.
+      - name: Redis des Portals starten
+        run: |
+          docker rm -f redis-portal-ci >/dev/null 2>&1 || true
+          docker run -d --name redis-portal-ci -p 6381:6379 \
+            redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe \
+            redis-server --save '' --appendonly no
+          for _ in $(seq 1 30); do
+            docker exec redis-portal-ci redis-cli ping 2>/dev/null | grep -qx PONG && exit 0
+            sleep 1
+          done
+          docker logs redis-portal-ci
+          exit 1
+
+      # Aufträge und Zeitpläne aus BullMQ 5 unter der installierten Version, Anstöße aus
+      # dem Redis des Portals und Angriffe eines übernommenen Portals auf Warteschlangen.
+      # Datenbank 15 gehört den Tests; Anwendung und Specs nutzen Datenbank 0.
+      - name: Warteschlangen und Anstöße an echtem Redis
         env:
           QUEUE_TEST_REDIS_URL: redis://localhost:6379/15
-        run: pnpm --filter @taxtronik/worker exec vitest run src/__tests__/queue-bestand.redis.test.ts
+          QUEUE_TEST_PORTAL_REDIS_URL: redis://localhost:6381/15
+        run: >-
+          pnpm --filter @taxtronik/worker exec vitest run --no-file-parallelism
+          src/__tests__/queue-bestand.redis.test.ts
+          src/__tests__/anstoesse.redis.test.ts
+          src/__tests__/angriff-portal-warteschlangen.test.ts
 
-      # Jeder Redis-Zugriff der Web-App mit ihrem eigenen Zugang (ADR 0019).
-      - name: Redis-Zugang des Webdienstes
+      # Jeder Redis-Zugriff von Kanzlei und Portal mit ihrem eigenen Zugang (ADR 0019).
+      - name: Redis-Zugänge der Webdienste
         env:
           QUEUE_TEST_REDIS_URL: redis://localhost:6379/14
-        run: pnpm --filter @taxtronik/web exec vitest run src/server/__tests__/redis-zugang.redis.test.ts
+          QUEUE_TEST_PORTAL_REDIS_URL: redis://localhost:6381/14
+        run: >-
+          pnpm --filter @taxtronik/web exec vitest run --no-file-parallelism
+          src/server/__tests__/redis-zugang.redis.test.ts
+          src/server/__tests__/angriff-portal-redis.test.ts
 
       # F6: Die fibu-Specs laufen gegen einen echten fibu-Dienst aus genau dem
       # Commit des vendorten Vertrags (Quellkanal wie Job fibu-vertrag); Skip-
@@ -919,7 +967,8 @@ jobs:
           docker create --name seaweedfs-ci \
             -p 8333:8333 -p 9333:9333 \
             -e S3_ACCESS_KEY -e S3_SECRET_KEY \
-            -e S3_SECRET_KEY_WEB -e S3_SECRET_KEY_WORKER -e S3_SECRET_KEY_INIT \
+            -e S3_SECRET_KEY_WEB -e S3_SECRET_KEY_PORTAL \
+            -e S3_SECRET_KEY_WORKER -e S3_SECRET_KEY_INIT \
             --entrypoint /usr/local/bin/taxtronik-seaweedfs-entrypoint.sh \
             chrislusf/seaweedfs:4.54@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15 \
             server -dir=/data -master.volumeSizeLimitMB=2048 \
@@ -1007,8 +1056,11 @@ jobs:
                 echo "Object-Lock $bucket: ${actual_mode}/${actual_years} Jahre"
               }
 
-              for bucket in gobd gwg general staff-private backups; do
+              for bucket in gobd gwg general staff-private eingang backups; do
                 $AWS s3api head-bucket --bucket "$bucket"
+              done
+              for bucket in general staff-private eingang; do
+                test "$($AWS s3api get-bucket-versioning --bucket "$bucket" --query Status --output text)" = Enabled
               done
               assert_lock gobd COMPLIANCE 10
               assert_lock gwg GOVERNANCE 5
@@ -1068,7 +1120,8 @@ jobs:
       # verwalteten Dienst fibu-api:3300 (packages/config, checkFibu); deshalb
       # zeigt fibu-api hier auf 127.0.0.1. Token und Schlüssel sind
       # Wegwerfwerte dieses Laufs, nur als Dateien; die Umgebung der Web-App
-      # (FIBU_DEPLOYMENT=managed, FIBU_URL, *_FILE, kid) geht nach $GITHUB_ENV.
+      # (FIBU_DEPLOYMENT=managed, FIBU_URL, *_FILE, kid) geht nach $GITHUB_ENV,
+      # der eigene Zugang des Portals als FIBU_PORTAL_*.
       - name: Start fibu (gepinnter Commit)
         run: |
           set -euo pipefail
@@ -1110,12 +1163,11 @@ jobs:
           cat lesedienst.log
           exit 1
 
-      - name: Start web app (Standalone-Server, NODE_ENV=production)
+      # Ein Build, zwei Prozesse über den Einstieg des Images (start.mjs).
+      - name: Start Kanzlei (Standalone-Server, NODE_ENV=production)
         env:
           NODE_ENV: production
-          # S-01: Owner-Client wie im Web-Container als taxtronik_owner (kein
-          # Superuser); Seeds und psql-Fixtures nutzen weiter das Job-env.
-          DATABASE_URL: postgresql://taxtronik_owner:taxtronik_owner@localhost:15436/taxtronik?schema=public
+          TAXTRONIK_PROZESS: kanzlei
           CI: 'true'
           NEXTAUTH_URL: https://localhost:3000
           TRUST_PROXY_REQUIRED: 'true'
@@ -1128,28 +1180,47 @@ jobs:
           # ELSTER-PRIVACY-NOTICE-001: Testfassung des Datenschutzhinweises;
           # absolut, weil der Standalone-Server sein Arbeitsverzeichnis wechselt.
           export ELSTER_PRIVACY_NOTICE_FILE="$PWD/apps/e2e/fixtures/elster-datenschutzhinweis-test.txt"
-          # Zugänge wie im Betrieb; Fixtures nutzen weiter den Standardnutzer.
+          # Zugänge wie im Betrieb; Fixtures nutzen weiter den Standardnutzer. Was der Job
+          # für Seeds, Portal und Worker braucht, lehnt die Kanzlei beim Start ab.
           node scripts/ci/redis-zugaenge.mjs "$REDIS_URL"
-          S3_ACCESS_KEY="$S3_ACCESS_KEY-web" S3_SECRET_KEY="$S3_SECRET_KEY_WEB" \
-          REDIS_URL="redis://web:$REDIS_PASSWORD_WEB@localhost:6379" \
-            node "$standalone/apps/web/server.js" > web.log 2>&1 &
+          node scripts/ci/redis-zugaenge.mjs "$E2E_PORTAL_REDIS_URL" portal
+          fremd=(DATABASE_URL PORTAL_AUTH_SECRET FIBU_PORTAL_ACTOR_KEY_ID
+            REDIS_PASSWORD{,_WEB,_PORTAL,_WORKER,_PORTAL_WORKER}
+            S3_SECRET_KEY_{WEB,PORTAL,WORKER,INIT})
+          env "${fremd[@]/#/-u}" \
+            S3_ACCESS_KEY="$S3_ACCESS_KEY-web" S3_SECRET_KEY="$S3_SECRET_KEY_WEB" \
+            REDIS_URL="redis://web:$REDIS_PASSWORD_WEB@localhost:6379" \
+            node "$standalone/apps/web/start.mjs" > web.log 2>&1 &
           echo $! > web.pid
+          bash scripts/ci/webdienst-bereit.sh "$E2E_BASE_URL" web
 
-          for i in {1..60}; do
-            status="$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3000/api/health || true)"
-            if [ "$status" = "200" ] || [ "$status" = "503" ]; then
-              exit 0
-            fi
-            sleep 2
-          done
-
-          cat web.log
-          exit 1
+      # Nur die Umgebung, die docker-compose.app.yml dem Dienst portal gibt, dazu die
+      # Schalter für Cookies über lokales HTTP. `env -i` hält Zugänge und Geheimnisse
+      # der Kanzlei fern; braucht das Portal eines davon, scheitert die Suite.
+      - name: Start Mandantenportal (eigene Zugänge)
+        run: |
+          env -i PATH="$PATH" HOME="$HOME" \
+            NODE_ENV=production TAXTRONIK_PROZESS=portal HOSTNAME=0.0.0.0 PORT=3001 \
+            CI=true E2E_ALLOW_DEV_SKIP_TOTP_IN_PRODUCTION=true E2E_BASE_URL="$E2E_PORTAL_BASE_URL" \
+            DATABASE_APP_URL='postgresql://taxtronik_portal:taxtronik_portal@localhost:15436/taxtronik?schema=public' \
+            REDIS_URL="redis://portal:$REDIS_PASSWORD_PORTAL@localhost:6381" \
+            AUTH_SECRET="$PORTAL_AUTH_SECRET" NEXTAUTH_TRUST_HOST=true \
+            NEXTAUTH_URL="$PORTAL_PUBLIC_URL" PORTAL_PUBLIC_URL="$PORTAL_PUBLIC_URL" \
+            TRUST_PROXY_REQUIRED=true \
+            S3_ENDPOINT="$S3_ENDPOINT" S3_REGION="$S3_REGION" S3_BUCKET_GWG="$S3_BUCKET_GWG" \
+            S3_ACCESS_KEY="$S3_ACCESS_KEY-portal" S3_SECRET_KEY="$S3_SECRET_KEY_PORTAL" \
+            FIBU_DEPLOYMENT="$FIBU_DEPLOYMENT" FIBU_URL="$FIBU_URL" \
+            FIBU_SERVICE_TOKEN_FILE="$FIBU_PORTAL_SERVICE_TOKEN_FILE" \
+            FIBU_ACTOR_PRIVATE_KEY_FILE="$FIBU_PORTAL_ACTOR_PRIVATE_KEY_FILE" \
+            FIBU_ACTOR_KEY_ID="$FIBU_PORTAL_ACTOR_KEY_ID" \
+            node apps/web/.next/standalone/apps/web/start.mjs > portal.log 2>&1 &
+          echo $! > portal.pid
+          bash scripts/ci/webdienst-bereit.sh "$E2E_PORTAL_BASE_URL" portal
 
       # E3 (Prüfbericht K-T03): Konsole-Worker wie im Betrieb, damit der
       # Belegfluss Upload → Worker (Queue fibu-belege) → fibu im E2E läuft.
-      # Dieselbe Datenbank (Owner wie die Web-App), Redis, Object Store, ClamAV
-      # und fibu-Umgebung ($GITHUB_ENV) wie die Web-App.
+      # Dieselbe Datenbank (als taxtronik_owner), Redis, Object Store, ClamAV und
+      # fibu-Umgebung ($GITHUB_ENV) wie die Kanzlei.
       - name: Start Konsole worker
         env:
           DATABASE_URL: postgresql://taxtronik_owner:taxtronik_owner@localhost:15436/taxtronik?schema=public
@@ -1157,6 +1228,7 @@ jobs:
         run: |
           S3_ACCESS_KEY="$S3_ACCESS_KEY-worker" S3_SECRET_KEY="$S3_SECRET_KEY_WORKER" \
           REDIS_URL="redis://worker:$REDIS_PASSWORD_WORKER@localhost:6379" \
+          REDIS_PORTAL_URL="redis://worker:$REDIS_PASSWORD_PORTAL_WORKER@localhost:6381" \
             pnpm --filter @taxtronik/worker start > worker.log 2>&1 &
           echo $! > worker.pid
           for i in {1..60}; do
@@ -1171,7 +1243,13 @@ jobs:
       # Proxy und Route-Handlern bleiben pfadrelativ; eine aus req.url gebaute
       # absolute Location führte den Browser auf die Bind-Adresse.
       - name: Redirects bleiben pfadrelativ (HOSTNAME=0.0.0.0)
-        run: node scripts/ci/check-redirect-locations.mjs "$E2E_BASE_URL"
+        run: node scripts/ci/check-redirect-locations.mjs "$E2E_BASE_URL" "$E2E_PORTAL_BASE_URL"
+
+      # Seiten, Routen und Server-Actions des anderen Prozesses gibt es nicht.
+      - name: Kanzlei und Portal sind getrennt
+        run: >-
+          node scripts/ci/check-prozesstrennung.mjs
+          "$E2E_BASE_URL" "$E2E_PORTAL_BASE_URL" apps/web/.next/standalone/apps/web
 
       - name: Start synthetic identity fixture
         run: |
@@ -1193,6 +1271,7 @@ jobs:
           if command -v redis-cli >/dev/null 2>&1; then
             redis-cli -h localhost FLUSHDB
           fi
+          docker exec redis-portal-ci redis-cli FLUSHDB
 
       - name: Run E2E paranoid tests
         # Playwright discovers every spec, including newly added and nested files
@@ -1214,17 +1293,19 @@ jobs:
           docker logs fibu-e2e-api 2>&1 | tail -60 || true
           docker logs fibu-e2e-worker 2>&1 | tail -60 || true
           tail -80 web.log || true
+          tail -80 portal.log || true
+          # Fehler des Workers von Anfang an: Bis zum Ende der Suite stehen sie weit vor dem Schluss.
+          grep -aE -A 9 'WARN|ERROR|FATAL' worker.log | tail -400 || true
           tail -80 worker.log || true
           tail -80 lesedienst.log || true
 
       - name: Stop SeaweedFS
         if: always()
         run: |
-          if [ -f worker.pid ]; then kill "$(cat worker.pid)" >/dev/null 2>&1 || true; fi
-          if [ -f lesedienst.pid ]; then kill "$(cat lesedienst.pid)" >/dev/null 2>&1 || true; fi
-          if [ -f identity-fixture.pid ]; then kill "$(cat identity-fixture.pid)" >/dev/null 2>&1 || true; fi
-          if [ -f elster-bridge-stub.pid ]; then kill "$(cat elster-bridge-stub.pid)" >/dev/null 2>&1 || true; fi
-          docker rm -f seaweedfs-ci >/dev/null 2>&1 || true
+          for dienst in web portal worker lesedienst identity-fixture elster-bridge-stub; do
+            if [ -f "$dienst.pid" ]; then kill "$(cat "$dienst.pid")" >/dev/null 2>&1 || true; fi
+          done
+          docker rm -f seaweedfs-ci redis-portal-ci >/dev/null 2>&1 || true
           bash scripts/fibu/e2e-dienst.sh stop || true
 
   # ===========================================================================
@@ -1416,9 +1497,10 @@ jobs:
         # (kein || true — bricht der Object-Lock, ist die Retention nicht belastbar).
         run: $COMPOSE run --rm seaweedfs-init
 
-      # Webdienst ohne Sicherungen, Worker ohne Governance-Bypass, Verwaltung
-      # der Buckets nur für die Einrichtung (DOC-OBJECT-LOCK-001). Der Lauf legt
-      # gesperrte Objekte ab; der Speicher dieses Jobs wird danach verworfen.
+      # Kanzlei ohne Sicherungen, Portal nur mit den Buckets seiner Dokumente, Worker
+      # ohne Governance-Bypass, Verwaltung der Buckets nur für die Einrichtung
+      # (DOC-OBJECT-LOCK-001). Der Lauf legt gesperrte Objekte ab; der Speicher
+      # dieses Jobs wird danach verworfen.
       - name: S3-Zugänge dürfen genau das Vorgesehene
         env:
           S3_ZUGAENGE_WEGWERFSPEICHER: ja
@@ -1582,7 +1664,8 @@ jobs:
   ops:
     name: Ops-Skripte (shellcheck, Operator-CLI, PowerShell)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Die Teile von `pnpm test:ops` laufen nacheinander, lokal zusammen rund 25 Minuten.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -1728,6 +1811,11 @@ jobs:
           FIBU_VERTRAG_PRAEFIX: fibu-vertrag-ci
         run: bash scripts/fibu/vertragstest.sh "$RUNNER_TEMP/fibu"
 
+      # Dieselben Images mit den Token- und Schlüssellisten, die ./taxtronik
+      # schreibt: neu eingerichtet und aus einem Bestand ohne Aufrufer umgestellt.
+      - name: Listen der Operator-CLI an fibu-api
+        run: bash scripts/ci/dienst-listen.sh fibu "$RUNNER_TEMP/fibu"
+
   # ===========================================================================
   # Vertragstest gegen einen echten TCMS-Dienst, aufgebaut wie fibu-vertrag:
   # baut tcms-api und tcms-migrate aus genau dem Commit des vendorten Vertrags
@@ -1762,3 +1850,6 @@ jobs:
         env:
           TCMS_VERTRAG_PRAEFIX: tcms-vertrag-ci
         run: bash scripts/tcms/vertragstest.sh "$RUNNER_TEMP/tcms"
+
+      - name: Listen der Operator-CLI an tcms-api
+        run: bash scripts/ci/dienst-listen.sh tcms "$RUNNER_TEMP/tcms"

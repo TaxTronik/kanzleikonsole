@@ -27,7 +27,8 @@ vi.mock('@taxtronik/storage', async (importOriginal) => ({
   ...(await import('@/server/inbox/__tests__/inbox-memory-storage')),
 }));
 
-import { prisma, prismaOwner as owner } from '@taxtronik/db';
+import { prisma } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import type { StaffCtx } from '@/server/actions/staff-action';
 import { retagEinzeln } from '@/server/documents/__tests__/retag-einzeln';
 import { createPoaRecord, preparePoaCreate, type PoaCreateInput } from '../create-poa';

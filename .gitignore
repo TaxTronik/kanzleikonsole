@@ -81,6 +81,7 @@ infra/compose/.volumes/
 # abgeleitete Laufzeitdateien der Compose-Secrets (0700 root, 0400) samt
 # Zwischen- und Stand-Dateien, Rotationszustand und letzte Sicherung.
 /.taxtronik/fibu-geheim/
+/.taxtronik/fibu-geheim.lesedienst-gemeldet
 /.taxtronik/fibu-laufzeit/
 /.taxtronik/zugang.*
 /.taxtronik/.fibu-laufzeit.*
@@ -95,6 +96,8 @@ infra/scripts/seaweedfs-s3.generated.json
 # Aus der bestätigten Initialkonfiguration erzeugte Traefik-Routen (keine
 # Secrets, aber installationsspezifische Hostnamen).
 /.taxtronik.traefik-dynamic.yml
+# Node des 1-Klick-Wegs, wenn der Checkout in /opt/taxtronik liegt
+/runtime/
 
 # S-4: Lizenz-Private-Keys (siehe scripts/license-keygen.ts).
 licensing-private-*.pem

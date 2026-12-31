@@ -27,9 +27,11 @@ dbSuite('Prompt-Vorlagen im Recherche-Dialog', () => {
   afterAll(async () => f?.close());
 
   /** Max Beispiel mit dieser Rolle; ohne Leitungsrolle darf er am Mandanten nur lesen. */
-  const max = (rolle: string) => {
+  const max = async (role: 'ADMIN' | 'PARTNER' | 'EMPLOYEE') => {
+    await f.owner.staffRole.deleteMany({ where: { staffUserId: f.kollegeId } });
+    await f.owner.staffRole.create({ data: { staffUserId: f.kollegeId, role } });
     const { user } = f.kollegeSession;
-    h.session = { user: { ...user, roles: [rolle] } } as StaffSession;
+    h.session = { user: { ...user, roles: [role] } } as StaffSession;
   };
   const vorlage = async (createdById: string) =>
     (
@@ -56,24 +58,27 @@ dbSuite('Prompt-Vorlagen im Recherche-Dialog', () => {
     });
 
   it('löscht die eigene Vorlage auch ohne Schreibrecht am geöffneten Mandanten', async () => {
-    max('EMPLOYEE');
+    await max('EMPLOYEE');
     const id = await vorlage(f.kollegeId);
     expect(await loeschbar(id)).toBe(true);
     expect(await loeschen(id)).toEqual({ ok: true });
     expect(await vorhanden(id)).toBe(false);
   });
 
-  it.each(['ADMIN', 'PARTNER'])('löscht als %s auch eine fremde Vorlage', async (rolle) => {
-    max(rolle);
-    const id = await vorlage(f.staffId);
-    expect(await loeschbar(id)).toBe(true);
-    expect(await loeschen(id)).toEqual({ ok: true });
-    expect(await vorhanden(id)).toBe(false);
-  });
+  it.each(['ADMIN', 'PARTNER'] as const)(
+    'löscht als %s auch eine fremde Vorlage',
+    async (rolle) => {
+      await max(rolle);
+      const id = await vorlage(f.staffId);
+      expect(await loeschbar(id)).toBe(true);
+      expect(await loeschen(id)).toEqual({ ok: true });
+      expect(await vorhanden(id)).toBe(false);
+    },
+  );
 
   it('löscht eine fremde Vorlage auch mit Schreibrecht am Mandanten nicht', async () => {
     await zustaendig();
-    max('EMPLOYEE');
+    await max('EMPLOYEE');
     const id = await vorlage(f.staffId);
     expect(await loeschbar(id)).toBe(false);
     expect(await loeschen(id)).toMatchObject({

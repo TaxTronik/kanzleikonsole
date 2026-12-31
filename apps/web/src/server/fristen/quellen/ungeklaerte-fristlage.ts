@@ -16,7 +16,7 @@ import {
   dispositionFehlt,
   ungeklaerteFristlageVorab,
 } from './bescheid';
-import { type KontrollbuchQuelle, verantwortung } from './typen';
+import { blockAbfrage, type KontrollbuchQuelle, verantwortung } from './typen';
 
 const SELECT = {
   id: true,
@@ -42,18 +42,21 @@ export const ungeklaerteFristlage: KontrollbuchQuelle<
   vorab: (tx) => ungeklaerteFristlageVorab(tx),
   where(k, vorab) {
     // Ohne Datum gibt es kein Zeitfenster: immer sichtbar, solange offen.
-    const offen: Prisma.TaxNoticeWhereInput = {
+    const offen = k.sichtbar<Prisma.TaxNoticeWhereInput>({
       appealDeadline: null,
       internalRiskDeadline: null,
       ...dispositionFehlt(vorab.ohneBegruendung),
-      ...k.visibleClient,
-    };
+    });
     return { fenster: offen, offen, offenVorbehalt: null, erledigt: null, erledigtVorbehalt: null };
   },
   query: (tx, where, seite) =>
     tx.taxNotice.findMany({
       where,
-      ...(seite ? { orderBy: { id: 'asc' }, take: seite.take } : {}),
+      ...(seite
+        ? blockAbfrage<Prisma.TaxNoticeOrderByWithRelationInput>(seite.take, seite.nach ?? null, {
+            id: 'asc',
+          })
+        : {}),
       select: SELECT,
     }),
   count: (tx, where) => tx.taxNotice.count({ where }),

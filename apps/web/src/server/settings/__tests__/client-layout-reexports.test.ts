@@ -1,6 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
-
-vi.mock('@taxtronik/db', () => ({ withTenantContext: vi.fn() }));
+import { describe, expect, it } from 'vitest';
 
 import * as layout from '../client-layout';
 import * as shared from '../client-layout-shared';

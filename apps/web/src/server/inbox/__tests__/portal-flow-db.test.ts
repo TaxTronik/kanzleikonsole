@@ -1,20 +1,22 @@
 // Fachkatalog: PORTAL-INBOX-SUBMISSION-001
 // Fachkatalog: ACCESS-TENANT-RLS-001
 // Fachkatalog: DOC-UPLOAD-JOURNAL-001
+// Fachkatalog: DOC-PORTAL-SHARING-001
 // Fachkatalog: ACCESS-NOTIFICATION-RECIPIENT-001
 // Mandantenpost aus Sicht des Mandanten, durchgehend gegen echtes PostgreSQL:
-// die echten Portal-Actions und der echte Uploadweg laufen als taxtronik_app im
+// die echten Portal-Actions und der echte Uploadweg laufen als taxtronik_portal im
 // Kontakt-Kontext (RLS, Trigger, Audit-Kette). Ersetzt werden nur Session,
-// Rate-Limit, Next-Cache, Logger und der Object Store. Die Probe nimmt dem
-// Kontakt alle Rechte, die kein Portalweg braucht, auch an Personen, Rollen,
-// Zuständigkeiten und Einstellungen der Kanzlei.
+// Rate-Limit, Next-Cache, Logger und der Object Store. Personen, Rollen,
+// Zuständigkeiten und Einstellungen der Kanzlei sind der Rolle verschlossen.
 //
 // Zuvor scheiterte jeder Uploadentwurf an der Frist (App-Uhr + 24 h liegt immer
 // hinter Transaktionsbeginn + 24 h) und jede Antwort an der Zeilensperre (unter
 // RLS liefert FOR UPDATE nur Zeilen mit UPDATE-Policy). Tests mit Attrappen und
 // der E2E-Lauf ohne Anlage und Mandantenantwort bemerkten beides nicht.
+import { imKanzleiprozess, imPortalprozess } from '@taxtronik/db/testing/portalprozess';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PortalSession } from '@/server/auth/portal';
 import {
@@ -25,6 +27,7 @@ import {
   staffSessionOf,
   type InboxDbFixture,
 } from './inbox-db-fixture';
+import { schliesseUploadsAb } from '@/server/documents/__tests__/upload-abschluss';
 import { memoryStorage } from './inbox-memory-storage';
 
 const h = vi.hoisted(() => ({ session: null as unknown }));
@@ -35,6 +38,7 @@ vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: 
 vi.mock('@/server/rate-limit', () => ({
   checkPortalWriteLimit: async () => ({ ok: true }),
   checkPortalInboxThreadLimit: async () => ({ ok: true }),
+  getClientIp: () => '192.0.2.10',
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@taxtronik/storage', async (importOriginal) => ({
@@ -42,15 +46,17 @@ vi.mock('@taxtronik/storage', async (importOriginal) => ({
   ...(await import('./inbox-memory-storage')),
 }));
 
-import { prisma, prismaOwner as owner, withTenantContext } from '@taxtronik/db';
+import { prisma, withTenantContext, type TxClient } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
-import { portalprobeAn, portalprobeAus } from '@taxtronik/db/testing/portalrechte';
 import {
   addInboxMessageAction,
   createInboxThreadAction,
   createInboxUploadBatchAction,
   discardInboxUploadBatchAction,
 } from '@/app/portal/(protected)/inbox/actions';
+import { portalInboxAttachmentDownloadResponse } from '../attachment-delivery';
+import { getPortalInboxThreadTx } from '../queries';
 import { stageInboxAttachment } from '../staging-upload';
 import { replyInboxThreadTx, resolveInboxThreadTx } from '../staff-mutations';
 
@@ -67,11 +73,9 @@ dbSuite('Mandantenpost: Senden, Antworten und Verwerfen', () => {
 
   beforeAll(async () => {
     const [role] = await prisma.$queryRaw<Array<{ name: string }>>`SELECT current_user AS name`;
-    expect(role?.name).toBe('taxtronik_app');
+    expect(role?.name).toBe('taxtronik_portal');
     f = await createInboxDbFixture(owner);
-    await portalprobeAn();
   });
-  afterAll(portalprobeAus);
 
   beforeEach(() => {
     h.session = portalSessionOf(f) satisfies PortalSession;
@@ -82,11 +86,10 @@ dbSuite('Mandantenpost: Senden, Antworten und Verwerfen', () => {
   const shownForm = (values: Record<string, string>) =>
     form({ ...values, shownClientId: (h.session as PortalSession).user.clientId });
 
-  const staffCtx = () => ({
-    tenantId: f.tenantId,
-    actorId: f.adminId,
-    actorType: 'STAFF' as const,
-  });
+  const alsKanzlei = <T>(work: (tx: TxClient) => Promise<T>) =>
+    imKanzleiprozess(() =>
+      withTenantContext({ tenantId: f.tenantId, actorId: f.adminId, actorType: 'STAFF' }, work),
+    );
 
   async function draft(purpose: 'NEW_THREAD' | 'REPLY', targetThreadId = ''): Promise<string> {
     const created = await createInboxUploadBatchAction(shownForm({ purpose, targetThreadId }));
@@ -174,6 +177,76 @@ dbSuite('Mandantenpost: Senden, Antworten und Verwerfen', () => {
     expect(await owner.portalInboxMessage.count({ where: { threadId } })).toBe(1);
   });
 
+  // Den Verlauf sehen alle aktiven Kontakte des Mandanten. Der Link an der Anlage einer
+  // Kollegin führte dort zu „nicht gefunden“: Der Abruf fragte nach dem Upload, und den
+  // sieht nur, wer ihn angelegt hat.
+  it('lädt die Anlage im gemeinsamen Verlauf auch für andere Kontakte des Mandanten', async () => {
+    const contact = async (clientId: string) => ({
+      tenantId: f.tenantId,
+      clientId,
+      contactId: (
+        await owner.clientContact.create({
+          data: {
+            tenantId: f.tenantId,
+            clientId,
+            email: `kollegin-${randomUUID()}@example.test`,
+            fullName: 'Erika Muster',
+          },
+        })
+      ).id,
+    });
+    const colleague = await contact(f.clientId);
+    const other = await createInboxClient(owner, f.tenantId, f.adminId, 'Viertes Beispiel GmbH');
+    const stranger = await contact(other.clientId);
+    const download = (user: typeof colleague, attachmentId: string) =>
+      portalInboxAttachmentDownloadResponse(
+        new NextRequest('https://portal.example.test/api/portal/inbox/attachments/x'),
+        { user } as unknown as PortalSession,
+        attachmentId,
+      );
+
+    const batchId = await draft('NEW_THREAD');
+    const attachmentId = await upload(batchId, 'beleg.pdf');
+    expect((await download(f, attachmentId)).status).toBe(404);
+    expect((await download(colleague, attachmentId)).status).toBe(404);
+    const sent = await createInboxThreadAction(
+      shownForm({
+        subject: 'Belege Juni',
+        topic: 'DOCUMENTS',
+        body: 'Anbei der Beleg.',
+        clientMutationId: randomUUID(),
+        batchId,
+      }),
+    );
+    const { threadId } = sent as { threadId: string };
+
+    const attachments = async () =>
+      (await withTenantContext(
+        { tenantId: f.tenantId, actorId: colleague.contactId, actorType: 'CLIENT_CONTACT' },
+        (tx) => getPortalInboxThreadTx(tx, colleague, threadId),
+      ))!.messages[0]!.attachments;
+    // Bis zum Ergebnis der Virenprüfung steht die Anlage im Verlauf, ist aber nicht abrufbar.
+    expect(await attachments()).toMatchObject([{ id: attachmentId, downloadHref: null }]);
+    expect((await download(f, attachmentId)).status).toBe(404);
+    await schliesseUploadsAb(owner, f.tenantId, { speicher: memoryStorage });
+    expect(await attachments()).toMatchObject([
+      { id: attachmentId, downloadHref: `/api/portal/inbox/attachments/${attachmentId}` },
+    ]);
+    for (const user of [f, colleague]) {
+      const response = await download(user, attachmentId);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain('%PDF-1.7 beleg.pdf');
+    }
+    expect((await download(stranger, attachmentId)).status).toBe(404);
+    const protocol = await owner.auditLog.findMany({
+      where: { resourceId: attachmentId, action: 'portal_inbox.attachment_download_stream_opened' },
+      select: { actorId: true },
+    });
+    expect(protocol.map((entry) => entry.actorId).sort()).toEqual(
+      [f.contactId, colleague.contactId].sort(),
+    );
+  });
+
   it('antwortet im bestehenden Verlauf, auch mit Anlage und nach einer Kanzleiantwort', async () => {
     const threadId = await newThread();
     const own = await addInboxMessageAction(
@@ -186,7 +259,7 @@ dbSuite('Mandantenpost: Senden, Antworten und Verwerfen', () => {
     );
     expect(own).toMatchObject({ ok: true, threadId, idempotent: false });
 
-    await withTenantContext(staffCtx(), (tx) =>
+    await alsKanzlei((tx) =>
       replyInboxThreadTx(tx, staffSessionOf(f.tenantId, f.adminId, 'ADMIN'), {
         threadId,
         body: 'Bitte senden Sie die Rechnung.',
@@ -229,7 +302,7 @@ dbSuite('Mandantenpost: Senden, Antworten und Verwerfen', () => {
         where: { id: attachmentId },
         select: { messageId: true, scanStatus: true, decision: true },
       }),
-    ).toEqual({ messageId, scanStatus: 'CLEAN', decision: 'PENDING_REVIEW' });
+    ).toEqual({ messageId, scanStatus: 'PENDING', decision: 'PENDING_REVIEW' });
     expect(
       await owner.auditLog.count({
         where: { tenantId: f.tenantId, action: 'portal_inbox.message_created' },
@@ -321,7 +394,7 @@ dbSuite('Mandantenpost: Senden, Antworten und Verwerfen', () => {
 
   it('unterscheidet erledigte von fremden Verläufen, ohne fremde preiszugeben', async () => {
     const threadId = await newThread();
-    await withTenantContext(staffCtx(), (tx) =>
+    await alsKanzlei((tx) =>
       resolveInboxThreadTx(tx, staffSessionOf(f.tenantId, f.adminId, 'ADMIN'), threadId),
     );
     const reply = (target: string) =>
@@ -345,11 +418,13 @@ dbSuite('Mandantenpost: Senden, Antworten und Verwerfen', () => {
   it('wartet auf eine laufende Kanzleiaktion und meldet danach den erledigten Verlauf', async () => {
     const threadId = await newThread();
     let pending: ReturnType<typeof addInboxMessageAction> | undefined;
-    await withTenantContext(staffCtx(), async (tx) => {
+    await alsKanzlei(async (tx) => {
       const [backend] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
       await resolveInboxThreadTx(tx, staffSessionOf(f.tenantId, f.adminId, 'ADMIN'), threadId);
-      pending = addInboxMessageAction(
-        form({ threadId, body: 'Gleichzeitig', clientMutationId: randomUUID(), batchId: '' }),
+      pending = imPortalprozess(() =>
+        addInboxMessageAction(
+          form({ threadId, body: 'Gleichzeitig', clientMutationId: randomUUID(), batchId: '' }),
+        ),
       );
       // Erst committen, wenn die Antwort nachweislich auf diese Transaktion wartet.
       await vi.waitFor(
@@ -373,8 +448,8 @@ dbSuite('Mandantenpost: Senden, Antworten und Verwerfen', () => {
   it('verwirft einen Antwort-Entwurf auch nach dem Erledigen des Verlaufs, wiederholt ohne Fehler', async () => {
     const threadId = await newThread();
     const batchId = await draft('REPLY', threadId);
-    const attachmentId = await upload(batchId, 'entwurf.pdf');
-    await withTenantContext(staffCtx(), (tx) =>
+    await upload(batchId, 'entwurf.pdf');
+    await alsKanzlei((tx) =>
       resolveInboxThreadTx(tx, staffSessionOf(f.tenantId, f.adminId, 'ADMIN'), threadId),
     );
 
@@ -385,13 +460,6 @@ dbSuite('Mandantenpost: Senden, Antworten und Verwerfen', () => {
         select: { status: true, discardedAt: true },
       }),
     ).toEqual({ status: 'DISCARDED', discardedAt: expect.any(Date) });
-    const { storageKey } = await owner.portalInboxAttachment.findUniqueOrThrow({
-      where: { id: attachmentId },
-      select: { storageKey: true },
-    });
-    expect(await owner.storageOrphan.count({ where: { tenantId: f.tenantId, storageKey } })).toBe(
-      1,
-    );
 
     // Doppelklick bzw. Wiederholung nach Verbindungsabbruch.
     expect(await discardInboxUploadBatchAction(form({ id: batchId }))).toEqual({ ok: true });
@@ -404,7 +472,7 @@ dbSuite('Mandantenpost: Senden, Antworten und Verwerfen', () => {
 
   // Nach dem Neuladen kennt die Seite ihren Entwurf nicht mehr. Drei verlassene
   // Entwürfe sperrten den Versand von Anlagen bis zu 24 Stunden.
-  it('ersetzt bei drei offenen Entwürfen den ältesten verlassenen', async () => {
+  it('ersetzt bei drei offenen Entwürfen den ältesten', async () => {
     const other = await createInboxClient(owner, f.tenantId, f.adminId);
     h.session = portalSessionOf({ ...f, ...other }) satisfies PortalSession;
     const actor = { tenantId: f.tenantId, clientId: other.clientId, contactId: other.contactId };
@@ -428,31 +496,25 @@ dbSuite('Mandantenpost: Senden, Antworten und Verwerfen', () => {
       await draft('NEW_THREAD'),
       await draft('NEW_THREAD'),
     ];
-    // Der älteste wartet noch auf den Speicher, der zweite ist vollständig.
+    // Scheitert der Speicher, entsteht keine Anlage.
     memoryStorage.failCommits = 1;
     await anwendungAbgewiesen(
       () => stage(drafts[0]!, 'unterbrochen.pdf'),
       /MEMORY_STORAGE_UNAVAILABLE/,
     );
-    const { attachmentId } = await stage(drafts[1]!, 'verlassen.pdf');
+    expect(await owner.portalInboxAttachment.count({ where: { batchId: drafts[0]! } })).toBe(0);
+    await stage(drafts[0]!, 'verlassen.pdf');
 
     const fourth = await draft('NEW_THREAD');
     expect(await Promise.all([...drafts, fourth].map(status))).toEqual([
-      'OPEN',
       'DISCARDED',
       'OPEN',
       'OPEN',
+      'OPEN',
     ]);
-    const { storageKey } = await owner.portalInboxAttachment.findUniqueOrThrow({
-      where: { id: attachmentId },
-      select: { storageKey: true },
-    });
-    expect(await owner.storageOrphan.count({ where: { tenantId: f.tenantId, storageKey } })).toBe(
-      1,
-    );
     expect(
       await owner.auditLog.count({
-        where: { resourceId: drafts[1]!, action: 'portal_inbox.upload_batch_discarded' },
+        where: { resourceId: drafts[0]!, action: 'portal_inbox.upload_batch_discarded' },
       }),
     ).toBe(1);
 
@@ -464,18 +526,9 @@ dbSuite('Mandantenpost: Senden, Antworten und Verwerfen', () => {
           topic: 'DOCUMENTS',
           body: 'Anbei.',
           clientMutationId: randomUUID(),
-          batchId: drafts[1]!,
+          batchId: drafts[0]!,
         }),
       ),
     ).toMatchObject({ ok: false, errorCode: 'CONFLICT' });
-
-    // Laufende Uploads bleiben unangetastet; die Meldung nennt den Ausweg.
-    memoryStorage.failCommits = 2;
-    for (const id of [drafts[2]!, fourth]) {
-      await anwendungAbgewiesen(() => stage(id, 'läuft.pdf'), /MEMORY_STORAGE_UNAVAILABLE/);
-    }
-    expect(
-      await createInboxUploadBatchAction(shownForm({ purpose: 'NEW_THREAD', targetThreadId: '' })),
-    ).toMatchObject({ ok: false, error: expect.stringContaining('nach 24 Stunden') });
   });
 });

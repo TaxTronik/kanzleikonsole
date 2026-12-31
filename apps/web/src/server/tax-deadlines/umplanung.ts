@@ -239,6 +239,8 @@ async function durchUmplanungUeberfaellig(
   const audits = await tx.auditLog.findMany({
     where: {
       tenantId,
+      // Ein Kontakt wählt Aktion und Inhalt seiner Einträge frei.
+      actorType: 'STAFF',
       action: 'tax_schedule.update',
       resourceType: 'tax_schedule_config',
       resourceId: configId,

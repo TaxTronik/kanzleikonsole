@@ -11,8 +11,10 @@
 import { Readable } from 'node:stream';
 import {
   DeleteObjectCommand,
+  GetBucketVersioningCommand,
   GetObjectCommand,
   HeadBucketCommand,
+  ListObjectVersionsCommand,
   PutObjectCommand,
 } from '@aws-sdk/client-s3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,17 +23,24 @@ const h = vi.hoisted(() => ({
   send: vi.fn(),
   zugaenge: [] as { accessKeyId: string; secretAccessKey: string }[],
   headBucket: vi.fn(),
+  portalDatei: vi.fn(),
+  clamd: vi.fn(async () => 'COMMAND UNAVAILABLE'),
 }));
+
+vi.mock('../clamav-ping', () => ({ askClamAv: h.clamd }));
 
 vi.mock('../client', () => ({
   s3: { send: h.send },
   createS3Client: (credentials: { accessKeyId: string; secretAccessKey: string }) => {
     h.zugaenge.push(credentials);
     return {
-      send: (command: HeadBucketCommand) =>
-        h.headBucket(credentials.accessKeyId, command.input.Bucket) as Promise<object>,
+      send: (command: HeadBucketCommand | GetObjectCommand | PutObjectCommand) =>
+        (command instanceof HeadBucketCommand
+          ? h.headBucket(credentials.accessKeyId, command.input.Bucket)
+          : h.portalDatei(command)) as Promise<object>,
     };
   },
+  EINGANG_BUCKET: 'eingang',
   classificationToTier: vi.fn(() => 'GENERAL'),
   getBucketForTier: vi.fn((tier: string) => tier.toLowerCase()),
 }));
@@ -54,10 +63,21 @@ import { checkDeployReadiness } from '../deploy-readiness';
 type Schritt = 'put' | 'get' | 'delete';
 const objekte = new Map<string, Buffer>();
 let aufrufe: Schritt[] = [];
+/** Buckets, deren Versionierung nicht an ist. */
+const versionierung = new Map<string, { Status?: 'Suspended' }>();
 
 /** Object-Store im Speicher; `fehler` lässt einzelne Schritte scheitern. */
 function store(fehler: Partial<Record<Schritt, Error>> = {}, gelesen?: Buffer) {
   h.send.mockImplementation((command: unknown) => {
+    if (command instanceof GetBucketVersioningCommand) {
+      return Promise.resolve(
+        versionierung.get(command.input.Bucket ?? '') ?? { Status: 'Enabled' },
+      );
+    }
+    if (command instanceof ListObjectVersionsCommand) {
+      const Key = command.input.Prefix ?? '';
+      return Promise.resolve({ Versions: objekte.has(Key) ? [{ Key, VersionId: 'v1' }] : [] });
+    }
     const schritt = ausfuehren(command, gelesen);
     if (!schritt) return Promise.resolve({});
     aufrufe.push(schritt.name);
@@ -100,11 +120,23 @@ async function roundtrip() {
 
 const accessDenied = Object.assign(new Error('Access Denied.'), { name: 'AccessDenied' });
 
-/** Rechte wie in infra/scripts/seaweedfs-s3.template.json: web ohne Sicherungen. */
+/**
+ * Rechte wie in infra/scripts/seaweedfs-s3.template.json: Die Kanzlei erreicht weder den
+ * Eingang noch die Sicherungen, das Portal darf keinen Bucket auflisten.
+ */
+const ALLE = ['gobd', 'gwg', 'general', 'staff-private', 'eingang', 'backups'];
+const GESPERRT: Record<string, readonly string[]> = {
+  'kanzlei-web': ['eingang', 'backups'],
+  'kanzlei-portal': ALLE,
+};
 function rechteWieVorgesehen(zugang: string, bucket: string): Promise<object> {
-  return zugang === 'kanzlei-web' && bucket === 'backups'
-    ? Promise.reject(verweigert())
-    : Promise.resolve({});
+  return GESPERRT[zugang]?.includes(bucket) ? Promise.reject(verweigert()) : Promise.resolve({});
+}
+/** Einzelne Dateien: Lesen meldet die fehlende Probe, Ablegen gelingt im Eingang. */
+function portalWieVorgesehen(command: GetObjectCommand | PutObjectCommand): Promise<object> {
+  if (command instanceof GetObjectCommand) return Promise.reject(verweigert(404));
+  objekte.set(command.input.Key ?? '', Buffer.from('Probe'));
+  return Promise.resolve({});
 }
 const verweigert = (status = 403) =>
   Object.assign(new Error('UnknownError'), {
@@ -114,9 +146,12 @@ const verweigert = (status = 403) =>
 
 beforeEach(() => {
   vi.stubEnv('S3_SECRET_KEY_WEB', 'schluessel-web');
+  vi.stubEnv('S3_SECRET_KEY_PORTAL', 'schluessel-portal');
   vi.stubEnv('S3_SECRET_KEY_WORKER', 'schluessel-worker');
   h.zugaenge.length = 0;
   h.headBucket.mockReset().mockImplementation(rechteWieVorgesehen);
+  h.portalDatei.mockReset().mockImplementation(portalWieVorgesehen);
+  versionierung.clear();
   h.send.mockReset();
   objekte.clear();
   aufrufe = [];
@@ -126,7 +161,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-async function zugang(name: 'web' | 'worker') {
+async function zugang(name: 'web' | 'portal' | 'worker') {
   store();
   const report = await checkDeployReadiness({ clamavScanBytes: 1 });
   const check = report.checks.find((c) => c.name === `s3-zugang:${name}`);
@@ -134,15 +169,34 @@ async function zugang(name: 'web' | 'worker') {
   return check;
 }
 
+describe('clamav:kommandos', () => {
+  const pruefe = async () => {
+    store();
+    const report = await checkDeployReadiness({ clamavScanBytes: 1 });
+    return report.checks.find((c) => c.name === 'clamav:kommandos');
+  };
+
+  it('verlangt, dass clamd Betriebskommandos ablehnt', async () => {
+    expect(await pruefe()).toMatchObject({ status: 'ok' });
+    h.clamd.mockResolvedValueOnce('POOLS: 1');
+    expect(await pruefe()).toMatchObject({ status: 'fail' });
+  });
+});
+
 describe('s3-zugang', () => {
-  it('prüft Webdienst und Worker mit deren eigenen Zugangsdaten', async () => {
+  it('prüft Webdienste und Worker mit deren eigenen Zugangsdaten', async () => {
     expect(await zugang('web')).toMatchObject({
       status: 'ok',
-      detail: 'erreicht 4 Buckets, abgewiesen an backups',
+      detail: 'erreicht 4 Buckets, abgewiesen an eingang, backups',
     });
-    expect(await zugang('worker')).toMatchObject({ status: 'ok', detail: 'erreicht 5 Buckets' });
-    expect(h.zugaenge.slice(0, 2)).toEqual([
+    expect(await zugang('portal')).toMatchObject({
+      status: 'ok',
+      detail: `liest Dateien, legt nur im Eingang ab, abgewiesen an ${ALLE.join(', ')}`,
+    });
+    expect(await zugang('worker')).toMatchObject({ status: 'ok', detail: 'erreicht 6 Buckets' });
+    expect(h.zugaenge.slice(0, 3)).toEqual([
       { accessKeyId: 'kanzlei-web', secretAccessKey: 'schluessel-web' },
+      { accessKeyId: 'kanzlei-portal', secretAccessKey: 'schluessel-portal' },
       { accessKeyId: 'kanzlei-worker', secretAccessKey: 'schluessel-worker' },
     ]);
   });
@@ -151,6 +205,35 @@ describe('s3-zugang', () => {
     h.headBucket.mockResolvedValue({});
     expect(await zugang('web')).toMatchObject({ status: 'fail' });
     expect((await zugang('web')).detail).toContain('backups ist erreichbar');
+  });
+
+  it('scheitert, wenn das Portal einen Bucket auflisten darf', async () => {
+    h.headBucket.mockImplementation((name: string, bucket: string) =>
+      bucket === 'staff-private' ? Promise.resolve({}) : rechteWieVorgesehen(name, bucket),
+    );
+    expect(await zugang('web')).toMatchObject({ status: 'ok' });
+    const check = await zugang('portal');
+    expect(check.status).toBe('fail');
+    expect(check.detail).toContain('staff-private ist erreichbar');
+  });
+
+  it('scheitert, wenn das Portal keine Datei lesen oder im Eingang ablegen darf', async () => {
+    h.portalDatei.mockRejectedValue(verweigert());
+    const check = await zugang('portal');
+    expect(check.status).toBe('fail');
+    expect(check.detail).toContain('Lesen in general abgewiesen');
+    expect(check.detail).toContain('Ablegen in eingang abgewiesen');
+  });
+
+  it('räumt die Probe des Portals auf und meldet eine liegengebliebene', async () => {
+    await zugang('portal');
+    expect(objekte.size).toBe(0);
+    store({ delete: accessDenied });
+    const report = await checkDeployReadiness({ clamavScanBytes: 1 });
+    expect(report.checks.find((c) => c.name === 's3-zugang:portal')).toMatchObject({
+      status: 'fail',
+      detail: expect.stringContaining('eingang/tenants/bereitschaft/none/') as string,
+    });
   });
 
   it('wertet einen Ausfall am Bucket der Sicherungen nicht als Sperre', async () => {
@@ -180,7 +263,47 @@ describe('s3-zugang', () => {
   });
 });
 
+describe('versionierung', () => {
+  const ausgesetzt = { Status: 'Suspended' } as const;
+  async function ergebnis(generalAusgesetzt?: boolean) {
+    store();
+    const { checks } = await checkDeployReadiness({ clamavScanBytes: 1, generalAusgesetzt });
+    return Object.fromEntries(
+      checks
+        .filter((c) => c.name.startsWith('versionierung:'))
+        .map(({ name, status }) => [name.slice('versionierung:'.length), status]),
+    );
+  }
+
+  it.each([
+    ['nie eingeschaltet', {}],
+    ['ausgesetzt', ausgesetzt],
+  ])('scheitert an einem Bucket, in dem Überschreiben die Datei zerstörte (%s)', async (_, st) => {
+    versionierung.set('general', st);
+    expect(await ergebnis()).toEqual({ general: 'fail', 'staff-private': 'ok', eingang: 'ok' });
+  });
+
+  it('verlangt beim Rollback auf einen Stand ohne staff-private das Aussetzen, nur in general', async () => {
+    expect(await ergebnis(true)).toMatchObject({ general: 'fail' });
+    versionierung.set('general', {});
+    expect(await ergebnis(true)).toMatchObject({ general: 'fail' });
+    versionierung.set('general', ausgesetzt);
+    expect(await ergebnis(true)).toEqual({ general: 'ok', 'staff-private': 'ok', eingang: 'ok' });
+    versionierung.set('staff-private', ausgesetzt).set('eingang', ausgesetzt);
+    expect(await ergebnis(true)).toEqual({
+      general: 'ok',
+      'staff-private': 'fail',
+      eingang: 'fail',
+    });
+  });
+});
+
 describe('storage:roundtrip', () => {
+  // Die Probe des Portals legt hier nichts ab; es zählt nur der Roundtrip.
+  beforeEach(() => {
+    h.portalDatei.mockRejectedValue(verweigert());
+  });
+
   it('meldet put→get→delete ok und hinterlässt nichts', async () => {
     store();
     const { check } = await roundtrip();

@@ -311,42 +311,6 @@ async function createFreshGwgDraftTx(
 }
 
 /**
- * Beansprucht einen oeffentlichen Onboarding-Submit atomar. Der Claim liegt in
- * derselben DB-Transaktion wie Stammdaten, Check, Einwilligung und Nachweise:
- * scheitert spaeter ein Schritt, wird auch der Statuswechsel zurueckgerollt.
- *
- * Das statusgebundene updateMany ist zugleich die Zeilensperre fuer
- * Parallelaufrufe. Nach dem Warten wertet PostgreSQL die WHERE-Bedingung erneut
- * aus; genau ein Aufruf kann PENDING/STARTED -> SUBMITTED vollziehen.
- */
-export async function claimGwgOnboardingSubmitTx(
-  tx: TxClient,
-  input: {
-    inviteId: string;
-    tokenHash: string;
-    submittedAt: Date;
-    submittedIp: string | null;
-    submittedUa: string | null;
-  },
-): Promise<boolean> {
-  const claimed = await tx.gwgOnboardingInvite.updateMany({
-    where: {
-      id: input.inviteId,
-      tokenHash: input.tokenHash,
-      status: { in: ['PENDING', 'STARTED'] },
-      expiresAt: { gt: input.submittedAt },
-    },
-    data: {
-      status: 'SUBMITTED',
-      submittedAt: input.submittedAt,
-      submittedIp: input.submittedIp,
-      submittedUa: input.submittedUa,
-    },
-  });
-  return claimed.count === 1;
-}
-
-/**
  * Entwertet abgeschlossene Prüf-Snapshots, ohne deren Substanzdaten zu
  * überschreiben. Sobald die bisherige Identitätsgrundlage nicht mehr gilt,
  * muss der Mandant fail-closed inaktiv sein. Für Staff-Stammdatenänderungen

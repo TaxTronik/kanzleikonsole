@@ -24,7 +24,9 @@ vi.mock('@/components/ui/modal', () => ({ noticeDialog: vi.fn() }));
 vi.mock('@/server/auth/staff-page', () => ({
   requireStaffPage: vi.fn(async () => ({ user: { tenantId: 'tenant-1', staffId: 'staff-1' } })),
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn(async () => ({})) }));
+vi.mock('@/server/settings/module-page', () => ({
+  requireStaffModulePage: vi.fn(async () => ({})),
+}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/rbac', () => ({ accessibleClientsWhereFor: vi.fn(async () => ({})) }));
 vi.mock('@taxtronik/db', () => ({

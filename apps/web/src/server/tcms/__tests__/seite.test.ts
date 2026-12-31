@@ -57,9 +57,14 @@ vi.mock('@/server/auth/portal', () => ({
 }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/settings/module-page', () => ({
-  requireModulePage: vi.fn(async (oberflaeche: string, bereich: string) => {
-    m.reihenfolge.push(`requireModulePage:${oberflaeche}:${bereich}`);
-  }),
+  requireStaffModulePage: async (bereich: string) => {
+    m.reihenfolge.push(`requireStaffModulePage:${bereich}`);
+  },
+}));
+vi.mock('@/server/settings/portal-module-page', () => ({
+  requirePortalModulePage: async (bereich: string) => {
+    m.reihenfolge.push(`requirePortalModulePage:${bereich}`);
+  },
 }));
 vi.mock('@taxtronik/db/tenant-context', () => ({
   withTenantContext: vi.fn(async (ctx: unknown, fn: (tx: unknown) => unknown) => {
@@ -112,11 +117,10 @@ import {
   tcmsLesenOptional,
   tcmsMandantSeite,
   tcmsNamenLesen,
-  tcmsPortalSeite,
   type TcmsKanzleiSeite,
   type TcmsMandantSeite,
-  type TcmsPortalSeite,
 } from '../seite';
+import { tcmsPortalSeite, type TcmsPortalSeite } from '../portal-seite';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
 const STAFF = '22222222-2222-4222-8222-222222222222';
@@ -155,7 +159,7 @@ beforeEach(() => {
   );
   m.listeTx.mockResolvedValue({ akteur: KANZLEI_AKTEUR, liste: LISTE });
   m.portalAkteurTx.mockResolvedValue(PORTAL_AKTEUR);
-  m.tx.client.findFirst.mockResolvedValue({ id: MANDANT, name: 'Talwind GmbH', datevNo: '10001' });
+  m.tx.client.findFirst.mockResolvedValue({ id: MANDANT, name: 'Talwind GmbH' });
   m.rufe.mockResolvedValue({ daten: { ok: 'daten' }, requestId: 'req-1', status: 200 });
 });
 
@@ -170,7 +174,7 @@ describe('tcmsMandantSeite', () => {
     const seite = await mandantSeite();
     expect(m.reihenfolge).toEqual([
       `requireClientPageAccess:${MANDANT}`,
-      'requireModulePage:staff:tcms',
+      'requireStaffModulePage:tcms',
       'tx:start',
       'assertTcmsAktivTx',
       'kanzleiAkteurTx',
@@ -179,7 +183,7 @@ describe('tcmsMandantSeite', () => {
     expect(m.kanzleiAkteurTx).toHaveBeenCalledWith(m.tx, STAFF_SESSION, { mandantId: MANDANT });
     expect(m.tx.client.findFirst).toHaveBeenCalledWith({
       where: { id: MANDANT, tenantId: TENANT },
-      select: { id: true, name: true, datevNo: true },
+      select: { id: true, name: true },
     });
     expect(seite).toMatchObject({
       art: 'MANDANT',
@@ -200,7 +204,7 @@ describe('tcmsMandantSeite', () => {
     // Zugriff und Modul wurden trotzdem zuerst geprüft.
     expect(m.reihenfolge.slice(0, 2)).toEqual([
       `requireClientPageAccess:${MANDANT}`,
-      'requireModulePage:staff:tcms',
+      'requireStaffModulePage:tcms',
     ]);
   });
 
@@ -232,7 +236,7 @@ describe('weitere Einstiege', () => {
     const seite = (await tcmsKanzleiSeite()) as TcmsKanzleiSeite;
     expect(m.reihenfolge).toEqual([
       'requireStaffPage:alle',
-      'requireModulePage:staff:tcms',
+      'requireStaffModulePage:tcms',
       'tx:start',
       'assertTcmsAktivTx',
       'kanzleiMandantenListeTx',
@@ -250,7 +254,7 @@ describe('weitere Einstiege', () => {
 
   it('Portal: Mandant nur aus der Sitzung, Kontext des Kontakts', async () => {
     const seite = (await tcmsPortalSeite()) as TcmsPortalSeite;
-    expect(m.reihenfolge.slice(0, 2)).toEqual(['portalAuth', 'requireModulePage:portal:tcms']);
+    expect(m.reihenfolge.slice(0, 2)).toEqual(['portalAuth', 'requirePortalModulePage:tcms']);
     expect(m.kontexte).toEqual([
       { tenantId: TENANT, actorId: KONTAKT, actorType: 'CLIENT_CONTACT' },
     ]);

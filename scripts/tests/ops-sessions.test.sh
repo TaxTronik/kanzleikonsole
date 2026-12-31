@@ -8,6 +8,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Ein Test ohne eigene Attrappe erreicht kein echtes docker.
+export PATH="$REPO_ROOT/scripts/tests/docker-ersatz:$PATH"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -18,7 +20,7 @@ fail() {
 
 # Läuft in einer Subshell, damit `die` (exit 1) den Testlauf nicht beendet.
 run_case() {
-  local name="$1" running="$2" eval_reply="$3" get_reply="$4" ttl_reply="$5"
+  local name="$1" running="$2" eval_reply="$3" get_reply="$4" ttl_reply="$5" portal="${6:-0}"
   (
     # shellcheck source=../ops-lib.sh
     source "$REPO_ROOT/scripts/ops-lib.sh"
@@ -35,6 +37,7 @@ run_case() {
           ;;
         *" GET revoke:all") printf '%s\n' "$get_reply" ;;
         *" TTL revoke:all") printf '%s\n' "$ttl_reply" ;;
+        *"DELETE FROM public.portal_session") return "$portal" ;;
         *) return 99 ;;
       esac
     }
@@ -50,6 +53,7 @@ grep -Fq 'exec taxtronik-redis sh -c REDISCLI_AUTH="$REDIS_PASSWORD" exec redis-
 grep -Fq ' 1 revoke:all 2592000' "$TMP_DIR/ok.calls" || fail 'EVAL ohne Schluessel revoke:all und TTL 2592000'
 grep -Fq "redis.call('TIME')" "$TMP_DIR/ok.calls" || fail 'Skript nutzt nicht die Redis-Uhr'
 grep -Fq 'Alle bis 1795194697960 ms' "$TMP_DIR/ok.out" || fail 'Erfolgsmeldung ohne Stichtag'
+grep -Fq 'exec taxtronik-postgres psql' "$TMP_DIR/ok.calls" || fail 'Portalsitzungen in der Datenbank nicht beendet'
 
 # 2. Fehlschläge: nie eine Erfolgsmeldung.
 for spec in \
@@ -57,13 +61,14 @@ for spec in \
   'evalfail|true|FAIL|1795194697960|2591999|fehlgeschlagen' \
   'unexpected|true|QUEUED|1795194697960|2591999|unerwartete Redis-Antwort' \
   'missing|true|OK||-2|nicht belastbar' \
-  'shortttl|true|OK|1795194697960|60|nicht belastbar'; do
-  IFS='|' read -r name running eval_reply get_reply ttl_reply expected <<<"$spec"
-  if run_case "$name" "$running" "$eval_reply" "$get_reply" "$ttl_reply"; then
+  'shortttl|true|OK|1795194697960|60|nicht belastbar' \
+  'portal|true|OK|1795194697960|2591999|Portalsitzungen wurden nicht beendet|1'; do
+  IFS='|' read -r name running eval_reply get_reply ttl_reply expected portal <<<"$spec"
+  if run_case "$name" "$running" "$eval_reply" "$get_reply" "$ttl_reply" "$portal"; then
     fail "$name: Kommando meldete Erfolg"
   fi
   grep -Fq "$expected" "$TMP_DIR/$name.out" || fail "$name: erwartete Meldung fehlt: $expected ($(cat "$TMP_DIR/$name.out"))"
-  if grep -Fq 'sind widerrufen' "$TMP_DIR/$name.out"; then fail "$name: Erfolgsmeldung trotz Fehler"; fi
+  if grep -Fq 'alle Portalsitzungen beendet' "$TMP_DIR/$name.out"; then fail "$name: Erfolgsmeldung trotz Fehler"; fi
 done
 
 # 3. Zusätzliche Argumente werden abgewiesen, bevor Redis angesprochen wird.
@@ -77,4 +82,4 @@ if (
 fi
 [[ ! -e "$TMP_DIR/args.calls" ]] || fail 'Redis trotz ungueltiger Argumente angesprochen'
 
-printf 'ok: ops-sessions (7 Faelle)\n'
+printf 'ok: ops-sessions (8 Faelle)\n'

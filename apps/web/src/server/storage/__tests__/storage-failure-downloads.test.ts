@@ -50,7 +50,6 @@ vi.mock('@/server/auth/portal', () => ({
 vi.mock('@/server/auth/rbac', () => ({
   canAccessClientTx: async () => true,
   accessibleClientsWhereFor: async () => ({}),
-  optionalClientAccessFilter: () => ({}),
 }));
 vi.mock('@/server/rate-limit', () => ({
   checkPortalReadLimit: async () => ({ ok: true }),
@@ -66,7 +65,6 @@ vi.mock('@/server/payroll/service', () => ({
 vi.mock('@/server/payroll/capability', () => ({
   requireGuestHash: vi.fn(),
   guestRead: vi.fn(),
-  withPayrollCapability: vi.fn(),
 }));
 vi.mock('@/server/documents/resumable-upload', () => ({
   persistResumableDocumentUpload: vi.fn(),
@@ -81,6 +79,7 @@ import { GET as portalDownload } from '@/app/api/portal/documents/[id]/download/
 import { GET as staffDownload } from '@/app/api/staff/documents/[id]/download/route';
 import { GET as dsgvoExport } from '@/app/api/staff/admin/dsgvo/[id]/export/route';
 import { GET as bulkDownload } from '@/app/api/staff/documents/download/route';
+import { portalAccess } from '@/server/actions/portal-access';
 import { payrollTx } from '@/server/payroll/service';
 import { payrollDownload } from '@/server/payroll/download';
 import { readAssistanceBytes } from '@/server/client-assistance/outputs';
@@ -180,7 +179,7 @@ describe('Dokument-Download bei gestörtem Objektspeicher', () => {
 
 describe('Weitere Wege bei gestörtem Objektspeicher', () => {
   it('Lohnanlage: 503 mit Meldung statt „nicht gefunden“', async () => {
-    const response = await payrollDownload('portal', ID, ID);
+    const response = await payrollDownload(portalAccess, ID, ID);
 
     expect(response.status).toBe(503);
     await expect(response.json()).resolves.toEqual({ error: MESSAGE });

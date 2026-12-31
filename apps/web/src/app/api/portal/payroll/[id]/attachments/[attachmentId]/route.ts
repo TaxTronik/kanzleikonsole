@@ -1,3 +1,4 @@
+import { portalAccess } from '@/server/actions/portal-access';
 import { payrollDownload } from '@/server/payroll/download';
 import { portalAuth } from '@/server/auth/portal';
 import { NextResponse } from 'next/server';
@@ -7,5 +8,5 @@ export async function GET(
 ) {
   if (!(await portalAuth())?.user) return new NextResponse(null, { status: 401 });
   const { id, attachmentId } = await params;
-  return payrollDownload('portal', attachmentId, id);
+  return payrollDownload(portalAccess, attachmentId, id);
 }

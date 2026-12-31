@@ -79,13 +79,6 @@ describe('readN8nDeliveryConfig', () => {
     const fallback = await readN8nDeliveryConfig(client, 'tenant-1');
     expect(fallback.secretSource).toEqual({ kind: 'ENV', plain: 'env-secret' });
   });
-
-  it('greift ohne Tenant auf keine Tabelle zu', async () => {
-    const config = await readN8nDeliveryConfig(client, null);
-    expect(tx.n8nConnection.findUnique).not.toHaveBeenCalled();
-    expect(tx.tenantSetting.findUnique).not.toHaveBeenCalled();
-    expect(config.secretSource.kind).toBe('ENV');
-  });
 });
 
 describe('findActiveN8nRouteEndpointsTx', () => {

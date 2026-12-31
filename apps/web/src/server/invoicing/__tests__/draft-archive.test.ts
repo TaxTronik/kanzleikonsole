@@ -6,6 +6,7 @@ function transaction() {
     invoice: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     document: {
       updateMany: vi.fn().mockResolvedValue({ count: 2 }),
+      count: vi.fn().mockResolvedValue(2),
     },
   };
 }
@@ -49,6 +50,20 @@ describe('discardNeverSentDraftArchiveTx', () => {
         sharedByStaff: null,
       }),
     });
+  });
+
+  it('bricht ab, wenn ein Beleg sichtbar stehen bliebe; ein schon ausgeblendeter zählt mit', async () => {
+    const tx = transaction();
+    tx.document.updateMany.mockResolvedValue({ count: 1 });
+    tx.document.count.mockResolvedValue(1);
+    await expect(discardNeverSentDraftArchiveTx(tx as never, draft, 'staff-1')).rejects.toThrow(
+      'Ein Beleg des Entwurfs konnte nicht ausgeblendet werden.',
+    );
+
+    tx.document.count.mockResolvedValue(2);
+    await expect(
+      discardNeverSentDraftArchiveTx(tx as never, draft, 'staff-1'),
+    ).resolves.toMatchObject({ documentIds: ['pdf-doc', 'xml-doc'] });
   });
 
   it('verändert einen extern hochgeladenen PDF-Beleg nicht', async () => {

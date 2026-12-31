@@ -3,9 +3,8 @@
 //
 // Fachkatalog: POA-SIGNING-CONFIRMATION-001
 //
-// Gemeinsame Quelle für die Staff-Services (Versand) und den öffentlichen
-// Token-Sign-Flow (app/staff/(protected)/poa/sign-actions.ts). Seit K-03 liegt
-// sie unter server/, weil Services nicht aus app/ importieren dürfen.
+// Quelle für den Versand durch die Kanzlei. Den Link öffnet das Portal über
+// server/poa/signing-link.ts mit demselben Hash.
 // =============================================================================
 
 import { randomBytes } from 'node:crypto';

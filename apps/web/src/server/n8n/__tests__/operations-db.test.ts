@@ -24,7 +24,7 @@ import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-f
 const owner = vi.hoisted(() => ({ calls: [] as string[] }));
 
 // Jeder Zugriff der Operationen auf den Owner-Client wird protokolliert und wirft.
-vi.mock('@/server/db/prisma-owner', () => ({
+vi.mock('@taxtronik/db/owner-client', () => ({
   prismaOwner: new Proxy(
     {},
     {
@@ -48,7 +48,7 @@ vi.mock('@/server/db/prisma-owner', () => ({
 }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: vi.fn() } }));
 vi.mock('@/server/notifications/service', () => ({ notify: vi.fn() }));
-vi.mock('@/server/risk', () => ({ receiveResearchResult: vi.fn() }));
+vi.mock('@/server/risk', () => ({ receiveTenantResearchResult: vi.fn() }));
 vi.mock('@/server/settings/modules', () => ({ readModules: vi.fn() }));
 
 import * as db from '@taxtronik/db';
@@ -65,7 +65,9 @@ import {
 
 const { withSystemContext } = db;
 // Fixtures legt die echte Owner-Verbindung an (nicht der gesperrte Client der Operationen).
-const fixtures = db.prismaOwner;
+const { prismaOwner: fixtures } = await vi.importActual<
+  typeof import('@taxtronik/db/owner-client')
+>('@taxtronik/db/owner-client');
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 dbSuite('S-01 n8n callback reads via the app role', () => {
@@ -80,6 +82,8 @@ dbSuite('S-01 n8n callback reads via the app role', () => {
   const a = {} as Fixture;
   const b = {} as Fixture;
   const now = new Date();
+  const laufend = { mandateEndedAt: null, anonymizedAt: null, allowActive: true };
+  const anonymisiert = { allowActive: false, anonymizedAt: new Date(now.getTime() - DAY_MS) };
   const receiptId = `s01-delivery-${randomUUID()}`;
 
   async function seed(fixture: Fixture, label: string) {
@@ -204,20 +208,18 @@ dbSuite('S-01 n8n callback reads via the app role', () => {
   });
 
   // Fachkatalog: GWG-REVERIFICATION-VALIDITY-001, CLIENT-MANDATE-LIFECYCLE-001
-  it.each(['mandateEndedAt', 'anonymizedAt'] as const)(
-    'liefert bei gesetztem %s keine ablaufende GwG-Prüfung',
-    async (field) => {
-      const setField = (value: Date | null) =>
-        fixtures.client.update({ where: { id: a.client }, data: { [field]: value } });
-      await setField(new Date(now.getTime() - DAY_MS));
-      try {
-        expect(await getExpiringGwgChecks(a.tenant, 30, now)).toEqual({ count: 0, checks: [] });
-      } finally {
-        await setField(null);
-      }
-      expect(await getExpiringGwgChecks(a.tenant, 30, now)).toMatchObject({ count: 1 });
-    },
-  );
+  it.each([
+    ['beendetes Mandat', { mandateEndedAt: new Date(now.getTime() - DAY_MS) }],
+    ['anonymisierter Mandant', anonymisiert],
+  ])('%s: keine ablaufende GwG-Prüfung', async (_fall, data) => {
+    await fixtures.client.update({ where: { id: a.client }, data });
+    try {
+      expect(await getExpiringGwgChecks(a.tenant, 30, now)).toEqual({ count: 0, checks: [] });
+    } finally {
+      await fixtures.client.update({ where: { id: a.client }, data: laufend });
+    }
+    expect(await getExpiringGwgChecks(a.tenant, 30, now)).toMatchObject({ count: 1 });
+  });
 
   // Fachkatalog: GWG-RETENTION-DESTRUCTION-001 — sie behält ihren Status VERIFIED.
   it('liefert keine vernichtete GwG-Prüfung', async () => {
@@ -238,9 +240,8 @@ dbSuite('S-01 n8n callback reads via the app role', () => {
   it.each([
     ['beendetes Mandat', { mandateEndedAt: new Date(now.getTime() - DAY_MS) }],
     ['gesperrter Mandant', { allowActive: false }],
-    ['anonymisierter Mandant', { anonymizedAt: new Date(now.getTime() - DAY_MS) }],
+    ['anonymisierter Mandant', anonymisiert],
   ])('%s: keine überfällige Anforderung und kein Mailziel', async (_fall, data) => {
-    const laufend = { mandateEndedAt: null, anonymizedAt: null, allowActive: true };
     await fixtures.client.update({ where: { id: a.client }, data });
     try {
       expect(await getOverdueRequestsForTenant(a.tenant, now)).toEqual({ count: 0, requests: [] });

@@ -1,10 +1,9 @@
 // =============================================================================
-// Wiedervorlagen anlegen, klonen, nachfassen, kommentieren.
+// Wiedervorlagen anlegen, klonen, zuweisen, kommentieren.
 //
 // Eine Wiedervorlage kann mehrere Zuständige haben (EINE Aufgabe — wer abhakt,
 // erledigt sie für alle) und optional ohne Mandantenbezug auskommen.
-// `predecessorId` verkettet Nachfragen: „Nachfrage zu …" ist eine neue Aufgabe
-// mit eigener Frist und eigenem Status, die auf die vorige zeigt.
+// Neue Ketten (`predecessorId`) entstehen nicht mehr; vorhandene zeigt detail.ts.
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
@@ -36,8 +35,6 @@ export interface CreateReminderInput {
   notes: string | null;
   priority: ReminderPriority;
   assigneeStaffIds: string[];
-  /** Vorgänger, wenn dies eine Nachfrage/Folgestufe ist. */
-  predecessorId?: string | null;
   /** Herkunft aus einer Telefonnotiz; mehrere Wiedervorlagen je Notiz erlaubt. */
   phoneNoteId?: string | null;
 }
@@ -122,14 +119,6 @@ export async function createReminderTx(
 ): Promise<{ id: string; ticketNumber: number }> {
   assertReminderActor(session, input.tenantId, input.createdByStaff);
   if (input.clientId) await assertClientAccessTx(tx, session, input.clientId);
-  if (input.predecessorId) {
-    const predecessor = await tx.clientReminder.findUnique({
-      where: { id: input.predecessorId, tenantId: input.tenantId },
-      select: REMINDER_ACCESS_SELECT,
-    });
-    if (!predecessor) throw new ActionError('Vorgänger nicht gefunden.');
-    await assertReminderAccessTx(tx, session, predecessor);
-  }
   const assignees = [...new Set(input.assigneeStaffIds)].filter(Boolean);
   if (assignees.length > MAX_ASSIGNEES) {
     throw new ActionError(`Höchstens ${MAX_ASSIGNEES} Zuständige je Wiedervorlage.`);
@@ -155,7 +144,6 @@ export async function createReminderTx(
       notes: input.notes,
       priority: input.priority,
       createdByStaff: input.createdByStaff,
-      predecessorId: input.predecessorId ?? null,
       phoneNoteId: input.phoneNoteId ?? null,
       assignees: { create: wirksam.map((staffId) => ({ staffId })) },
     },
@@ -176,7 +164,7 @@ export async function createReminderTx(
 }
 
 /**
- * Filtert Empfänger von AKTIVITÄTS-Meldungen (Chat, Uploads, Nachfassen) nach
+ * Filtert Empfänger von AKTIVITÄTS-Meldungen (Chat, Uploads) nach
  * ihrem persönlichen Modus: MENTIONS_ONLY heisst, vom laufenden Austausch nur
  * noch gezielte @-Ansprachen zu bekommen. Zuweisungen, Fälligkeiten und
  * Erwähnungen laufen NICHT über diesen Filter — die sind Arbeitsauftrag bzw.
@@ -252,8 +240,6 @@ export async function notifyAssigneesTx(
 }
 
 export interface CloneOptions {
-  /** true = Kette: die neue Aufgabe verweist auf die alte (Nachfrage). */
-  alsNachfrage: boolean;
   alsVerknuepftesTicket?: boolean;
   dueDate: Date;
   subject?: string;
@@ -263,16 +249,11 @@ export interface CloneOptions {
 }
 
 /**
- * Erzeugt aus einer bestehenden Wiedervorlage eine neue.
+ * Erzeugt aus einer bestehenden Wiedervorlage eine neue: dieselbe Aufgabe nochmal
+ * (z. B. wiederkehrende Prüfung) oder, mit `alsVerknuepftesTicket`, ein eigenes
+ * Ticket mit Verweis auf das alte.
  *
- * Zwei Verwendungen mit demselben Mechanismus:
- *   Klonen     — dieselbe Aufgabe nochmal (z. B. wiederkehrende Prüfung),
- *                ohne Verweis auf das Original.
- *   Nachfassen — „Nachfrage zu …" mit Verweis auf die vorige Stufe; die Kette
- *                bleibt als Verlauf lesbar.
- *
- * Anhänge werden bewusst NICHT mitkopiert: eine Datei liegt einmal in der
- * Akte. Die Vorgänger-Verkettung macht sie im Verlauf ohnehin auffindbar.
+ * Anhänge werden bewusst NICHT mitkopiert: eine Datei liegt einmal in der Akte.
  */
 export async function cloneReminderTx(
   tx: TxClient,
@@ -286,7 +267,6 @@ export async function cloneReminderTx(
   const quelle = await tx.clientReminder.findUnique({
     where: { id: quelleId, tenantId: actor.tenantId },
     select: {
-      archivedAt: true,
       clientId: true,
       subject: true,
       notes: true,
@@ -297,9 +277,6 @@ export async function cloneReminderTx(
   });
   if (!quelle) throw new ActionError('Wiedervorlage nicht gefunden.');
   await assertReminderAccessTx(tx, session, quelle);
-
-  const subject =
-    opts.subject?.trim() || (opts.alsNachfrage ? nachfrageTitel(quelle.subject) : quelle.subject);
 
   // Ohne ausdrückliche Auswahl zählt, wer heute noch zugewiesen werden kann.
   // Bleibt niemand übrig, ist die anlegende Person zuständig (createReminderTx).
@@ -318,11 +295,10 @@ export async function cloneReminderTx(
       createdByStaff: actor.staffId,
       clientId: quelle.clientId,
       dueDate: opts.dueDate,
-      subject,
+      subject: opts.subject?.trim() || quelle.subject,
       notes: opts.notes !== undefined ? opts.notes : quelle.notes,
       priority: opts.priority ?? quelle.priority,
       assigneeStaffIds: zustaendige,
-      predecessorId: opts.alsNachfrage ? quelleId : null,
     },
     session,
   );
@@ -332,52 +308,7 @@ export async function cloneReminderTx(
       skipDuplicates: true,
     });
   }
-
-  // Nachfassen ist ein Dialog, keine Einbahnstrasse: auch die Beteiligten der
-  // URSPRUNGSSTUFE (delegierende Person + bisherige Zustaendige) erfahren von
-  // der Folgestufe. Die Zustaendigen der NEUEN Stufe wurden soeben schon per
-  // CLIENT_REMINDER_ASSIGNED informiert — sie bekommen keine zweite Meldung,
-  // ebensowenig die ausloesende Person selbst.
-  if (opts.alsNachfrage && !quelle.archivedAt) {
-    const schonInformiert = new Set([...zustaendige, actor.staffId]);
-    const aktuellBerechtigte = await filterCurrentReminderRecipientsTx(
-      tx,
-      actor.tenantId,
-      [...new Set([quelle.createdByStaff, ...quelle.assignees.map((a) => a.staffId)])].filter(
-        (id) => !schonInformiert.has(id),
-      ),
-      quelle.clientId,
-    );
-    const beteiligte = await filterByNotifyMode(tx, aktuellBerechtigte);
-    if (beteiligte.length > 0) {
-      const vonName = await staffName(tx, actor.staffId);
-      for (const staffId of beteiligte) {
-        await notify(tx, {
-          tenantId: actor.tenantId,
-          staffId,
-          kind: 'CLIENT_REMINDER_FOLLOWUP',
-          title: `Nachgefasst: ${quelle.subject}`,
-          body: `${vonName} hat eine Folgestufe angelegt · fällig ${fmtDateShort(opts.dueDate)}`,
-          href: `/staff/reminders/${neu.id}`,
-          resourceType: 'client_reminder',
-          resourceId: neu.id,
-        });
-      }
-    }
-  }
   return neu;
-}
-
-/**
- * Titel der Folgestufe. Mehrfaches Nachfassen soll nicht
- * „Nachfrage zu: Nachfrage zu: …" ergeben — stattdessen wird gezählt.
- */
-export function nachfrageTitel(original: string): string {
-  const m = /^Nachfrage (\d+) zu: (.*)$/s.exec(original);
-  if (m) return `Nachfrage ${Number(m[1]) + 1} zu: ${m[2]}`;
-  const erste = /^Nachfrage zu: (.*)$/s.exec(original);
-  if (erste) return `Nachfrage 2 zu: ${erste[1]}`;
-  return `Nachfrage zu: ${original}`;
 }
 
 /**

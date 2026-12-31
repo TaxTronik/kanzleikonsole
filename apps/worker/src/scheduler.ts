@@ -50,6 +50,14 @@ export async function setupSchedules(): Promise<void> {
       ...(schedule.jobOptions ? { opts: schedule.jobOptions } : {}),
     });
   }
+  // Der Umzug läuft zusätzlich bei jedem Start: Eine eingespielte Sicherung kann interne Dateien
+  // dort nennen, wo keine mehr liegen, und der Zeitplan in Redis weiß davon nichts.
+  const { name, schedule } = JOB_QUEUES.interneAblageUmzug;
+  await queues.interneAblageUmzug.add(
+    name,
+    {},
+    { ...schedule.jobOptions, deduplication: { id: 'start' } },
+  );
 
   log.info({ schedules: SCHEDULE_LOG_LABELS }, 'scheduler: registered');
 }

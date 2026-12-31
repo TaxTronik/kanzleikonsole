@@ -36,7 +36,7 @@ describe('Worker-ENV mit dem Typ des Profils „worker“', () => {
   it('typisiert Worker-Felder und lehnt Felder anderer Prozesse ab', () => {
     expectTypeOf(env).toEqualTypeOf<WorkerEnv>();
     expectTypeOf(env.REDIS_URL).toEqualTypeOf<string>();
-    expectTypeOf(env.S3_BUCKET_GOBD).toEqualTypeOf<string>();
+    expectTypeOf(env.S3_BUCKET_GOBD).toEqualTypeOf<'gobd'>();
     expectTypeOf(env.SMTP_PORT).toEqualTypeOf<number>();
     expectTypeOf(env.TIMESTAMP_AUTHORITY_URL).toEqualTypeOf<string | undefined>();
     // Im Worker nur optionaler Fallback der Link-Basis, im Web Pflicht.

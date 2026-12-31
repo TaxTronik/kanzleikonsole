@@ -54,7 +54,7 @@ const SEITE = {
   session: { user: { tenantId: DEMO.tenant, staffId: DEMO.anna, roles: ['EMPLOYEE'] } },
   akteur: {},
   mandantId: DEMO.talwind,
-  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH', datevNo: null },
+  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH' },
   basis: BASIS,
 };
 const NAMEN: Record<string, string> = {
@@ -387,7 +387,7 @@ describe('Geschäftsprofil', () => {
   });
 });
 
-// kk-tcms-qual (s9-Rest): Antworten, Vorschläge und Historie des
+// Antworten, Vorschläge und Historie des
 // Geschäftsprofils isoliert.
 describe('Geschäftsprofil – Richtungsisolation', () => {
   it('Texte des Dienstes isoliert', async () => {

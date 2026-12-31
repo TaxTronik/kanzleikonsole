@@ -144,15 +144,12 @@ function headerData(overrides: Record<string, unknown> = {}) {
         contacts: [{ id: 'c1', fullName: 'Erika', email: 'e@example.test', phone: null }],
         gwgChecks: [],
         responsibilities: [],
-        _count: { poas: 0, gwgInvites: 0, gwgChecks: 1, requests: 4 },
+        _count: { poas: 0 },
       },
+      onboardingCounts: null,
       pendingChangeRequests: 2,
       customDefs: [{ id: 'f1', label: 'Branche', type: 'TEXT', appliesTo: [] }],
       customValues: [{ fieldId: 'f1', value: 'Handel' }],
-      requestTemplates: [],
-      requestFormTemplates: [],
-      templatesLimited: false,
-      formTemplatesLimited: false,
       ...overrides,
     },
   };
@@ -230,7 +227,26 @@ describe('Mandanten-Cockpit streamt die Blöcke', () => {
     expect(propsOf(UpcomingCockpitBlock)).toMatchObject({ showTax: true, showAppts: true });
   });
 
-  it('reicht Mandant und Vorlagen an den Anforderungsdialog im Kopf weiter', async () => {
+  // Fachkatalog: GWG-SELF-ONBOARDING-001
+  it.each([
+    ['gwg', { allowActive: false }, { gwgInvites: 0, requests: 0 }],
+    ['poa', {}, { gwgInvites: 1, requests: 0 }],
+    ['first_request', { _count: { poas: 1 } }, { gwgInvites: 0, requests: 0 }],
+    ['done', { _count: { poas: 1 } }, { gwgInvites: 0, requests: 4 }],
+  ])('führt ein offenes Onboarding bei Schritt %s fort', async (step, client, counts) => {
+    const base = headerData();
+    h.header = headerData({
+      client: { ...base.data.client, onboardingCompletedAt: null, ...client },
+      onboardingCounts: counts,
+    });
+
+    const html = await render();
+
+    expect(html).toContain('Onboarding läuft noch.');
+    expect(html).toContain(`href="/staff/clients/onboarding/client-1?step=${step}"`);
+  });
+
+  it('reicht den Mandanten an den Anforderungsdialog im Kopf weiter', async () => {
     await render();
 
     expect(h.quickRequest).toHaveBeenCalledTimes(1);
@@ -242,10 +258,6 @@ describe('Mandanten-Cockpit streamt die Blöcke', () => {
         addisonNo: null,
         allowActive: true,
       },
-      templates: [],
-      formTemplates: [],
-      templatesLimited: false,
-      formTemplatesLimited: false,
     });
   });
 
@@ -395,8 +407,20 @@ describe('gestreamte Cockpit-Blöcke', () => {
               status: 'PLANNED',
             },
           ],
-          upcomingAppointments: [],
+          upcomingAppointments: [
+            {
+              id: 'a1',
+              title: 'Jahresgespräch',
+              startsAt: new Date('2026-10-05T08:00:00.000Z'),
+              endsAt: new Date('2026-10-05T09:00:00.000Z'),
+              location: 'Besprechungsraum',
+              status: 'CONFIRMED',
+              ownerStaffId: 'staff-9',
+            },
+          ],
           pendingAppointmentRequests: [],
+          // Deaktiviert: steht nicht in der Auswahl, der Name bleibt.
+          formerStaff: [{ id: 'staff-9', fullName: 'Max Beispiel' }],
           staffList: [],
         } as never),
         client: { id: 'client-1', name: 'Muster GmbH' },
@@ -410,6 +434,7 @@ describe('gestreamte Cockpit-Blöcke', () => {
     expect(html).toContain('<span class="badge-purple text-[10px]">Steuertermin</span>');
     expect(html).toContain('2026-09');
     expect(html).toContain('noch 9 Tage');
+    expect(html).toContain('Max Beispiel · Besprechungsraum');
   });
 });
 

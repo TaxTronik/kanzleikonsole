@@ -11,6 +11,7 @@ vi.mock('@/server/container', () => ({ evidenceService: { record: vi.fn() } }));
 
 dbSuite('ticket services against PostgreSQL app role', () => {
   let db: typeof import('@taxtronik/db');
+  let owner: typeof import('@taxtronik/db/owner-client').prismaOwner;
   let queries: typeof import('../queries');
   let details: typeof import('../detail');
   let references: typeof import('../references');
@@ -36,13 +37,14 @@ dbSuite('ticket services against PostgreSQL app role', () => {
       }
     }
     db = await import('@taxtronik/db');
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     queries = await import('../queries');
     details = await import('../detail');
     references = await import('../references');
     for (let n = 0; n < 2; n++) {
       createdTenants.push(
         (
-          await db.prismaOwner.tenant.create({
+          await owner.tenant.create({
             data: {
               slug: `ticket-service-test-${crypto.randomUUID()}`,
               name: 'Synthetic ticket services',
@@ -54,7 +56,7 @@ dbSuite('ticket services against PostgreSQL app role', () => {
     [tenantId, foreignTenantId] = createdTenants as [string, string];
     const staff = async (role: 'ADMIN' | 'EMPLOYEE') =>
       (
-        await db.prismaOwner.staffUser.create({
+        await owner.staffUser.create({
           data: {
             tenantId,
             email: `${crypto.randomUUID()}@example.test`,
@@ -81,7 +83,7 @@ dbSuite('ticket services against PostgreSQL app role', () => {
     };
     const client = async (vertraulich = false) =>
       (
-        await db.prismaOwner.client.create({
+        await owner.client.create({
           data: {
             tenantId,
             kind: 'JURPERS',
@@ -94,7 +96,7 @@ dbSuite('ticket services against PostgreSQL app role', () => {
     targetClientId = await client();
     const confidentialClientId = await client(true);
     const ticket = async (subject: string, clientId: string | null, creator = adminId) =>
-      db.prismaOwner.clientReminder.create({
+      owner.clientReminder.create({
         data: {
           tenantId,
           clientId,
@@ -112,7 +114,7 @@ dbSuite('ticket services against PostgreSQL app role', () => {
     secretId = (await ticket('Confidential target', confidentialClientId)).id;
     ownId = (await ticket('Own internal', null, employeeId)).id;
     archivedId = (await ticket('Archived own', null, employeeId)).id;
-    await db.prismaOwner.clientReminder.update({
+    await owner.clientReminder.update({
       where: { id: archivedId },
       data: {
         doneAt: new Date(),
@@ -121,18 +123,18 @@ dbSuite('ticket services against PostgreSQL app role', () => {
         archivedByStaff: employeeId,
       },
     });
-    await db.prismaOwner.clientReminder.update({
+    await owner.clientReminder.update({
       where: { id: sourceId },
       data: { predecessorId: privateId },
     });
-    await db.prismaOwner.clientReminderReference.create({
+    await owner.clientReminderReference.create({
       data: {
         tenantId,
         sourceReminderId: privateId,
         targetReminderId: sourceId,
       },
     });
-    await db.prismaOwner.clientReminder.create({
+    await owner.clientReminder.create({
       data: {
         tenantId: foreignTenantId,
         subject: 'Foreign #1',
@@ -140,7 +142,7 @@ dbSuite('ticket services against PostgreSQL app role', () => {
         dueDate: new Date('2026-09-07'),
       },
     });
-    await db.prismaOwner.clientReminder.createMany({
+    await owner.clientReminder.createMany({
       data: Array.from({ length: 31 }, (_, i) => ({
         tenantId,
         clientId: sourceClientId,
@@ -153,8 +155,8 @@ dbSuite('ticket services against PostgreSQL app role', () => {
 
   afterAll(async () => {
     if (!db) return;
-    for (const id of createdTenants) await db.prismaOwner.tenant.delete({ where: { id } });
-    await Promise.all([db.prisma.$disconnect(), db.prismaOwner.$disconnect()]);
+    for (const id of createdTenants) await owner.tenant.delete({ where: { id } });
+    await Promise.all([db.prisma.$disconnect(), owner.$disconnect()]);
   });
 
   it('resolves UUID and tenant-local number to exactly the same ticket', async () => {
@@ -217,7 +219,7 @@ dbSuite('ticket services against PostgreSQL app role', () => {
   });
 
   it('persists only readable mentions, deduplicates and omits private backlinks and ancestors', async () => {
-    const hidden = await db.prismaOwner.clientReminder.findMany({
+    const hidden = await owner.clientReminder.findMany({
       where: { id: { in: [privateId, secretId] } },
     });
     const text = `See #${targetNumber} and #${targetNumber} ${hidden.map((row) => '#' + row.ticketNumber).join(' ')}`;
@@ -227,7 +229,7 @@ dbSuite('ticket services against PostgreSQL app role', () => {
     await db.withTenantContext(ctx(), (tx) =>
       references.persistReminderReferencesTx(tx, session, sourceId, text),
     );
-    const outgoing = await db.prismaOwner.clientReminderReference.findMany({
+    const outgoing = await owner.clientReminderReference.findMany({
       where: { sourceReminderId: sourceId },
     });
     expect(outgoing.map((edge) => edge.targetReminderId)).toEqual([targetId]);
@@ -241,7 +243,7 @@ dbSuite('ticket services against PostgreSQL app role', () => {
   });
 
   it('retains archived target links, but hides them immediately after a mandate access change', async () => {
-    await db.prismaOwner.clientReminder.update({
+    await owner.clientReminder.update({
       where: { id: targetId },
       data: {
         doneAt: new Date(),
@@ -253,7 +255,7 @@ dbSuite('ticket services against PostgreSQL app role', () => {
     expect(
       (await details.loadReminderDetail(ctx(), session, sourceId))?.references[0]?.archivedAt,
     ).not.toBeNull();
-    await db.prismaOwner.client.update({
+    await owner.client.update({
       where: { id: targetClientId },
       data: { vertraulich: true },
     });
@@ -268,12 +270,12 @@ dbSuite('ticket services against PostgreSQL app role', () => {
       expect(result.total).toBe(0);
       expect(result.rows).toEqual([]);
       expect(
-        await db.prismaOwner.clientReminderReference.count({
+        await owner.clientReminderReference.count({
           where: { sourceReminderId: sourceId },
         }),
       ).toBe(1);
     } finally {
-      await db.prismaOwner.client.update({
+      await owner.client.update({
         where: { id: targetClientId },
         data: { vertraulich: false },
       });
@@ -287,7 +289,7 @@ dbSuite('ticket services against PostgreSQL app role', () => {
       { subject: 'Rangfolge normal spät', priority: 'NORMAL' as const, due: '2026-09-10' },
       { subject: 'Rangfolge hoch mittel', priority: 'HIGH' as const, due: '2026-09-01' },
     ];
-    await db.prismaOwner.clientReminder.createMany({
+    await owner.clientReminder.createMany({
       data: fixture.map(({ subject, priority, due }) => ({
         tenantId,
         subject,
@@ -311,7 +313,7 @@ dbSuite('ticket services against PostgreSQL app role', () => {
 
   it('keeps the newest comment and every older page reachable after archiving', async () => {
     const base = Date.parse('2026-09-01T12:00:00.000Z');
-    await db.prismaOwner.clientReminderNote.createMany({
+    await owner.clientReminderNote.createMany({
       data: Array.from({ length: 201 }, (_, i) => ({
         tenantId,
         reminderId: ownId,
@@ -324,7 +326,7 @@ dbSuite('ticket services against PostgreSQL app role', () => {
     expect(current?.discussion).toHaveLength(200);
     expect(current?.discussion.at(-1)?.body).toBe('History 200');
     expect(current?.discussion[0]?.body).toBe('History 1');
-    await db.prismaOwner.clientReminder.update({
+    await owner.clientReminder.update({
       where: { id: ownId },
       data: {
         doneAt: new Date(),

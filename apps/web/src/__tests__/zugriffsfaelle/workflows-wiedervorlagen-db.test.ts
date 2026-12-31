@@ -57,10 +57,9 @@ const uebernommen = async (k: Kanzlei, { id }: { id: string }) => {
   });
 };
 
-const neueAufgabe = (k: Kanzlei, clientId: string, predecessorId: string) =>
+const neueAufgabe = (k: Kanzlei, clientId: string) =>
   formular({
     clientId,
-    predecessorId,
     dueDate: FAELLIG,
     subject: 'Unterlagen prüfen',
     notes: '',
@@ -76,16 +75,11 @@ pruefeZugriff('Wiedervorlagen', [
     liest: nenntDenMandanten,
   }),
   fall(createReminderAction)({
-    angaben: (k, _v, clientId) => [null, neueAufgabe(k, clientId, '')],
-  }),
-  fall(createReminderAction)({
-    variante: 'interne Nachfrage zu einem Vorgänger',
-    vorbereiten: (k) => wiedervorlage(k),
-    angaben: (k, { id }) => [null, neueAufgabe(k, '', id)],
+    angaben: (k, _v, clientId) => [null, neueAufgabe(k, clientId)],
   }),
   fall(cloneReminderAction)({
     vorbereiten: (k) => wiedervorlage(k),
-    angaben: (_k, { id }) => [{ id, alsNachfrage: true, dueDate: FAELLIG }],
+    angaben: (_k, { id }) => [{ id, dueDate: FAELLIG }],
   }),
   fall(addReminderNoteAction)({
     vorbereiten: (k) => wiedervorlage(k),
@@ -160,11 +154,11 @@ pruefeZugriff('Wiedervorlagen', [
 /**
  * Ohne Mandant entscheidet die Beteiligung. `fremd` hat die Aufgabe weder angelegt noch
  * zugewiesen bekommen; der Wortlaut belegt, dass schon das abweist und nicht erst die Regel,
- * wer steuern darf.
+ * wer steuern darf. Seit den Policies je Person ist die Zeile für sie nicht sichtbar.
  */
 const intern = {
   variante: 'interne Aufgabe',
-  abweisung: /Diese interne Aufgabe gehört dir nicht/,
+  abweisung: /Wiedervorlage nicht gefunden/,
 };
 const interneAufgabe =
   (stand: (k: Kanzlei) => Partial<Prisma.ClientReminderUncheckedCreateInput> = () => ({})) =>
@@ -175,7 +169,7 @@ pruefeZugriff('Wiedervorlagen ohne Mandant', [
   fall(cloneReminderAction)({
     ...intern,
     vorbereiten: interneAufgabe(),
-    angaben: (_k, { id }) => [{ id, alsNachfrage: true, dueDate: FAELLIG }],
+    angaben: (_k, { id }) => [{ id, dueDate: FAELLIG }],
   }),
   fall(addReminderNoteAction)({
     ...intern,

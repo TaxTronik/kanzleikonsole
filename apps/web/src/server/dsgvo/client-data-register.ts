@@ -96,6 +96,7 @@ export const CLIENT_DATA_REGISTER: Readonly<Record<string, ClientDataHandling>> 
       'accessible_display_font_size',
       'accessible_display_spacing',
       'accessible_display_contrast',
+      'ical_token_hash',
     ],
   },
   client_tax_registration: {
@@ -234,6 +235,7 @@ export const CLIENT_DATA_REGISTER: Readonly<Record<string, ClientDataHandling>> 
   time_entry: exempt('STATUTORY_RECORDS'),
 
   // --- Kürzere Fristen im Worker -------------------------------------------
+  login_link_request: exempt('WORKER_RETENTION'),
   magic_link: exempt('WORKER_RETENTION'),
   mail_outbox: exempt('WORKER_RETENTION'),
   notification: exempt('WORKER_RETENTION'),
@@ -248,6 +250,8 @@ export const CLIENT_DATA_REGISTER: Readonly<Record<string, ClientDataHandling>> 
   client_interaction: exempt('FIXED_EVIDENCE'),
   // Verweist auf das zuletzt erzeugte Auskunftspaket mit allen Angaben des Kontakts.
   dsgvo_export: exempt('FIXED_EVIDENCE'),
+  // Rechenschaftsnachweis über Betroffenenanfragen; Name und E-Mail gehören zum Nachweis.
+  dsgvo_request: exempt('FIXED_EVIDENCE'),
   mandate_artifact: exempt('FIXED_EVIDENCE'),
   mandate_artifact_source: exemptColumns('TECHNICAL', ['source_hash']),
   mandate_offboarding: exempt('FIXED_EVIDENCE'),
@@ -266,12 +270,18 @@ export const CLIENT_DATA_REGISTER: Readonly<Record<string, ClientDataHandling>> 
   portal_inbox_message: exempt('FIXED_EVIDENCE'),
   portal_inbox_thread: exempt('FIXED_EVIDENCE'),
   portal_inbox_upload_batch: exemptColumns('TECHNICAL', ['manifest_sha256']),
+  portal_session: exemptColumns('TECHNICAL', ['secret_hash']),
   screening_review: exempt('FIXED_EVIDENCE'),
   screening_run: exempt('FIXED_EVIDENCE'),
   stbvv_quote: exempt('FIXED_EVIDENCE'),
   vdb_record: exempt('FIXED_EVIDENCE'),
 
   // --- Nur mittelbar verbunden ---------------------------------------------
+  poa_signing_code: exemptColumns('TECHNICAL', [
+    'token_hash',
+    'attempt_hashes',
+    'attempt_transactions',
+  ]),
   absence: exemptColumns('STAFF_DATA', ['notes']),
   inbound_attachment: exempt('INBOUND_MAIL'),
   kb_attachment: exemptColumns('STAFF_DATA', ['display_name', 'mime_type']),
@@ -294,8 +304,6 @@ export const UNLINKED_CLIENT_DATA: Readonly<Record<string, string>> = {
     'Unveränderliche Hash-Chain. before/after können Freitext und Namen aus der Zeit vor der Anonymisierung enthalten.',
   deadline_daily_review:
     'Unveränderlicher Tagesabschluss; die freie Eskalationsnotiz hat noch keine Löschfrist (DSGVO-Konzept 2.2).',
-  dsgvo_request:
-    'Rechenschaftsnachweis über Betroffenenanfragen; Name und E-Mail gehören zum Nachweis.',
   inbound_message:
     'Importierte E-Mails sind keinem Mandanten fest zugeordnet; eine Löschfrist ist noch nicht festgelegt.',
   n8n_outbox: 'Der Worker löscht Ereignisse und Zustellungen nach 90 oder 180 Tagen.',

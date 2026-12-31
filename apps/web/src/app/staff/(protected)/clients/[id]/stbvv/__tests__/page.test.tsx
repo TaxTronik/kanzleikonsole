@@ -42,7 +42,7 @@ vi.mock('@/server/auth/rbac', () => ({
   hasStaffPermission: m.darf,
 }));
 vi.mock('@/server/settings/module-page', () => ({
-  requireModulePage: async () => ({ invoiceMode: 'IN_APP' }),
+  requireStaffModulePage: async () => ({ invoiceMode: 'IN_APP' }),
 }));
 vi.mock('../../../../stbvv/actions', () => ({
   saveStbvvQuoteAction: m.speichern,

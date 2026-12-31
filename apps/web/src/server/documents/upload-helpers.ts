@@ -5,7 +5,7 @@
 //   • POST /api/staff/documents/commit
 //   • POST /api/staff/documents/[id]/new-version/commit
 //   • POST /api/portal/documents/commit
-//   • gwg-onboarding/actions.ts + invoices/actions.ts (Document+Version-Insert)
+//   • invoices/actions.ts (Document+Version-Insert)
 //
 // Streng verhaltensneutral: Routen-Spezifika (Portal-Sharing, folderId,
 // Klassifikations-Auflösung, Audit-Inhalte) bleiben beim Aufrufer — hier
@@ -25,6 +25,7 @@ import {
   UploadRejectedError,
   type UploadRejectionReason,
 } from '@taxtronik/storage/errors';
+import { ANGELEGTES_DOKUMENT_SELECT } from '@taxtronik/db/journaled-upload';
 import { prismaBytes } from '@/server/db/prisma-bytes';
 import { log } from '@/server/logger';
 import { isRequestBodyTooLargeError, parseFormDataBounded } from '@/server/http/bounded-form-data';
@@ -125,6 +126,7 @@ export async function createPendingDocumentWithVersion(
       ...opts.documentData,
       retentionUntil: opts.prepared.retentionUntil,
     },
+    select: ANGELEGTES_DOKUMENT_SELECT,
   });
   const version = await tx.documentVersion.create({
     data: {
@@ -146,6 +148,7 @@ export async function createPendingDocumentWithVersion(
       pdfPageCount: opts.pdfPageCount ?? null,
       createdById: opts.createdById,
     },
+    select: { id: true },
   });
   return { document, version };
 }
@@ -162,7 +165,8 @@ export async function finalizePendingDocumentVersion(
   if (opts.commit.immutable && !opts.commit.storageVersionId) {
     throw new Error('DOCUMENT_UPLOAD_VERSION_MISSING');
   }
-  const finalized = await tx.documentVersion.updateMany({
+  await tx.$queryRaw`SELECT id FROM public.document_version WHERE id = ${opts.versionId}::uuid FOR UPDATE`;
+  const pending = await tx.documentVersion.findFirst({
     where: {
       id: opts.versionId,
       documentId: opts.documentId,
@@ -171,14 +175,17 @@ export async function finalizePendingDocumentVersion(
       scanStatus: 'PENDING',
       immutable: opts.commit.immutable,
     },
+    select: { id: true },
+  });
+  if (!pending) throw new Error('DOCUMENT_UPLOAD_FINALIZE_CONFLICT');
+  await tx.documentVersion.update({
+    where: { id: pending.id },
     data: {
       storageVersionId: opts.commit.storageVersionId,
       immutable: opts.commit.immutable,
       scanStatus: 'CLEAN',
       scanCompletedAt: new Date(),
     },
+    select: { id: true },
   });
-  if (finalized.count !== 1) {
-    throw new Error('DOCUMENT_UPLOAD_FINALIZE_CONFLICT');
-  }
 }

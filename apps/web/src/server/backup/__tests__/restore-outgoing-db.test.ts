@@ -30,7 +30,10 @@ import { resendMailOutboxTx } from '@/server/mail/resend';
 import { workflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 import { heldDispatchesReport, holdWaitingDispatches } from '../restore-outgoing';
 
-const NICHTS = { mails: 0, autoRequests: 0, n8nDeliveries: 0, n8nEvents: 0 };
+const NICHTS = {
+  ...{ mails: 0, loginLinks: 0, signingCodes: 0 },
+  ...{ autoRequests: 0, n8nDeliveries: 0, n8nEvents: 0 },
+};
 
 dbSuite('beim Sichern wartender Versand', () => {
   let f!: WorkflowDbFixture;
@@ -324,6 +327,35 @@ dbSuite('beim Sichern wartender Versand', () => {
     });
   });
 
+  it('Bestätigungscode: angefordert, aber nicht versendet, endet als fehlgeschlagen', async () => {
+    const poa = await f.owner.powerOfAttorney.create({
+      data: {
+        ...{ tenantId: f.tenantId, clientId: f.clientId, createdByStaff: f.staffId },
+        ...{ signerName: 'Kim Muster', signerEmail: 'muster-code@example.test' },
+        ...{ subject: 'Probe', scope: 'Probe', validFrom: new Date('2026-01-01') },
+      },
+      select: { id: true },
+    });
+    const code = (data: object = {}) =>
+      f.owner.poaSigningCode.create({
+        data: {
+          ...{ tenantId: f.tenantId, poaId: poa.id, tokenHash: 'a'.repeat(64) },
+          ...{ requestedAt: new Date(), ...data },
+        },
+        select: { id: true },
+      });
+    const wartet = await code();
+    const begonnen = await code({ status: 'SENDING', issuedAt: new Date() });
+
+    expect(await hold()).toMatchObject({ signingCodes: 1 });
+    const stand = ({ id }: { id: string }) =>
+      f.owner.poaSigningCode.findUniqueOrThrow({ where: { id }, select: { status: true } });
+    expect(await stand(wartet)).toEqual({ status: 'FAILED' });
+    // Diesen Versuch wiederholt der Worker nie; die Unterschriftsseite nennt ihn ungewiss.
+    expect(await stand(begonnen)).toEqual({ status: 'SENDING' });
+    expect(await hold()).toMatchObject({ signingCodes: 0 });
+  });
+
   it('verlangt eine Verbindung, die alle Kanzleien sieht', async () => {
     await anwendungAbgewiesen(holdWaitingDispatches(app), /Zeilensicherheit \(RLS\)/);
   });
@@ -333,5 +365,8 @@ dbSuite('beim Sichern wartender Versand', () => {
     const report = heldDispatchesReport({ ...NICHTS, mails: 3, n8nEvents: 1 });
     expect(report).toContain('(Mandanten-E-Mails: 3, n8n-Ereignisse: 1)');
     expect(report).not.toContain('n8n-Zustellungen');
+    expect(heldDispatchesReport({ ...NICHTS, loginLinks: 1, signingCodes: 2 })).toContain(
+      '(Anmeldelinks: 1, Bestätigungscodes: 2)',
+    );
   });
 });

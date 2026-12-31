@@ -1,0 +1,15 @@
+id: FK-EXC-20261229-202
+date: '2026-12-29'
+paths:
+  - scripts/ci/restore-altstand.sh
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+reason: >-
+  Nur der Testaufruf ist geändert: Das Werkzeug für den Restore läuft in der CI
+  aus dem Checkout statt im Werkzeug-Container, weil der Container die Datenbank
+  des Jobs nicht erreicht. Geprüfte Schritte, Sollwerte und der Restore selbst
+  sind unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/backup/__tests__/restore.test.ts
+  - scripts/tests/werkzeug-compose.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

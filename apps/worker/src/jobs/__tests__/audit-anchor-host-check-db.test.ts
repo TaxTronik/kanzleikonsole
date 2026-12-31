@@ -58,7 +58,8 @@ vi.mock('@taxtronik/evidence', async (importOriginal) => {
   return { ...actual, tenantsDueForAnchoring };
 });
 
-import { prisma, prismaOwner, withSystemContext } from '@taxtronik/db';
+import { prisma, withSystemContext } from '@taxtronik/db';
+import { prismaOwner } from '@taxtronik/db/owner-client';
 import {
   AUDIT_ANCHOR_STATUS_SETTING_KEY,
   EvidenceService,

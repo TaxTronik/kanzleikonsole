@@ -8,7 +8,8 @@ import { CalendarDays } from 'lucide-react';
 import { SCHEDULE_LABELS } from '@taxtronik/tax';
 import { fmtDateShort, fmtTimeShort } from '@/lib/fmt';
 import { CALENDAR_PAST_MS } from '@/lib/consts';
-import { clientAccessFilter, optionalClientAccessFilter } from '@/server/auth/client-access-filter';
+import type { Prisma } from '@prisma/client';
+import { optionalClientAccessFilter, withClientAccess } from '@/server/auth/client-access-filter';
 import { ListShell, MoreLink, widgetRows, type RenderCtx } from './_shared';
 
 const CALENDAR_ROWS = 25;
@@ -43,11 +44,13 @@ export async function CalendarWidget({ tx, clientAccess, modules }: RenderCtx): 
       : Promise.resolve([]),
     modules.taxNotices
       ? tx.taxDeadline.findMany({
-          where: {
-            status: { in: ['PLANNED', 'REMINDED', 'IN_PROGRESS', 'OVERDUE'] },
-            dueDate: { gte: new Date(now.getTime() - CALENDAR_PAST_MS), lte: horizon },
-            ...clientAccessFilter(clientAccess),
-          },
+          where: withClientAccess<Prisma.TaxDeadlineWhereInput>(
+            {
+              status: { in: ['PLANNED', 'REMINDED', 'IN_PROGRESS', 'OVERDUE'] },
+              dueDate: { gte: new Date(now.getTime() - CALENDAR_PAST_MS), lte: horizon },
+            },
+            clientAccess,
+          ),
           orderBy: { dueDate: 'asc' },
           take: CALENDAR_ROWS + 1,
           include: { client: { select: { id: true, name: true } } },

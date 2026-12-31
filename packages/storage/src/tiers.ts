@@ -29,6 +29,13 @@ export function isGwgClassification(classification: string): boolean {
   return classification === 'GWG_EVIDENCE';
 }
 
+const INTERNAL_CLASSIFICATIONS: ReadonlySet<string> = new Set(['STAFF_PRIVATE', 'PERSONNEL']);
+
+/** Unterlagen der Kanzlei selbst. Sie liegen in dem Bucket, den das Portal nicht erreicht. */
+export function isInternalClassification(classification: string | null | undefined): boolean {
+  return classification != null && INTERNAL_CLASSIFICATIONS.has(classification);
+}
+
 /** Gesetzlich fixes Mapping der 7 Kern-Typen → Schutzstufe (Back-Compat /
  *  Altbestand ohne documentType). */
 export function classificationToTier(classification: string): ProtectionTier {

@@ -1,4 +1,5 @@
 import type { TxClient } from '@taxtronik/db';
+import { ActionError } from '@/server/actions/action-error';
 
 export interface DraftInvoiceArchiveRef {
   id: string;
@@ -46,7 +47,7 @@ export async function discardNeverSentDraftArchiveTx(
   }
 
   const discardedAt = new Date();
-  await tx.document.updateMany({
+  const discarded = await tx.document.updateMany({
     where: { id: { in: [...documentIds] }, tenantId: invoice.tenantId, deletedAt: null },
     data: {
       deletedAt: discardedAt,
@@ -56,5 +57,21 @@ export async function discardNeverSentDraftArchiveTx(
       sharedByStaff: null,
     },
   });
+  // Ein bereits ausgeblendeter Beleg zählt mit; einer, den die Person nicht sehen darf, nicht.
+  // Er bliebe sonst ohne Rechnung in der Ablage stehen, obwohl das Protokoll ihn nennt.
+  if (
+    discarded.count !== documentIds.size &&
+    (await tx.document.count({
+      where: {
+        id: { in: [...documentIds] },
+        tenantId: invoice.tenantId,
+        deletedAt: { not: null },
+      },
+    })) !== documentIds.size
+  ) {
+    throw new ActionError(
+      'Ein Beleg des Entwurfs konnte nicht ausgeblendet werden. Bitte an die Kanzleileitung wenden.',
+    );
+  }
   return { documentIds: [...documentIds], discardedAt };
 }

@@ -136,15 +136,20 @@ export async function schutzprobe(
   });
 }
 
-/** Führt einen Befehl als App-Rolle aus, meldet, ob er die Zeile traf, und nimmt ihn zurück. */
-export const VERSUCH = `
-  CREATE FUNCTION pg_temp.versuch(befehl text, vorher text, k text, a text, art text)
+/**
+ * Führt einen Befehl unter einer Rolle aus, meldet, ob er die Zeile traf, und nimmt ihn
+ * zurück. `rolle` ist die Einstellung, die auf sie wechselt.
+ */
+export const versuchAls = (rolle: string): string => `
+  CREATE FUNCTION pg_temp.versuch(befehl text, vorher text, k text, a text, art text,
+                                  sitzung text DEFAULT '')
   RETURNS boolean LANGUAGE plpgsql AS $f$
   DECLARE n bigint;
   BEGIN
     IF vorher <> '' THEN EXECUTE vorher; END IF;
     PERFORM set_config('app.current_tenant_id', k, true), set_config('app.current_actor_id', a, true),
-            set_config('app.current_actor_type', art, true), set_config('role', 'taxtronik_app', true);
+            set_config('app.current_actor_type', art, true),
+            set_config('app.portal_session', sitzung, true), set_config(${rolle}, true);
     EXECUTE befehl;
     GET DIAGNOSTICS n = ROW_COUNT;
     RAISE EXCEPTION USING ERRCODE = 'ZZ001', MESSAGE = n;
@@ -155,3 +160,4 @@ export const VERSUCH = `
     -- Eindeutigkeit prüft PostgreSQL erst nach WITH CHECK: Das Recht bestand.
     WHEN unique_violation THEN RETURN true;
   END $f$`;
+export const VERSUCH = versuchAls("'role', 'taxtronik_app'");

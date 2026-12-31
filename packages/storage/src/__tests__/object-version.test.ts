@@ -195,8 +195,8 @@ describe('S3-Objektversionen', () => {
   });
 
   // Fachkatalog: DOC-UPLOAD-JOURNAL-001
-  // `general` ist im ausgelieferten Speicher nicht versioniert: S3 nennt dort
-  // die Nullversion. Unter dem Intent-Key liegt höchstens ein Objekt.
+  // `general` war bis Ende 2026 nicht versioniert: S3 nennt für Dateien aus dieser Zeit die
+  // Nullversion. Unter dem Intent-Key liegt höchstens ein Objekt.
   it('findet den Upload im nicht versionierten Bucket und prüft seine Bytes', async () => {
     const bytes = Buffer.from('%PDF-1.7\nAnlage');
     const prepared = await prepareBytesCommitWithTier({

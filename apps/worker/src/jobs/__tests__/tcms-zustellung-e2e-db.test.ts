@@ -1,6 +1,6 @@
 // =============================================================================
-// kk-tcms-s11: „Zugestellt“ heißt zugestellt – Ende zu Ende gegen echtes
-// PostgreSQL und eine lokale SMTP-Senke (Muster aus der Integration kk-int3).
+// „Zugestellt“ heißt zugestellt – Ende zu Ende gegen echtes
+// PostgreSQL und eine lokale SMTP-Senke.
 //
 // Echt sind: der Zustell-Worker (tcms-nachrichten), die Mail-Outbox
 // (processMailOutbox mit Aktualitätsprüfung, Claim, Endstatus und
@@ -271,7 +271,7 @@ class Postausgang implements TcmsPostausgang {
   );
 }
 
-dbSuite('kk-tcms-s11: Zustellung Ende zu Ende mit SMTP-Senke', () => {
+dbSuite('Zustellung Ende zu Ende mit SMTP-Senke', () => {
   const senke = new SmtpSenke(senkeBasis);
   let tenantId = '';
   let mandantId = '';

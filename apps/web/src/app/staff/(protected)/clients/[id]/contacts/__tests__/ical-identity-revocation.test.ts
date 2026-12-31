@@ -1,9 +1,8 @@
 // Fachkatalog: ACCESS-TENANT-RLS-001.
 // Real contact actions, HMAC tokens and HTTP feed handler; only persistence,
 // authenticated staff context and external side effects are simulated.
-// S-01: the feed resolves only the tenant through the owner client and reads
-// contact, deadlines and appointments in the tenant's SYSTEM context
-// (route-db.test.ts proves this against PostgreSQL with the app role).
+// The database answers only for the address of the current version (route-db.test.ts proves this
+// against PostgreSQL with the portal role).
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ForbiddenError } from '@/server/actions/action-error';
 import type { NextRequest } from 'next/server';
@@ -27,11 +26,7 @@ type Contact = {
 
 const m = vi.hoisted(() => ({
   contacts: new Map<string, Contact>(),
-  ownerSelects: [] as unknown[],
-  systemContexts: [] as string[],
   evidenceRecord: vi.fn(),
-  revokeAllSessions: vi.fn(),
-  deadlineFindMany: vi.fn(),
   assertClientAccessTx: vi.fn(),
   withTenantContext: vi.fn(),
   tx: {
@@ -39,7 +34,6 @@ const m = vi.hoisted(() => ({
     $queryRaw: async () => [{ id: CLIENT_ID }],
     client: { findUnique: vi.fn() },
     clientContact: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
-    appointment: { findMany: vi.fn() },
   },
 }));
 
@@ -49,50 +43,39 @@ vi.mock('next/navigation', () => ({
     throw new Error(`NEXT_REDIRECT:${path}`);
   },
 }));
-/** Active contact with its client flags, as both lookups of the feed see it. */
-function activeContact(where: { id: string; active: boolean; tenantId?: string }) {
-  const contact = m.contacts.get(where.id);
-  if (!contact || contact.active !== where.active) return null;
-  if (where.tenantId !== undefined && contact.tenantId !== where.tenantId) return null;
-  return {
-    ...contact,
-    client: {
-      name: 'Synthetic client',
-      allowActive: true,
-      anonymizedAt: null,
-      mandateEndedAt: null,
-    },
-  };
-}
-
-vi.mock('@taxtronik/db', () => ({
-  withTenantContext: m.withTenantContext,
-  withSystemContext: async (tenantId: string, fn: (tx: unknown) => unknown) => {
-    m.systemContexts.push(tenantId);
-    return fn({
-      // E21: der Feed liest tenant.name für die Beschreibung der Steuertermine.
-      tenant: { findUnique: async () => ({ name: 'Muster Steuerberatung' }) },
-      tenantSetting: { findUnique: async () => null },
-      clientContact: {
-        findFirst: async ({
-          where,
-        }: {
-          where: { id: string; active: boolean; tenantId: string };
-        }) => activeContact(where),
+vi.mock('@taxtronik/db', () => ({ withTenantContext: m.withTenantContext }));
+vi.mock('@taxtronik/db/tenant-context', () => ({
+  // app.portal_calendar: nur bei aktivem Kontakt und der Adresse der geltenden Version.
+  withEmptyContext: async (fn: (tx: unknown) => unknown) =>
+    fn({
+      $queryRaw: async (_sql: TemplateStringsArray, contactId: string, token: string) => {
+        const contact = m.contacts.get(contactId);
+        if (!contact?.active || token !== signIcalToken(contactId, contact.icalTokenVersion))
+          return [];
+        return [
+          {
+            clientName: 'Synthetic client',
+            tenantName: 'Muster Steuerberatung',
+            branding: null,
+            deadlines: [],
+            appointments: [
+              {
+                id: 'appointment-1',
+                title: 'Confidential planning meeting',
+                startsAt: '2026-10-01T10:00:00Z',
+                endsAt: '2026-10-01T11:00:00Z',
+                location: 'Private meeting room',
+              },
+            ],
+          },
+        ];
       },
-      taxDeadline: { findMany: (...args: unknown[]) => m.deadlineFindMany(...args) },
-    });
-  },
+    }),
 }));
 vi.mock('@taxtronik/config', () => ({ env: { AUTH_SECRET: 'synthetic-ical-regression-secret' } }));
 vi.mock('@taxtronik/tax', () => ({ SCHEDULE_LABELS: {} }));
-vi.mock('@taxtronik/db/tenant-modules', () => ({
-  readBooleanTenantModules: async () => ({ taxNotices: true, appointments: true }),
-}));
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.evidenceRecord } }));
-vi.mock('@/server/auth/magic-link', () => ({ sendMagicLinkToContact: vi.fn() }));
-vi.mock('@/server/auth/revocation', () => ({ revokeAllSessions: m.revokeAllSessions }));
-vi.mock('@/server/mail/dispatch', () => ({ sendTemplateMail: vi.fn() }));
+vi.mock('@/server/auth/login-link-invite', () => ({ sendLoginLinkToContact: vi.fn() }));
 vi.mock('@/server/util/fire-and-forget', () => ({ fireAndForget: vi.fn() }));
 vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: vi.fn() }));
 vi.mock('@/server/gwg-onboarding/service', () => ({
@@ -139,25 +122,6 @@ vi.mock('@/server/actions/staff-action', async () => {
     },
   };
 });
-// S-01: the owner client only resolves the tenant ID of the token's contact.
-vi.mock('@/server/db/prisma-owner', () => ({
-  prismaOwner: {
-    clientContact: {
-      findFirst: async ({
-        where,
-        select,
-      }: {
-        where: { id: string; active: boolean };
-        select: unknown;
-      }) => {
-        m.ownerSelects.push(select);
-        const contact = activeContact(where);
-        return contact ? { tenantId: contact.tenantId } : null;
-      },
-    },
-  },
-}));
-
 import { deactivateContactAction, inviteContactAction, updateContactAction } from '../actions';
 import { onboardingAddContactAction } from '@/app/staff/(protected)/clients/onboarding/[id]/actions';
 import { signIcalToken } from '@/server/ical/feed';
@@ -166,8 +130,6 @@ import { GET } from '@/app/api/portal/ical/[token]/route';
 beforeEach(() => {
   vi.resetAllMocks();
   m.contacts.clear();
-  m.ownerSelects.length = 0;
-  m.systemContexts.length = 0;
   for (const id of [CONTACT_ID, OTHER_CONTACT_ID]) {
     m.contacts.set(id, {
       id,
@@ -213,16 +175,6 @@ beforeEach(() => {
     if (icalTokenVersion) contact.icalTokenVersion += icalTokenVersion.increment;
     return structuredClone(contact);
   });
-  m.deadlineFindMany.mockResolvedValue([]);
-  m.tx.appointment.findMany.mockResolvedValue([
-    {
-      id: 'appointment-1',
-      title: 'Confidential planning meeting',
-      startsAt: new Date('2026-10-01T10:00:00Z'),
-      endsAt: new Date('2026-10-01T11:00:00Z'),
-      location: 'Private meeting room',
-    },
-  ]);
 });
 
 function feed(token = signIcalToken(CONTACT_ID, 3)) {
@@ -241,36 +193,11 @@ function update(email: string) {
 }
 
 describe('contact identity changes revoke independent iCal capabilities', () => {
-  // Fachkatalog: APPT-CLIENT-VISIBILITY-001. Termine liest der Feed als Kontakt,
-  // damit die Zeilenrechte der Datenbank gelten; der Systemkontext sieht alle.
-  it('reads appointments as the contact, the rest in the tenant system context, and uses the owner only for the tenant ID', async () => {
-    expect((await feed()).status).toBe(200);
-    expect(m.ownerSelects).toEqual([{ tenantId: true }]);
-    expect(m.systemContexts).toEqual(['tenant-1']);
-    expect(m.withTenantContext.mock.calls.map(([ctx]) => ctx)).toEqual([
-      { tenantId: 'tenant-1', actorId: CONTACT_ID, actorType: 'CLIENT_CONTACT' },
-    ]);
-    expect(m.tx.appointment.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ tenantId: 'tenant-1', clientId: CLIENT_ID }),
-      }),
-    );
-    expect(m.deadlineFindMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ tenantId: 'tenant-1', clientId: CLIENT_ID }),
-      }),
-    );
-  });
-
   it('rejects the old signed feed after email replacement and permits a newly issued feed', async () => {
     expect(await (await feed()).text()).toContain('Confidential planning meeting');
     expect(await update('new@example.test')).toEqual({ ok: true });
-    m.tx.appointment.findMany.mockClear();
-    m.deadlineFindMany.mockClear();
 
     expect((await feed()).status).toBe(404);
-    expect(m.tx.appointment.findMany).not.toHaveBeenCalled();
-    expect(m.deadlineFindMany).not.toHaveBeenCalled();
     expect(
       (await feed(signIcalToken(CONTACT_ID, m.contacts.get(CONTACT_ID)!.icalTokenVersion))).status,
     ).toBe(200);
@@ -289,10 +216,8 @@ describe('contact identity changes revoke independent iCal capabilities', () => 
     form.set('confirmedContactId', CONTACT_ID);
     expect(await inviteContactAction(null, form)).toEqual({ ok: true });
     expect(m.contacts.get(CONTACT_ID)!.active).toBe(true);
-    m.tx.appointment.findMany.mockClear();
 
     expect((await feed()).status).toBe(404);
-    expect(m.tx.appointment.findMany).not.toHaveBeenCalled();
     expect(
       (await feed(signIcalToken(CONTACT_ID, m.contacts.get(CONTACT_ID)!.icalTokenVersion))).status,
     ).toBe(200);
@@ -307,7 +232,6 @@ describe('contact identity changes revoke independent iCal capabilities', () => 
       ok: false,
       error: 'Ansprechpartner nicht gefunden.',
     });
-    expect(m.revokeAllSessions).not.toHaveBeenCalled();
     expect(m.tx.clientContact.update).not.toHaveBeenCalled();
     expect((await feed()).status).toBe(200);
   });
@@ -316,7 +240,6 @@ describe('contact identity changes revoke independent iCal capabilities', () => 
     expect(await update('OLD@example.test')).toEqual({ ok: true });
     expect((await feed()).status).toBe(200);
     expect(m.contacts.get(CONTACT_ID)!.icalTokenVersion).toBe(3);
-    expect(m.revokeAllSessions).not.toHaveBeenCalled();
   });
 
   it.each(['contacts', 'onboarding'])(
@@ -337,7 +260,6 @@ describe('contact identity changes revoke independent iCal capabilities', () => 
       }
       expect(m.contacts.get(CONTACT_ID)!.active).toBe(true);
       expect((await feed()).status).toBe(404);
-      expect(m.tx.appointment.findMany).not.toHaveBeenCalled();
     },
   );
 
@@ -350,7 +272,6 @@ describe('contact identity changes revoke independent iCal capabilities', () => 
       error: 'Kein Zugriff auf diesen Mandanten.',
     });
     expect(m.tx.clientContact.update).not.toHaveBeenCalled();
-    expect(m.revokeAllSessions).not.toHaveBeenCalled();
     expect((await feed()).status).toBe(200);
   });
 });

@@ -47,7 +47,7 @@ dbSuite('Eigene Mandantenfelder (PostgreSQL)', () => {
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
-    owner = db.prismaOwner;
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({
         data: { slug: `felder-${randomUUID()}`, name: 'Kanzlei Beispiel' },

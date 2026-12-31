@@ -48,6 +48,7 @@ it('verknüpft Feldbeschriftungen, Hilfetexte und Auswahlgruppen mit ihren Einga
       submitted={false}
       requestClosed={false}
       submissionId="test"
+      fileStates={{}}
       revision="stand-1"
     />,
   );
@@ -91,6 +92,7 @@ it('prüft eine Pflichtbestätigung vor dem Absendedialog', async () => {
       submitted={false}
       requestClosed={false}
       submissionId="test"
+      fileStates={{}}
       revision="stand-1"
     />,
   );
@@ -131,6 +133,7 @@ it('zeigt einen Verbindungsabbruch als Meldung und behält die Antworten', async
       submitted={false}
       requestClosed={false}
       submissionId="test"
+      fileStates={{}}
       revision="stand-1"
     />,
   );
@@ -169,6 +172,7 @@ describe('Zahlen und Geldbeträge in deutscher Schreibweise', () => {
         submitted={false}
         requestClosed={false}
         submissionId="test"
+        fileStates={{}}
         revision="stand-1"
       />,
     );

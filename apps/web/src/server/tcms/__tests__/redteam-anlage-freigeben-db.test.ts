@@ -1,6 +1,6 @@
 // =============================================================================
-// kk-tcms-s11 Punkt 3 (TCMS stage 3): Ungeklärte Anlage einer Portal-Meldung
-// ohne Ereignis freigeben – gegen echtes PostgreSQL (App-Rolle, RLS) und einen
+// Ungeklärte Anlage einer Portal-Meldung
+// ohne Ereignis freigeben – gegen echtes PostgreSQL (App- und Portalrolle, RLS) und einen
 // lokalen HTTP-Server auf TCMS_URL, der die Rolle des Dienstes spielt (auch
 // bösartig). Echt: Server-Action samt Gate, Akteursabbildung, signierter
 // Transport, Vertragsprüfung der Antwort, Freigabe und Audit. Ersetzt: nur die
@@ -24,6 +24,7 @@
 //     src/server/tcms/__tests__/redteam-anlage-freigeben-db.test.ts
 // Fachkatalog: TCMS-NACHWEIS-001
 // =============================================================================
+import { imPortalprozess } from '@taxtronik/db/testing/zwei-prozesse';
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -57,7 +58,7 @@ interface Antwort {
   body: unknown;
 }
 
-dbSuite('Ungeklärte Anlage freigeben (kk-tcms-s11)', () => {
+dbSuite('Ungeklärte Anlage freigeben', () => {
   let owner!: PrismaClient;
   let server!: Server;
   /** Antwort des Dienstes je Anfrage (setzt jeder Test; darf vorher etwas tun). */
@@ -148,15 +149,15 @@ dbSuite('Ungeklärte Anlage freigeben (kk-tcms-s11)', () => {
     const schluessel = randomUUID();
     const { withTenantContext } = await import('@taxtronik/db/tenant-context');
     const { meldungsAnlageVerknuepfenTx } = await import('../durchfuehrung/verweis');
-    const verknuepfungId = await withTenantContext(
-      { tenantId, actorId: kontakt, actorType: 'CLIENT_CONTACT' },
-      (tx) =>
+    const verknuepfungId = await imPortalprozess(() =>
+      withTenantContext({ tenantId, actorId: kontakt, actorType: 'CLIENT_CONTACT' }, (tx) =>
         meldungsAnlageVerknuepfenTx(
           tx,
           { tenantId, mandantId: mandant, kontaktId: kontakt },
           doc.id,
           schluessel,
         ),
+      ),
     );
     if (vorgang) {
       const v = await owner.tcmsPortalReport.create({
@@ -207,7 +208,7 @@ dbSuite('Ungeklärte Anlage freigeben (kk-tcms-s11)', () => {
   }
 
   beforeAll(async () => {
-    ({ prismaOwner: owner } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     server = createServer((req, res) => {
       anfragen.push(`${req.method} ${req.url}`);
       req.resume();
@@ -223,7 +224,7 @@ dbSuite('Ungeklärte Anlage freigeben (kk-tcms-s11)', () => {
     process.env.TCMS_DEPLOYMENT = 'external';
     process.env.TCMS_URL = `http://127.0.0.1:${port}`;
     process.env.TCMS_SERVICE_TOKEN = randomBytes(32).toString('base64url');
-    process.env.TCMS_ACTOR_KEY_ID = 'kk-s11';
+    process.env.TCMS_ACTOR_KEY_ID = 'kk-probe';
     process.env.TCMS_ACTOR_PRIVATE_KEY = generateKeyPairSync('ed25519')
       .privateKey.export({ format: 'der', type: 'pkcs8' })
       .toString('base64');

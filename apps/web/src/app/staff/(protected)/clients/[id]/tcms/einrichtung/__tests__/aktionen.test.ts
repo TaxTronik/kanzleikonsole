@@ -4,7 +4,7 @@
 // Aktion dem Helfer übergibt – Mandant aus dem gebundenen Argument, Schritt
 // streng aus JSON gelesen, Personen der Kanzlei aus der kanzleikonsole statt
 // aus dem Formular, Personen aus dem Formular vor dem Dienstaufruf geprüft,
-// Weiterleitung nur nach Erfolg. kk-tcms-s11: Vor dem Anlegen (der Dienst
+// Weiterleitung nur nach Erfolg. Vor dem Anlegen (der Dienst
 // versendet dann die Zielfreigabe) prüft die Aktion den gespeicherten
 // Empfänger erneut (Kontakt mit aktivem Portalzugang).
 // Fachkatalog: TCMS-AKTEUR-001, TCMS-DIENST-001
@@ -237,7 +237,7 @@ describe('einrichtungSpeichernAction', () => {
       ziel: 'anlegen',
       meldung: 'Version 1 des Tax-CMS ist angelegt.',
     });
-    // kk-tcms-s11: zuerst den Entwurf lesen (Empfänger der Zielfreigabe), dann anlegen.
+    // Zuerst den Entwurf lesen (Empfänger der Zielfreigabe), dann anlegen.
     expect(d.rufe.mock.calls).toEqual([
       [ENDPUNKTE.einrichtungLesen, { query: {} }],
       [
@@ -249,7 +249,7 @@ describe('einrichtungSpeichernAction', () => {
     expect(h.vorAnlegen).not.toHaveBeenCalled();
   });
 
-  describe('kk-tcms-s11: Empfänger der Zielfreigabe vor dem Anlegen erneut prüfen', () => {
+  describe('Empfänger der Zielfreigabe vor dem Anlegen erneut prüfen', () => {
     const kontrollen = {};
     async function anlegen(freigabe: { anfordern: boolean; empfaengerId: string | null }) {
       h.ergebnis = { ok: false, error: 'x' };

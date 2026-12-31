@@ -13,11 +13,11 @@ const h = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('@/server/settings/legal', () => ({
-  readLegalForSlug: vi.fn(async () => ({ imprintUrl: '/impressum', privacyUrl: '/datenschutz' })),
-}));
-vi.mock('@/server/settings/branding', () => ({
-  readBrandingForSlug: vi.fn(async () => h.branding),
+vi.mock('@/server/settings/login-page', () => ({
+  readLoginPageSettings: vi.fn(async () => ({
+    branding: h.branding,
+    legal: { imprintUrl: '/impressum', privacyUrl: '/datenschutz' },
+  })),
 }));
 vi.mock('@/components/legal-footer', () => ({
   LegalFooter: () => <footer>Impressum · Datenschutz</footer>,
@@ -26,7 +26,7 @@ vi.mock('@/components/legal-footer', () => ({
 import PortalAuthLayout from '@/app/portal/(auth)/layout';
 import StaffAuthLayout from '@/app/staff/(auth)/layout';
 import { AuthShell } from '../auth-shell';
-import { readBrandingForSlug } from '@/server/settings/branding';
+import { readLoginPageSettings } from '@/server/settings/login-page';
 
 async function render(node: Promise<React.ReactElement> | React.ReactElement): Promise<string> {
   // Async Server Components einmal auflösen, dann statisch rendern.
@@ -47,7 +47,7 @@ describe('AuthShell', () => {
     expect(html).toContain('<h1>Login</h1>');
     expect(html).toContain('Impressum · Datenschutz');
     expect(html).toContain('id="main-content"');
-    expect(readBrandingForSlug).toHaveBeenCalledWith('default');
+    expect(readLoginPageSettings).toHaveBeenCalledExactlyOnceWith('default');
   });
 
   it('zeigt ein hinterlegtes Kanzlei-Logo statt der Text-Wortmarke', async () => {

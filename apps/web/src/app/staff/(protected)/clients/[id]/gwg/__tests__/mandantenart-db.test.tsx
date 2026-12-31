@@ -51,7 +51,8 @@ vi.mock('@/components/mandate-expansion/gwg-structure-panel', () => ({
   GwgStructurePanel: () => null,
 }));
 
-import { prisma, prismaOwner as owner } from '@taxtronik/db';
+import { prisma } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { requireGwgReverificationTx } from '@/server/gwg/reverification';
 import { gwgRiskRevision } from '@/server/gwg/revisions';
 import { DEFAULT_FACTORS } from '@/server/gwg/risk-score';
@@ -224,8 +225,8 @@ dbSuite('GwG-Seite nach Wechsel der Mandantenart (PostgreSQL)', () => {
           versions: {
             create: {
               versionNo: 1,
-              storageBucket: 'gwg-test',
-              storageKey: `gwg-test/${randomUUID()}/v1`,
+              storageBucket: 'gwg',
+              storageKey: `tenants/${f.tenantId}/gwg/${randomUUID()}/v1`,
               sha256: Buffer.alloc(32, 0x7a),
               sizeBytes: 1n,
               scanStatus: 'CLEAN',

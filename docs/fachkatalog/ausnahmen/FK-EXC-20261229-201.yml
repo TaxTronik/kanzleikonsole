@@ -1,0 +1,15 @@
+id: FK-EXC-20261229-201
+date: '2026-12-29'
+paths:
+  - apps/web/src/server/compliance/__tests__/verfahrensdoku-db.test.ts
+rule_ids:
+  - GOBD-VERFAHRENSDOKU-001
+reason: >-
+  Nur der Testaufbau ist geändert: Die Verfahrensdokumentation entsteht im Test
+  jetzt wie in der Anwendung im Kontext eines ADMIN statt ohne Person. Sicherungen
+  und Archivübersicht zeigt die Datenbank nur noch der Leitung
+  (ACCESS-TENANT-RLS-001). Inhalt des Dokuments, Prüfungen und Sollwerte sind
+  unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/compliance/__tests__/verfahrensdoku-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

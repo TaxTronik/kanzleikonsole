@@ -38,6 +38,8 @@ const FUNKTIONEN: Record<
              WHERE staff_id = '${PERSON}'`,
   },
   workflow_prerequisite_reopened: {
+    // Den Schritt öffnet jemand anderes wieder; gemessen wird der Hinweis an die Person.
+    person: 'leitung',
     vorher: [
       `UPDATE tenant_setting SET key = 'modules', value = '{"workflowDependencies":true}'
         WHERE key = 'portal.features'`,

@@ -85,9 +85,10 @@ function schemaFehler(source: NodeJS.ProcessEnv): string {
 
 const WEB_DEV: NodeJS.ProcessEnv = {
   NODE_ENV: 'development',
-  DATABASE_URL: 'postgres://owner:pw@localhost:5432/taxtronik',
+  DATABASE_APP_URL: 'postgres://app:pw@localhost:5432/taxtronik',
   REDIS_URL: 'redis://localhost:6379',
   AUTH_SECRET: STARK,
+  SECRET_BOX_KEY: `box-${STARK}`,
   NEXTAUTH_URL: 'http://localhost:3000',
   S3_ENDPOINT: 'http://localhost:9000',
   S3_ACCESS_KEY: 'seaweedfs',
@@ -97,16 +98,19 @@ const WEB_DEV: NodeJS.ProcessEnv = {
   SMTP_FROM: 'noreply@taxtronik.local',
 };
 const WORKER_DEV = mit(WEB_DEV, {
+  DATABASE_URL: 'postgres://owner:pw@localhost:5432/taxtronik',
   NEXTAUTH_URL: undefined,
   PORTAL_PUBLIC_URL: 'http://localhost:3001/',
 });
 
 describe('fibu-Konfiguration (F5)', () => {
-  it('gehört zu Web und Worker, nicht zu den CLI-Profilen', () => {
-    expect(ENV_PROFILES.web).toContain('fibu');
-    expect(ENV_PROFILES.worker).toContain('fibu');
-    expect(ENV_PROFILES['cli-secret-box']).not.toContain('fibu');
-    expect(ENV_PROFILES['cli-storage']).not.toContain('fibu');
+  it('gehört zu Kanzlei, Portal und Worker, nicht zu den CLI-Profilen', () => {
+    for (const profile of ['web', 'portal', 'worker'] as const) {
+      expect(ENV_PROFILES[profile]).toContain('fibu');
+    }
+    for (const profile of ['cli-secret-box', 'cli-storage', 'cli-betrieb'] as const) {
+      expect(ENV_PROFILES[profile]).not.toContain('fibu');
+    }
   });
 
   it('ist ohne Angabe deaktiviert (null), auch mit leerem Wert', () => {

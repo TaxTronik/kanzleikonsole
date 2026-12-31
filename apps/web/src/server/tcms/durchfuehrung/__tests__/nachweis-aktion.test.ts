@@ -4,7 +4,7 @@
 // PostgreSQL; hier: Ausgang des Dienstaufrufs → Verknüpfung, Ablage über die
 // Dokumentenpipeline, Verweis nur aus der gespeicherten Version; nach dem
 // Commit das n8n-Ereignis `document.uploaded` mit Quelle `tcms-nachweis`, ohne
-// Titel und ohne Daten des Tax-CMS (kk-tcms-s11 Punkt 5).
+// Titel und ohne Daten des Tax-CMS.
 // Fachkatalog: TCMS-NACHWEIS-001
 import {
   TcmsKonflikt,
@@ -68,13 +68,12 @@ import { TcmsInaktivError } from '@/server/tcms/dienst';
 import { eindeutigAbgelehnt, TCMS_AKTION_TEXTE, TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
 import { tcmsFixtures } from '@/__tests__/tcms-fixtures';
 import {
-  nachweisAnhaengenUndBinden,
   nachweisDateiAblegen,
-  nachweisEntfernenUndFreigeben,
   nachweisNichtAngehaengt,
   nachweisVorpruefung,
   vorhandenerNachweis,
 } from '../nachweis-aktion';
+import { nachweisAnhaengenUndBinden, nachweisEntfernenUndFreigeben } from '../nachweis-binden';
 
 const TENANT = '7a1e0000-0000-4000-8000-00000000d3e0';
 const MANDANT = 'a1000000-0000-4000-8000-000000004711';
@@ -318,7 +317,7 @@ describe('nachweisDateiAblegen', () => {
     );
   });
 
-  it('kk-tcms-s11: nach dem Commit `document.uploaded` mit Quelle tcms-nachweis, ohne Titel und Tax-CMS-Daten', async () => {
+  it('nach dem Commit `document.uploaded` mit Quelle tcms-nachweis, ohne Titel und Tax-CMS-Daten', async () => {
     h.upload.mockResolvedValue({ result: { verknuepfungId: 'v', dokumentId: 'neu' } });
     await expect(nachweisDateiAblegen(G as never, BEZUG, DID, DATEI)).resolves.toEqual({
       verknuepfungId: 'v',
@@ -344,7 +343,7 @@ describe('nachweisDateiAblegen', () => {
     expect(h.upload.mock.invocationCallOrder[0]).toBeLessThan(h.emit.mock.invocationCallOrder[0]!);
   });
 
-  it('kk-tcms-s11: gescheiterter Upload löst kein Ereignis aus', async () => {
+  it('gescheiterter Upload löst kein Ereignis aus', async () => {
     h.upload.mockRejectedValue(new ActionError('Die Datei wurde vom Virenscanner abgewiesen.'));
     await expect(nachweisDateiAblegen(G as never, BEZUG, DID, DATEI)).rejects.toThrow(
       /Virenscanner/,
@@ -357,7 +356,7 @@ describe('nachweisDateiAblegen', () => {
     await nachweisDateiAblegen(G as never, BEZUG, DID, DATEI);
     const o = optionen();
     const tx = {
-      client: { findFirst: vi.fn(async () => ({ id: MANDANT })) },
+      client: { findFirst: vi.fn(async () => ({ id: MANDANT, allowActive: true })) },
       documentType: {
         findFirst: vi.fn(async () => ({ id: 't', tier: 'NONE', retentionYears: null })),
       },

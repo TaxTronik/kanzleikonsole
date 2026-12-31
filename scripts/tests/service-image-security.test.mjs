@@ -22,6 +22,7 @@ import {
   checkClamavLibraries,
   checkEngine as inspectEngine,
   packageFindings,
+  productionInventory,
   serviceInventory,
 } from '../ci/scan-service-images.mjs';
 
@@ -55,6 +56,13 @@ test('Inventar erfasst neue Fremdimages, dedupliziert und erkennt fremde dynamis
     /offiziellen Versions-Tag/,
   );
   assert.throws(() => serviceInventory({ postgres }), /ClamAV/);
+});
+
+test('jeder Dienst der ausgelieferten Compose-Dateien ist als eigenes oder fremdes Image zugeordnet', () => {
+  const dienste = productionInventory().images.flatMap(({ services }) => services);
+  assert.ok(dienste.includes('postgres') && dienste.includes('traefik'));
+  // Images dieses Repositorys prüft der Release-Job, nicht dieses Inventar.
+  assert.ok(!dienste.includes('portal') && !dienste.includes('lesedienst'));
 });
 
 test('ein optionales Overlay verdrängt das im Standardbetrieb eingesetzte Image nicht aus dem Inventar', () => {
@@ -112,8 +120,9 @@ test('Postgres, Redis, SeaweedFS und n8n laufen in den zugehörigen Prüf- und B
     'n8nio/n8n:': [compose + '.app.yml', compose + '.dev.yml', compose + '.ci.yml'],
   };
   for (const [image, files] of Object.entries(sources)) {
-    const pins = files.map((file) => {
+    const pins = files.flatMap((file) => {
       // Compose image, Dockerfile FROM und eigenständiges Imageargument von docker create.
+      // Redis steht je Datei zweimal: Kanzlei und Mandantenportal haben je ein eigenes.
       const refs = readFileSync(file, 'utf8')
         .split(/\r?\n/)
         .map((line) =>
@@ -123,9 +132,9 @@ test('Postgres, Redis, SeaweedFS und n8n laufen in den zugehörigen Prüf- und B
             .replace(/\s+\\$/, ''),
         )
         .filter((line) => line.startsWith(image));
-      assert.equal(refs.length, 1, image + ' in ' + file);
-      assert.match(refs[0], /^[^\s@]+@sha256:[0-9a-f]{64}$/);
-      return refs[0];
+      assert.ok(refs.length > 0, image + ' in ' + file);
+      for (const ref of refs) assert.match(ref, /^[^\s@]+@sha256:[0-9a-f]{64}$/);
+      return refs;
     });
     assert.equal(new Set(pins).size, 1, image + ': ' + pins.join(', '));
   }

@@ -19,9 +19,14 @@ implementation:
     Registrierte Tenant-Tabellen werden durch transaktionsgebundenen
     Tenantkontext, eine App-Rolle ohne BYPASSRLS sowie ENABLE/FORCE-RLS und
     Policies isoliert. Ein CI-Gate sucht nach neuen Tabellen ohne diesen
-    Backstop. Mandantenbezogene Worker-Jobs, n8n-Callbacks und der iCal-Feed
-    nutzen die App-Rolle im SYSTEM-Kontext; die verbleibenden, im Code
-    begründeten Owner-Pfade bleiben gesondert zu kontrollieren.
+    Backstop. Mandantenbezogene Worker-Jobs und n8n-Callbacks
+    nutzen die App-Rolle im SYSTEM-Kontext, Anmeldung und Sitzungsprüfung den
+    Kontext des Kontos, das Kalenderabo den des Kontakts; die verbleibenden,
+    im Code begründeten Owner-Pfade bleiben gesondert zu kontrollieren. Das
+    Mandantenportal läuft als eigener Dienst mit eigenen Zugängen und verbindet
+    als taxtronik_portal: nie Personal oder System, nur einzeln vergebene
+    Tabellen, Spalten und Funktionen. Wer angemeldet ist, bestimmt die Datenbank
+    aus dem Geheimnis der Sitzung; Inhalte liest das Portal nur über Sichten.
 sources:
   - kind: product_documentation
     citation: ADR 0002 — Doppelte Verteidigung durch RLS und App-Level-Tenancy
@@ -44,10 +49,31 @@ sources:
     checked_at: '2026-08-24'
     primary: false
 code_refs:
+  - apps/web/scripts/prozesse-trennen.mjs
+  - apps/web/src/lib/prozess.ts
+  - apps/web/src/lib/prozess-routen.ts
+  - apps/web/src/proxy.ts
+  - apps/web/src/server/prozess-start.ts
+  - apps/web/src/server/dienstanbindung/route.ts
+  - apps/web/src/server/actions/staff-action.ts
+  - apps/web/start.ts
+  - apps/worker/src/start.ts
+  - packages/db/src/datenbankrolle.ts
+  - packages/db/prisma/migrations/20261231325000_form_der_portalangaben/migration.sql
+  - apps/web/src/lib/wunschtermine.ts
+  - apps/web/src/lib/textangaben.ts
+  - apps/web/src/server/forms/gespeicherte-antworten.ts
+  - apps/web/src/server/clients/master-change-request.ts
+  - packages/config/src/env-schema.ts
   - apps/web/src/server/backup/restore.ts
   - packages/db/src/restore-security.ts
   - packages/db/src/restore-target.ts
   - scripts/ci/restore-altstand.sh
+  - packages/db/src/owner-client.ts
+  - apps/web/src/server/actions/surface-access.ts
+  - apps/web/src/server/actions/staff-access.ts
+  - apps/web/src/server/actions/portal-access.ts
+  - apps/web/src/server/auth/staff-gate.ts
   - apps/web/src/server/auth/portal-profiles.ts
   - apps/web/src/app/portal/(protected)/profile-actions.ts
   - apps/web/src/app/portal/(protected)/layout.tsx
@@ -71,6 +97,16 @@ code_refs:
   - apps/web/src/server/auth/portal.ts
   - apps/web/src/server/auth/magic-link.ts
   - apps/web/src/server/auth/magic-link-entry.ts
+  - apps/web/src/server/auth/login-link-invite.ts
+  - apps/web/src/server/jobs/worker-aktiv.ts
+  - apps/worker/src/jobs/login-link.ts
+  - apps/worker/src/jobs/login-link-deliver.ts
+  - apps/worker/src/worker-registry.ts
+  - packages/crypto/src/token-hash.ts
+  - apps/web/src/server/auth/token-hash.ts
+  - packages/db/prisma/migrations/20261231200000_anmeldelink_ueber_den_worker/migration.sql
+  - packages/db/prisma/migrations/20261231200100_kalenderabo_im_portal/migration.sql
+  - packages/db/prisma/migrations/20261231200300_rueckfrage_im_portal/migration.sql
   - apps/web/src/app/portal/(auth)/login/actions.ts
   - apps/web/src/app/portal/(auth)/login/verify/page.tsx
   - apps/web/src/server/auth/portal-session.ts
@@ -130,6 +166,7 @@ code_refs:
   - apps/worker/src/jobs/fido-mds-trust-anchors.ts
   - apps/web/src/server/auth/session-factory.ts
   - apps/web/src/server/auth/staff-session.ts
+  - apps/web/src/server/auth/anti-timing.ts
   - apps/web/src/server/auth/staff-login.ts
   - apps/web/src/server/auth/staff-login-ticket.ts
   - apps/web/src/server/auth/staff-password.ts
@@ -141,9 +178,6 @@ code_refs:
   - apps/web/src/lib/return-to.ts
   - apps/worker/src/jobs/fido-mds-refresh.ts
   - packages/db/prisma/migrations/20261007100400_document_mandate_artifact_flag/migration.sql
-  - apps/web/src/server/auth/authjs-route.ts
-  - apps/web/src/app/api/auth/staff/[...nextauth]/route.ts
-  - apps/web/src/app/api/auth/portal/[...nextauth]/route.ts
   - packages/crypto/src/crl-fetch.ts
   - apps/worker/src/tenant-context.ts
   - packages/db/prisma/sql/functions/app.portal_inbox_staff_search_candidates_v2(text,text,text,text,text,int4).sql
@@ -160,6 +194,8 @@ code_refs:
   - packages/db/src/testing/schutzklassen.ts
   - packages/db/prisma/migrations/20261228100000_migrationsprotokoll_ohne_app_rechte/migration.sql
   - packages/db/prisma/migrations/20261228130700_nachweise_ohne_loeschrecht/migration.sql
+  - packages/db/prisma/migrations/20261231400000_akten_ohne_loeschrecht/migration.sql
+  - packages/db/prisma/migrations/20261231410000_zeiteintrag_rechnung_gleicher_mandant/migration.sql
   - packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql
   - packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql
   - packages/db/prisma/migrations/20261228150200_bindungswaechter_verborgene_zeilen/migration.sql
@@ -171,13 +207,150 @@ code_refs:
   - packages/db/src/transaction-actor.ts
   - packages/db/src/tenant-settings.ts
   - packages/db/src/testing/portalrechte.ts
+  - packages/db/prisma/migrations/20261229100000_mandantengrenze_hilfen/migration.sql
+  - packages/db/prisma/migrations/20261229100100_mandantengrenze_akte/migration.sql
+  - packages/db/prisma/migrations/20261229100200_mandantengrenze_dokumente/migration.sql
+  - packages/db/prisma/migrations/20261229100300_mandantengrenze_vorgaenge/migration.sql
+  - packages/db/prisma/migrations/20261229100400_mandantengrenze_steuern_rechnungen/migration.sql
+  - packages/db/prisma/migrations/20261229100500_mandantengrenze_gwg_risiko/migration.sql
+  - packages/db/prisma/migrations/20261229100600_mandantengrenze_postausgang/migration.sql
+  - packages/db/prisma/sql/functions/app.guard_client_contact_self_update().sql
+  - packages/db/prisma/sql/functions/app.own_internal_reminder_ids().sql
   - apps/web/src/app/portal/(protected)/dashboard/page.tsx
   - apps/web/src/app/portal/(protected)/requests/[id]/auto-profile-switch.tsx
   - packages/db/src/instanz-name.ts
   - packages/db/prisma/migrations/20261228180000_pruefkonten_und_suchpfad/migration.sql
   - packages/db/prisma/migrations/20261228180100_zugriffsumfang_je_anweisung/migration.sql
+  - packages/db/prisma/migrations/20261230120000_zugriffsliste_schneller/migration.sql
+  - packages/db/prisma/migrations/20261230233000_zugriffsumfang_guenstiger/migration.sql
+  - packages/db/prisma/rollback/20261230233000_zugriffsumfang_guenstiger.sql
+  - packages/db/prisma/migrations/20261230233100_posteingang_mail_je_anweisung/migration.sql
+  - packages/db/prisma/rollback/20261230233100_posteingang_mail_je_anweisung.sql
+  - packages/db/prisma/migrations/20261230233200_eigene_mandanten_als_menge/migration.sql
+  - packages/db/prisma/rollback/20261230233200_eigene_mandanten_als_menge.sql
+  - packages/db/prisma/migrations/20261230233300_analysen_und_stapel_je_anweisung/migration.sql
+  - packages/db/prisma/rollback/20261230233300_analysen_und_stapel_je_anweisung.sql
+  - packages/db/prisma/migrations/20261230233400_zustaendigkeit_anlage_als_menge/migration.sql
+  - packages/db/prisma/rollback/20261230233400_zustaendigkeit_anlage_als_menge.sql
+  - packages/db/prisma/migrations/20261230120100_sortierung_rechnungen_mandanten/migration.sql
   - packages/db/prisma/migrations/20261228180200_policies_je_anweisung/migration.sql
+  - packages/db/prisma/migrations/20261229200000_kanzleitabellen_policies/migration.sql
+  - packages/db/prisma/migrations/20261229200100_leitungstabellen_policies/migration.sql
+  - packages/db/prisma/migrations/20261229200200_personentabellen_policies/migration.sql
+  - packages/db/prisma/migrations/20261229200300_personal_rechte_einstellungen/migration.sql
+  - packages/db/prisma/migrations/20261229200400_protokoll_lesen/migration.sql
+  - packages/db/prisma/rollback/20261229200000_personal_und_kanzlei.sql
+  - packages/db/prisma/migrations/20261230230000_ordner_im_bereich/migration.sql
+  - packages/db/prisma/migrations/20261230230100_regalverweise_loesen/migration.sql
+  - packages/db/prisma/sql/functions/app.guard_document_folder_area().sql
+  - packages/db/prisma/sql/functions/app.lock_research_shelf_links(uuid[]).sql
+  - packages/db/prisma/sql/functions/app.release_research_shelf_link(uuid).sql
+  - packages/db/prisma/sql/triggers/document_folder.document_folder_area_guard.sql
+  - apps/web/src/app/staff/(protected)/documents/actions.ts
+  - apps/web/src/app/staff/(protected)/documents/folder-actions.ts
+  - packages/db/src/tax-news.ts
+  - packages/db/prisma/migrations/20261230100000_leerer_kontext/migration.sql
+  - packages/db/prisma/migrations/20261230100100_anmeldung_personal/migration.sql
+  - packages/db/prisma/migrations/20261230100200_vor_dem_kanzleikontext/migration.sql
+  - packages/db/prisma/migrations/20261230100300_n8n_ereignisse_je_kanzlei/migration.sql
+  - apps/web/src/server/auth/staff-context.ts
+  - apps/web/src/server/auth/webauthn-login.ts
+  - apps/web/src/server/auth/login-audit.ts
+  - apps/web/src/server/settings/login-page.ts
+  - apps/web/src/server/n8n/callback-auth.ts
+  - packages/n8n-shared/src/outbox-enqueue.ts
+  - packages/db/prisma/migrations/20261231100000_portalrolle/migration.sql
+  - packages/db/prisma/migrations/20261231100100_portalrolle_akteurart/migration.sql
+  - packages/db/prisma/migrations/20261231100200_funktionen_ohne_public/migration.sql
+  - packages/db/prisma/migrations/20261231100250_trigger_ohne_geschlossene_tabellen/migration.sql
+  - packages/db/prisma/migrations/20261231100300_portalrolle_rechte/migration.sql
+  - packages/db/prisma/migrations/20261231340000_uploads_prueft_der_worker/migration.sql
+  - packages/db/prisma/migrations/20261231100500_ereignisse_im_portal/migration.sql
+  - packages/db/prisma/migrations/20261231100050_portalsitzung/migration.sql
+  - packages/db/prisma/migrations/20261231100260_portal_loescht_ueber_funktionen/migration.sql
+  - packages/db/prisma/migrations/20261231330000_portal_liest_ueber_sichten/migration.sql
+  - packages/db/prisma/migrations/20261231370000_portalzeilen_begrenzt/migration.sql
+  - packages/db/prisma/migrations/20261231600000_portaltexte_begrenzt/migration.sql
+  - packages/db/prisma/migrations/20261231620000_portal_fassungen_begrenzt/migration.sql
+  - apps/web/src/lib/list-cap.ts
+  - packages/db/src/prisma-adapter.ts
+  - packages/db/prisma/sql/functions/app.portal_session_current().sql
+  - packages/db/src/portal-session-source.ts
+  - scripts/ops/compose.sh
+  - packages/db/prisma/migrations/20261231220000_vollmacht_link_im_portal/migration.sql
+  - packages/db/prisma/migrations/20261231220100_vollmacht_code_im_worker/migration.sql
+  - packages/db/prisma/migrations/20261231220200_vollmacht_unterschrift_im_portal/migration.sql
+  - packages/db/prisma/migrations/20261231220300_vollmacht_ohne_kontaktzugriff/migration.sql
+  - packages/db/prisma/init/01_bootstrap.sql
+  - packages/db/prisma/sql/functions/app.current_actor_type().sql
+  - packages/db/src/app-client.ts
+  - packages/db/src/testing/portalanmeldung.ts
+  - packages/db/src/testing/portalprobe.ts
+  - packages/db/src/testing/portalzeilen.ts
+  - apps/web/src/server/n8n/portal-events.ts
+  - apps/web/src/app/portal/(protected)/requests/[id]/actions.ts
+  - apps/web/src/app/portal/(protected)/forms/[id]/actions.ts
+  - apps/web/src/server/tcms/portal/anlagen.ts
+  - apps/web/src/server/tcms/hochgeladen.ts
+  - apps/web/src/server/tcms/durchfuehrung/nachweis-aktion.ts
+  - apps/worker/src/jobs/n8n-deliver.ts
+  - scripts/ops/postgres.sh
+  - scripts/ops/doctor.sh
+  - scripts/ops/env.sh
+  - scripts/ci/check-prozesstrennung.mjs
+  - packages/db/prisma/migrations/20261231210200_gwg_gast_einladung/migration.sql
+  - packages/db/prisma/migrations/20261231210300_gwg_gast_dateien/migration.sql
+  - packages/db/prisma/migrations/20261231210400_gwg_gast_einreichung/migration.sql
+  - apps/web/src/server/gwg-onboarding/guest-files.ts
+  - apps/web/src/server/gwg-onboarding/submission-transaction.ts
+  - packages/db/prisma/sql/functions/app.current_gwg_token_hash().sql
+  - packages/db/prisma/sql/functions/app.gwg_guest_open_invite().sql
+  - packages/db/prisma/migrations/20261230234600_auskunft_nur_zugaengliches/migration.sql
+  - packages/db/prisma/migrations/20261230234700_verweise_nur_sichtbare/migration.sql
+  - packages/db/prisma/rollback/20261230234700_verweise_nur_sichtbare.sql
+  - packages/db/prisma/migrations/20261230234900_kontakt_nur_eigene_angaben/migration.sql
+  - packages/db/prisma/rollback/20261230234900_kontakt_nur_eigene_angaben.sql
+  - packages/db/prisma/migrations/20261231310100_verweisspalten_fremdschluessel/migration.sql
+  - apps/e2e/tests/helpers/redis.ts
+  - packages/db/scripts/drift-shadow.ts
+  - packages/db/scripts/verify-drift.ts
+  - packages/db/src/database-error.ts
+  - apps/web/src/server/actions/to-action-error.ts
 test_refs:
+  - packages/db/src/__tests__/drift-shadow.test.ts
+  - scripts/tests/portal-compose.test.mjs
+  - packages/db/src/__tests__/portalrolle.test.ts
+  - packages/db/src/__tests__/portalprozess-akteur.test.ts
+  - packages/db/src/__tests__/portalrolle-rechte.test.ts
+  - packages/db/src/__tests__/portalangaben-form.test.ts
+  - apps/web/src/lib/__tests__/portalangaben.test.ts
+  - apps/web/src/server/clients/__tests__/master-change-request.test.ts
+  - apps/web/src/app/staff/(protected)/calendar/__tests__/angriff-portal-terminwunsch.test.tsx
+  - packages/db/src/__tests__/portalrolle-schutz.test.ts
+  - packages/db/src/__tests__/angriff-portal-auskunft.test.ts
+  - packages/db/src/__tests__/angriff-portal-rolle.test.ts
+  - packages/db/src/__tests__/angriff-portal-spalten.test.ts
+  - packages/db/src/__tests__/angriff-portal-einwilligung.test.ts
+  - packages/db/src/__tests__/angriff-portal-sperren.test.ts
+  - packages/db/src/__tests__/angriff-portal-ohne-sitzung.test.ts
+  - packages/db/src/__tests__/portal-haengt.test.ts
+  - scripts/tests/portal-anhalten-echt.test.mjs
+  - packages/db/src/__tests__/portalzeilen-groesse.test.ts
+  - apps/web/src/app/staff/(protected)/__tests__/portalmengen-db.test.tsx
+  - apps/web/src/app/portal/(protected)/__tests__/listen-umfang-db.test.tsx
+  - packages/db/src/__tests__/mandantengrenze-ruecknahme.test.ts
+  - apps/web/src/server/auth/__tests__/portal-anmeldung-db.test.ts
+  - apps/web/src/server/__tests__/portal-schreibwege-db.test.ts
+  - apps/web/src/server/n8n/__tests__/portal-events-db.test.ts
+  - apps/web/src/server/portal/__tests__/portal-uploads-db.test.ts
+  - apps/web/src/__tests__/prozess-routen.test.ts
+  - apps/web/src/__tests__/start-db.test.ts
+  - apps/web/src/__tests__/angriff-portal-start-umgebung.test.ts
+  - apps/worker/src/__tests__/start-db.test.ts
+  - packages/db/src/__tests__/datenbankrolle.test.ts
+  - packages/config/src/__tests__/env-profiles.test.ts
+  - apps/web/src/__tests__/prozess-gates.test.ts
+  - apps/web/src/__tests__/proxy-prozess.test.ts
   - apps/web/src/server/backup/__tests__/restore-security.test.ts
   - apps/web/src/server/backup/__tests__/restore.test.ts
   - packages/db/src/__tests__/restore-security.test.ts
@@ -188,8 +361,7 @@ test_refs:
   - apps/web/src/server/auth/__tests__/revocation.redis.test.ts
   - apps/worker/src/jobs/__tests__/gwg-expiry-check.test.ts
   - packages/crypto/src/__tests__/session-revocation.test.ts
-  - apps/web/src/server/auth/__tests__/portal-profile-session.test.ts
-  - apps/web/src/server/auth/__tests__/portal-profiles.test.ts
+  - apps/web/src/server/auth/__tests__/portal-profiles-db.test.ts
   - apps/web/src/app/portal/(protected)/profile-actions.test.ts
   - apps/web/src/app/portal/(protected)/__tests__/profile-switch.test.ts
   - apps/web/src/app/portal/(protected)/__tests__/shown-client-forms.test.tsx
@@ -213,6 +385,7 @@ test_refs:
   - apps/web/src/server/rate-limit/__tests__/ip-or-global-limit.test.ts
   - packages/db/src/__tests__/rls-cross-tenant.test.ts
   - packages/db/src/__tests__/tenant-client-pair-lock.test.ts
+  - packages/db/src/__tests__/migrationsabbrueche.test.ts
   - packages/db/src/__tests__/mandantensperre.test.ts
   - packages/db/src/__tests__/reminder-tickets.test.ts
   - packages/db/src/__tests__/tax-master-data.test.ts
@@ -245,13 +418,19 @@ test_refs:
   - apps/web/src/server/auth/__tests__/webauthn-library-contract.test.ts
   - apps/worker/src/jobs/__tests__/fido-mds-library-contract.test.ts
   - packages/db/src/__tests__/document-mandate-artifact-flag.test.ts
-  - apps/web/src/server/auth/__tests__/authjs-route.test.ts
   - apps/web/src/server/auth/__tests__/password-hash-pool.test.ts
   - apps/web/src/server/auth/__tests__/staff-login-enumeration.test.ts
   - apps/web/src/server/auth/__tests__/totp.test.ts
   - apps/web/src/__tests__/bcrypt-main-thread.test.ts
   - apps/web/src/__tests__/password-hash-main-thread.test.ts
   - apps/web/src/server/auth/__tests__/password-hash-renewal-db.test.ts
+  - apps/web/src/server/auth/__tests__/anmeldung-personal-db.test.ts
+  - packages/db/src/__tests__/vor-dem-kanzleikontext.test.ts
+  - apps/web/src/server/documents/__tests__/journal-eigene-transaktion-db.test.ts
+  - apps/web/src/server/n8n/__tests__/outbox-je-kanzlei-db.test.ts
+  - apps/web/src/server/license/__tests__/state-db.test.ts
+  - apps/web/src/__tests__/portal-importgrenze.test.ts
+  - apps/web/src/app/__tests__/prisma-client-guard.test.ts
   - packages/crypto/src/__tests__/password-hash.test.ts
   - apps/web/src/__tests__/anmeldeziel-guard.test.ts
   - apps/web/src/lib/__tests__/return-to.test.ts
@@ -259,6 +438,7 @@ test_refs:
   - packages/crypto/src/__tests__/crl-fetch.test.ts
   - packages/crypto/src/__tests__/crl-fetch-pinning.test.ts
   - apps/web/src/app/api/portal/ical/[token]/__tests__/route-db.test.ts
+  - apps/worker/src/jobs/__tests__/login-link-db.test.ts
   - apps/web/src/server/n8n/__tests__/operations-db.test.ts
   - apps/web/src/server/n8n/__tests__/research-result-db.test.ts
   - apps/worker/src/__tests__/module-gate-db.test.ts
@@ -297,14 +477,47 @@ test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/contacts/__tests__/einladung-db.test.ts
   - packages/db/src/__tests__/schutzklassen.test.ts
   - packages/db/src/__tests__/festschreibung-regeln.test.ts
-  - apps/web/src/server/auth/__tests__/portal-profiles-db.test.ts
   - apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts
+  - apps/web/src/server/poa/__tests__/signing-link-db.test.ts
   - apps/web/src/server/client-assistance/__tests__/portal-ablage-db.test.ts
-  - packages/evidence/src/__tests__/audit-chain-head-db.test.ts
+  - packages/evidence/src/__tests__/audit-record-db.test.ts
   - packages/db/src/__tests__/definer-suchpfad.test.ts
-  - packages/db/src/__tests__/policies-je-anweisung.test.ts
+  - packages/db/src/__tests__/personal-und-kanzlei-rls.test.ts
+  - packages/db/src/__tests__/tax-news.test.ts
+  - packages/db/src/__tests__/rls-current-tenant-helper.test.ts
   - apps/web/src/__tests__/policy-zugriffsfunktionen.test.ts
-  - packages/db/src/__tests__/sichten.test.ts
+  - packages/db/src/__tests__/client-contact-self-update.test.ts
+  - packages/db/src/__tests__/mandantengrenze-verschieben.test.ts
+  - packages/db/src/__tests__/document-folder-area-migration.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/folder-hidden-documents-db.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions-db.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/restore-gwg.test.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
+  - packages/db/src/__tests__/trigger-aufruferrecht.test.ts
+  - packages/db/src/__tests__/gwg-gastzugang.test.ts
+  - packages/db/src/__tests__/gwg-gast-dateien.test.ts
+  - packages/db/src/__tests__/gwg-gasteinreichung.test.ts
+  - packages/db/src/__tests__/gwg-gast-ausweise.test.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
+  - packages/db/src/__tests__/angriff-personal-funktionen.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-funktionen.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-anlegen.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-auskunft.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-dokumente.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-intern.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-kontexte.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-portalrechte.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-spalten.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-verweise.test.ts
+  - packages/db/src/__tests__/angriff-portal-verweise.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-vorgaenge.test.ts
+  - packages/db/src/__tests__/angriff-personal-verweise.test.ts
+  - packages/db/src/__tests__/angriff-personal-meldungen.test.ts
+  - packages/db/src/__tests__/sichtbare-verweise.test.ts
+  - packages/db/src/__tests__/angriff-personal-plan.test.ts
+  - packages/db/src/__tests__/orakel-parameter.test.ts
+  - packages/db/src/__tests__/dsgvo-export-dokumente.test.ts
 feature_refs:
   - docs/compliance/cookie-config.md
   - docs/architecture.md
@@ -321,8 +534,6 @@ tags:
   - rls
   - tenant-isolation
   - defense-in-depth
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
-  - packages/db/src/__tests__/trigger-aufruferrecht.test.ts
 ---
 
 # ACCESS-TENANT-RLS-001 — Tenantdaten mit Kontext und erzwungener Row-Level-Security isolieren
@@ -332,8 +543,9 @@ tags:
 Anwendungszugriffe auf Tenantdaten laufen in einer Transaktion mit gesetztem
 Tenant-, Akteur- und Akteurtyp-Kontext. PostgreSQL erzwingt auf den erfassten
 Tabellen Row-Level-Security auch für den Tabellenowner der App-Rolle. Die
-Schicht ist ein technischer Backstop gegen Cross-Tenant-Zugriffe, kein Ersatz
-für Objektberechtigungen innerhalb einer Kanzlei.
+Schicht ist ein technischer Backstop gegen Cross-Tenant-Zugriffe. Innerhalb der Kanzlei
+trennt sie bei Personal, Leitung und Kanzleidaten zusätzlich nach Person und Rolle; sonst
+ersetzt sie keine Objektberechtigungen.
 
 ## Wann gilt die Regel?
 
@@ -354,24 +566,27 @@ nicht allein unter diesen Schutz.
 
 ## Entscheidungslogik
 
-| Wenn                                                      | Dann                                                     | Begründung                                           |
-| --------------------------------------------------------- | -------------------------------------------------------- | ---------------------------------------------------- |
-| App-Zugriff startet                                       | Transaktion öffnen und Kontext lokal setzen              | Sessionvariablen dürfen nicht verbindungsweit leaken |
-| Kontext fehlt oder Tenant stimmt nicht                    | Zeile nicht sichtbar beziehungsweise Mutation blockieren | fail-closed Tenantgrenze                             |
-| Tabelle trägt Mandantendaten                              | ENABLE und FORCE RLS plus Policy verlangen               | DB-Backstop                                          |
-| Tabelle trägt Tenant- und Mandanten-ID                    | gemeinsamen Fremdschlüssel auf den Mandanten verlangen   | kein Verweis auf den Mandanten einer anderen Kanzlei |
-| neue Tabelle erfüllt Gate nicht                           | CI/Verifikation fehlschlagen lassen                      | Drift früh erkennen                                  |
-| Tabelle ist ausdrücklich global und begründet ausgenommen | RLS-Gate darf sie überspringen                           | dokumentierte enge Ausnahme                          |
-| Owner-Verbindung wird genutzt                             | eigene Autorisierung und Tenantbegrenzung verlangen      | Owner kann RLS umgehen                               |
+| Wenn                                                      | Dann                                                           | Begründung                                           |
+| --------------------------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------- |
+| App-Zugriff startet                                       | Transaktion öffnen und Kontext lokal setzen                    | Sessionvariablen dürfen nicht verbindungsweit leaken |
+| Kontext fehlt oder Tenant stimmt nicht                    | Zeile nicht sichtbar beziehungsweise Mutation blockieren       | fail-closed Tenantgrenze                             |
+| Tabelle trägt Mandantendaten                              | ENABLE und FORCE RLS plus Policy verlangen                     | DB-Backstop                                          |
+| Tabelle trägt Tenant- und Mandanten-ID                    | gemeinsamen Fremdschlüssel auf den Mandanten verlangen         | kein Verweis auf den Mandanten einer anderen Kanzlei |
+| neue Tabelle erfüllt Gate nicht                           | CI/Verifikation fehlschlagen lassen                            | Drift früh erkennen                                  |
+| Tabelle ist ausdrücklich global und begründet ausgenommen | RLS-Gate darf sie überspringen                                 | dokumentierte enge Ausnahme                          |
+| Tabelle gehört Personal, Leitung oder der ganzen Kanzlei  | aktives Personal, Leitung oder die betroffene Person verlangen | Kontakte und gesperrte Konten teilen den Tenant      |
+| Owner-Verbindung wird genutzt                             | eigene Autorisierung und Tenantbegrenzung verlangen            | Owner kann RLS umgehen                               |
 
 ## Ausnahmen und Grenzfälle
 
-Die Allowlist enthält Prisma-Migrationen, den globalen Steuernachrichten-Cache
-und den globalen owner-only Monotonie- und Policy-Anker des FIDO-MDS-BLOBs.
-Letzterer enthält keine Mandanten- oder Personendaten und entzieht der
-App-Rolle alle Tabellenrechte. Die App-Rolle erhält nur EXECUTE auf einen
-parametrisierten SECURITY-DEFINER-Guard, der BLOB-Serie, Policy-Revision und
-Policy-Hash exakt vergleicht und den Anker bis Transaktionsende share-lockt.
+Die Allowlist enthält Prisma-Migrationen und den globalen owner-only Monotonie- und
+Policy-Anker des FIDO-MDS-BLOBs. Der globale Steuernachrichten-Cache hat seit dem 29. Dezember 2026 eigene Policies; nur die Restore-Prüfung nimmt ihn weiter aus, damit
+ältere Sicherungen wiederherstellbar bleiben.
+Der Policy-Anker enthält keine Mandanten- oder Personendaten und entzieht der
+App-Rolle alle Tabellenrechte. Sie erhält nur EXECUTE auf SECURITY-DEFINER-Funktionen:
+Der Guard vergleicht BLOB-Serie, Policy-Revision und Policy-Hash exakt und share-lockt den
+Anker bis Transaktionsende; `app.fido_mds_claim_policy` hebt die Policy-Revision nur an,
+`app.fido_mds_state` und `app.fido_mds_entries` lesen Stand und höchstens 128 Modelle.
 Die Serie `0` ist ausschließlich der fail-closed Initialzustand ohne bereits
 verifizierten MDS-BLOB und kann keinen WebAuthn-Commit freigeben. Eine später
 deaktivierte Policy darf die historische positive Serie behalten; ihr
@@ -449,17 +664,26 @@ vor S-01 mit dem Verfahrenshinweis (passendes altes Release wiederherstellen,
 dann `./taxtronik update`).
 
 Datenbankbezogene Rolleneinstellungen (`pg_db_role_setting`) gehören nicht zum
-`pg_dump`. Die Restore-CLI setzt sie nach allen Vorprüfungen und vor
-`pg_restore` aus der einzigen Quelle `CANONICAL_ROLE_SETTINGS`
-(derzeit `lock_timeout = 5s` für `taxtronik_app` aus Migration
-`20261007140000`) in der Ziel-Datenbank; fehlt der Restore-Verbindung das Recht
-auf `ALTER ROLE`, bricht sie vor `pg_restore` ab. Nach `pg_restore` verlangt die
-Sicherheitsprüfung direkt nach der Owner-Rolle für `taxtronik_app` und
-`taxtronik_owner` genau den kanonischen Satz; fehlende, abweichende oder
-zusätzliche Einstellungen sind ein Fehler. Zusätzliche Einstellungen entfernt
-die CLI nicht selbst. Der Worker-Restore-Drill setzt und prüft sie nicht, weil
-seine Drill-Rolle ohne `CREATEROLE` sie nicht ändern darf und die Wegwerf-DB nie
-von der App-Rolle genutzt wird.
+`pg_dump`. Jede Anmelderolle darf ihre eigenen ändern, auch die eines übernommenen
+Webprozesses. Die Restore-CLI entfernt deshalb nach allen Vorprüfungen und vor
+`pg_restore` alle Einstellungen der Dienstrollen in der Ziel-Datenbank und
+serverweit, nennt die zusätzlichen und setzt die kanonischen aus der einzigen Quelle
+`CANONICAL_ROLE_SETTINGS` (`lock_timeout = 5s` für `taxtronik_app` und
+`taxtronik_portal`, für das Portal dazu `idle_in_transaction_session_timeout = 4s` und
+`transaction_timeout = 20s`); fehlt der Restore-Verbindung das Recht auf `ALTER ROLE`, bricht
+sie vor `pg_restore` ab. Danach verlangt die Sicherheitsprüfung genau den kanonischen
+Satz. `deploy` und `update` setzen Einstellungen, Passwörter und Verbindungsgrenze
+aller Dienstrollen ebenso zurück (`scripts/ops/postgres.sh`). Default-Privilegien
+(`ALTER DEFAULT PRIVILEGES`) kann jede Rolle für ihre künftigen Objekte vergeben; sie stehen im
+`pg_dump` und ließen die Sicherheitsprüfung jeder späteren Wiederherstellung scheitern. Rollenabgleich
+und Restore entfernen die der Dienstrollen. Der Worker-Restore-Drill
+setzt und prüft sie nicht, weil seine Drill-Rolle ohne `CREATEROLE` sie nicht ändern
+darf und die Wegwerf-DB nie von der App-Rolle genutzt wird.
+
+Die Sichten des Portals gehören nach `pg_restore --no-owner` dem Superuser, für den keine
+Policy gilt. Sie bleiben leer, bis die Restore-CLI sie `taxtronik_app` zurückgibt; die
+Sicherheitsprüfung verlangt Eigentümer, Leserechte und dass die Tabellen für das Portal
+geschlossen sind.
 
 Eine nicht erfüllte oder nicht ausführbare Sicherheitsprüfung beendet die CLI
 mit Fehler. Beim Ersetzen wird der eingespielte Stand dann verworfen, die
@@ -480,14 +704,10 @@ Kontaktänderungen lassen bestehende Kalender-Abos nutzbar. Die Regression
 führt die echten Kontakt-Actions, HMAC-Tokenprüfung und Feed-Route aus und
 vergleicht entzogene, neu ausgestellte und fremde Kontakt-URLs.
 
-Die aktuelle Sitzung wird vor jeder Auth.js-Cookie-Erneuerung gegen den
-Redis-Widerruf und den aktuellen Konto-/Tenant-/Mandatszustand geprüft.
+Die aktuelle Sitzung der Kanzlei wird vor jeder Auth.js-Cookie-Erneuerung gegen den
+Redis-Widerruf und den aktuellen Kontozustand geprüft; die des Portals führt die Datenbank (unten).
 Unzulässige oder nicht prüfbare Tokens werden bereits im JWT-Callback verworfen.
-Über HTTP erreichen nur noch `GET csrf` und `POST signout` beider Oberflächen
-sowie die Callbacks der beiden Staff-Credentials-Provider Auth.js; der
-Sessionendpunkt, `signin`, `providers`, `error`, alle übrigen Aktionen und der
-Portal-Callback antworten 404, eine erlaubte Aktion mit anderer Methode 405,
-ein Inhalt über 64 KiB 413, jeweils ohne Auth.js aufzurufen. Damit erneuert kein HTTP-Endpunkt mehr ein
+Auth.js hat keine Route, nur der Server ruft es auf. Damit erneuert kein HTTP-Endpunkt ein
 Sitzungscookie; die Prüfung im JWT-Callback bleibt als Absicherung. Ein signierter
 `sessionIssuedAt`-Wert bewahrt den ursprünglichen Anmeldezeitpunkt über
 Erneuerungen hinweg. Tokens ohne diesen Wert werden gesperrt, weil ihr `iat`
@@ -499,20 +719,20 @@ erneut. Direkte Serverzugriffe und Session-Callbacks verwenden dieselbe
 aktuelle Validierung; zusätzliche Staff-Auth-Revisionen werden nicht adoptiert.
 
 Auch direkt ausgestellte Sitzungen enthalten `sessionIssuedAt`: der lokale
-Staff-Passwort-Formularpfad ohne TOTP und neue Portal-Magic-Link-Anmeldungen
+Staff-Passwort-Formularpfad ohne TOTP und die Portal-Anmeldung per Link
 setzen ihn beim Ausstellen des JWT. Ein erfolgreiches
 Login darf kein Cookie erzeugen, das die unmittelbar folgende Server-Auth
 wegen eines fehlenden ursprünglichen Anmeldezeitpunkts wieder verwirft.
 Die strikte Ablehnung bestehender Tokens ohne diesen Claim bleibt erhalten.
 
-Neue Staff- und Portal-Sitzungen binden den Abschluss der Authentifizierung
+Neue Sitzungen der Kanzlei binden den Abschluss der Authentifizierung
 zusätzlich millisekundengenau in `sessionIssuedAtMs`. Eine Anmeldung nach dem
 in Redis gespeicherten Widerruf ist damit auch innerhalb derselben Sekunde
 gültig. Bei gleichem oder früherem Zeitpunkt bleibt die Sitzung gesperrt.
 Bestandscookies mit ausschließlich sekundengenauem Anmeldeanker bleiben für
 die gesamte Widerrufssekunde gesperrt. Ungültige, widersprüchliche oder in
-der Zukunft liegende Zeitangaben führen zur Abweisung. Eine Erneuerung oder
-ein Portal-Profilwechsel übernimmt die Originalwerte. Das fünfminütige Ticket
+der Zukunft liegende Zeitangaben führen zur Abweisung. Eine Erneuerung
+übernimmt die Originalwerte. Das fünfminütige Ticket
 zwischen Passwortprüfung und zweitem Anmeldefaktor ist eine laufende
 Anmeldung. Der hier beschriebene Sitzungswiderruf greift für abgeschlossene
 Anmeldungen. Neue Sitzungen erhalten den Zeitanker von der gemeinsamen
@@ -526,29 +746,24 @@ gemeinsam. Damit bleibt die Neuanmeldung auch bei einer um 750 Millisekunden
 nachgehenden Web-Uhr nutzbar. Präzise Anker nach Redis-Zeit sowie ein
 erreichtes absolutes Laufzeitende werden abgewiesen.
 Regressionen prüfen die Millisekunde vor, bei und nach einem echten
-Redis-Widerruf, neu ausgestellte verschlüsselte Cookies beider Oberflächen,
-Erneuerung sowie einen anschließenden Portal-Profilwechsel.
+Redis-Widerruf, neu ausgestellte verschlüsselte Cookies und Erneuerung.
 
 Sitzungen beider Oberflächen enden absolut 24 Stunden nach dem signierten
 ursprünglichen Anmeldezeitpunkt. Seitenaufrufe erneuern das Cookie nicht;
-Anmeldung und Portal-Profilwechsel stellen JWTs aus, deren Ablauf höchstens
-auf Anmeldung plus 24 Stunden gesetzt wird. Ein
+nur die Anmeldung stellt ein JWT aus, dessen Ablauf höchstens auf Anmeldung
+plus 24 Stunden gesetzt wird. Ein
 Cookie jenseits dieser Grenze wird abgewiesen, auch wenn eine frühere
 gleitende Erneuerung seinen Ablauf verlängert hatte; Tokens ohne gültigen
-Anmeldeanker werden nie verlängert. Session-Fabrik-, Erneuerungs- und
-Profilwechseltests belegen die Obergrenze für beide Oberflächen.
+Anmeldeanker werden nie verlängert. Session-Fabrik- und Erneuerungstests
+belegen die Obergrenze für beide Oberflächen, für das Portal zusätzlich die
+Datenbank selbst (Eigene Datenbankrolle des Portals).
 
-Neue Magic-Link-Anmeldungen setzen zusätzlich `sessionOriginContactId`.
-Profilwechsel übernehmen beide signierten Werte unverändert. Aktuelles Profil
-und ursprünglicher Login-Kontakt müssen weiterhin im selben Tenant aktiv sein,
-ihre normalisierte E-Mail muss der verifizierten Sitzung entsprechen und ihre
-Mandate müssen aktiv sein. Die Profilauswahl gleicht die aktuelle DB-E-Mail mit
-der verifizierten Session-E-Mail ab. Ein überlappender E-Mail-Wechsel darf keine
-fremde Mailbox-Identität übernehmen. Widerrufe beider Kontakte werden gegen den
-ursprünglichen Anmeldezeitpunkt geprüft; Logout aus einem abgeleiteten Profil
-widerruft den Login-Anker. Portal-Cookies ohne gültigen Ursprungsanker werden
-abgewiesen. Beim Deployment ist eine einmalige Portal-Neuanmeldung nötig,
-weil historische Profilwechsel nicht zuverlässig rekonstruierbar sind.
+Portal-Sitzungen führt seit dem 30. Dezember 2026 die Datenbank (`portal_session`). Das
+Cookie trägt nur noch ihr Geheimnis und den Anmeldezeitpunkt; Redis-Widerruf und Angaben zum
+Kontakt im Token entfallen. Beim Update ist eine einmalige Portal-Neuanmeldung nötig. Ein
+Profilwechsel ändert die Zeile, nicht das Cookie, und nur zu einem offenen Zugang derselben
+bestätigten Adresse; auch der Kontakt, der den Anmeldelink eingelöst hat, muss weiter offen
+sein.
 
 Die Portal-Sitzung gilt für alle Tabs. Nach einem Profilwechsel in einem zweiten
 Tab zeigt der erste weiter den früheren Mandanten. Portalvorgänge ohne Bezug auf
@@ -606,8 +821,8 @@ Die Anzeige unterscheidet vorübergehende Drosselung von einem ungültigen oder
 verbrauchten Link. Magic-Link-Anforderungen sind je Client-IP und zusätzlich
 je HMAC der normalisierten E-Mail-Adresse auf fünf je 15 Minuten begrenzt;
 der Schlüssel entsteht vor jedem Lookup und behandelt bekannte und unbekannte
-Adressen gleich. Ohne Client-IP deckelt zusätzlich eine Versandobergrenze von
-100 tatsächlich versendeten Login-Mails je 15 Minuten. Laufzeitregressionen
+Adressen gleich. Ohne Client-IP deckelt zusätzlich eine Obergrenze von
+100 aus dem Portal ausgestellten Anmeldelinks je 15 Minuten. Laufzeitregressionen
 führen die Bestätigungs-Action und die gerenderte Profilauswahl mit
 simulierten Auth-/Persistenzgrenzen aus und belegen, dass die
 Portal-Instanz keinen Provider hat.
@@ -618,7 +833,12 @@ kontogebundene Limit von 20 Versuchen je zehn Minuten, genau einen
 argon2id-Vergleich und das Fehlversuchs-Audit. Ist das Kontingent erschöpft, läuft
 der Vergleich wie bei einem unbekannten Konto gegen den Dummy-Hash: Das Passwort
 wird nicht geprüft, der Versuch nicht gezählt, Meldung und Aufwand bleiben
-gleich. Danach stellt der Server ein fünf
+gleich. Nur zu einem zulässigen Konto entstehen danach Zähler und Protokolleintrag.
+Damit diese Arbeit das Konto nicht über die Antwortzeit verrät, wartet jede Ablehnung
+nach dem Vergleich dasselbe zufällige Fenster von 250 bis 500 ms ab (`anti-timing.ts`,
+wie bei der Magic-Link-Anforderung); der Eintrag ist dann geschrieben oder sein
+Scheitern protokolliert. Dauert er länger als das Fenster, etwa bei blockierter Prüfkette,
+bleibt der Unterschied messbar. Nach einem richtigen Passwort stellt der Server ein fünf
 Minuten gültiges Einmal-Ticket aus (`staff-login-ticket.ts`), gebunden an
 Zweck, Konto, Tenant, `authRevision` und einen SHA-256 des geprüften
 Passwort-Hashes; Redis speichert nur den Hash des Tickets. TOTP/Backup-Code im
@@ -630,6 +850,26 @@ Ticket führen zur Neuanmeldung; ohne Redis wird kein Ticket ausgestellt. Die
 IP-Limits der Login-Schritte greifen nur mit vertrauenswürdiger Client-IP;
 ohne sie gelten die kontogebundenen Limits und je Endpunkt die
 Sturm-Obergrenze.
+
+Bevor die Kanzlei feststeht, hat die App-Rolle keine sichtbare Zeile. Was Anmeldung,
+Anmeldeseite, Rückruf und Lizenzprüfung dann brauchen, liefern einzelne
+SECURITY-DEFINER-Funktionen über `withEmptyContext`: `app.staff_login_account` (ein Konto
+zu exakt passendem Kanzleinamen und exakter Adresse, sonst nichts),
+`app.staff_bcrypt_in_use`, `app.staff_webauthn_login_lookup`, `app.tenant_id_for_slug`,
+`app.login_page_settings`, `app.installation_tenant_slug` und
+`app.n8n_callback_connection`. Mit gesetzter Kanzlei oder Person weisen sie ab
+(`app.assert_empty_context`), damit kein Fachweg sie versehentlich nutzt. Gegen
+Codeausführung im Webprozess schützt das nicht: Die App-Rolle setzt den Kontext selbst.
+Muster, NULL und fremde Kanzleien liefern keine Zeile; eine Liste der Konten gibt es nicht
+(S-09). Ob eine Sicherung der ganzen Datenbank zulässig ist, beantwortet
+`app.is_only_tenant` dagegen im Kontext der Leitung und nur für deren eigene Kanzlei.
+
+Danach laufen Fehlversuch, Sperre, zweiter Faktor, Erneuerung des Hashes,
+Sicherheitsschlüssel und jede Sitzungsprüfung im Kontext des Kontos (`withStaffAccount`,
+Akteur STAFF mit der eigenen Kennung), auch für Konten ohne Rolle und Prüferkonten. Ein
+Ticket oder eine Sitzung, die Konto und Kanzlei falsch verbindet, findet unter RLS keine
+Zeile. `vor-dem-kanzleikontext.test.ts` prüft Rechte, Kontextpflicht, Muster, NULL und
+fremde Kanzlei je Funktion, `anmeldung-personal-db.test.ts` die Anmeldung je Kontoart.
 
 Redis-Widerrufszeitpunkte steigen durch einen atomaren Lua-Vergleich monoton.
 Verspätete ältere Schreibvorgänge dürfen bereits widerrufene Tokens nicht
@@ -653,6 +893,7 @@ Schritt wären bereits widerrufene Sitzungen bis zum Ende ihrer 24-Stunden-
 Lebensdauer wieder gültig; das Desaster-Recovery-Runbook schreibt ihn nach
 jedem Zurückspielen von `redis_data` und nach jedem Failover vor. Das
 Kommando führt wörtlich dasselbe monotone Lua-Skript aus wie die Anwendung.
+Portalsitzungen löscht es in der Datenbank. Eine Sicherung enthält ihre Zeilen nicht.
 
 Die Regression belegt einen absichtlich verzögerten alten Schreibvorgang
 gegen eine isolierte echte Redis-Instanz. Dieselbe Suite belegt, dass nach einem
@@ -670,13 +911,10 @@ ungültige Claims und Ausfälle. Dies ist kein externer Penetrationstest.
 Zusätzlich werden die tatsächlich vom Staff-Formularhandler und Portal-
 Session-Schreiber ausgestellten Cookies mit der echten JWT-Verschlüsselung
 eingelesen, über den Auth.js-HTTP-Pfad erneuert und anschließend anhand eines
-zwischen Anmeldung und Erneuerung liegenden Widerrufs gesperrt. Diese
-Erneuerung ist über die Route seit B5 nicht mehr erreichbar; die Regression
-belegt die Prüfung im JWT-Callback als Absicherung. Der Routentest belegt je
-Oberfläche, dass genau die erlaubten Endpunkte Auth.js erreichen und alle
-übrigen mit 404 beziehungsweise 405 und zu große Inhalte mit 413 ohne
-Auth.js-Aufruf antworten, gegen echtes Auth.js auch Credentials-Callback, Fehlerumleitung zur Anmeldung und
-Abmelden.
+zwischen Anmeldung und Erneuerung liegenden Widerrufs gesperrt. Auth.js hat keine
+Route, diese Erneuerung ist also nicht erreichbar; die Regression
+belegt die Prüfung im JWT-Callback als Absicherung. `proxy-prozess.test.ts` belegt, dass
+beide Prozesse unter `/api/auth/` mit 404 antworten.
 
 Im regulären Passwort-/TOTP-Modus nimmt dasselbe beschriftete Loginfeld
 entweder einen sechsstelligen TOTP oder einen vollständigen zehnstelligen
@@ -712,7 +950,8 @@ sonst verriete die Antwortzeit das alte Konto. Backup-Codes mit altem Hash gelte
 bis zu ihrem Verbrauch. Die argon2id-Parameter sind ein Vorschlag, von der Kanzlei
 noch zu bestätigen (ADR 0025). `password-hash-renewal-db.test.ts` belegt Erneuerung,
 gleichzeitige Anmeldung und Prüfeintrag gegen PostgreSQL,
-`staff-login-enumeration.test.ts` den gleichen Aufwand im Mischbestand und
+`staff-login-enumeration.test.ts` den gleichen Aufwand im Mischbestand und das
+Antwortfenster jeder Ablehnung,
 `packages/crypto/src/__tests__/password-hash.test.ts` das Format an einem Hash der
 Referenzimplementierung.
 
@@ -767,18 +1006,22 @@ serialisiert Queries auf der Verbindung. Die Migration aktiviert und erzwingt
 RLS. `verify-rls.ts` inventarisiert Tabellen, RLS-Flags und Policies; der
 Cross-Tenant-Test verwendet getrennte App-Sessions für Lesen und Mutieren.
 
-Der iCal-Feed des Portals (`api/portal/ical/[token]`) kennt vor dem
-Tenantkontext nur die Kontakt-ID aus dem signierten Token. Die
-Owner-Verbindung löst daraus ausschließlich die Tenant-ID auf; Kontakt,
-Token-Version, Mandantenstatus, Modulschalter, Fristen und Termine liest die
-App-Rolle im SYSTEM-Kontext dieses Tenants (`withSystemContext`). Der
-PostgreSQL-Test der Route belegt denselben Feed, die Tenant-Auflösung als
-einzigen Owner-Zugriff und die Unsichtbarkeit fremder Fristen und Termine.
+Das Kalenderabo des Portals (`api/portal/ical/[token]`) hat keine Sitzung. `app.portal_calendar`
+liefert dem Token Termine und offene Steuertermine des Mandanten ohne Vermerke der Kanzlei, solange die
+Version gilt und der Zugang offen ist. Die Datenbank kennt nur den Hash der Adresse und speichert ihn,
+wenn der Kontakt sie im Portal sieht (`app.portal_calendar_register`): Eine Kennung allein oder eine
+nie angezeigte Adresse liefert nichts. Unbekannter Kontakt, falsche Version und beendetes Mandat
+ergeben dieselbe Antwort (404).
 
 Die n8n-Callbacks (überfällige Anforderungen, Anforderungsdetails, ablaufende
 GwG-Prüfungen, Receipt-Recovery, Rechercheergebnisse) lesen und schreiben nach
 der Credential-Prüfung über die App-Rolle im SYSTEM-Kontext des
-authentifizierten Tenants. Die mandantenbezogenen Worker-Jobs tun dasselbe
+authentifizierten Tenants. Das Credential selbst sucht `app.n8n_callback_connection` zur
+Key-ID. Der Rückruf der alten Schnittstelle für Rechercheergebnisse, der seine Kanzlei erst
+aus der Korrelations-ID ableitete, ist entfallen. Ausgehende Ereignisse (`n8n_outbox`)
+gehören immer zu einer Kanzlei; ihr Schlüssel gegen Doppelzustellung gilt je Kanzlei, sonst
+ginge ein Ereignis verloren, dessen Schlüssel eine fremde, unter RLS unsichtbare Zeile
+trägt (`outbox-je-kanzlei-db.test.ts`). Die mandantenbezogenen Worker-Jobs nutzen denselben Kontext
 (`withSystemContext`; für Kerne mit eigenem DB-Parameter `systemContextClient`,
 je Aufruf eine kurze Transaktion im SYSTEM-Kontext), ebenso der gemeinsame
 Mail-Versand für Vorlage, Mandant und Empfänger. Der manuelle
@@ -786,8 +1029,8 @@ Steuernachrichten-Abruf im Dashboard läuft vollständig im Kontext des
 angemeldeten Mitarbeiters (`withTenantContext`), einschließlich des globalen
 Nachrichten-Caches. Beim Owner-Client bleiben mandantenübergreifende Tenant-
 und Kandidatenlisten (nur IDs; beim Steuernachrichten-Job Tenant und
-Feed-URL), Auflösungen vor jedem Tenant-Kontext sowie Wartungspfade mit
-fehlenden App-Rechten oder tenantlosen Daten (Archivierung, Anker-Lease und
+Feed-URL), die Auflösungen der Portal- und Tokenwege vor dem Tenant-Kontext sowie
+Wartungspfade mit fehlenden App-Rechten oder tenantlosen Daten (Archivierung, Anker-Lease und
 Anker, Prüf-Checkpoints, Backup und Restore-Drill, Aufbewahrung, Mail-Outbox-
 und n8n-Zustellung, Nachrichten-Cache des Steuernachrichten-Jobs); jeder
 dieser Pfade nennt seinen Grund im Code. Je verschobenem Pfad belegt eine
@@ -825,15 +1068,16 @@ Elternzeile. Ein Mandant einer anderen Kanzlei wird damit abgewiesen wie einer, 
 es nicht gibt, auch bei Owner-Verbindungen. Wird ein Mandant gelöscht, verlieren
 Termine, Dokumente, Telefonnotizen und Risikoanalysen nur die Mandanten-ID und
 bleiben in der Kanzlei. Zeiteinträge verhindern das Löschen, weil ein Eintrag ohne
-Mandant als interne Zeit gälte; mit der Kanzlei werden sie gelöscht.
+Mandant als interne Zeit gälte; mit der Kanzlei werden sie gelöscht. Die Rechnung eines
+Zeiteintrags gehört zum selben Mandanten (INV-TIME-ENTRY-CLAIM-001).
 
 Der Fremdschlüssel sperrt den Mandanten erst nach den BEFORE-Triggern. Trigger, die
 Aktivierung oder Anonymisierung des Mandanten prüfen, sperren ihn deshalb vorher mit
 `app.lock_referenced_client`. Eine Zeilensperre verlangt unter RLS das Änderungsrecht;
 die Sperre selbst nimmt daher `app.lock_own_client` als Eigentümerfunktion. Sie sperrt
-nur Mandanten des aktuellen Tenants und meldet nichts zurück. Den Stand liest der
-Trigger mit den Rechten des Aufrufers: Ein Mandant, den der Akteur nicht sieht, wird
-mit derselben Meldung abgewiesen wie ein nicht vorhandener.
+nur aus einem Trigger heraus und nur Mandanten des aktuellen Tenants und meldet nichts
+zurück. Den Stand liest der Trigger mit den Rechten des Aufrufers: Ein Mandant, den
+der Akteur nicht sieht, wird mit derselben Meldung abgewiesen wie ein nicht vorhandener.
 
 Steuerverbindungen und lokale GwG-Personenanker sind Teil derselben
 Tabelleninventur. Steuerverbindungs-Policies prüfen außerdem
@@ -926,9 +1170,9 @@ Wurzelzertifikate und prüft daher weder Ketten noch Sperrlisten selbst und
 greift nicht aufs Netz zu. Das Supply-Chain-Gate prüft den Versionspin und
 diesen Aufrufvertrag anhand fester Härtungsmarker im Repository-Code.
 
-Der technische Paketmanager-Pin wird für Repository, CI, Container und
-One-Click-Host synchron auf pnpm `12.26.0` geführt und im Supply-Chain-Gate
-geprüft. Die Build-Script-Sollliste enthält die versionsgebundene Entscheidung
+Der technische Paketmanager-Pin wird für Repository, CI und Container
+synchron auf pnpm `12.26.0` geführt und im Supply-Chain-Gate geprüft. Der
+Server braucht im Betrieb kein pnpm; die Werkzeuge laufen im Einmal-Container. Die Build-Script-Sollliste enthält die versionsgebundene Entscheidung
 `tesseract.js@7.0.0: false`: Dessen Postinstall zeigt ausschließlich einen
 OpenCollective-Spendenhinweis und erstellt keine OCR-Artefakte. Unbekannte
 Build-Scripts führen weiterhin zum Installationsfehler. Die
@@ -983,12 +1227,12 @@ Tabelle mit Schema. Bei sechs Funktionen für Mandatsdossiers und GwG-Strukturen
 bis zum 28. Dezember 2026 beides. Mit einer temporären Tabelle hätte die App-Rolle ihr
 Ergebnis bestimmen können; dafür hätte sie beliebiges SQL ausführen müssen.
 
-Die Magic-Link-Anforderung des Portals antwortet in allen Zweigen innerhalb
-desselben Zufallsfensters von 250 bis 500 ms. Der Versand wird vor der Antwort
-gestartet und nicht abgewartet, damit die Antwortzeit keine bekannten Adressen
-verrät. Login-Links aus der Kanzlei (Ansprechpartner anlegen, Onboarding, erneuter
-Versand aus der Akte) warten den Versand ab und nennen den Ausgang: versendet, nicht
-zugelassen, zu häufig angefordert oder fehlgeschlagen. IP-Limits und die Zählung verschiedener Quellen für die
+Die Magic-Link-Anforderung des Portals legt für jede Adresse denselben Auftrag ab und
+antwortet in allen Zweigen innerhalb desselben Zufallsfensters von 250 bis 500 ms. Ob es ein
+Konto gibt, erfährt der Portalprozess nicht (Abschnitt „Anmeldelink über den Worker“).
+Login-Links aus der Kanzlei (Ansprechpartner anlegen, Onboarding, erneuter Versand aus der
+Akte) gehen denselben Weg, warten den Versand bis zu 20 Sekunden ab und nennen den Ausgang:
+versendet, beauftragt, nicht zugelassen, zu häufig angefordert oder fehlgeschlagen. IP-Limits und die Zählung verschiedener Quellen für die
 Kontosperre fassen IPv6-Adressen je /64-Präfix zusammen; Audit und Logs behalten
 die volle Adresse. Der Logout widerruft die Sitzungen eines Kontos nur, wenn das
 vorgelegte Token noch eine gültige Sitzung trägt. Ein widerrufenes oder
@@ -1017,10 +1261,25 @@ eines Triggers und nur zur eigenen Kanzlei; ruft die App-Rolle sie direkt auf, e
 keine Auskunft. Wo eine Regel den Zugriff auf die gelesene Akte verlangt, etwa bei einer
 Verbindung zweier Mandanten, bleibt eine verborgene Zeile eine Ablehnung.
 
-### Was das Portal selbst liest (Nachtrag 28. Dezember 2026)
+### Was ein Portal-Einstieg laden darf (Nachtrag 29. Dezember 2026)
 
-Ungeprüfter Entwurf. Ein Portalkontakt hat eine eigene Akteurart, aber dieselbe
-Datenbankrolle wie die Kanzlei. Personen samt Passwort-Hash und TOTP-Geheimnis, Rollen,
+Ungeprüfter Entwurf. Die Seiten, Aktionen und Routen des Portals und der Linkwege laden weder
+Anmeldung und Gates der Kanzlei noch die Owner-Verbindung, die Entschlüsselung hinterlegter
+Zugangsdaten, Mailversand, Zeitstempeldienst, Lizenzprüfung oder ELSTER, auch nicht über
+Zwischenmodule. Was Kanzlei und Portal gemeinsam haben, erhält den Zugang der Oberfläche als
+Argument (`staffAccess` oder `portalAccess`). `portal-importgrenze.test.ts` rechnet die geladenen
+Module aus den Einstiegen; einzige Ausnahme ist der Startcode, der die Hardware-Vorgabe erst in
+der Prozessrolle Kanzlei lädt. Die Owner-Verbindung kommt aus `@taxtronik/db/owner-client`; keine
+Seite, Aktion oder Route des Webs lädt sie, auch nicht in der Kanzlei (`prisma-client-guard.test.ts`).
+
+Portalwege lesen auch keine Umgebungsvariable, die dem Portalprofil fehlt.
+In Produktion nimmt der Portalprozess den Betrieb nicht auf, wenn ein Geheimnis der Kanzlei oder
+des Betriebs gesetzt ist, der Kanzleiprozess nicht mit der Verbindung oder dem Passwort einer
+Datenbankrolle neben der Anwendungsrolle (`env-profiles.test.ts`).
+
+### Was das Portal selbst liest (Nachtrag 30. Dezember 2026)
+
+Ungeprüfter Entwurf. Personen samt Passwort-Hash und TOTP-Geheimnis, Rollen,
 Rechte, Zuständigkeiten, Einstellungen, Formularvorlagen, Kontakte anderer Mandanten und
 fremde Einträge des Prüfprotokolls liest das Portal deshalb nicht mehr aus den Tabellen.
 An ihre Stelle treten SECURITY-DEFINER-Funktionen, die Kanzlei, Kontakt und Mandant aus
@@ -1036,9 +1295,35 @@ dem Kontext nehmen und nur das Gebrauchte liefern:
 - Die Einstellungen `branding`, `modules` und `portal.features` (`app.portal_settings`).
   Ein anderer Schlüssel ist ein Fehler; ohne Zeile gälte im Code still die Vorgabe.
 - Empfänger von Hinweisen (`ACCESS-NOTIFICATION-RECIPIENT-001`), das Kettenende des
-  Prüfprotokolls (`AUDIT-HASH-CHAIN-001`), die Fassung einer zu unterschreibenden
-  Vollmacht (`POA-SIGNING-CONFIRMATION-001`) und die Auskunft, ob ein Dokument eine
+  Prüfprotokolls (`AUDIT-HASH-CHAIN-001`) und die Auskunft, ob ein Dokument eine
   Vollmacht des eigenen Mandanten ist.
+
+Die Policies lassen einem Kontakt seit dem 29. Dezember 2026 nur Zeilen des eigenen Mandanten,
+je Befehl ausdrücklich erlaubt (`packages/db/src/testing/portalrechte.ts`):
+
+- Voraussetzung ist ein offener Zugang (`app.contact_open_client_id`): Kontakt aktiv, Mandant
+  freigegeben, Mandat nicht beendet, nicht anonymisiert.
+- Vollmachten liest und ändert er nicht. Unterschreiben geht nur über den Link, auch für den
+  ausgewählten Unterzeichner (`POA-SIGNING-CONFIRMATION-001`).
+- Rechnungen im Entwurf, nicht freigegebene Steuererklärungen und Dokumente
+  sowie Lohnunterlagen bleiben der Kanzlei. Einen Bescheid sieht er an einer freigegebenen
+  Erklärung oder zu einer Rückfrage. Dokumente sieht er freigegeben oder aus eigenen
+  Formularen und dem Portalassistenten.
+- Fristen, Workflows, GwG-Akte, Risikoanalyse, Zeiteinträge, Telefonnotizen und Aufgaben
+  liest er nicht.
+- Im eigenen Profil ändert er nur Benachrichtigungen und Darstellung. Adresse, Mandant und
+  Aktiv-Kennzeichen hält der Trigger `client_contact_self_update`: Mit einer fremden Adresse
+  käme er über den Profilwechsel an eine fremde Akte.
+
+Inhalte liest das Portal über Sichten im Schema `portal`, nicht an den Tabellen. PostgreSQL
+wertet leckfreie Vergleiche vor der Policy aus, und `EXPLAIN ANALYZE` zeigt, ob eine Zeile sie
+bestand: Ein Leserecht an der Tabelle genügte, um Titel, Dateinamen oder Beträge fremder Mandanten
+Zeichen für Zeichen zu erraten. Jede Sicht gibt ihre Spalten durch `app.portal_value`; weil die
+Funktion nicht als leckfrei gilt, rechnet PostgreSQL sie erst für Zeilen, die die Policy
+durchgelassen hat. Kennungen bleiben unverändert, damit Indizes greifen. Die Verbindung des
+Portals sucht zuerst im Schema `portal`; geschrieben und gesperrt wird an den Tabellen. Ein
+`UPDATE` vergleicht dort nur Kennungen und die Spalten, die `portalrechte.ts` unter `t` nennt.
+Trigger ohne Eigentümerrecht lesen über `app.read_schema()`, je nach Anmeldung Sicht oder Tabelle.
 
 Ohne passenden Kontakt im Kontext werfen die Funktionen, statt leer zu antworten. Zeilen,
 die ein Kontakt lesen, aber nicht ändern darf, sperrt das Portal über
@@ -1046,6 +1331,304 @@ die ein Kontakt lesen, aber nicht ändern darf, sperrt das Portal über
 findet `SELECT … FOR UPDATE` oder `FOR SHARE` ohne Änderungsrecht keine Zeile und sperrt
 nichts. Sie geben nichts zurück; ob die Zeile für den Vorgang taugt, prüft der Aufrufer
 danach mit eigenen Rechten.
+
+### Personal, Leitung und Kanzleidaten (Nachtrag 29. Dezember 2026)
+
+Ungeprüfter Entwurf. Tabellen ohne Mandant verlangten bisher nur die richtige Kanzlei.
+Ein Kontakt, ein Prüferkonto oder ein gesperrtes Konto hätte dort mit der App-Rolle alles
+lesen und ändern können, was die Anwendung ihm verweigert. Jetzt gilt in der Datenbank:
+
+| Daten                                                           | Lesen                                  | Schreiben                                           |
+| --------------------------------------------------------------- | -------------------------------------- | --------------------------------------------------- |
+| Vorlagen, Kategorien, Dokumentarten, Fähigkeiten, Dienstleister | aktives Personal, Systemprozess        | Leitung                                             |
+| Wissensartikel und ihre Anhänge                                 | aktives Personal, Systemprozess        | aktives Personal; löschen nur die Leitung           |
+| Kampagnen zum Jahresende                                        | aktives Personal                       | Leitung                                             |
+| Konten, Rollen, Einzelrechte, Einstellungen                     | aktives Personal, Systemprozess        | siehe `ACCESS-STAFF-PERMISSION-001`                 |
+| Nachweise des Protokolls, Sicherungen, Betroffenenanfragen, n8n | Leitung, je nach Tabelle Systemprozess | je nach Tabelle Leitung oder Systemprozess          |
+| Abwesenheiten, Urlaubsanträge, Notizen, Merkliste, eigene Feeds | die Person (`ABSENCE-CALENDAR-001`)    | die Person                                          |
+| Prüfprotokoll                                                   | siehe `AUDIT-HASH-CHAIN-001`           | jeder Akteur, nur anfügen                           |
+| Steuernachrichten (alle Kanzleien)                              | aktives Personal, Systemprozess        | anlegen, wer die Adresse selbst aktiv abonniert hat |
+
+Leitung sind ADMIN und PARTNER. Aktives Personal und Leitung erkennen die Policies an
+`app.client_scope()`, einmal je Anweisung (`ACCESS-CLIENT-MODE-001`).
+
+Eine unerlaubte Änderung an einer lesbaren Zeile scheitert mit einem Fehler, statt nichts
+zu treffen. Das hat einen zweiten Grund: `SELECT … FOR SHARE` prüft auch die Bedingung für
+Änderungen. Wäre sie auf die Leitung verengt, verlöre etwa die GwG-Freigabe ihre Sperre auf
+Konto und Rolle der entscheidenden Person, ohne es zu merken.
+
+Anmeldung, zweiter Faktor und Sitzungsprüfung laufen im Kontext des eigenen Kontos; dessen
+Zähler, Sperre, Zugangsdaten und letzte Anmeldung darf es deshalb selbst ändern.
+Die Kennwort-Rücksetzung läuft vor jedem Personenkontext und schreibt als Eigentümer.
+
+Eine Rücknahme-Datei stellt den Stand davor her (`docs/operations/disaster-recovery.md`,
+Abschnitt 9.3).
+Hilfsfunktionen, an denen spätere Migrationen Rechte vergeben, lässt sie stehen; sonst fehlten der
+Portalrolle diese Rechte nach dem Weg zurück nach vorn (`mandantengrenze-ruecknahme.test.ts`).
+
+### Kanzlei und Portal in getrennten Prozessen (Nachtrag 29. Dezember 2026)
+
+Ungeprüfter Entwurf. Kanzlei und Mandantenportal laufen in Produktion als zwei Prozesse aus
+demselben Programmstand; ohne gültige Rolle (`TAXTRONIK_PROZESS`) startet keiner. Jede Seite
+und Route gehört nach `lib/prozess-routen.ts` genau einem Prozess, der andere antwortet
+mit 404. Zum Portal gehören auch die Wege mit Link statt Sitzung: Selbstauskunft,
+Vollmachtunterschrift, Personalfragebogen, Anmeldelink und Kalenderabo. Der Prüflink der
+Audit-Kette und die Rückrufe von n8n gehören zur Kanzlei. Unter der Portaladresse bedient
+die Kanzlei nur diesen Prüflink, und dort nur lesend: Eine Seite führt sonst jede
+Server-Action ihres Prozesses aus, auch die Anmeldung. Das gilt ebenso für die Seite, die
+eine fehlende Datei meldet; auch solche Anfragen prüft der Proxy.
+
+Beide Prozesse laufen als eigene Dienste aus demselben Image und wechseln bei einem Update
+zusammen. In Produktion braucht jeder einen eigenen Host: `./taxtronik doctor`, `deploy` und
+`update` und der Start lehnen gleiche Hosts ab, weil Browser Cookies nur nach dem Host
+trennen. Das Portal hat einen eigenen Sitzungsschlüssel (`PORTAL_AUTH_SECRET`), ein eigenes Redis
+und eigene Zugänge zu S3, fibu und Tax-CMS; Zugangsdaten der Kanzlei stehen nicht in seiner
+Umgebung. Die Kanzlei hat keine Verbindung mit BYPASSRLS mehr, die hat nur der Worker.
+
+Kanzlei, Portal und Worker prüfen beides, bevor sie ihr Programm laden, und enden sonst mit
+Code 1: Ist ein Zugang oder Geheimnis gesetzt, das der Prozess nicht braucht, oder fehlt ein
+eigenes, startet er nicht. Danach fragt er die Datenbank, als wer er angemeldet ist. Kanzlei
+und Portal arbeiten nur als `taxtronik_app` und `taxtronik_portal`, der Worker als
+`taxtronik_app` und `taxtronik_owner`; ein Superuser oder eine Anwendungsrolle mit BYPASSRLS
+wird abgelehnt. Antwortet die Datenbank noch nicht, wartet der Start.
+
+Server-Actions des anderen Prozesses kennt ein Prozess nicht: Der Build teilt ihr
+Verzeichnis und bricht ab, wenn eine Action in beiden läge. Die Gates der Actions und die
+Sitzungsfabrik prüfen die Rolle zusätzlich. Eine Kanzleisitzung gilt im Portalprozess
+deshalb nicht, auch wenn ihr Cookie dort ankommt.
+
+### Eigene Datenbankrolle des Portals (Nachtrag 30. Dezember 2026)
+
+Ungeprüfter Entwurf. Kanzlei, Person und Akteurart sind Werte der Datenbanksitzung, die jede
+Verbindung frei setzt. Wer im Portalprozess fremden Code ausführt, konnte sich mit der gemeinsamen
+App-Rolle deshalb als Personal oder Systemprozess ausgeben, mit einer Kennung auch als jeder
+Kontakt. `taxtronik_portal` kann das nicht:
+
+- Beim Einlösen des Anmeldelinks stellt `app.portal_login_link_redeem` ein zufälliges Geheimnis
+  aus und speichert nur dessen SHA-256 (`portal_session`, 24 Stunden). Keine Anwendungsrolle liest
+  die Tabelle. Der Prozess nennt das Geheimnis zu Beginn der Transaktion
+  (`app.portal_session_open`); Kanzlei, Kontakt und Mandant ergeben sich daraus, je Anweisung neu.
+  Nur diese Rolle kann Sitzungen öffnen und beenden.
+  Gesetzte Kennungen und Akteurarten beachtet die Datenbank für diese Anmeldung nicht.
+- Abmelden, Profilwechsel, Sperre des Kontakts, neue Adresse, Wechsel des Mandanten, Ende des
+  Mandats und Anonymisierung wirken in derselben Transaktion, auch für eine Anmeldung, die im selben
+  Augenblick läuft. Eine beendete Sitzung lebt nach erneuter Freigabe nicht auf.
+- `app.current_actor_type()` kennt hier nur `CLIENT_CONTACT` mit gültiger Sitzung und sonst
+  `PORTAL_GAST`. Entscheidend ist die Anmeldung (`session_user`), auch innerhalb von Funktionen mit
+  Rechten ihres Eigentümers. Für die übrigen Rollen ändert sich nichts.
+- Ein Gast ist jemand ohne Sitzung, etwa auf der Anmeldeseite oder mit Einladungslink. Keine
+  Policy lässt ihn an eine Zeile; er erreicht nur Funktionen, die ihren Zugang selbst prüfen.
+- Die Rolle hat keine Sonderrechte, Mitgliedschaften und Default-Privilegien. Weicht eine
+  vorhandene Rolle davon ab, bricht die Migration ab. Sie hat so viele Verbindungen, wie ihr Pool
+  braucht, und fünf für den Wechsel des Containers.
+- Rechte bekommt sie einzeln: `packages/db/src/testing/portalrechte.ts` nennt Sichten, Tabellen,
+  Spalten, Sequenzen und Funktionen. Was dort nicht steht, ist zu, auch eine neue Tabelle.
+  Spalten sind geschlossen, wo die Zeile Vermerke der Kanzlei, Prüfsummen, Ablageorte oder
+  Kennungen enthält, die ein Portalweg nicht braucht.
+- Keine Funktion der Anwendung ist mehr für PUBLIC ausführbar, auch nicht die für große Objekte
+  (`lo_*`). Das Schema nutzt keine; Sicherungen lassen sie aus.
+- Gelöscht wird über Funktionen für genau einen Fall. Ein Recht auf `DELETE` oder ein `UPDATE` an
+  der ganzen Tabelle erlaubte `LOCK TABLE` und hielte die Kanzlei an.
+- Gegen versehentlich hängende Transaktionen hat die Rolle Zeitgrenzen: 5 Sekunden Warten auf eine
+  Sperre, 4 Sekunden Leerlauf in einer Transaktion, 20 Sekunden je Transaktion. Ein übernommener
+  Prozess hebt sie auf; sie zählen nicht als Schutz.
+- Solange er läuft, kann ein übernommener Portalprozess PostgreSQL überlasten (Sperren, Speicher,
+  Verbindungen, auch ohne Anmeldung). Verhindert wird nur, was das Anhalten des Portals überdauert.
+  `./taxtronik compose stop portal` beendet auch seine zurückgebliebenen Datenbanksitzungen; danach
+  arbeitet die Kanzlei ohne weiteren Eingriff wieder (ADR 0027). Eine Sitzung, die sich nicht
+  unterbrechen lässt, beendet der Befehl nach fünf Sekunden mit `KILL`; Kanzlei und Worker
+  verbinden sich dann neu. Ausgenommen ist eine volle Platte: Die Einträge bleiben in der
+  Prüfkette, und es muss jemand Platz schaffen. Das Auskunftspaket lädt einen ganzen Bestand und
+  kann an sehr vielen Zeilen scheitern (ADR 0027). Der DATEV-Belegexport lehnt zu viele oder zu
+  große Belege ab, bevor er sie lädt (`DOC-VERSION-IMMUTABILITY-001`); ohne Export bleibt damit nur
+  ein einzelner Tag mit mehr als 40.000 Belegen oder über 24 MiB Titeln und Dateiangaben.
+- An der Prüfkette steht höchstens eine Transaktion des Portals vor der Kanzlei
+  (`AUDIT-HASH-CHAIN-001`). Einen Mandanten sperrt `app.lock_own_client` nur aus einem Trigger
+  heraus; direkt aufgerufen tut die Funktion nichts.
+- Aus dem Portal wächst keine Zeile über die Grenze ihrer Tabelle (Trigger `_portalzeile_groesse`,
+  auch hinter Funktionen): 32 KiB für einzelne Texte, 4 KiB für Dokumentfassungen, 128 KiB für
+  Stammdatenanträge, 1 MiB für Formulare, Ausfüllhilfen, Einwilligungen und alles Übrige. Die Grenzen folgen aus der größten
+  Eingabe der Oberfläche. Längere Angaben ließen jede Seite abbrechen, die sie liest. Der Kontakt
+  erfährt, dass seine Angaben zu umfangreich sind. Ein Formular nimmt die Anwendung nur bis 400.000 Byte
+  an, weil dieselbe Zeile auch den Vorlagenstand enthält.
+- Wie viele Zeilen ein Kontakt anlegt, begrenzt die Datenbank nicht. Seiten der Kanzlei und des
+  Portals laden davon höchstens die neuesten und nennen die Gesamtzahl: je 100 Terminanfragen und
+  BWA-Planungen, 200 Antworten einer Anforderung, Anlagen und Fassungen eines Lohnvorgangs, 500
+  Nachrichten eines Vorgangs im Postfach. Ältere zeigt die Seite nicht. Planungen der Kanzlei gehen
+  denen der Kontakte vor, sonst verdrängten viele Entwürfe eines Kontakts sie. Zu einem Lohnvorgang
+  zeigt das Portal die neuesten 60 Anlagen; mehr nimmt kein Upload an. Zur Beendigung eines Mandats
+  lädt die Kanzlei nur Dokumente mit geprüfter Fassung; andere standen dort nie zur Auswahl. Der
+  Worker schließt andere Uploads auch ab, während beliebig viele eingetragene Dateien fehlen.
+- Zwei Mengen begrenzt die Datenbank, weil Seiten sie zu vielen Einträgen zugleich lesen: Eine Planung
+  hat nur die sieben bekannten Achsen, ein Dokument aus dem Portal höchstens 100 Fassungen.
+- Die Protokollseite bietet die Ressourcenarten aus dem Programm zur Auswahl an, nicht die aus den
+  Einträgen: Deren Art wählt ein übernommenes Portal frei, und löschen lässt sich keiner.
+- Als Rechnungsdatei oder Ausgabe einer Ausfüllhilfe zeigt die Kanzlei nichts, was ein
+  Kontakt unter demselben Titel oder einem unbekannten Erzeuger einträgt. Ein Vorgang der
+  Ausfüllhilfen hat höchstens 100 Felder, jedes einmal; sonst stünde dieselbe Antwort beliebig oft
+  auf der Seite.
+- Verbinden kann sich die Rolle nur mit der Datenbank `taxtronik`, auch nicht mit der Vorlage
+  `template1`. Der Rollenabgleich vor Update, Deploy und Sicherung gelingt, während das Portal
+  sein eigenes Passwort ändert.
+- Vollmachten sind für die Rolle ganz geschlossen, weil dieselbe Zeile Prüfwerte des
+  Unterschriftslinks und des Codes enthält. Den Weg zur Unterschrift öffnen ihr sechs
+  Funktionen, die den Hash des Linktokens verlangen; Codes hinterlegen kann nur der Worker
+  (`POA-SIGNING-CONFIRMATION-001`).
+- `withTenantContext` und `withSystemContext` lehnen im Portalprozess `STAFF` und `SYSTEM`
+  mit einem Fehler ab, bevor eine Verbindung entsteht.
+- Die GwG-Selbstauskunft läuft als Gast (`withGwgInviteContext`, `GWG-SELF-ONBOARDING-001`).
+  Der Portalprozess nennt nur den Hash des Tokens; Einladung, Kanzlei und Mandant bestimmen die
+  Funktionen `app.gwg_guest_*` bei jedem Aufruf neu. Eine Kennung, die nicht zur offenen
+  Einladung dieses Tokens gehört, bleibt ohne Ergebnis. Funktionen statt Policies, weil
+  dieselben Zeilen Notizen, Bestätigungen und Risikobewertung der Kanzlei enthalten.
+
+Was das Portal bisher als Systemprozess schrieb, übernehmen Funktionen für genau einen Schritt:
+
+- Den Hinweis an die Betreuung zu einer Rückfrage (`MAIL-OUTBOX-001`).
+- Das Ereignis für n8n, dass eine Anforderung beantwortet oder ihr Formular abgegeben wurde. Die
+  Datenbank liest den Vorgang des Kontakts selbst und bildet die Nutzdaten daraus. Je Antwort und
+  Abgabe entsteht höchstens ein Ereignis. Einen Upload meldet der Worker nach der Virenprüfung. Welche Endpunkte es erhalten, plant der Worker; Verbindungen und Geheimnisse der
+  Kanzlei liest das Portal nicht.
+
+Ins Prüfprotokoll schreibt die Rolle nur Einträge des angemeldeten Kontakts
+(`AUDIT-HASH-CHAIN-001`). Den Eintrag zur Unterschrift einer Vollmacht schreibt deren Funktion.
+
+Zehn Spalten mit JSON schreibt das Portal selbst, gelesen werden sie von der Kanzlei. Ein
+Terminwunsch in fremder Form ließ den Kanzleikalender für alle abbrechen, und ablehnen konnte ihn
+niemand mehr. Seit `20261231325000_form_der_portalangaben` verlangt die Datenbank die Form, die
+die Anwendung schreibt: bei Wunschterminen, Stammdatenanträgen und Textangaben die ganze, sonst
+ein Objekt mit höchstens fünf Ebenen. Vor- und Nachzustand im Prüfprotokoll haben keine feste
+Form; dort begrenzt die Datenbank die Tiefe (`AUDIT-HASH-CHAIN-001`).
+`portalangaben-form.test.ts` nennt jede Spalte mit guten und schlechten Werten; eine neue macht ihn rot. Die Kanzlei liest zusätzlich über ein Schema. Eine
+unlesbare Angabe erscheint als solche oder leer, der übrige Vorgang bleibt bedienbar
+(30. Dezember 2026).
+
+### Ordner und Ablageverweise (Nachtrag 29. Dezember 2026)
+
+Ungeprüfter Entwurf. Zwei Folgen des Löschens hingen daran, dass die löschende Person die
+betroffene Zeile sieht:
+
+- **Unterordner.** Ein Ordner liegt immer im Bereich seines übergeordneten Ordners, also beim
+  selben Mandanten oder in der Kanzleiablage, und wechselt ihn nicht (Trigger
+  `document_folder_area_guard`). Ein Unterordner eines gesperrten Mandanten wäre beim Löschen
+  des Ordners darüber sonst unbemerkt mitgelöscht worden. Einen solchen Unterordner aus dem
+  Bestand legt die Migration nach oben in seinen eigenen Bereich; ist der Name dort vergeben,
+  erhält er einen Zusatz.
+- **Rechercheergebnisse.** Ein Ergebnis ohne Zuordnung liest nur die Leitung. Löscht eine
+  andere Person das daraus abgelegte Dokument, löst `app.release_research_shelf_link` den
+  Verweis trotzdem; das Ergebnis lässt sich danach erneut ablegen. Die Funktion verlangt, dass
+  dieselbe Person das Dokument gelöscht hat, und nennt nur die Zahl der gelösten Verweise.
+
+Seiten, Aktionen und Routen des Portals laden weder Owner-Client noch Secret-Box, Mailversand
+oder Zeitstempeldienst (`portal-importgrenze.test.ts`), auch Selbstauskunft und Vollmacht
+nicht. Was das Portal selbst verschlüsselt ablegen muss, hängt an seinem
+Anmeldegeheimnis (`TCMS-NACHWEIS-001`).
+
+### Anmeldelink über den Worker (Nachtrag 29. Dezember 2026)
+
+Ungeprüfter Entwurf; die Fristen und Grenzen dieses Abschnitts muss die Kanzlei noch
+bestätigen. Der Portalprozess sucht kein Konto, erzeugt keinen Token und versendet nichts:
+
+1. `app.portal_login_link_request` legt je Kanzlei und Adresse einen Auftrag ab
+   (`login_link_request`), auch für unbekannte Adressen, und meldet nichts zurück. Für eine
+   Adresse gibt es höchstens einen Auftrag je Minute, gemeinsam für Portal und Kanzlei.
+2. Ein Anstoß weckt den Worker sofort; der Minutentakt holt nach, was dabei verloren geht. Er
+   sucht die offenen Zugänge, speichert nur den Hash des Tokens und versendet die E-Mail. Der
+   Klartext steht allein dort.
+3. Anforderungen aus dem Portal verfallen nach 15 Minuten, Aufträge der Kanzlei nicht. Einen
+   Versand ohne Ergebnis wiederholt der Worker nach fünf Minuten; dann kann ein zweiter Link
+   ankommen. Erledigte Aufträge löscht er nach einer Minute.
+4. Läuft kein Worker, sagt die Anmeldeseite, dass die E-Mail später kommt, für jede Adresse
+   gleich.
+
+Beim Öffnen des Links nennt der Prozess nur den Hash. Welche Zugänge er öffnet, entscheidet
+die Datenbank: Adresse und Kanzlei des Links, offener Zugang, bei einem Link der Kanzlei nur
+der bestellte Kontakt. `app.portal_login_link_redeem` löst ihn unter einer Zeilensperre genau
+einmal ein. Letzte Anmeldung und Prüfprotokoll gehören zu derselben Transaktion; scheitert
+eines davon, bleibt der Link gültig. Alle weiteren Schritte laufen als dieser Kontakt.
+
+Aufträge der Kanzlei verlangen in der Datenbank Zugriff auf den Mandanten. Ohne offenen
+Zugang entsteht keiner. Auch der Kanzleiprozess legt sie nur über die Funktion an und stellt keine
+Links aus: Seine Rolle darf Aufträge lesen und löschen, Links lesen und entwerten
+(`packages/db/src/testing/schutzklassen.ts`). Der Worker teilt sich diese Rolle und schreibt
+Aufträge und Links deshalb über seine Eigentümerverbindung.
+
+### Verweise auf verborgene Zeilen (Nachtrag 29. Dezember 2026)
+
+Ungeprüfter Entwurf. Fremdschlüssel prüfen ohne RLS. Der Trigger `_verweis_sichtbar` prüft
+deshalb vor allen anderen Triggern jeden neuen oder geänderten Verweis mit den Rechten der
+handelnden Person; verborgen und unbekannt ergeben dieselbe Ablehnung (23503). Systemprozesse
+und Funktionen mit Eigentümerrecht prüfen selbst. Den Verweis einer Kindtabelle auf ihre
+Elternzeile und `client_id` prüft die Policy. `sichtbare-verweise.test.ts` liest beides aus dem
+Datenbankkatalog: Eine neue Verweisspalte ohne Prüfung macht den Test rot. Zwei
+Fremdschlüssel der Übergabe antworten erst beim Commit, weil dort eine Prüfung je Anweisung
+zuerst ablehnt.
+
+Spalten ohne Fremdschlüssel nahmen jede Kennung an, etwa Dokument und Unterzeichner einer
+Vollmacht oder die Anforderung zu einem Formular. Nennt die Spalte genau eine Zeile einer
+bekannten Tabelle, trägt sie seit `20261231310100_verweisspalten_fremdschluessel` einen
+Fremdschlüssel und läuft durch denselben Trigger. Ausgenommen sind Urheberangaben und Kennungen
+ohne eindeutiges Ziel: Verweise mit wechselnder Tabelle, Listen, Kennungen anderer Systeme,
+eigene Schlüssel, Protokollnummern und die unterzeichnete Fassung einer Vollmacht. Ausgenommen
+sind auch drei Verweise, deren Ziel planmäßig verschwindet: `form_submission.request_id` hält ein
+nicht abgegebenes Formular nach dem Löschen der Anforderung gesperrt, `tax_notice.deadline_id` und
+`workflow_n8n_dispatch.outbox_id` überdauern Umplanung und Aufbewahrung. Neue Werte prüft auch dort
+der Trigger. Derselbe Test führt alle Ausnahmen einzeln mit Grund; jede weitere Spalte macht ihn rot.
+
+Zeigte ein Verweis schon vor dem Update ins Leere, bleibt er stehen. Der Fremdschlüssel gilt dann
+für neue und geänderte Werte (`NOT VALID`), und `./taxtronik doctor` nennt Spalte und Anzahl.
+
+### Funktionen mit Eigentümerrecht (Nachtrag 29. Dezember 2026)
+
+Ungeprüfter Entwurf. Hilfsfunktionen der Trigger antworten nur innerhalb eines Triggers. Eine
+eigene temporäre Tabelle mit eigenem Trigger erfüllte diese Bedingung, und sie verdeckte in
+einer wiederverwendeten Verbindung der nächsten Person die echte Tabelle. Temporäre Tabellen
+darf deshalb nur noch die Verwaltungsrolle anlegen (Migration
+`20261230234600_auskunft_nur_zugaengliches`). Das Recht hängt an der Datenbank und steht in
+keinem Dump: Die Wiederherstellung entzieht es vor dem Einspielen
+(`packages/db/src/restore-security.ts`).
+
+Eine Funktion antwortet zu einer verborgenen Kennung wie zu einer unbekannten: gleicher Wert,
+gleicher Fehlercode, gleiche Meldung. Sie prüft deshalb zuerst die handelnde Person und erst dann
+den Vorgang; einen Vorgang einer anderen Kanzlei gibt es für sie nicht. `angriff-orakel.test.ts`
+ruft jede für `taxtronik_app` oder `taxtronik_portal` ausführbare Funktion mit den Kennungen aller
+verborgenen Zeilen auf, als Personal, Prüferkonto, gesperrtes Konto, Leitung einer anderen
+Kanzlei, Kontakt und ohne Kontext. Neue Funktionen laufen ohne Eintrag mit. Ausnahmen stehen dort
+mit Grund (30. Dezember 2026).
+
+`app.portal_staff_names` nennt einem Kontakt zu jeder Kennung einer Person seiner Kanzlei den
+Anzeigenamen, auch ohne Bezug zum eigenen Mandanten. So ist es umgesetzt, weil Nachweise aus dem
+Tax-CMS auch Ausgeschiedene und Personen ohne heutigen Zugriff nennen; Kennungen lernt ein Kontakt
+nur aus eigenen Vorgängen. Entschieden hat die Kanzlei das nicht (Fachliche Prüffragen).
+
+### Was ein Kontakt schreibt (Nachtrag 29. Dezember 2026)
+
+Ungeprüfter Entwurf. Die Policies ließen einen Kontakt nur an Zeilen seines Mandanten; welche
+Spalten er dort ändert, prüfte allein die Anwendung. Seit der Migration
+`20261230234900_kontakt_nur_eigene_angaben` gilt auch in der Datenbank:
+
+- Der Trigger `_kontakt_spalten` nennt je Tabelle die Spalten, die ein Portalweg ändert. Jede
+  andere Änderung scheitert mit 42501, auch an Notizen, Zuständigkeit oder Sichtungsvermerken.
+- Neue Zeilen tragen keine Angaben der Kanzlei: keine Entscheidung, keine Freigabe durch
+  Personal, keine Zuordnung zu Ordner, Arbeitsschritt oder Analyse, keine Kennzeichnung als
+  Mandatsunterlage.
+- Zeitpunkte eines Vorgangs weichen höchstens fünf Minuten von der Uhr der Datenbank ab, und wo
+  der Handelnde steht, steht der angemeldete Kontakt (Trigger `_kontakt_angaben`, Policies von
+  `bwa_plan`, 30. Dezember 2026). Das betrifft Anlage, Einreichung, Widerruf, Rücknahme und
+  Freigabe. Unveränderte Angaben bleiben stehen. Die Zeit setzt die
+  Anwendung, weil Nachweise und Versionsvergleiche sie wiederholen; die Frist von fünf Minuten
+  gleicht nur Uhren ab. Leeren kann er keine dieser Angaben, und auch `updated_at` nennt die
+  aktuelle Zeit. Ausnahme: Überarbeitet er eine zur Korrektur zurückgegebene Angabe
+  (CLIENT-ASSISTANCE-001), entfällt seine Bestätigung. Den Lesestand eines Verlaufs setzt er
+  höchstens auf dessen letzte Nachricht. Einen Widerruf unterzeichnet der Name aus der eigenen Kontaktzeile.
+  Personal, Systemprozess und Wiederherstellung sind nicht betroffen.
+- Formulare ändert er bis zur Abgabe, Anforderungen nur durch die Antwort, Dokumente nur als
+  Beleg eines offenen Formulars oder als Ausgabe eines Belegassistenten.
+- Eine neue Datei ist ungeprüft (`PENDING`). Ergebnis der Virenprüfung, Fassung im Speicher und
+  Ende der Aufbewahrung trägt er nicht ein; das setzt der Worker (DOC-UPLOAD-JOURNAL-001,
+  DOC-RETENTION-CLASS-001).
+- Eine neue Datei nennt einen Speicherort im Bereich der eigenen Kanzlei, den noch keine Zeile
+  verwendet (`app.kontakt_speicherort_frei`, DOC-UPLOAD-JOURNAL-001).
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -1057,11 +1640,34 @@ Host-Isolation.
 
 `mandate_structure_node.linked_client_id` und `gwg_id_document.natural_client_subject_id`
 binden im Fremdschlüssel nur die Mandanten-ID; die Zugehörigkeit prüft dort ein Trigger.
-`inbound_attachment.client_id` hat keinen Fremdschlüssel. Ob die Rechnung eines
-Zeiteintrags zum selben Mandanten gehört, prüft nur die Anwendung.
-Das Portal braucht die oben genannten Tabellen nicht mehr, ihre Policies lassen einen
-Kontakt der Kanzlei aber weiterhin lesen. Welche Rechte er je Tabelle noch braucht, steht in
-`packages/db/src/testing/portalrechte.ts`; die Policies sind darauf noch nicht verengt.
+`inbound_attachment.client_id` hat keinen Fremdschlüssel; Mandant und Dokument prüfen dort
+Policy und Trigger. Verweise zwischen zwei Vorgängen derselben Kanzlei binden meist nur deren
+Kennung. Ob beide zum selben Mandanten gehören, prüft dann nur die Anwendung: etwa bei Termin und
+Terminanfrage, Erklärung und Bescheid, dem Dokument einer Erklärung, eines Bescheids oder einer
+Risikoanalyse und dem Formular einer Anforderung. Das gilt nur für die Kanzleirolle:
+`taxtronik_portal` kann in keiner Spalte, die es schreiben darf, auf den Vorgang eines anderen
+Mandanten verweisen (`angriff-portal-verweise.test.ts`).
+
+Policies kennen keine Spalten: Mit `taxtronik_app` könnte ein Kontakt in der Datenbank auch
+interne Notiz und Priorität des eigenen Mandanten lesen, ebenso Notizen zu seinen Terminen und
+Vermerke der Kanzlei an seinen Formularen, Erklärungen und Bescheiden
+(`angriff-kontakt-intern.test.ts`). `taxtronik_portal` hat an diesen Spalten kein Recht
+(`portalrolle-rechte.test.ts`).
+
+`EXPLAIN ANALYZE` nennt, wie viele Zeilen eine Policy entfernt hat. Wer eigenes SQL mit den
+Rechten der Anwendung ausführt, kann damit indizierte Werte verborgener Zeilen Zeichen für
+Zeichen erraten, auch die anderer Kanzleien. PostgreSQL kennt kein Recht, das den Befehl
+entzieht; die Anwendung setzt ihn nicht ab. `angriff-personal-plan.test.ts` hält die Grenze fest
+(29. Dezember 2026).
+
+Wer den Portalprozess übernimmt, handelt für die Kontakte, deren Sitzung er sieht, aber nicht
+als Kanzlei. An fremden Zeilen kann er Kennungen, ihre Zusammenhänge und die unter `t` genannten
+Spalten zum Ablauf ablesen; was genau bleibt, nennt
+[ADR 0027](../../../adr/0027-portal-eigener-prozess.md).
+
+Steuernachrichten teilen sich alle Kanzleien einer Installation. Wer eine Adresse als
+eigenen Feed einträgt, kann Nachrichten unter dieser Adresse auch für andere Abonnenten
+anlegen. Der Bestand enthält nur öffentliche Meldungen.
 
 ## Fachliche Prüffragen
 
@@ -1070,17 +1676,72 @@ Kontakt der Kanzlei aber weiterhin lesen. Welche Rechte er je Tabelle noch brauc
 - Reichen die dokumentierten globalen Ausnahmen weiterhin aus?
 - Wie wird die RLS-Prüfung in jeder Zielumgebung nachgewiesen?
 - Sollen Zeiteinträge das Löschen eines Mandanten verhindern? Die Umsetzung ist von der
-  Kanzlei noch zu bestätigen.
+  Kanzlei noch zu bestätigen. Die Anwendung löscht keine Mandanten und hat dazu kein Recht; die
+  Frage betrifft nur Eingriffe als Eigentümer der Datenbank.
+- Sind die Spalten, die `portalrechte.ts` dem Portal öffnet, richtig gewählt?
 - Soll das Dokument eines gelöschten Mandanten in der Kanzlei bleiben und damit ohne
   Mandantenbezug sichtbar werden?
+- Darf ein Kontakt den Anzeigenamen jeder Person der Kanzlei erfahren, deren Kennung er kennt
+  (`app.portal_staff_names`)? Enger wäre: nur heutige Zuständige und wer in einem Vorgang des
+  eigenen Mandanten steht; Nachweise aus dem Tax-CMS zeigten übrige Personen dann ohne Namen.
 
 ## Technische Nachweise
 
-Die Probe `portalprobeAn` legt in den Suiten des Portals zu jeder Tabelle zusätzliche
-RESTRICTIVE-Policies nach `portalrechte.ts` an; was ein Portalweg darüber hinaus läse, fehlt
-ihm dort. `portal-profiles-db.test.ts` führt Auswahl und Wechsel des Profils so mit der
-App-Rolle aus, `enge-funktionen-db.test.ts` prüft Umfang, Ausführungsrechte und Sperren der
-Funktionen und dass die Tabellen selbst leer bleiben.
+`portal-compose.test.mjs` prüft an den gerenderten Compose-Dateien, dass das Portal als
+`taxtronik_portal` verbindet, nur die genannten Angaben erhält und mit Kanzlei, deren Redis und n8n kein Netz teilt, und
+dass die Kanzlei keine Verbindung mit BYPASSRLS hat. `redis-zugang.redis.test.ts` und
+`s3-zugaenge.ts` versuchen am laufenden Redis und SeaweedFS, was dem Zugang des Portals
+verwehrt ist. `check-prozesstrennung.mjs` ruft am gebauten Server alle Seiten, Routen und
+Server-Actions des jeweils anderen Prozesses auf (CI, Release-Smoke). `ops-lib.test.sh` prüft,
+dass `doctor`, `deploy` und `update` gleiche Hosts ablehnen und beide Webdienste zusammen wechseln.
+
+`start-db.test.ts` startet den Einstieg des Web-Images und des Workers als eigenen Prozess mit
+passender und fremder Datenbankrolle, mit fremden Zugängen und gegen eine Datenbank, die erst
+später antwortet. `env-profiles.test.ts` hält jedem der drei Profile alle Geheimnisse aus
+`.env.example` vor.
+
+Die Suiten der Portalwege melden sich als `taxtronik_portal` an (`testing/portalprozess.ts`);
+was ein Weg über `portalrechte.ts` hinaus braucht, scheitert dort an einem fehlenden Recht.
+`portalrolle.test.ts` prüft Eigenschaften der Rolle, die Akteurart, dass sie weder Rolle noch
+Schutz ändern kann und dass sie als Gast, Personal oder System keine Zeile sieht.
+`portalrolle-rechte.test.ts` vergleicht die Liste in beide Richtungen mit dem Katalog der
+Datenbank, auch die Funktionen, die PUBLIC ausführen darf; eine Tabelle, die weder geöffnet
+noch als geschlossen genannt ist, fällt auf. `portalrolle-schutz.test.ts` versucht für jede
+Tabelle Lesen, Anlegen, Ändern und Löschen an der Zeile eines vertraulichen Mandanten: Der
+eigene Kontakt erreicht, was seine Schutzklasse und die Liste gemeinsam erlauben, alle
+anderen nichts, auch nicht mit seiner Kennung ohne Sitzung. `angriff-portal-auskunft.test.ts`
+fragt Titel, Speicherort und Prüfsumme eines verborgenen Dokuments mit `EXPLAIN ANALYZE` aus,
+`angriff-portal-sperren.test.ts` sperrt Tabellen und Prüfkette, während die Kanzlei arbeitet,
+`portal-anhalten-echt.test.mjs` hält das Portal mitten in einer nicht unterbrechbaren Anweisung an,
+`portal-haengt.test.ts` misst die Zeitgrenzen der Rolle. `portal-schreibwege-db.test.ts` speichert
+Planung, Anzeige und ein Formular an der Größengrenze über die echten Actions mit der Portalrolle. `portal-events-db.test.ts` und
+`portal-uploads-db.test.ts` führen Ereignisse und Uploads mit dieser Anmeldung
+aus und rufen die Funktionen mit fremden, falschen und leeren Angaben auf. Die Suiten `gwg-gast*.test.ts`
+prüfen dasselbe für die Selbstauskunft.
+
+`angriff-portal-ohne-sitzung.test.ts` versucht ohne Sitzung, Mandanten zu sperren und sich an
+`template1` anzumelden. `angriff-portal-sperren.test.ts` stellt mehrere Transaktionen vor der
+Prüfkette an.
+`portalzeilen-groesse.test.ts` legt je Tabelle die längsten zulässigen und zu große Zeilen an,
+dazu unbekannte Achsen einer Planung und die 101. Fassung eines Dokuments, und prüft, dass keine beschreibbare Tabelle ohne Grenze ist.
+`portalmengen-db.test.tsx` legt mehr Einträge an, als Kalender, Akte, Anforderung, Postfach, BWA und
+Lohnvorgang laden, und prüft Auswahl und Gesamtzahl auf den gerenderten Seiten, dazu erfundene
+Ressourcenarten auf der Protokollseite und ungeprüfte Dokumente beim Mandatsende. `listen-umfang-db.test.tsx` prüft dasselbe mit der
+Portalrolle für Anforderung, BWA und Lohnvorgang im Portal. `angriff-portal-rolle.test.ts` ändert alles, was die Rolle an sich selbst ändern
+kann, auch Default-Privilegien, und vergleicht nach dem Abgleich mit dem Stand davor.
+
+`enge-funktionen-db.test.ts` prüft Umfang, Ausführungsrechte und Sperren der
+Funktionen und dass die Tabellen selbst leer bleiben. `schutzklassen.test.ts` misst die Rechte
+der Kontakte an den Policies selbst, auch im Entwurfs- und Freigabezustand.
+`client-contact-self-update.test.ts` belegt den Spaltenschutz am eigenen Profil und dass kein
+Wechsel in ein fremdes Profil gelingt, `mandantengrenze-verschieben.test.ts`, dass ein Kontakt
+keine Zeile einem anderen Mandanten zuordnet oder ihren Mandanten entfernt.
+
+`schutzklassen.test.ts` misst jede Tabelle ohne Mandant mit Leitung, zuständiger und
+unbeteiligter Person, Prüferkonto, gesperrtem Konto, Kontakt, Systemprozess und ohne
+Kontext. `personal-und-kanzlei-rls.test.ts` prüft, was eine Policy allein nicht zeigt:
+Spalten am eigenen Konto, Rollenvergabe, Zugriffsmodus, Vier-Augen-Prinzip beim Urlaub,
+Sperren mit `FOR SHARE` und das Protokoll.
 
 Die PostgreSQL-Regression führt den tatsächlichen Sicherheitsprüfer gegen
 isolierte Datenbanken aus. Sie prüft sichere Rechte vor und nach den stets
@@ -1221,8 +1882,12 @@ akzeptieren würde. Browser-Fehlertest und Ops-Test belegen die umschlossene
 Abbrucherkennung sowie die Weitergabe der Deployment-Allowlist an den
 App-Container.
 
-`magic-link.test.ts` vergleicht die Antwortzeit für bekannte und unbekannte
-Adressen bei 5 ms und 2 s Versanddauer. `ip-or-global-limit.test.ts` und
+`magic-link.test.ts` prüft das Antwortfenster der Anforderung und die Meldung ohne Worker.
+`portal-anmeldung-db.test.ts` läuft mit der Portalrolle: gleicher Auftrag für bekannte und
+unbekannte Adressen, eine Anforderung je Minute auch bei gleichzeitigen Aufrufen, Einlösen
+genau einmal und jede Funktion mit fremdem Kontext, Link oder Kontakt.
+`login-link-db.test.ts` prüft Kontensuche, Token, Versand, Verfall und Hinweise im Worker,
+`route-db.test.ts` das Kalenderabo mit der Portalrolle. `ip-or-global-limit.test.ts` und
 `lockout.test.ts` prüfen die Zusammenfassung je /64 und die Gleichbehandlung
 verschiedener Präfixe. `logout-revoked-session.test.ts` prüft für Kanzlei und
 Portal, dass ein widerrufenes, überholtes oder deaktiviertes Token keinen
@@ -1246,8 +1911,10 @@ dem 28. Dezember 2026 hat die App-Rolle keine Rechte mehr am Migrationsprotokoll
 `_prisma_migrations` (Befund SP-07). Seit demselben Tag kann sie Rückfragen an Mandanten,
 DSGVO-Anträge, Formularabgaben, Personalvorgänge, Vollmachten und Bescheide nicht mehr
 löschen: Kein Weg der Anwendung braucht das, und über Löschen und Neuanlegen ließe sich eine
-festgeschriebene Zeile ersetzen (`festschreibung-regeln.test.ts`). Kaskaden beim Löschen eines
-Mandanten führt PostgreSQL mit den Rechten des Tabelleneigentümers aus.
+festgeschriebene Zeile ersetzen (`festschreibung-regeln.test.ts`). Dasselbe gilt für Mandanten,
+Vorgänge und Ausgaben des Belegassistenten, Personenanker, Lohnexporte, den Posteingang des
+Portals und Kampagnen zum Jahreswechsel. Kaskaden beim Löschen eines Mandanten führt PostgreSQL
+mit den Rechten des Tabelleneigentümers aus.
 
 `verborgene-zeilen.test.ts` verbirgt je Fall die gelesene oder geänderte Zeile mit einer
 zusätzlichen Policy und verlangt dieselbe Ablehnung, Folge oder Sperre wie mit sichtbarer
@@ -1255,9 +1922,11 @@ Zeile. Dieselbe Datei ruft die Hilfsfunktionen direkt auf. `trigger-aufruferrech
 liest alle Triggerfunktionen aus der Datenbank: Wer eine geschützte Tabelle mit den Rechten
 des Aufrufers anspricht, braucht in `aufruferrecht.ts` einen Grund.
 
+`folder-hidden-documents-db.test.ts` belegt, dass die Datenbank einen Unterordner eines anderen
+Bereichs ablehnt, `document-folder-area-migration.test.ts` die Übernahme des Bestands und
+`bulk-actions-db.test.ts` den gelösten Verweis eines Ergebnisses, das die löschende Person nicht
+sieht. `tenant-context.test.ts` des Workers liest die Kontexte aller Jobs aus dem Code: Keiner
+läuft im Namen einer Person.
+
 `definer-suchpfad.test.ts` prüft den Suchpfad aller Funktionen mit Rechten ihres
 Eigentümers am Katalog und legt den sechs korrigierten temporäre Tabellen vor.
-
-Ändert sich eine Policy, lassen sich die DB-Suiten mit dem alten und dem neuen Stand
-zugleich ausführen (`DB_SICHTEN`, Testkonzept). `sichten.test.ts` prüft, dass dieser
-Vergleich eine zu enge und eine zu weite Policy meldet.

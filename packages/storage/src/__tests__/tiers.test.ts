@@ -9,6 +9,7 @@ import {
   documentTier,
   isGobdClassification,
   isGwgClassification,
+  isInternalClassification,
 } from '../tiers';
 import * as storage from '../index';
 
@@ -32,6 +33,13 @@ describe('Schutzstufen', () => {
     expect(documentTier('GENERAL', 'GOBD')).toBe('GOBD');
     expect(documentTier('GOBD_TAX', undefined)).toBe('GOBD');
     expect(documentTier('GENERAL', null)).toBe('NONE');
+  });
+
+  it('nennt Interna der Kanzlei und Personalunterlagen intern', () => {
+    expect(['STAFF_PRIVATE', 'PERSONNEL'].every(isInternalClassification)).toBe(true);
+    expect(['GENERAL', 'GOBD_TAX', 'GWG_EVIDENCE', null].some(isInternalClassification)).toBe(
+      false,
+    );
   });
 
   it('exportiert dieselben Funktionen über den Paket-Einstieg', () => {

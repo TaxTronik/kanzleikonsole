@@ -9,7 +9,7 @@
 //     2026-12-21, N66).
 //   - Personen mit dem im Protokoll festgehaltenen Namen; Filter nur in
 //     gültiger Form (sonst ohne Filter).
-//   - kk-tcms-s11 Punkt 7 (TCMS s11): maskierte Einträge nur mit den Feldern
+//   - Maskierte Einträge nur mit den Feldern
 //     ihrer Variante – Akteursart als fester Text und „vertraulich“, kein Name,
 //     kein Detail, kein Hash; Hashes `null` als „nicht angezeigt“ mit festem
 //     Hinweis auf die Kettenprüfung.
@@ -451,7 +451,7 @@ describe('auditPruefenAction', () => {
   });
 });
 
-// kk-tcms-qual (s9-Rest): Einträge des Audit-Logs (Akteure, Objekte, Texte) mit
+// Einträge des Audit-Logs (Akteure, Objekte, Texte) mit
 // Richtungsmarken bleiben isoliert.
 describe('Audit-Seite – Richtungsisolation', () => {
   it('Einträge isoliert', async () => {

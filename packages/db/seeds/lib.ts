@@ -25,6 +25,14 @@ export function adminCredentialsPath(): string {
   return resolve(process.env['INIT_CWD'] || process.cwd(), '.admin-credentials.txt');
 }
 
+/**
+ * Ort, den eine Meldung nennt. Die Betriebs-CLI lässt in eine eigene Ablage schreiben, verschiebt
+ * die Datei danach und gibt den endgültigen Ort in ADMIN_CREDENTIALS_ANZEIGE vor.
+ */
+export function displayedCredentialsPath(credPath: string): string {
+  return process.env['ADMIN_CREDENTIALS_ANZEIGE']?.trim() || credPath;
+}
+
 export function writeAdminCredentials(email: string, password: string): string {
   const credPath = adminCredentialsPath();
   writeFileSync(credPath, `email=${email}\npassword=${password}\n`, { mode: 0o600 });
@@ -214,8 +222,8 @@ export async function ensureDevSeedVerifiedGwgCheck(
       data: {
         documentId: evidence.id,
         versionNo: 1,
-        storageBucket: 'dev-seed',
-        storageKey: `dev-seed/${evidence.id}/v1`,
+        storageBucket: 'general',
+        storageKey: `tenants/${input.tenantId}/none/${evidence.id}/v1`,
         sha256: Buffer.alloc(32, 0x6d),
         sizeBytes: 1n,
         immutable: false,

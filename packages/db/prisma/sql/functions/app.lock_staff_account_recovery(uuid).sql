@@ -5,34 +5,18 @@ CREATE OR REPLACE FUNCTION app.lock_staff_account_recovery(target_staff_user_id 
  SET search_path TO 'pg_catalog', 'pg_temp'
 AS $function$
 DECLARE
-  target_tenant UUID;
+  target_tenant UUID := app.current_tenant_id();
 BEGIN
-  SELECT target."tenant_id"
-    INTO target_tenant
-    FROM public."staff_user" target
-   WHERE target."id" = target_staff_user_id;
-
-  IF NOT FOUND OR target_tenant IS DISTINCT FROM app.current_tenant_id() THEN
-    RAISE EXCEPTION 'Staff-Recovery-Ziel ist fuer diesen Tenant nicht zulaessig.'
+  IF app.client_scope() IS DISTINCT FROM 'ALL' THEN
+    RAISE EXCEPTION 'Staff-Recovery-Lock ist fuer diesen Akteur nicht zulaessig.'
       USING ERRCODE = 'insufficient_privilege';
   END IF;
 
-  IF app.current_actor_type() = 'STAFF' THEN
-    IF NOT EXISTS (
-      SELECT 1
-        FROM public."staff_user" actor
-        JOIN public."staff_role" actor_role
-          ON actor_role."staff_user_id" = actor."id"
-       WHERE actor."tenant_id" = target_tenant
-         AND actor."id" = app.current_actor_id()
-         AND actor."active" = TRUE
-         AND actor_role."role" IN ('ADMIN', 'PARTNER')
-    ) THEN
-      RAISE EXCEPTION 'Staff-Recovery-Lock ist fuer diesen Akteur nicht zulaessig.'
-        USING ERRCODE = 'insufficient_privilege';
-    END IF;
-  ELSIF app.current_actor_type() <> 'SYSTEM' THEN
-    RAISE EXCEPTION 'Staff-Recovery-Lock ist fuer diesen Akteur nicht zulaessig.'
+  IF NOT EXISTS (
+    SELECT 1 FROM public."staff_user" target
+     WHERE target."id" = target_staff_user_id AND target."tenant_id" = target_tenant
+  ) THEN
+    RAISE EXCEPTION 'Staff-Recovery-Ziel ist fuer diesen Tenant nicht zulaessig.'
       USING ERRCODE = 'insufficient_privilege';
   END IF;
 

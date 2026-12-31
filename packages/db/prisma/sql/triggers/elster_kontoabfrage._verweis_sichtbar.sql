@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF tax_registration_id ON public.elster_kontoabfrage FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('tax_registration_id', 'client_tax_registration');

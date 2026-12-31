@@ -68,6 +68,7 @@ test_refs:
   - apps/web/src/server/stbvv/__tests__/entwurf-bestand-db.test.ts
   - apps/web/src/app/portal/(protected)/__tests__/korrekturbeleg-db.test.tsx
   - apps/web/src/app/staff/(protected)/reports/__tests__/umsatz-und-antwortrate-db.test.tsx
+  - apps/web/src/app/api/staff/invoices/export/__tests__/reihenfolge.test.ts
 feature_refs:
   - docs/development/module/fakturierung.md
   - docs/anwenderdoku/rechnungen.md
@@ -186,6 +187,9 @@ sobald der Korrekturbeleg als bezahlt markiert ist. Liste, Detailseite und
 CSV-Export der Kanzlei nennen für Korrekturbelege keine Fälligkeit. Die Migration
 `20261222109002_invoice_draft_printed_texts` bereinigt offene Entwürfe mit genau
 dem früher erzeugten Text. Ausgestellte Belege bleiben unverändert.
+
+Ungeprüfter Entwurf (29. Dezember 2026): Der CSV-Export ordnet Rechnungen und Korrekturbelege nach
+Rechnungsdatum und Kennung. An der Zeilengrenze fehlen damit bei gleichem Bestand immer dieselben.
 
 Versand eines Korrekturentwurfs und direkter Storno legen die Mail an den
 Mandanten in derselben Funktion an (`sent-mail.ts`), an die Rechnungsadresse und

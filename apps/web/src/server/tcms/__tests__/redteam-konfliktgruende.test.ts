@@ -1,5 +1,5 @@
 // =============================================================================
-// Red-Team kk-tcms-rt3c (TCMS stage 3): Konfliktgründe eines 409 (tcms-s10).
+// Konfliktgründe eines 409.
 // Angriffe eines bösartigen Dienstes auf die Konfliktabbildung – die
 // Oberfläche zeigt nie den Text des Dienstes, ein nicht passender Grund ist ein
 // Protokollfehler.

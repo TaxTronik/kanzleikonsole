@@ -10,7 +10,16 @@ const scriptFile = fileURLToPath(import.meta.url);
 const scriptDir = dirname(scriptFile);
 const packageRoot = resolve(scriptDir, '..');
 const repositoryEnv = resolve(packageRoot, '..', '..', '.env');
-const migration = '20260801003400_gwg_fail_closed_and_destruction';
+
+const ABBRUCH = `[migrate:deploy] Scheiterte eine Migration, ist sie vollstaendig zurueckgerollt. Name, Ursache und Abhilfe stehen oben.
+  Steht dort nur "current transaction is aborted", nennt das Protokoll von PostgreSQL die Ursache.
+  Ursache beheben und denselben Befehl erneut ausfuehren; der Lauf setzt dort fort.
+  Ablauf im Betrieb: docs/operations/day-2-operations.md, Abschnitt "Abgebrochene Migration".`;
+
+const RESOLVED = {
+  'rolled-back': 'nichts uebernommen, sie laeuft erneut',
+  applied: 'vollstaendig uebernommen, nur der Eintrag im Journal fehlt',
+};
 
 export function loadRepositoryEnvironment(envFile = repositoryEnv) {
   if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -24,33 +33,46 @@ export function executeMigrationWorkflow({
 }) {
   checkLineEndings();
   const recoveryState = inspectRecovery();
-  if (recoveryState === 'recoverable') {
-    console.log(
-      'INFO: Vollstaendig zurueckgerollten GwG-Migrationsfehler 03400 erkannt; ' +
-        'Prisma-Journal wird sicher freigegeben.',
-    );
-    runPrisma(['migrate', 'resolve', '--rolled-back', migration]);
-  } else if (recoveryState !== 'no-journal' && recoveryState !== 'not-recoverable') {
+  const [, verdict, migration] = /^(rolled-back|applied) (\d{14}_\w+)$/.exec(recoveryState) ?? [];
+  if (verdict) {
+    console.log(`INFO: Abgebrochene Migration ${migration}: ${RESOLVED[verdict]}.`);
+    runPrisma(['migrate', 'resolve', `--${verdict}`, migration]);
+  } else if (recoveryState !== 'no-journal' && recoveryState !== 'nothing-to-resolve') {
     throw new Error(`Unbekanntes Ergebnis der Migration-Recovery-Pruefung: ${recoveryState}`);
   }
 
   verifyLedger('before-deploy');
-  runPrisma(['migrate', 'deploy']);
+  try {
+    runPrisma(['migrate', 'deploy']);
+  } catch (error) {
+    console.error(ABBRUCH);
+    throw error;
+  }
   verifyLedger('after-deploy');
 }
 
-function run(command, args, { capture = false } = {}) {
+function run(command, args, { capture = false, env = process.env } = {}) {
   const result = spawnSync(command, args, {
     cwd: packageRoot,
-    env: process.env,
+    env,
     encoding: capture ? 'utf8' : undefined,
-    stdio: capture ? ['ignore', 'pipe', 'inherit'] : 'inherit',
+    stdio: ['ignore', capture ? 'pipe' : 'inherit', 'inherit'],
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
     throw new Error(`${command} ${args.join(' ')} fehlgeschlagen (Exit ${result.status}).`);
   }
   return capture ? (result.stdout ?? '').trim() : '';
+}
+
+/**
+ * Nach einem Abbruch (Strg-C) fragt Prisma am Terminal, ob es einen Fehlerbericht senden soll, und
+ * wartet ohne Ende. Ohne Eingabekanal endet es mit seinem Fehler. Nach neuen Versionen fragt es nicht.
+ */
+export function runPrismaCli(prismaCli, args) {
+  run(process.execPath, [prismaCli, ...args], {
+    env: { ...process.env, CHECKPOINT_DISABLE: '1' },
+  });
 }
 
 function parsePrismaCli(args) {
@@ -72,7 +94,7 @@ export function main(args = process.argv.slice(2)) {
     checkLineEndings: () => run(process.execPath, [lineEndingCheck]),
     inspectRecovery: () => run(process.execPath, [recoveryCheck], { capture: true }),
     verifyLedger: (phase) => run(process.execPath, [ledgerCheck, `--${phase}`]),
-    runPrisma: (prismaArgs) => run(process.execPath, [prismaCli, ...prismaArgs]),
+    runPrisma: (prismaArgs) => runPrismaCli(prismaCli, prismaArgs),
   });
 }
 

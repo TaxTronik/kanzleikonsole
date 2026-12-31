@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Red Team kk-tcms-redteam3b: ausgefuehrte Angriffe auf die Betriebsbefehle
+# Ausgefuehrte Angriffe auf die Betriebsbefehle
 # des TCMS-Code-Schluessels (scripts/ops/tcms.sh, scripts/ops/doctor.sh):
 # `tcms setup`, `tcms rotate-code-key [--finish]`, `doctor`, `tcms status`
 # und die Vorabpruefung von deploy/update mit manipulierten Zustandsdateien
@@ -186,7 +186,8 @@ test_rt3b_doctor_status_preflight_never_expose_secrets() {
   ' >"$out" 2>&1 || true
   [[ -s "$log" ]] || test_fail "argv spies were not used"
   for key in TCMS_DB_SUPERUSER_PASSWORD TCMS_DB_OWNER_PASSWORD TCMS_DB_APP_PASSWORD \
-    TCMS_SERVICE_TOKEN TCMS_ACTOR_PRIVATE_KEY TCMS_CODE_SCHLUESSEL; do
+    TCMS_SERVICE_TOKEN TCMS_ACTOR_PRIVATE_KEY TCMS_PORTAL_SERVICE_TOKEN TCMS_PORTAL_ACTOR_PRIVATE_KEY \
+    TCMS_CODE_SCHLUESSEL; do
     value="$(env_value "$env_file" "$key")"
     [[ -n "$value" ]] || test_fail "$key missing"
     # Jeder Eintrag einer Liste einzeln (Code-Schluessel NEU,ALT).

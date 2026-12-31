@@ -54,6 +54,8 @@ describe('AUDIT-HASH-CHAIN-001 / ACCESS-STAFF-PERMISSION-001: audit export selec
       },
       orderBy: { id: 'asc' },
       take: 10001,
+      // Zustände bleiben draußen; die Dokumentlisten kommen einzeln nach.
+      omit: { before: true, after: true },
     });
     expect(mocks.record).toHaveBeenCalledWith(
       expect.anything(),
@@ -112,6 +114,34 @@ describe('AUDIT-HASH-CHAIN-001 / ACCESS-STAFF-PERMISSION-001: audit export selec
     expect(bulk!.split(';').at(-1)).toBe(`2 Dokumente: ${first} ${second}`);
     expect(single!.split(';').at(-1)).toBe('');
     expect(single!.split(';')[7]).toBe(first);
+  });
+  it('lädt Zustände nur zu den Dokumentlisten des Personals', async () => {
+    const row = (id: bigint, actorType: string, action: string) => ({
+      id,
+      occurredAt: new Date('2026-10-04T10:00:00Z'),
+      actorType,
+      actorId: 'akteur',
+      action,
+      resourceType: 'document',
+      resourceId: null,
+      ip: null,
+      thisHash: Buffer.alloc(32, 1),
+      prevHash: Buffer.alloc(32, 2),
+    });
+    mocks.findMany.mockResolvedValueOnce([
+      row(3n, 'STAFF', 'client.update'),
+      // Aktion und Inhalt wählt ein übernommener Portalprozess selbst.
+      row(2n, 'CLIENT_CONTACT', 'document.download.bulk'),
+      row(1n, 'STAFF', 'document.download.bulk'),
+    ]);
+
+    const response = await GET(new NextRequest('http://localhost/api/staff/admin/audit/export'));
+
+    expect(response.status).toBe(200);
+    expect(mocks.findMany).toHaveBeenLastCalledWith({
+      where: { id: { in: [1n] } },
+      select: { id: true, action: true, after: true },
+    });
   });
   // Fachkatalog: DOC-VERSION-IMMUTABILITY-001 — Produktentscheidung A10 (2026-10-07):
   // Der DATEV-Belegexport weist seine Dokument-IDs wie der Sammel-Download aus.

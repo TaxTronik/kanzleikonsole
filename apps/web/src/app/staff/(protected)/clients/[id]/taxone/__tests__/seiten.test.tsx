@@ -87,7 +87,7 @@ function seite(rechte: string[]) {
     ok: true,
     art: 'MANDANT',
     mandantId: MANDANT,
-    mandant: { id: MANDANT, name: 'Beispiel GmbH', datevNo: null },
+    mandant: { id: MANDANT, name: 'Beispiel GmbH' },
     session: { user: { tenantId: 't', staffId: 's', fullName: 'Erika Beispiel' } },
     akteur: { knd: 'KANZLEI', rechte, ltg: false, cli: { id: MANDANT } },
   };

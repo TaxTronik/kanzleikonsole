@@ -1,6 +1,6 @@
 // =============================================================================
 // Guard: In DB-Suiten wird ein abgewiesener Aufruf nur über die Angaben der
-// Datenbank geprüft (TCMS Stufe 3, kk-tcms-qual; Nebenbefund TCMS s7).
+// Datenbank geprüft (TCMS Stufe 3; Nebenbefund TCMS s7).
 //
 // Prisma hängt an die Meldung eines Fehlers einen Codeausschnitt der
 // aufrufenden Stelle (Quellpfad, die Zeilen davor, den Aufruf). Ein
@@ -245,7 +245,7 @@ const ERLAUBT: readonly Ausnahme[] = [
   },
 ];
 
-describe('Guard: Abgleich auf Datenbankfehler in DB-Suiten (kk-tcms-qual)', () => {
+describe('Guard: Abgleich auf Datenbankfehler in DB-Suiten', () => {
   it('erkennt jede verbotene Form (Proben)', () => {
     const proben: Array<[string, Regel]> = [
       ['await expect(p).rejects.toThrow(/x/);', 'rejects-toThrow'],

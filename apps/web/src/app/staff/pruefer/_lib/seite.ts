@@ -31,7 +31,7 @@ export type Suchparameter = Record<string, string | string[] | undefined>;
 
 /**
  * Zeitraumfilter innerhalb der Freigabe (Berliner Kalendertage, Vertrag).
- * Typalias statt Interface: passt so zu `FibuQuery` (Indexsignatur).
+ * Typalias statt Interface: passt so zu `DienstQuery` (Indexsignatur).
  */
 export type Zeitraumfilter = {
   von?: string;

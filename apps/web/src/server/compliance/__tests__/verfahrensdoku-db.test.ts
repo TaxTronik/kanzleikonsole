@@ -15,6 +15,7 @@ import { buildVerfahrensdoku, collectVerfahrensdokuData } from '../verfahrensdok
 dbSuite('Verfahrensdokumentation aus PostgreSQL', () => {
   let owner: InstanceType<typeof PrismaClient>;
   let tenantId: string;
+  let staffId: string;
 
   beforeAll(() => {
     owner = new PrismaClient({
@@ -27,6 +28,16 @@ dbSuite('Verfahrensdokumentation aus PostgreSQL', () => {
       data: { slug: `verfahrensdoku-${randomUUID()}`, name: 'Musterkanzlei Beispiel' },
     });
     tenantId = tenant.id;
+    const staff = await owner.staffUser.create({
+      data: {
+        tenantId,
+        email: `leitung-${randomUUID()}@example.test`,
+        fullName: 'Anna Muster',
+        passwordHash: 'x',
+        roles: { create: { role: 'ADMIN' } },
+      },
+    });
+    staffId = staff.id;
   });
   afterEach(async () => {
     vi.unstubAllEnvs();
@@ -37,7 +48,7 @@ dbSuite('Verfahrensdokumentation aus PostgreSQL', () => {
   });
 
   async function dokument(): Promise<string> {
-    const ctx = { tenantId, actorId: null, actorType: 'SYSTEM' as const };
+    const ctx = { tenantId, actorId: staffId, actorType: 'STAFF' as const };
     return buildVerfahrensdoku(await collectVerfahrensdokuData(ctx, 'Anna Muster'));
   }
 

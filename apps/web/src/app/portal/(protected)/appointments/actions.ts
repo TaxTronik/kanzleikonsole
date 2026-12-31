@@ -1,7 +1,6 @@
 'use server';
 
 import { z } from 'zod';
-import type { Prisma } from '@prisma/client';
 import { withTenantContext } from '@taxtronik/db';
 import { resolveClientContactNotificationsTx } from '@taxtronik/db/notification';
 import {
@@ -22,6 +21,7 @@ import { portalStaffOptionsTx } from '@/server/portal/staff';
 const withAppointmentsPortal = withPortalModule('appointments');
 import { berlinWallClockToUtc } from '@/lib/fmt';
 import { shownClientOf } from '@/lib/shown-client';
+import { WunschtermineSchema } from '@/lib/wunschtermine';
 import { audit } from '@/server/actions/audit';
 import { formText } from '@/server/actions/form-data';
 
@@ -29,16 +29,11 @@ export type AppointmentRequestActionResult = ActionResult & {
   id?: string;
 };
 
-const SlotSchema = z.object({
-  startsAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/),
-  endsAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/),
-});
-
 const CreateSchema = z.object({
   subject: z.string().trim().min(1, 'Bitte geben Sie ein Anliegen an.').max(200),
   notes: z.string().max(2000, 'Die Notiz darf höchstens 2.000 Zeichen enthalten.').optional(),
   preferredStaffId: z.string().uuid().nullable().optional(),
-  slots: z.array(SlotSchema).min(1).max(3),
+  slots: WunschtermineSchema,
 });
 
 function portalAppointmentFieldName(path: PropertyKey[]): string {
@@ -167,8 +162,9 @@ export async function createAppointmentRequestAction(
             preferredStaffId: parsed.data.preferredStaffId ?? null,
             subject: parsed.data.subject.trim(),
             notes: parsed.data.notes?.trim() || null,
-            proposedSlots: parsed.data.slots as unknown as Prisma.InputJsonValue,
+            proposedSlots: parsed.data.slots,
           },
+          select: { id: true },
         });
         createdId = req.id;
 

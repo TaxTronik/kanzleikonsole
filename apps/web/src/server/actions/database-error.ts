@@ -3,6 +3,7 @@
 export {
   databaseErrorInfo,
   isDatabaseError,
+  isSnapshotConflict,
   isUniqueViolation,
   type DatabaseErrorInfo,
   type DatabaseErrorKind,

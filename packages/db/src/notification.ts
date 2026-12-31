@@ -39,7 +39,6 @@ export interface ClientContactNotificationResolutionInput {
   tenantId: string;
   resourceType: string;
   resourceId: string;
-  resolvedAt?: Date;
 }
 
 /**
@@ -369,13 +368,11 @@ export async function resolveClientContactNotificationsTx(
   tx: TxClient,
   input: ClientContactNotificationResolutionInput,
 ): Promise<number> {
-  const resolvedAt = input.resolvedAt ?? new Date();
   const [result] = await tx.$queryRaw<Array<{ resolvedCount: number }>>`
     SELECT app.resolve_client_contact_notifications(
       ${input.tenantId}::uuid,
       ${input.resourceType}::text,
-      ${input.resourceId}::text,
-      ${resolvedAt}::timestamptz
+      ${input.resourceId}::uuid
     )::integer AS "resolvedCount"
   `;
   return result?.resolvedCount ?? 0;

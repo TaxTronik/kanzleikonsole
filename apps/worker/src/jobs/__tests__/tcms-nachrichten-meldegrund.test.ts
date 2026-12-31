@@ -5,7 +5,7 @@
 // Prototyp-Schlüssel werden zu SONSTIGES, nie zu einem Fehler oder Freitext.
 // Den Ablauf (Grund vor dem Senden, Wiederholung mit demselben Grund, 409 =
 // erledigt) belegt tcms-nachrichten-db.test.ts.
-// kk-tcms-s11: Abschluss einer eingeplanten Mail aus dem Endstatus ihres
+// Abschluss einer eingeplanten Mail aus dem Endstatus ihres
 // Versandauftrags – zugestellt nur bei PROVIDER_ACCEPTED, jeder andere
 // Endstatus und ein fehlender Auftrag gescheitert (fail closed), verworfene
 // Aufträge mit dem Grund ihrer Aktualitätsprüfung.
@@ -72,7 +72,7 @@ describe('Meldegrund „unzustellbar“', () => {
   });
 });
 
-describe('kk-tcms-s11: Abschluss aus dem Versandauftrag', () => {
+describe('Abschluss aus dem Versandauftrag', () => {
   const auftrag = (status: MailOutboxStatus, lastError: string | null = null) => ({
     status,
     lastError,

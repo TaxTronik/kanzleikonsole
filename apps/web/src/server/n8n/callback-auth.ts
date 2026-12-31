@@ -8,8 +8,8 @@
 
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { NextResponse, type NextRequest } from 'next/server';
+import { withEmptyContext } from '@taxtronik/db/tenant-context';
 import { hashToken } from '@/server/auth/token-hash';
-import { prismaOwner } from '@/server/db/prisma-owner';
 import { log } from '@/server/logger';
 import { getRedis } from '@/server/redis';
 import type { N8N_CALLBACK_SCOPES } from '@/server/settings/n8n';
@@ -209,6 +209,26 @@ function readCallbackCredential(request: NextRequest): {
   return { callbackKeyId, token, requestId };
 }
 
+interface CallbackConnection {
+  id: string;
+  tenantId: string;
+  enabled: boolean;
+  callbackTokenHash: string | null;
+  callbackScopes: string[];
+}
+
+/** S-01: Vor der Credential-Prüfung steht die Kanzlei nicht fest, nur die Key-ID. */
+async function lookUpCallbackConnection(callbackKeyId: string): Promise<CallbackConnection | null> {
+  const rows = await withEmptyContext(
+    (tx) => tx.$queryRaw<CallbackConnection[]>`
+      SELECT id, tenant_id AS "tenantId", enabled, callback_token_hash AS "callbackTokenHash",
+             callback_scopes AS "callbackScopes"
+        FROM app.n8n_callback_connection(${callbackKeyId}::uuid)
+    `,
+  );
+  return rows[0] ?? null;
+}
+
 /**
  * Authentifiziert einen versionierten Callback. Die Request-ID wird hier
  * bewusst noch NICHT reserviert: Query/Body muessen zuerst validiert werden.
@@ -234,26 +254,9 @@ export async function authenticateN8nCallback(
     return reject(400, 'invalid_request', 'missing or invalid x-taxtronik-request-id');
   }
 
-  let connection: {
-    id: string;
-    tenantId: string;
-    enabled: boolean;
-    callbackTokenHash: string | null;
-    callbackScopes: string[];
-  } | null;
+  let connection: CallbackConnection | null;
   try {
-    // S-01: Vor der Credential-Prüfung gibt es keinen Tenant-Kontext; nur diese
-    // Auflösung Key-ID → Connection/Tenant liest der Owner-Client.
-    connection = await prismaOwner.n8nConnection.findUnique({
-      where: { callbackKeyId },
-      select: {
-        id: true,
-        tenantId: true,
-        enabled: true,
-        callbackTokenHash: true,
-        callbackScopes: true,
-      },
-    });
+    connection = await lookUpCallbackConnection(callbackKeyId);
   } catch {
     return reject(503, 'unavailable', 'callback connection lookup failed');
   }

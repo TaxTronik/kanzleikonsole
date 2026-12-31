@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF deadline_id, document_id, filing_id ON public.tax_notice FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('deadline_id', 'tax_deadline', 'document_id', 'document', 'filing_id', 'tax_filing');

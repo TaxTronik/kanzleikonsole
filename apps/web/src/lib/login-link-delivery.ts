@@ -1,11 +1,13 @@
 // Ausgang eines Login-Links, den die Kanzlei für einen Ansprechpartner anfordert
-// (server/auth/magic-link.ts, sendMagicLinkToContact). Der öffentliche
+// (server/auth/login-link-invite.ts). Der öffentliche
 // Portal-Login kennt diese Unterscheidung bewusst nicht.
 
-export type LoginLinkDelivery = 'sent' | 'not_eligible' | 'rate_limited' | 'failed';
+export type LoginLinkDelivery = 'sent' | 'pending' | 'not_eligible' | 'rate_limited' | 'failed';
 
 export const LOGIN_LINK_MESSAGES: Record<LoginLinkDelivery, string> = {
   sent: 'Login-Link versendet.',
+  pending:
+    'Der Login-Link ist beauftragt, aber noch nicht versendet. Er geht ohne weiteres Zutun hinaus, sobald der Versand wieder läuft.',
   not_eligible:
     'Kein Login-Link versendet: Der Portalzugang ist für diesen Ansprechpartner nicht freigegeben.',
   rate_limited:

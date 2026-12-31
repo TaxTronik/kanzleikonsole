@@ -91,6 +91,29 @@ export async function readTenantSettingValues(
   return new Map(rows.map((row) => [row.key, row.value]));
 }
 
+/**
+ * Liest mehrere Schluessel mit EINER Abfrage und beantwortet daraus die Einzelabfragen der
+ * Leser (`readLegalTx`, `getSmtpStatusTx`, ...). Ein nicht geladener Schluessel ist ein Fehler
+ * und nie „nicht gesetzt“. Gilt fuer die Transaktion, in der er entstand; nicht aufbewahren.
+ */
+export async function loadTenantSettings(
+  db: TenantSettingBatchReader,
+  tenantId: string,
+  keys: readonly string[],
+): Promise<TenantSettingReader> {
+  const values = await readTenantSettingValues(db, tenantId, keys);
+  return {
+    tenantSetting: {
+      findUnique: async ({ where: { tenantId_key: gefragt } }) => {
+        if (gefragt.tenantId !== tenantId || !keys.includes(gefragt.key)) {
+          throw new Error(`Einstellung ${gefragt.key} wurde nicht geladen.`);
+        }
+        return values.has(gefragt.key) ? { value: values.get(gefragt.key) } : null;
+      },
+    },
+  };
+}
+
 export interface WriteTenantSettingInput {
   tenantId: string;
   key: string;

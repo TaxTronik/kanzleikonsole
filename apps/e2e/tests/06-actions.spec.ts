@@ -2,6 +2,7 @@
 // 06-actions.spec.ts — Real user interactions (not just page rendering)
 // =============================================================================
 import { test, expect } from '@playwright/test';
+import { portalUrl } from './helpers/adressen';
 import { loginAsAdmin } from './helpers/auth';
 import { chooseClient } from './helpers/client-combobox';
 import {
@@ -814,7 +815,7 @@ test.describe.serial('Portal Actions', () => {
     const ctx = await browser.newContext({ storageState: MANDANT_AUTH });
     const page = await ctx.newPage();
 
-    await page.goto('/portal/documents');
+    await page.goto(portalUrl('/portal/documents'));
     await page.waitForLoadState('domcontentloaded');
     await expect(page.getByRole('heading', { name: /Dokumente/ })).toBeVisible({ timeout: 8000 });
     // FIX 2: Statt body-visible — die Dokumenten-Seite MUSS eine Tabelle oder
@@ -833,7 +834,7 @@ test.describe.serial('Portal Actions', () => {
     const ctx = await browser.newContext({ storageState: MANDANT_AUTH });
     const page = await ctx.newPage();
 
-    await page.goto('/portal/requests');
+    await page.goto(portalUrl('/portal/requests'));
     await page.waitForLoadState('domcontentloaded');
     await expect(page.getByRole('heading', { name: /Anforderungen/ })).toBeVisible({
       timeout: 8000,
@@ -852,7 +853,7 @@ test.describe.serial('Portal Actions', () => {
     const ctx = await browser.newContext({ storageState: MANDANT_AUTH });
     const page = await ctx.newPage();
 
-    await page.goto('/portal/appointments');
+    await page.goto(portalUrl('/portal/appointments'));
     await page.waitForLoadState('domcontentloaded');
     await expect(page.getByRole('heading', { name: 'Termine', exact: true })).toBeVisible({
       timeout: 8000,

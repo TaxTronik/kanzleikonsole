@@ -115,6 +115,6 @@ pruefeZugriff('Dokument-Routen', [
         data: { instanceId, position: 1, title: `Unterlagen ${GEHEIM}` },
       });
     },
-    /Mandant nicht gefunden|Workflow-Schritt gehört zu einem anderen Mandanten/,
+    /Mandant nicht gefunden|Workflow-Schritt nicht gefunden/,
   ),
 ]);

@@ -37,7 +37,7 @@ const SEITE = {
   session: { user: { tenantId: DEMO.tenant, staffId: DEMO.anna } },
   akteur: {},
   mandantId: DEMO.talwind,
-  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH', datevNo: null },
+  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH' },
   basis: BASIS,
 };
 
@@ -189,7 +189,7 @@ describe('Kontrollkalender', () => {
   });
 });
 
-// kk-tcms-qual (s9-Rest): Kontrolltitel und Perioden im Kalender isoliert.
+// Kontrolltitel und Perioden im Kalender isoliert.
 describe('Kontrollkalender – Richtungsisolation', () => {
   it('Titel und Perioden isoliert', async () => {
     kontext = markiert(kontext, ENDPUNKTE.kontextLesen.antwortSchema);

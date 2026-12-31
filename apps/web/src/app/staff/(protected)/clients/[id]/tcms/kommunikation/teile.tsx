@@ -49,7 +49,7 @@ export interface KommunikationModell {
   rollen: readonly KontaktRolle[];
   /** Offene Anforderungen dürfen neu adressiert werden (Recht laut Dienst, aktueller Stand). */
   neuAdressierbar: boolean;
-  /** Kontakte (IDs klein) mit aktivem Portalzugang – nur sie sind wählbar (kk-tcms-s11). */
+  /** Kontakte (IDs klein) mit aktivem Portalzugang – nur sie sind wählbar. */
   portalzugang: ReadonlySet<string>;
 }
 

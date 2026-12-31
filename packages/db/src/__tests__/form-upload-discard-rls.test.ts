@@ -9,7 +9,7 @@ import { sitzung, wartetAufSperre } from '../testing/sperren';
 const hasDatabase = Boolean(process.env['DATABASE_URL'] && process.env['DATABASE_APP_URL']);
 const describeWithDatabase = hasDatabase ? describe : describe.skip;
 
-describeWithDatabase('Formular-Upload-Journal ueber die echte App-Rolle', () => {
+describeWithDatabase('Formular-Upload verwerfen über die echte App-Rolle', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env['DATABASE_URL'])),
     // Die Sperrtests halten Transaktionen offen; die Vorgabe von Prisma sind 5 s.
@@ -66,8 +66,15 @@ describeWithDatabase('Formular-Upload-Journal ueber die echte App-Rolle', () => 
       })
     ).id;
     const foreignClient = await owner.client.create({
-      data: { tenantId, kind: 'NATPERS', name: 'Fremder Mandant', allowActive: false },
+      data: { tenantId, kind: 'JURPERS', name: 'Fremde Beispiel GmbH', allowActive: false },
     });
+    await createVerifiedLegalEntityGwgFixture(owner, {
+      tenantId,
+      clientId: foreignClient.id,
+      verifiedBy: staff.id,
+      registerNumber: `HRB-fremd-${suffix}`,
+    });
+    await owner.client.update({ where: { id: foreignClient.id }, data: { allowActive: true } });
     foreignContactId = (
       await owner.clientContact.create({
         data: {
@@ -130,7 +137,7 @@ describeWithDatabase('Formular-Upload-Journal ueber die echte App-Rolle', () => 
           versions: {
             create: {
               versionNo: 1,
-              storageBucket: 'taxtronik-general',
+              storageBucket: 'general',
               storageKey,
               storageVersionId: 'version-form-upload',
               sha256: Buffer.alloc(32, 0x42),
@@ -154,7 +161,7 @@ describeWithDatabase('Formular-Upload-Journal ueber die echte App-Rolle', () => 
     await Promise.all([owner.$disconnect(), app.$disconnect()]);
   });
 
-  async function journalAs(actorId: string, actorType = 'CLIENT_CONTACT') {
+  async function verwerfenAls(actorId: string, actorType = 'CLIENT_CONTACT') {
     return app.$transaction(async (tx) => {
       await tx.$queryRaw`
         SELECT set_config('app.current_tenant_id', ${tenantId}, true),
@@ -162,7 +169,7 @@ describeWithDatabase('Formular-Upload-Journal ueber die echte App-Rolle', () => 
                set_config('app.current_actor_type', ${actorType}, true)
       `;
       return tx.$queryRaw<Array<{ orphanId: string }>>(Prisma.sql`
-        SELECT app.journal_open_form_upload_discard(
+        SELECT app.discard_open_form_upload(
           ${submissionId}::uuid,
           ${'beleg'}::text,
           ${documentId}::uuid
@@ -171,33 +178,12 @@ describeWithDatabase('Formular-Upload-Journal ueber die echte App-Rolle', () => 
     });
   }
 
-  it('journalisiert den eigenen offenen Upload trotz STAFF/SYSTEM-only Tabellen-RLS', async () => {
-    const result = await journalAs(contactId);
-    expect(result).toHaveLength(1);
-
-    const orphan = await owner.storageOrphan.findUniqueOrThrow({
-      where: {
-        storageBucket_storageKey_storageVersionId: {
-          storageBucket: 'taxtronik-general',
-          storageKey,
-          storageVersionId: 'version-form-upload',
-        },
-      },
-    });
-    expect(orphan).toMatchObject({
-      tenantId,
-      source: 'portal.form.file.discard',
-      failure: 'FORM_UPLOAD_DISCARD_INTENT',
-      immutable: false,
-    });
-  });
-
   it('verweigert einem Kontakt desselben Tenants den Upload eines anderen Mandanten', async () => {
-    await dbAbgewiesen(journalAs(foreignContactId), /nicht mehr verwerfbar/);
+    await dbAbgewiesen(verwerfenAls(foreignContactId), /nicht mehr verwerfbar/);
   });
 
   it('verweigert den Definer-Pfad ausserhalb eines CLIENT_CONTACT-Kontexts', async () => {
-    await dbAbgewiesen(journalAs(contactId, 'STAFF'), /Mandantenkontext/);
+    await dbAbgewiesen(verwerfenAls(contactId, 'STAFF'), /Mandantenkontext/);
   });
 
   it('erzwingt DB-seitig höchstens einen lebenden Upload je Submission und Feld', async () => {
@@ -241,11 +227,38 @@ describeWithDatabase('Formular-Upload-Journal ueber die echte App-Rolle', () => 
     });
     const halter = await locked;
 
-    const discard = journalAs(contactId);
+    const discard = verwerfenAls(contactId);
     await wartetAufSperre(owner, halter, discard);
 
     releaseClose();
     await close;
     await dbAbgewiesen(discard, /nicht mehr verwerfbar/);
+  });
+
+  it('löscht den eigenen offenen Upload und merkt seine Bytes zur Bereinigung vor', async () => {
+    await owner.request.update({
+      where: { id: requestId },
+      data: { status: 'OPEN', closedAt: null },
+    });
+    const result = await verwerfenAls(contactId);
+    expect(result).toHaveLength(1);
+
+    const orphan = await owner.storageOrphan.findUniqueOrThrow({
+      where: {
+        storageBucket_storageKey_storageVersionId: {
+          storageBucket: 'general',
+          storageKey,
+          storageVersionId: 'version-form-upload',
+        },
+      },
+    });
+    expect(orphan).toMatchObject({
+      tenantId,
+      source: 'portal.form.file.discard',
+      failure: 'FORM_UPLOAD_DISCARD_INTENT',
+      immutable: false,
+    });
+    expect(await owner.document.count({ where: { id: documentId } })).toBe(0);
+    expect(await owner.documentVersion.count({ where: { documentId } })).toBe(0);
   });
 });

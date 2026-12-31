@@ -195,10 +195,15 @@ describe.skipIf(!redisUrl)('Queue-Bestand aus BullMQ 5', () => {
         expect(next).toBeGreaterThan(begonnen);
         expect(next).toBeLessThanOrEqual(Date.now() + every);
       } else if ('every' in schedule.repeat) {
-        const vorlage = bestand.schluessel[`bull:${queue.name}:repeat`] as {
-          zset: Record<string, string>;
-        };
-        expect({ key, next }).toEqual({ key, next: Number(vorlage.zset[schedule.schedulerId]) });
+        const vorlage = bestand.schluessel[`bull:${queue.name}:repeat`] as
+          { zset: Record<string, string> } | undefined;
+        if (vorlage) {
+          expect({ key, next }).toEqual({ key, next: Number(vorlage.zset[schedule.schedulerId]) });
+        } else {
+          // Erst nach der Vorlage hinzugekommen: beginnt innerhalb eines Takts.
+          expect(next).toBeGreaterThan(begonnen - schedule.repeat.every);
+          expect(next).toBeLessThanOrEqual(Date.now() + schedule.repeat.every);
+        }
       } else {
         expect(next).toBeGreaterThanOrEqual(begonnen);
       }
@@ -233,6 +238,30 @@ describe.skipIf(!redisUrl)('Queue-Bestand aus BullMQ 5', () => {
     }
     await setupSchedules();
     expect(await stand()).toEqual(vorher);
+  }, 30_000);
+
+  // DOC-OBJECT-LOCK-001: Nach einer eingespielten Sicherung wartet der Umzug nicht auf den Takt.
+  it('lässt den Umzug interner Dateien nach jedem Start laufen, ohne Aufträge anzusammeln', async () => {
+    const queue = queues.interneAblageUmzug;
+    const wartend = async () =>
+      (await queue.getJobs(['waiting', 'delayed'])).filter((job) => job.repeatJobKey == null);
+    await setupSchedules();
+    await setupSchedules();
+    const [erster, ...weitere] = await wartend();
+    expect(weitere).toEqual([]);
+    const worker = createWorker(JOB_QUEUES.interneAblageUmzug.name, async () => undefined, {
+      connection,
+    });
+    try {
+      await vi.waitFor(async () => expect(await wartend()).toEqual([]), 10_000);
+      await vi.waitFor(async () => expect(await erster!.isCompleted()).toBe(true), 10_000);
+    } finally {
+      await worker.close();
+    }
+    await setupSchedules();
+    const nachNeustart = await wartend();
+    expect(nachNeustart).toHaveLength(1);
+    expect(nachNeustart[0]!.id).not.toBe(erster!.id);
   }, 30_000);
 
   it('lässt aus dem alten Lauf eines versetzten Zeitplans keinen zweiten Takt entstehen', async () => {
@@ -352,9 +381,6 @@ describe.skipIf(!redisUrl)('Queue-Bestand aus BullMQ 5', () => {
     expect(await connection.set('taxtronik:probe', '1', 'EX', 60, 'NX')).toBe('OK');
     expect(await connection.del('taxtronik:probe')).toBe(1);
     expect(await connection.ping()).toBe('PONG');
-    const { advanceSessionRevocation } = await import('@taxtronik/crypto');
-    await advanceSessionRevocation(connection, 'portal', id(1));
-    expect(await redis.get(`revoke:portal:${id(1)}`)).toMatch(/^\d+$/);
   });
 
   it('der Zugang des Workers reicht nicht weiter', async () => {

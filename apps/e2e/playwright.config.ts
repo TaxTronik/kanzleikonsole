@@ -39,6 +39,12 @@ function canonicalizeBaseUrl(raw: string): string {
 
 const BASE_URL = canonicalizeBaseUrl(process.env['E2E_BASE_URL'] ?? 'http://localhost:3000');
 process.env['E2E_BASE_URL'] = BASE_URL;
+// Das Mandantenportal hat im Betrieb und in CI eine eigene Adresse mit eigenem Host
+// (tests/helpers/adressen.ts); ohne Angabe bedient ein Server beide.
+process.env['E2E_PORTAL_BASE_URL'] = (process.env['E2E_PORTAL_BASE_URL'] || BASE_URL).replace(
+  /\/$/,
+  '',
+);
 
 export default defineConfig({
   testDir: './tests',

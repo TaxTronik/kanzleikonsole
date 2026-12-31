@@ -11,8 +11,8 @@
 // passen.
 // =============================================================================
 
+import { withEmptyContext } from '@taxtronik/db/tenant-context';
 import { verifyLicense, type LicenseInfo } from './verify';
-import { prismaOwner } from '@/server/db/prisma-owner';
 import { log } from '@/server/logger';
 
 let cached: { info: LicenseInfo; until: number } | null = null;
@@ -20,11 +20,12 @@ const TTL_MS = 60 * 60 * 1000;
 
 async function getInstallationTenantSlug(): Promise<string | null> {
   try {
-    const first = await prismaOwner.tenant.findFirst({
-      orderBy: { createdAt: 'asc' },
-      select: { slug: true },
-    });
-    return first?.slug ?? null;
+    const rows = await withEmptyContext(
+      (tx) => tx.$queryRaw<Array<{ slug: string | null }>>`
+        SELECT app.installation_tenant_slug() AS slug
+      `,
+    );
+    return rows[0]?.slug ?? null;
   } catch (err) {
     // DB nicht erreichbar — Lizenz-Check schlägt nicht fehl, sondern Bindung
     // wird für diesen Cache-Zeitraum übersprungen (F-05: mit Log).

@@ -124,7 +124,7 @@ aktuellen unterstützten Browser voraus. Die manuelle Prüfmatrix bleibt offen.
 Technische Umsetzung:
 [persönliche Anzeige](../../apps/web/src/components/accessible-display.tsx),
 [Modus-Styles](../../apps/web/src/app/accessible-display.css) und
-[Profilpersistenz](../../apps/web/src/server/actions/accessible-display.ts).
+[Profilpersistenz](../../apps/web/src/server/actions/accessible-display-kern.ts).
 
 ## 3. Automatisierte Schutzmechanismen
 

@@ -36,12 +36,17 @@ export async function acknowledgeDocumentAction(input: {
     if (!doc) throw new ActionError('Dokument nicht gefunden.');
     if (doc.clientId) await assertClientAccessTx(tx, session, doc.clientId);
 
-    await tx.document.update({
-      where: { id: parsed.data.documentId },
+    // Beleg ist die erste Bestätigung: Ein zweiter Aufruf ersetzt weder Zeit noch Person.
+    const { count } = await tx.document.updateMany({
+      where: {
+        id: parsed.data.documentId,
+        acknowledgedAt: parsed.data.acknowledged ? null : { not: null },
+      },
       data: parsed.data.acknowledged
         ? { acknowledgedAt: new Date(), acknowledgedByStaff: staffId }
         : { acknowledgedAt: null, acknowledgedByStaff: null },
     });
+    if (count === 0) return { clientId: doc.clientId };
     await audit(tx, ctx, {
       action: parsed.data.acknowledged ? 'document.acknowledge' : 'document.unacknowledge',
       resourceType: 'document',

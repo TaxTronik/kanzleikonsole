@@ -13,7 +13,6 @@ const mocks = vi.hoisted(() => ({
   findMany: vi.fn(),
   findFirst: vi.fn(),
   count: vi.fn(),
-  groupBy: vi.fn(),
   queryRaw: vi.fn(),
   readSetting: vi.fn(),
 }));
@@ -87,7 +86,6 @@ beforeEach(() => {
   );
   mocks.count.mockImplementation(async ({ where }) => (where.id === 0n ? 0 : 2));
   mocks.findFirst.mockResolvedValue({ id: 2n, occurredAt: entry(2n).occurredAt, thisHash: hash });
-  mocks.groupBy.mockResolvedValue([{ resourceType: 'document' }]);
   mocks.readSetting.mockResolvedValue(null);
   // The table contains many tenants. pg_class statistics are global even in an RLS transaction.
   mocks.queryRaw.mockImplementation(async (sql: TemplateStringsArray) =>
@@ -99,7 +97,6 @@ beforeEach(() => {
         findMany: mocks.findMany,
         findFirst: mocks.findFirst,
         count: mocks.count,
-        groupBy: mocks.groupBy,
       },
       $queryRaw: mocks.queryRaw,
     }),

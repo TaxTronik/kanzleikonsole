@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
     appointment: { findMany: vi.fn() },
     appointmentRequest: { findMany: vi.fn(), count: vi.fn() },
     clientContact: { findUnique: vi.fn() },
+    $executeRaw: vi.fn(),
   },
 }));
 
@@ -20,7 +21,7 @@ vi.mock('@/server/auth/portal', () => ({
     user: { tenantId: 'tenant-1', contactId: 'contact-1', clientId: 'client-1' },
   }),
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn() }));
+vi.mock('@/server/settings/portal-module-page', () => ({ requirePortalModulePage: vi.fn() }));
 vi.mock('@/server/settings/portal-features', () => ({
   readPortalFeatures: async () => ({ appointmentRequests: false }),
 }));
@@ -111,7 +112,7 @@ describe('Portal-Termine', () => {
     ]);
     expect(h.tx.appointmentRequest.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        include: expect.objectContaining({
+        select: expect.objectContaining({
           acceptedAppointment: { select: { status: true, startsAt: true } },
         }),
       }),

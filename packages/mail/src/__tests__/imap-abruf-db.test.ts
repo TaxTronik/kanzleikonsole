@@ -71,7 +71,7 @@ vi.mock('@azure/msal-node', () => ({
   },
 }));
 
-import { prismaOwner as owner } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { mitLesedienst } from '@taxtronik/lesedienst/testing';
 import { mitAdminVerbindung } from '@taxtronik/db/testing/admin-verbindung';
 import { encryptSecret, SECRET_SLOTS, secretSlotContext } from '@taxtronik/crypto';
@@ -366,7 +366,8 @@ dbSuite('Postfachabruf gegen IMAP-Attrappe und PostgreSQL (MAIL-INBOX-001)', () 
       expect(await lesePostfach(id)).toMatchObject({ lastUid: 25 });
       expect(await owner.inboundMessage.count({ where: { mailboxId: id } })).toBe(25);
       expect(server.kopfzeilen).toBe(25);
-    });
+      // Wie oben ein Prozess je Mail: 25 Mails brauchen auf einem belasteten Runner über 20 s.
+    }, 120_000);
 
     it('holt ohne neue Nachrichten keine Kopfdaten', async () => {
       server.mails = rueckstand(2);

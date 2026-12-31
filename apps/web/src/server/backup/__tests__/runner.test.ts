@@ -33,7 +33,7 @@ const h = vi.hoisted(() => {
 vi.mock('@taxtronik/config', () => ({
   env: { S3_ENDPOINT: 'http://s3', S3_REGION: 'us-east-1', S3_ACCESS_KEY: 'a', S3_SECRET_KEY: 's' },
 }));
-vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: h.prismaOwner }));
+vi.mock('@taxtronik/db/owner-client', () => ({ prismaOwner: h.prismaOwner }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: h.record } }));
 vi.mock('@aws-sdk/client-s3', () => ({
   S3Client: class {

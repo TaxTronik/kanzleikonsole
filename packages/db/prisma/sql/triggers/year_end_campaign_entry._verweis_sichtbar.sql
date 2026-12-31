@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF campaign_id, request_id, submission_id ON public.year_end_campaign_entry FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('campaign_id', 'year_end_campaign', 'request_id', 'request', 'submission_id', 'form_submission');

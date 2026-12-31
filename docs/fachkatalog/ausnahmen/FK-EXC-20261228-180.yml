@@ -16,6 +16,5 @@ reason: >-
   der Vergleich aller Tabellen mit dem Stand davor zeigte keine Abweichung.
   Keine fachliche Freigabe.
 tests:
-  - packages/db/src/__tests__/policies-je-anweisung.test.ts
   - packages/db/src/__tests__/schutzklassen.test.ts
 reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

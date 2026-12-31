@@ -1,12 +1,12 @@
 // =============================================================================
 // Struktur-Guardrail: JEDE Seite unter einem Pfad der Modul-Registry prüft ihr
-// Modul selbst (requireModulePage), nicht nur das Layout-Gate.
+// Modul selbst (requireStaffModulePage bzw. requirePortalModulePage), nicht nur
+// das Layout-Gate.
 //
 // Layouts rendern bei Navigation zwischen Unterseiten nicht erneut, und ein
 // gezielt gebauter RSC-Request kann das Layout überspringen. Die Seite muss
-// deshalb in ihrer Default-Export-Funktion `requireModulePage('<surface>',
-// '<bereich>')` mit genau dem Registry-Bereich ihres Pfads aufrufen — oder einen
-// der geprüften Wrapper (Mandatsorganisation, Subsumtion, Seiten-Helfer des
+// deshalb in ihrer Default-Export-Funktion das Gate ihrer Oberfläche mit genau
+// dem Registry-Bereich ihres Pfads aufrufen — oder einen der geprüften Wrapper (Mandatsorganisation, Subsumtion, Seiten-Helfer des
 // Tax-CMS und von fibu), der das tut. Die Seiten-Helfer zählen nur als Import
 // aus ihrem kanonischen Modul; ihren Modulbereich prüft der Test im Helfer
 // selbst. Portalseiten stehen in der Hülle `portalPage(Seite)`
@@ -15,7 +15,7 @@
 // Geprüft werden alle Seiten unter app/staff und app/portal, auch außerhalb
 // von `(protected)`: Die Prüferansicht /staff/pruefer (F6) ist ein Registry-
 // Pfad mit eigener Sitzung. Ihr Einstieg `fibuPrueferSeite` kann
-// requireModulePage nicht rufen (das liest die Staff-Sitzung, die
+// requireStaffModulePage nicht rufen (das liest die Staff-Sitzung, die
 // Prüferkonten nie bekommen, und leitete zur Anmeldung um). Er prüft das Modul
 // über `prueferAkteurTx` → `fibuAktivTx` (Modul `fibu` des Tenants und Dienst
 // konfiguriert), bevor ein Akteur entsteht; ohne Akteur liest die Seite
@@ -51,8 +51,13 @@ const SUBSUMTION_GUARD = join(
   '_guard.ts',
 );
 const SERVER_DIR = join(APP_DIR, '..', 'server');
-const TCMS_SEITE = join(SERVER_DIR, 'tcms', 'seite.ts');
+/** Module der Seiten-Helfer: `seite` für die Kanzlei, `portal-seite` für das Portal. */
+const HELFER_MODUL: Readonly<Record<ModuleSurface, string>> = {
+  staff: 'seite',
+  portal: 'portal-seite',
+};
 const FIBU_SEITE = join(SERVER_DIR, 'fibu', 'seite.ts');
+const FIBU_PORTAL_SEITE = join(SERVER_DIR, 'fibu', 'portal-seite.ts');
 const FIBU_AKTEUR = join(SERVER_DIR, 'fibu', 'akteur.ts');
 const FIBU_DIENST = join(SERVER_DIR, 'fibu', 'dienst.ts');
 /** Seiten-Helfer des Tax-CMS (TCMS Stufe 3) → Oberfläche, für die sie den Bereich `tcms` prüfen. */
@@ -73,6 +78,12 @@ const FIBU_WRAPPER: Readonly<Record<string, ModuleSurface>> = {
   fibuPrueferSeite: 'staff',
 };
 
+/** Gate der Seite → Oberfläche, deren Sitzung es liest. */
+const SEITEN_GATE: Readonly<Record<string, ModuleSurface>> = {
+  requireStaffModulePage: 'staff',
+  requirePortalModulePage: 'portal',
+};
+
 interface SeitenWrapper {
   modul: string;
   surface: ModuleSurface;
@@ -83,11 +94,11 @@ interface SeitenWrapper {
 const SEITEN_WRAPPER: ReadonlyMap<string, SeitenWrapper> = new Map<string, SeitenWrapper>([
   ...Object.entries(TCMS_WRAPPER).map(([name, surface]): [string, SeitenWrapper] => [
     name,
-    { modul: '@/server/tcms/seite', surface, area: 'tcms' },
+    { modul: `@/server/tcms/${HELFER_MODUL[surface]}`, surface, area: 'tcms' },
   ]),
   ...Object.entries(FIBU_WRAPPER).map(([name, surface]): [string, SeitenWrapper] => [
     name,
-    { modul: '@/server/fibu/seite', surface, area: 'fibu' },
+    { modul: `@/server/fibu/${HELFER_MODUL[surface]}`, surface, area: 'fibu' },
   ]),
 ]);
 
@@ -191,7 +202,7 @@ function checkedAreasOf(source: ts.SourceFile, surface: ModuleSurface): string[]
   for (const call of pageCalls(source)) {
     const name = callName(call);
     const args = literalArgs(call);
-    if (name === 'requireModulePage' && args[0] === surface) areas.push(args[1]!);
+    if (name && SEITEN_GATE[name] === surface) areas.push(args[0]!);
     if (name === 'expansionPage') areas.push(args[0]!);
     if (name === 'guardSubsumtionPage') areas.push('risk');
     const wrapper = name ? wrappers.get(name) : undefined;
@@ -204,7 +215,7 @@ function checkedAreas(file: string, surface: ModuleSurface): string[] {
   return checkedAreasOf(parse(file), surface);
 }
 
-/** Je Helfer der Aufruf `requireModulePage('<oberfläche>', '<bereich>')` in seinem Rumpf. */
+/** Je Helfer das Gate in seinem Rumpf als `<oberfläche>:<bereich>`. */
 function wrapperAreas(
   source: ts.SourceFile,
   helfer: Readonly<Record<string, ModuleSurface>>,
@@ -219,8 +230,9 @@ function wrapperAreas(
         return;
       }
     }
-    if (owner && ts.isCallExpression(node) && callName(node) === 'requireModulePage') {
-      result[owner]!.push(literalArgs(node).join(':'));
+    const gate = owner && ts.isCallExpression(node) ? SEITEN_GATE[callName(node) ?? ''] : undefined;
+    if (owner && gate && ts.isCallExpression(node)) {
+      result[owner]!.push([gate, ...literalArgs(node)].join(':'));
     }
     ts.forEachChild(node, (child) => visit(child, owner));
   };
@@ -228,9 +240,21 @@ function wrapperAreas(
   return result;
 }
 
-/** Je Tax-CMS-Helfer der Aufruf `requireModulePage('<oberfläche>', 'tcms')` in seinem Rumpf. */
-function tcmsWrapperAreas(): Record<string, string[]> {
-  return wrapperAreas(parse(TCMS_SEITE), TCMS_WRAPPER);
+/** Gates aller Helfer eines Dienstes aus ihren beiden Modulen. */
+function dienstWrapperAreas(
+  dienst: 'tcms' | 'fibu',
+  helfer: Readonly<Record<string, ModuleSurface>>,
+): Record<string, string[]> {
+  return Object.assign(
+    {},
+    ...SURFACES.map((surface) => {
+      const eigene = Object.entries(helfer).filter(([, s]) => s === surface);
+      return wrapperAreas(
+        parse(join(SERVER_DIR, dienst, `${HELFER_MODUL[surface]}.ts`)),
+        Object.fromEntries(eigene),
+      );
+    }),
+  );
 }
 
 /** Aufrufe `name(…)` im Initialisierer bzw. Rumpf der Deklaration `owner` (auch verschachtelt). */
@@ -281,7 +305,7 @@ interface PrueferQuellen {
 }
 
 /**
- * Modulprüfung der Prüferansicht ohne requireModulePage: fibuPrueferSeite
+ * Modulprüfung der Prüferansicht ohne requireStaffModulePage: fibuPrueferSeite
  * ruft prueferAkteurTx (aus ./akteur; Präsenz, keine Datenflussanalyse), das
  * vor jedem `return` fibuAktivTx ruft; fibuAktivTx liest den Modulschalter
  * `fibu`.
@@ -338,7 +362,7 @@ const PAGES = SURFACES.flatMap((surface) =>
   })),
 );
 
-describe('Modulseiten prüfen ihr Modul selbst (requireModulePage)', () => {
+describe('Modulseiten prüfen ihr Modul selbst', () => {
   it('findet die Modulseiten der Registry', () => {
     expect(PAGES.filter((page) => page.area).length).toBeGreaterThanOrEqual(70);
   });
@@ -350,21 +374,21 @@ describe('Modulseiten prüfen ihr Modul selbst (requireModulePage)', () => {
     },
   );
 
-  it('Seiten ohne Registry-Pfad rufen requireModulePage nicht mit fremdem Bereich', () => {
+  it('Seiten ohne Registry-Pfad rufen das Gate nicht mit fremdem Bereich', () => {
     for (const page of PAGES.filter((candidate) => !candidate.area)) {
       expect(checkedAreas(page.file, page.surface), page.route).toEqual([]);
     }
   });
 
-  it('die Wrapper reichen den Bereich an requireModulePage durch', () => {
+  it('die Wrapper reichen den Bereich an das Gate der Kanzlei durch', () => {
     const expansion = readFileSync(EXPANSION_COMMON, 'utf8');
-    expect(expansion).toContain("await requireModulePage('staff', area)");
+    expect(expansion).toContain('await requireStaffModulePage(area)');
     const subsumtion = readFileSync(SUBSUMTION_GUARD, 'utf8');
-    expect(subsumtion).toContain("await requireModulePage('staff', 'risk')");
+    expect(subsumtion).toContain("await requireStaffModulePage('risk')");
   });
 
   it('die Tax-CMS-Helfer prüfen genau den Bereich tcms ihrer Oberfläche', () => {
-    expect(tcmsWrapperAreas()).toEqual({
+    expect(dienstWrapperAreas('tcms', TCMS_WRAPPER)).toEqual({
       tcmsMandantSeite: ['staff:tcms'],
       tcmsKanzleiSeite: ['staff:tcms'],
       tcmsAdminSeite: ['staff:tcms'],
@@ -373,7 +397,7 @@ describe('Modulseiten prüfen ihr Modul selbst (requireModulePage)', () => {
   });
 
   it('die fibu-Helfer prüfen genau den Bereich fibu ihrer Oberfläche (F6)', () => {
-    expect(wrapperAreas(parse(FIBU_SEITE), FIBU_WRAPPER)).toEqual({
+    expect(dienstWrapperAreas('fibu', FIBU_WRAPPER)).toEqual({
       fibuMandantSeite: ['staff:fibu'],
       fibuKanzleiSeite: ['staff:fibu'],
       fibuPortalSeite: ['portal:fibu'],
@@ -393,8 +417,10 @@ describe('Modulseiten prüfen ihr Modul selbst (requireModulePage)', () => {
 describe('Prüflogik des Guardrails (Gegenproben)', () => {
   const seite = (kopf: string, rumpf: string) =>
     parseText('page.tsx', `${kopf}\nexport default async function Page() {\n${rumpf}\n}\n`);
-  const FIBU =
-    "import { fibuMandantSeite, fibuPortalSeite, fibuPrueferSeite } from '@/server/fibu/seite';";
+  const FIBU = [
+    "import { fibuMandantSeite, fibuPrueferSeite } from '@/server/fibu/seite';",
+    "import { fibuPortalSeite } from '@/server/fibu/portal-seite';",
+  ].join('\n');
 
   it('erkennt die fibu-Helfer nur aus dem kanonischen Modul und für ihre Oberfläche', () => {
     expect(checkedAreasOf(seite(FIBU, 'await fibuMandantSeite(id);'), 'staff')).toEqual(['fibu']);
@@ -423,9 +449,11 @@ describe('Prüflogik des Guardrails (Gegenproben)', () => {
   it('prüft in der Hülle portalPage die übergebene Seitenfunktion', () => {
     const huelle = (rumpf: string, ende = 'export default portalPage(Seite);') =>
       parseText('page.tsx', `async function Seite() {\n${rumpf}\n}\n\n${ende}\n`);
-    const modul = "await requireModulePage('portal', 'forms');";
+    const modul = "await requirePortalModulePage('forms');";
     expect(checkedAreasOf(huelle(modul), 'portal')).toEqual(['forms']);
     expect(checkedAreasOf(huelle('return null;'), 'portal')).toEqual([]);
+    // Das Gate der anderen Oberfläche zählt nicht.
+    expect(checkedAreasOf(huelle("await requireStaffModulePage('forms');"), 'portal')).toEqual([]);
     // Die Prüfung steht in einer anderen Funktion als der Seite, oder die Hülle ist fremd.
     expect(checkedAreasOf(huelle(modul, 'export default portalPage(Andere);'), 'portal')).toEqual(
       [],
@@ -435,17 +463,18 @@ describe('Prüflogik des Guardrails (Gegenproben)', () => {
 
   it('meldet einen fibu-Helfer ohne oder mit falscher Modulprüfung', () => {
     const quelle = readFileSync(FIBU_SEITE, 'utf8');
-    const ohne = quelle.replace("await requireModulePage('staff', 'fibu');", '');
+    const ohne = quelle.replace("await requireStaffModulePage('fibu');", '');
     expect(ohne).not.toBe(quelle);
     expect(wrapperAreas(parseText(FIBU_SEITE, ohne), FIBU_WRAPPER)).toMatchObject({
       fibuMandantSeite: [],
     });
-    const fremd = quelle.replace(
-      "requireModulePage('portal', 'fibu')",
-      "requireModulePage('portal', 'tcms')",
+    const portal = readFileSync(FIBU_PORTAL_SEITE, 'utf8');
+    const fremd = portal.replace(
+      "await requirePortalModulePage('fibu')",
+      "await requirePortalModulePage('tcms')",
     );
-    expect(fremd).not.toBe(quelle);
-    expect(wrapperAreas(parseText(FIBU_SEITE, fremd), FIBU_WRAPPER)).toMatchObject({
+    expect(fremd).not.toBe(portal);
+    expect(wrapperAreas(parseText(FIBU_PORTAL_SEITE, fremd), FIBU_WRAPPER)).toMatchObject({
       fibuPortalSeite: ['portal:tcms'],
     });
   });

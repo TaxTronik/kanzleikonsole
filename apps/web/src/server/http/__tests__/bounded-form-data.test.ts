@@ -65,4 +65,12 @@ describe('parseFormDataBounded', () => {
     expect(form.get('email')).toBe('a@example.test');
     expect(form.get('password')).toBe('secret');
   });
+
+  it('bricht einen zu großen Form-Body ohne Content-Length ab', async () => {
+    const req = streamedRequest(['email=a%40example.test&', 'password=secret'], {
+      'content-type': 'application/x-www-form-urlencoded',
+    });
+
+    await expect(parseFormDataBounded(req, 30)).rejects.toBeInstanceOf(RequestBodyTooLargeError);
+  });
 });

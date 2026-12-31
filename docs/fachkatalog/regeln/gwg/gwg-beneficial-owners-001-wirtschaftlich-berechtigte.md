@@ -100,6 +100,7 @@ test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/conflict-notice.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/person-cards.test.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -113,7 +114,6 @@ tags:
   - wirtschaftlich-berechtigter
   - eigentumsstruktur
   - transparenzregister
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # GWG-BENEFICIAL-OWNERS-001 — Wirtschaftlich Berechtigte ermitteln, erfassen und plausibilisieren
@@ -259,7 +259,8 @@ Formular erneut sendet.
 
 Erhält oder verliert eine Person eine Rolle, bleiben ihre übrigen offenen Angaben
 stehen. Speichern ohne Änderung nimmt weder die Einreichung noch die Risikobewertung
-zurück. Eine abgeschlossene Prüfung zeigt nur gespeicherte Werte.
+zurück. Eine abgeschlossene Prüfung zeigt nur gespeicherte Werte. Nach „Zurück“ oder Neuladen
+gilt der gespeicherte Stand (GWG-RISK-REVIEW-001).
 
 Allgemeine Angaben speichert der Server nur, wenn die Person genau die Rollen hat, die die
 Seite zeigt. Kam eine Rolle hinzu oder fiel eine weg, weist er ab. Sind die Angaben beider

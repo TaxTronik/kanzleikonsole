@@ -38,6 +38,8 @@ describe('createReachableRefresh', () => {
   it.each([
     ['/staff/admin/dsgvo/1', REACHABILITY_PROBES.staff],
     ['/portal/dashboard', REACHABILITY_PROBES.portal],
+    ['/payroll/employee', REACHABILITY_PROBES.portal],
+    ['/gwg-onboarding', REACHABILITY_PROBES.portal],
   ])('fragt auf %s den Pfad der eigenen Oberfläche ab', (seite, pfad) => {
     window.history.replaceState(null, '', seite);
     request.mockResolvedValue(Response.json({ status: 'alive' }));

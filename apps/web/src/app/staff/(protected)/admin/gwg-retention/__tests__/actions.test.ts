@@ -8,7 +8,7 @@ const m = vi.hoisted(() => ({
   revalidatePath: vi.fn(),
   /** RT3B-K-01: offene Verknüpfung des Tax-CMS (je Aufruf von istNachweisDokumentTx). */
   gebunden: vi.fn(),
-  /** kk-tcms-s11: Ende der steuerlichen Aufbewahrung eines (früheren) Nachweises. */
+  /** Ende der steuerlichen Aufbewahrung eines (früheren) Nachweises. */
   steuerfrist: vi.fn(),
 }));
 
@@ -47,8 +47,6 @@ const CHECK_ID = '22222222-2222-4222-8222-222222222222';
 function makeTx(
   claimedStorageKey = 'tenant/doc/version-1',
   claimedStorageVersionId: string | null = 'storage-version-claimed',
-  /** RT3D-K-01: (auch freigegebene) Verweise des Tax-CMS nach dem Claim. */
-  tcmsReferences: Array<{ id: string }> = [],
 ) {
   return {
     document: {
@@ -83,7 +81,6 @@ function makeTx(
               immutable: true,
             },
           ],
-          tcmsReferences,
         })
         .mockResolvedValueOnce({ id: DOCUMENT_ID }),
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -111,7 +108,7 @@ beforeEach(() => {
 });
 
 describe('confirmGwgDeletionAction', () => {
-  it('kk-tcms-s11: ein früherer Nachweis des Tax-CMS wird vor Ablauf der steuerlichen Frist nicht vorgemerkt', async () => {
+  it('ein früherer Nachweis des Tax-CMS wird vor Ablauf der steuerlichen Frist nicht vorgemerkt', async () => {
     const tx = makeTx();
     m.withTenantContext.mockImplementation(async (_ctx: unknown, fn: (tx: unknown) => unknown) =>
       fn(tx),
@@ -129,7 +126,7 @@ describe('confirmGwgDeletionAction', () => {
     expect(m.deleteObjectVersion).not.toHaveBeenCalled();
   });
 
-  it('kk-tcms-s11: nach Ablauf der steuerlichen Frist läuft die Vernichtung wie sonst', async () => {
+  it('nach Ablauf der steuerlichen Frist läuft die Vernichtung wie sonst', async () => {
     const tx = makeTx();
     m.withTenantContext.mockImplementation(async (_ctx: unknown, fn: (tx: unknown) => unknown) =>
       fn({ ...tx }),
@@ -341,7 +338,6 @@ describe('confirmGwgDeletionAction', () => {
             immutable: true,
           },
         ],
-        tcmsReferences: [],
       });
     // vor der Vormerkung frei, vor der ersten Version frei, vor der zweiten gebunden
     m.gebunden.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValue(true);
@@ -408,18 +404,15 @@ describe('confirmGwgDeletionAction', () => {
     );
   });
 
-  it('RT3D-K-01: übersteuert den Object-Lock einer steuerlichen Unterlage (Verweis des Tax-CMS) nicht', async () => {
-    const tx = makeTx('tenant/doc/version-1', 'storage-version-claimed', [{ id: 'verweis-1' }]);
+  it('RT3D-K-01: übersteuert den Object-Lock einer steuerlichen Unterlage nicht', async () => {
+    const tx = makeTx();
+    m.steuerfrist.mockResolvedValue(new Date('2021-01-01T00:00:00Z'));
     m.withTenantContext.mockImplementation(async (_ctx: unknown, fn: (tx: unknown) => unknown) =>
       fn(tx),
     );
 
     expect(await confirmGwgDeletionAction({ documentId: DOCUMENT_ID })).toEqual({ ok: true });
 
-    // Die Verweise liest die Aktion nach dem Claim mit der Versionsliste.
-    expect(tx.document.findFirst.mock.calls[1]![0]).toMatchObject({
-      select: { tcmsReferences: { select: { id: true }, take: 1 } },
-    });
     expect(m.deleteObjectVersion).toHaveBeenCalledWith(
       'gwg',
       'tenant/doc/version-1',
@@ -429,7 +422,8 @@ describe('confirmGwgDeletionAction', () => {
   });
 
   it('RT3D-K-01: weist der Speicher das Löschen einer steuerlichen Unterlage ab (Lock läuft), bleibt sie vorgemerkt', async () => {
-    const tx = makeTx('tenant/doc/version-1', 'storage-version-claimed', [{ id: 'verweis-1' }]);
+    const tx = makeTx();
+    m.steuerfrist.mockResolvedValue(new Date('2021-01-01T00:00:00Z'));
     m.withTenantContext.mockImplementation(async (_ctx: unknown, fn: (tx: unknown) => unknown) =>
       fn(tx),
     );

@@ -1,6 +1,6 @@
 // Fachkatalog: ACCESS-TENANT-RLS-001
 // =============================================================================
-// Prüfhilfen für Datenbankfehler (src/testing/db-fehler.ts, kk-tcms-qual).
+// Prüfhilfen für Datenbankfehler (src/testing/db-fehler.ts).
 //
 // Der Regressionsfall zeigt die Falle, die die Helfer schließen: Prisma hängt
 // an seine Meldung einen Codeausschnitt der aufrufenden Stelle an. Ein Muster,

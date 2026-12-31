@@ -35,7 +35,7 @@ dbSuite('Mandatsende und gleichzeitige Anlage (PostgreSQL)', () => {
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
-    owner = db.prismaOwner;
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     const seed = randomUUID();
     tenantId = (
       await owner.tenant.create({ data: { slug: `mandatsende-${seed}`, name: 'Beispiel' } })
@@ -84,7 +84,7 @@ dbSuite('Mandatsende und gleichzeitige Anlage (PostgreSQL)', () => {
           documentId,
           versionNo: 1,
           storageBucket: 'gobd',
-          storageKey: `tenants/${tenantId}/${documentId}`,
+          storageKey: `tenants/${tenantId}/none/${documentId}`,
           sha256: SHA,
           sizeBytes: 812n,
           scanStatus: 'CLEAN',

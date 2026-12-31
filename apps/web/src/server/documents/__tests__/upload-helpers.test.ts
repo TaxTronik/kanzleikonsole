@@ -86,6 +86,7 @@ describe('createDocumentWithVersion', () => {
 
     expect(documentCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({ retentionUntil }),
+      select: { id: true },
     });
     expect(versionCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -93,6 +94,7 @@ describe('createDocumentWithVersion', () => {
         immutable: true,
         storageVersionId: 's3-version-1',
       }),
+      select: { id: true },
     });
   });
 });
@@ -132,6 +134,7 @@ describe('zweiphasiger geschützter Upload', () => {
 
     expect(documentCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({ retentionUntil: prepared.retentionUntil }),
+      select: { id: true },
     });
     expect(versionCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -145,12 +148,15 @@ describe('zweiphasiger geschützter Upload', () => {
         scanStatus: 'PENDING',
         scanCompletedAt: null,
       }),
+      select: { id: true },
     });
   });
 
-  it('finalisiert per CAS ausschließlich die passende PENDING-Version', async () => {
-    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
-    const tx = { documentVersion: { updateMany } };
+  it('finalisiert unter Zeilensperre ausschließlich die passende PENDING-Version', async () => {
+    const queryRaw = vi.fn().mockResolvedValue([]);
+    const findFirst = vi.fn().mockResolvedValue({ id: 'version-pending' });
+    const update = vi.fn();
+    const tx = { $queryRaw: queryRaw, documentVersion: { findFirst, update } };
     const commit = { ...prepared, storageVersionId: 'storage-version-1' };
 
     await finalizePendingDocumentVersion(tx as never, {
@@ -159,7 +165,10 @@ describe('zweiphasiger geschützter Upload', () => {
       commit,
     });
 
-    expect(updateMany).toHaveBeenCalledWith({
+    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      findFirst.mock.invocationCallOrder[0]!,
+    );
+    expect(findFirst).toHaveBeenCalledWith({
       where: {
         id: 'version-pending',
         documentId: 'document-pending',
@@ -168,15 +177,20 @@ describe('zweiphasiger geschützter Upload', () => {
         scanStatus: 'PENDING',
         immutable: true,
       },
+      select: { id: true },
+    });
+    expect(update).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'version-pending' },
       data: {
         storageVersionId: 'storage-version-1',
         immutable: true,
         scanStatus: 'CLEAN',
         scanCompletedAt: expect.any(Date),
       },
+      select: { id: true },
     });
 
-    updateMany.mockResolvedValueOnce({ count: 0 });
+    findFirst.mockResolvedValueOnce(null);
     await expect(
       finalizePendingDocumentVersion(tx as never, {
         documentId: 'document-pending',
@@ -184,5 +198,6 @@ describe('zweiphasiger geschützter Upload', () => {
         commit,
       }),
     ).rejects.toThrow('DOCUMENT_UPLOAD_FINALIZE_CONFLICT');
+    expect(update).toHaveBeenCalledOnce();
   });
 });

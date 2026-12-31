@@ -133,7 +133,7 @@ describe('staff page authorization guardrail', () => {
     const guard = '  const session = await requireStaffPage();';
     expect(helferRumpf(helfer(guard), 'fibuKanzleiSeite')).toMatch(muster);
     for (const davor of [
-      "  await requireModulePage('staff', 'fibu');",
+      "  await requireStaffModulePage('fibu');",
       '  if (lade()) {\n    return null;\n  }',
     ]) {
       expect(helferRumpf(helfer(`${davor}\n${guard}`), 'fibuKanzleiSeite'), davor).not.toMatch(

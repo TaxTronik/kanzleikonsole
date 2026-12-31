@@ -348,8 +348,3 @@ export function fibuZeitstempeldienst(): FibuZeitstempeldienst | null {
   const c = systemClient();
   return c ? zeitstempeldienstUeber(c) : null;
 }
-
-/** Nur für Tests: Konfiguration beim nächsten Zugriff neu lesen. */
-export function fibuAbholdienstZuruecksetzen(): void {
-  client = undefined;
-}

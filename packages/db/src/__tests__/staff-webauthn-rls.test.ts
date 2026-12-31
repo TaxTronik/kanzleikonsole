@@ -501,7 +501,12 @@ describeWithDatabase('Staff-WebAuthn RLS und Hardware-only-Invariante', () => {
       recoverCredentialsAs(staffAId, target.id),
       /Hardware-Recovery ist fuer diesen Akteur nicht zulaessig/i,
     );
-    await dbAbgewiesen(recoverCredentialsAs(target.id, target.id), /eigene Hardware-Zugang/i);
+    // Wer nicht leitet, erfährt auch über sich selbst nichts Eigenes.
+    await dbAbgewiesen(
+      recoverCredentialsAs(target.id, target.id),
+      /Hardware-Recovery ist fuer diesen Akteur nicht zulaessig/i,
+    );
+    await dbAbgewiesen(recoverCredentialsAs(adminAId, adminAId), /eigene Hardware-Zugang/i);
   });
 
   it('verhindert Rollen-Demotion als Umgehung der Recovery-Hierarchie', async () => {

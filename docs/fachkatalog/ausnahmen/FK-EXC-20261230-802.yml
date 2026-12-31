@@ -1,0 +1,46 @@
+id: FK-EXC-20261230-802
+date: '2026-12-30'
+paths:
+  - apps/web/src/app/portal/(protected)/bwa/page.tsx
+  - apps/web/src/app/portal/(protected)/forms/[id]/__tests__/actions.test.ts
+  - apps/web/src/app/portal/(protected)/forms/[id]/actions.ts
+  - apps/web/src/app/portal/(protected)/payroll/page.tsx
+  - apps/web/src/app/portal/(protected)/requests/[id]/__tests__/internal-comment-visibility.test.ts
+  - apps/web/src/app/portal/(protected)/requests/[id]/__tests__/page.test.tsx
+  - apps/web/src/app/portal/(protected)/requests/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/admin/audit/__tests__/page.test.tsx
+  - apps/web/src/app/staff/(protected)/admin/audit/audit-filters.tsx
+  - apps/web/src/app/staff/(protected)/admin/audit/audit-page-data.ts
+  - apps/web/src/app/staff/(protected)/admin/audit/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/bwa/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/bwa/plans/page.tsx
+  - apps/web/src/app/staff/(protected)/requests/[id]/page.tsx
+  - apps/web/src/components/bwa/bwa-dashboard.tsx
+  - apps/web/src/server/audit/client-scope.ts
+  - apps/web/src/server/bwa/plans.ts
+  - apps/web/src/server/documents/portal-upload.ts
+  - apps/web/src/server/mandate-expansion/offboarding.ts
+  - apps/web/src/server/payroll/definition.ts
+  - apps/web/src/server/payroll/storage.ts
+  - packages/db/prisma/sql/policies/document_version.document_version_contact_insert.sql
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+  - AUDIT-HASH-CHAIN-001
+  - BWA-PROJECTION-001
+  - CLIENT-OFFBOARDING-001
+  - DOC-VERSION-IMMUTABILITY-001
+  - PAYROLL-INTAKE-001
+  - REQ-INTERNAL-COMMENT-001
+  - REQ-LIFECYCLE-001
+  - YEAR-END-CAMPAIGN-001
+reason: >-
+  Auch die Seiten des Portals laden von den Einträgen eines Kontakts nur die neuesten, die Auswahl der
+  Protokollseite stammt aus dem Programm, und ein Dokument aus dem Portal hat höchstens 100 Fassungen
+  (ACCESS-TENANT-RLS-001). Berechnungen, Statuswechsel, Berechtigungen, Prüfkette und gespeicherte
+  Fassungen bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/__tests__/portalmengen-db.test.tsx
+  - apps/web/src/app/portal/(protected)/__tests__/listen-umfang-db.test.tsx
+  - apps/web/src/app/portal/(protected)/forms/[id]/__tests__/actions.test.ts
+  - packages/db/src/__tests__/portalzeilen-groesse.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -59,7 +59,7 @@ run_backup_dir_init() {
 }
 
 run_backup() {
-  local backup_dir="${1:-}"
+  local backup_dir="${1:-}" optionen=()
   info "Backup starten"
   # Ein BACKUP_LOCAL_DIR aus einer aelteren .env nennt einen Containerpfad
   # (/app/backups) und gilt hier nicht. Normale CLI-/Update-Laeufe verwenden
@@ -81,8 +81,11 @@ run_backup() {
   # nicht; der Runner endet dann mit dem gescheiterten Upload als Fehler.
   ( ensure_s3_ready_for_backup ) || \
     warn "Object Store nicht bereit (Meldung oben). Der Dump entsteht lokal unter $backup_dir; ohne Upload endet die Sicherung mit Fehler."
+  # Vor und in einer Migration kennt die Datenbank das Protokoll dieses Stands
+  # vielleicht noch nicht. Die Sicherung entsteht trotzdem (runPgBackup).
+  if [[ "$(pending_database_migration_requirement)" == "true" ]]; then optionen=(-e BACKUP_MIGRATION_OFFEN=1); fi
   # Derselbe Pfad innen und aussen: Meldungen nennen den Ort auf dem Host.
-  werkzeug --user "$(werkzeug_nutzer "$backup_dir")" -v "$backup_dir:$backup_dir" \
+  werkzeug --user "$(werkzeug_nutzer "$backup_dir")" -v "$backup_dir:$backup_dir" "${optionen[@]}" \
     -e BACKUP_LOCAL_DIR="$backup_dir" -- node dist/werkzeug/sicherung.js backup
 }
 
@@ -171,7 +174,7 @@ tcms_prepare_db_for_backup() {
 }
 
 # TCMS-Dump wie der Hauptdump: lokal unter backups/ und im Backup-Bucket.
-# Mit Ziel (kk-tcms-s11): taeglicher Lauf des Zeitplans in sein eigenes
+# Mit Ziel: taeglicher Lauf des Zeitplans in sein eigenes
 # Unterverzeichnis, danach Rotation nur dort. Nach dem Upload haelt
 # TCMS_BACKUP_STAMP Zeitpunkt und Datei fest (fuer doctor). Bis dahin
 # kennzeichnet <dump>.nur-lokal einen Dump, der noch nicht im Bucket ist.
@@ -234,7 +237,7 @@ tcms_backup_rotate() {
 
 object_store_backup_buckets() {
   local bucket
-  local -a buckets=("${S3_BUCKET_GOBD:-gobd}" "${S3_BUCKET_GWG:-gwg}" "${S3_BUCKET_GENERAL:-general}" "${S3_BUCKET_STAFF_PRIVATE:-staff-private}")
+  local -a buckets=("${S3_BUCKET_GOBD:-gobd}" "${S3_BUCKET_GWG:-gwg}" "${S3_BUCKET_GENERAL:-general}" "${S3_BUCKET_STAFF_PRIVATE:-staff-private}" eingang)
   if [[ -n "${BACKUP_OBJECT_BUCKETS:-}" ]]; then
     IFS=$' \t' read -r -a buckets <<< "${BACKUP_OBJECT_BUCKETS//$'\n'/ }"
   fi
@@ -406,6 +409,7 @@ full_backup_dienst_starten() {
 # tcms-api oder fibu-api nicht gesund wurde. rc 1, wenn etwas offen bleibt.
 restart_after_full_backup() {
   local infra=1 eintrag fibu_start="./taxtronik compose --profile fibu up -d --no-deps --force-recreate"
+  local konsole="./taxtronik up -d"
   local -a offen=()
   info "Infra und Anwendungen nach Full-Backup wieder starten"
   full_backup_dienst_starten "Redis und SeaweedFS" \
@@ -417,7 +421,11 @@ restart_after_full_backup() {
     full_backup_dienst_starten "fibu-api" "$fibu_start fibu-api" fibu_restart_api || true
     full_backup_dienst_starten "fibu-worker" "$fibu_start fibu-worker" fibu_restart_worker || true
   fi
-  if full_backup_dienst_starten "Konsole (app, worker, n8n)" "./taxtronik up -d" start_apps; then
+  if [[ -n "${_TAXTRONIK_INTERNAL_PORTAL_BLEIBT_AUS:-}" ]]; then
+    konsole+=" $(anwendungsdienste | paste -sd' ')"
+    warn "Das Mandantenportal lief vor der Sicherung nicht und bleibt aus. Starten: ./taxtronik up -d portal"
+  fi
+  if full_backup_dienst_starten "Konsole (app, worker, n8n)" "$konsole" start_apps; then
     full_backup_dienst_starten "Konsole gestartet, aber nicht vollstaendig healthy" "./taxtronik doctor" smoke_health || true
   fi
   (( ${#offen[@]} > 0 )) || return 0
@@ -433,6 +441,9 @@ full_backup_exit_cleanup() {
   local original_rc="${1:-1}"
   shield_exit_cleanup
   if [[ "${_FULL_BACKUP_SERVICES_QUIESCED:-0}" == "1" ]]; then
+    # Strg-C beendet nur den Compose-Client; Docker haelt den Container weiter an. `up` saehe ihn
+    # noch laufen, danach stuende er. `stop` wartet das Anhalten ab.
+    compose --infra stop redis seaweedfs || true
     restart_after_full_backup || warn "Notfall-Wiederanlauf nach abgebrochenem Full-Backup unvollstaendig (naechste Schritte oben)."
   fi
   if [[ -n "${_FULL_BACKUP_STAGING:-}" && -d "$_FULL_BACKUP_STAGING" ]]; then
@@ -711,10 +722,46 @@ cmd_backup_files() {
   info "Kanzleidateien-Backup fertig."
 }
 
+# $1 privater, $2 oeffentlicher Manifest-Schluessel: dieselben Bedingungen, an denen spaeter
+# scripts/backup/manifest.mjs beim Versiegeln und Pruefen scheiterte.
+manifest_schluessel_passen() {
+  node -e '
+    const { createPrivateKey, createPublicKey } = require("node:crypto");
+    const { readFileSync } = require("node:fs");
+    const privat = createPrivateKey(readFileSync(process.argv[1], "utf8"));
+    const oeffentlich = createPublicKey(readFileSync(process.argv[2], "utf8"));
+    process.exit(privat.asymmetricKeyType === "ed25519" && createPublicKey(privat).equals(oeffentlich) ? 0 : 1);
+  ' "$1" "$2" 2>/dev/null
+}
+
+# Nennt alles, was zum Verschluesseln und Versiegeln fehlt, bevor ein Dienst steht:
+# Gebraucht wird es erst nach Dumps und Snapshots, und so lange steht die Kanzlei.
+full_backup_einrichtung_pruefen() {
+  local name schluessel=1
+  local -a fehlt=()
+  if ! command -v age >/dev/null 2>&1; then
+    fehlt+=("das Programm age (Debian/Ubuntu: apt-get install age)")
+  elif [[ -n "${BACKUP_AGE_RECIPIENT:-}" ]] && \
+      ! age -r "$BACKUP_AGE_RECIPIENT" </dev/null >/dev/null 2>&1; then
+    fehlt+=("ein gueltiger Empfaenger in BACKUP_AGE_RECIPIENT")
+  fi
+  [[ -n "${BACKUP_AGE_RECIPIENT:-}" ]] || fehlt+=("BACKUP_AGE_RECIPIENT")
+  for name in BACKUP_MANIFEST_PRIVATE_KEY_FILE BACKUP_MANIFEST_PUBLIC_KEY_FILE; do
+    [[ -n "${!name:-}" && -f "${!name}" && -r "${!name}" ]] || { fehlt+=("$name (lesbare Datei)"); schluessel=0; }
+  done
+  # Vertauschte oder nicht zusammengehoerende Schluessel scheiterten sonst erst am Versiegeln.
+  if (( schluessel )) && ! manifest_schluessel_passen "$BACKUP_MANIFEST_PRIVATE_KEY_FILE" "$BACKUP_MANIFEST_PUBLIC_KEY_FILE"; then
+    fehlt+=("ein zusammengehoerendes Ed25519-Paar in BACKUP_MANIFEST_PRIVATE_KEY_FILE und BACKUP_MANIFEST_PUBLIC_KEY_FILE")
+  fi
+  (( ${#fehlt[@]} > 0 )) || return 0
+  for name in "${fehlt[@]}"; do warn "Fuer backup-full fehlt: $name"; done
+  die "Full-Backup ist nicht eingerichtet; es wurde nichts angehalten. Anleitung: docs/operations/day-2-operations.md, Full-Backup einrichten."
+}
+
 cmd_backup_full() {
   dienstlauf_sperren
   load_env; preflight_common; assert_production_env
-  require_cmd age
+  full_backup_einrichtung_pruefen
   # Ohne gueltigen TCMS-Stand gibt es keinen gemeinsamen Wiederanlaufpunkt:
   # ablehnen, bevor Dienste stoppen.
   if tcms_managed; then tcms_assert_kein_offener_restore "Kein Full-Backup."; fi
@@ -746,12 +793,17 @@ cmd_backup_full() {
   chmod 0700 "$dest" 2>/dev/null || true
   notfall_traps full_backup_exit_cleanup EXIT HUP INT TERM
 
-  # Ein Full-Backup ist ein zusammengehoeriger Wiederanlaufpunkt. App, Worker
-  # und n8n werden VOR DB-Dumps und Object-Export gestoppt, damit keine DB-
+  # Ein Full-Backup ist ein zusammengehoeriger Wiederanlaufpunkt. Webdienste,
+  # Worker und n8n werden VOR DB-Dumps und Object-Export gestoppt, damit keine DB-
   # Referenz zwischen Dump und SeaweedFS-Snapshot neu entsteht/verschwindet.
   info "Schreibdienste fuer konsistenten Full-Backup-Wiederanlaufpunkt quieszieren"
+  # Neben der laufenden Kanzlei hat es jemand angehalten. Steht auch sie, brach eine Sicherung ab
+  # (Rechnerausfall), und beide starten. Exportiert fuer den Wiederanlauf nach einem Abbruch.
+  if portal_angehalten && [[ -n "$(docker ps -q --filter 'name=^/taxtronik-app$')" ]]; then
+    export _TAXTRONIK_INTERNAL_PORTAL_BLEIBT_AUS=1
+  fi
   _FULL_BACKUP_SERVICES_QUIESCED=1
-  compose stop app worker n8n || die "Schreibdienste konnten nicht vollstaendig gestoppt werden."
+  stop_schreibdienste || die "Schreibdienste konnten nicht vollstaendig gestoppt werden."
   # TCMS Stufe 2: tcms-api schreibt in die TCMS-Datenbank und gehoert zum selben
   # Wiederanlaufpunkt.
   if tcms_managed; then

@@ -3,7 +3,7 @@
 import type { Metadata } from 'next';
 import { MonthlyView } from '@taxone/ui';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite } from '@/server/fibu/portal-seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { issueDrafts, prepareMonth, sendDocuments, stopSeries } from '../_aktionen/belege';
 import { MONAT, nurGueltig, type Suchparameter } from '../_components/seite';

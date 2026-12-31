@@ -49,7 +49,7 @@ export function NotifyModeToggle({ initial }: { initial: Mode }) {
   return (
     <div
       className="flex flex-wrap items-center gap-1.5"
-      title="Gilt für Chat, Uploads und Nachfassen — Zuweisungen und Fälligkeiten kommen immer."
+      title="Gilt für Chat und Uploads — Zuweisungen und Fälligkeiten kommen immer."
     >
       <span className="text-xs text-muted mr-1">Benachrichtigungen:</span>
       {knopf('ALL', 'Alles', Bell, 'Jede Aktivität an deinen Wiedervorlagen')}

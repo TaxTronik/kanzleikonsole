@@ -1,7 +1,7 @@
 // =============================================================================
 // Struktur-Guardrail (TCMS Stufe 3): Route Handler des Tax-CMS (Datei-Abrufe
 // wie Nachweise und Anlagen) beginnen mit dem gemeinsamen Einstieg aus
-// server/tcms/route.ts.
+// server/tcms/route.ts (Kanzlei) bzw. portal-route.ts (Portal).
 //
 // Jede `route.ts` unter einem Verzeichnis `tcms` im App-Router
 //   1. liegt unter `app/api/staff/` oder `app/api/portal/` (dort greift
@@ -10,8 +10,8 @@
 //      tcmsKanzleiAktion/tcmsPortalAktion),
 //   3. ruft in `GET` nach dem Auflösen der Route-Params als ERSTES
 //      `await tcmsMandantRoute(<id aus params>)` (Staff) bzw.
-//      `await tcmsPortalRoute()` (Portal), importiert nur aus
-//      `@/server/tcms/route`,
+//      `await tcmsPortalRoute()` (Portal), importiert nur aus dem
+//      Modul seiner Oberfläche,
 //   4. greift nicht selbst auf Client, Akteur, Dienst, Seiten-/Aktions-Helfer
 //      oder Sitzung zu (nur über den Einstieg).
 // Den Einstieg selbst (Sitzung zuerst, Modulbereich, Mandantenzugriff vor der
@@ -30,7 +30,11 @@ import { describe, expect, it } from 'vitest';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..');
 const APP_DIR = join(SRC, 'app');
-const ROUTE_MODUL = '@/server/tcms/route';
+/** Einstieg je Oberfläche und sein kanonisches Modul. */
+const EINSTIEG = {
+  staff: { name: 'tcmsMandantRoute', modul: '@/server/tcms/route' },
+  portal: { name: 'tcmsPortalRoute', modul: '@/server/tcms/portal-route' },
+} as const;
 
 /** Direkte Zugänge, die ein TCMS-Route-Handler nicht selbst nutzen darf. */
 const VERBOTENE_IMPORTE = [
@@ -38,7 +42,9 @@ const VERBOTENE_IMPORTE = [
   '@/server/tcms/dienst',
   '@/server/tcms/akteur',
   '@/server/tcms/seite',
+  '@/server/tcms/portal-seite',
   '@/server/tcms/aktion',
+  '@/server/tcms/portal-aktion',
   '@/server/auth/staff',
   '@/server/auth/portal',
 ] as const;
@@ -217,7 +223,7 @@ function dateiVerstoesse(relPfad: string, source: ts.SourceFile): string[] {
   const verstoesse: string[] = [];
   for (const modul of importe(source).module_) {
     if ((VERBOTENE_IMPORTE as readonly string[]).includes(modul)) {
-      verstoesse.push(`${relPfad}: direkter Import von ${modul} (nur über ${ROUTE_MODUL})`);
+      verstoesse.push(`${relPfad}: direkter Import von ${modul} (nur über den Einstieg)`);
     }
   }
   for (const name of exporte(source).keys()) {
@@ -235,14 +241,14 @@ function einstiegVerstoesse(
   get: Funktion & { body: ts.Block },
   staff: boolean,
 ): string[] {
-  const einstieg = staff ? 'tcmsMandantRoute' : 'tcmsPortalRoute';
-  const erlaubt = importe(source).lokal(ROUTE_MODUL, einstieg);
+  const { name: einstieg, modul } = staff ? EINSTIEG.staff : EINSTIEG.portal;
+  const erlaubt = importe(source).lokal(modul, einstieg);
   const params = paramsAusdruecke(get);
   const nodes = ausgefuehrt(get.body);
   const aufruf = nodes.find(
     (n): n is ts.CallExpression => erlaubt.has(aufrufName(n) ?? '') && ts.isCallExpression(n),
   );
-  if (!aufruf) return [`${relPfad}#GET: ruft ${einstieg} aus ${ROUTE_MODUL} nicht`];
+  if (!aufruf) return [`${relPfad}#GET: ruft ${einstieg} aus ${modul} nicht`];
   const verstoesse: string[] = [];
   const istAufloesung = (n: ts.Node) =>
     ts.isAwaitExpression(n) && params.has(n.expression.getText());
@@ -297,8 +303,8 @@ describe('Route Handler des Tax-CMS beginnen mit dem gemeinsamen Einstieg', () =
 describe('Guard erkennt Verstöße (Selbsttest)', () => {
   const STAFF = 'api/staff/clients/[id]/tcms/nachweise/[nachweisId]/route.ts';
   const PORTAL = 'api/portal/tcms/anlagen/[nachweisId]/route.ts';
-  const importStaff = `import { tcmsMandantRoute } from '${ROUTE_MODUL}';\n`;
-  const importPortal = `import { tcmsPortalRoute } from '${ROUTE_MODUL}';\n`;
+  const importStaff = `import { tcmsMandantRoute } from '${EINSTIEG.staff.modul}';\n`;
+  const importPortal = `import { tcmsPortalRoute } from '${EINSTIEG.portal.modul}';\n`;
   const get = (rumpf: string) =>
     `export async function GET(req: Request, { params }: { params: Promise<{ id: string; nachweisId: string }> }) {\n${rumpf}\n}\n`;
   const gut =
@@ -319,11 +325,11 @@ describe('Guard erkennt Verstöße (Selbsttest)', () => {
 
   it('findet fehlenden oder späten Einstieg, falschen Import und falsche ID', () => {
     expect(routeVerstoesse(STAFF, get(gut))).toEqual([
-      `${STAFF}#GET: ruft tcmsMandantRoute aus ${ROUTE_MODUL} nicht`,
+      `${STAFF}#GET: ruft tcmsMandantRoute aus ${EINSTIEG.staff.modul} nicht`,
     ]);
     expect(
       routeVerstoesse(STAFF, "import { tcmsMandantRoute } from './eigen';\n" + get(gut)),
-    ).toEqual([`${STAFF}#GET: ruft tcmsMandantRoute aus ${ROUTE_MODUL} nicht`]);
+    ).toEqual([`${STAFF}#GET: ruft tcmsMandantRoute aus ${EINSTIEG.staff.modul} nicht`]);
     expect(
       routeVerstoesse(
         STAFF,
@@ -360,7 +366,7 @@ describe('Guard erkennt Verstöße (Selbsttest)', () => {
       get(gut) +
       'export async function POST() { return null; }\n';
     expect(routeVerstoesse(STAFF, quelle)).toEqual([
-      `${STAFF}: direkter Import von @/server/tcms/dienst (nur über ${ROUTE_MODUL})`,
+      `${STAFF}: direkter Import von @/server/tcms/dienst (nur über den Einstieg)`,
       `${STAFF}: exportiert POST (TCMS-Routen nur GET)`,
     ]);
     expect(routeVerstoesse('staff/(protected)/tcms/x/route.ts', importStaff + get(gut))).toEqual([

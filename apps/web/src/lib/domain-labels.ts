@@ -120,6 +120,7 @@ export const INBOUND_ATTACHMENT_STATUS_LABELS: Readonly<Record<string, string>> 
 // fielen in der UI sonst auf den rohen Enum-Namen zurück.
 export const NOTIFICATION_KIND_LABELS: Readonly<Record<string, string>> = {
   PORTAL_INBOX_ACTIVITY: 'Neue Mandantenpost',
+  UPLOAD_REJECTED: 'Datei aus dem Portal abgewiesen',
   SCREENING_REVIEW: 'Sanktionsprüfung bearbeiten',
   WORKFLOW_PREREQUISITE_REOPENED: 'Workflow-Vorleistung erneut offen',
   REQUEST_RESPONDED: 'Anforderung beantwortet',

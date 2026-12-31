@@ -243,71 +243,62 @@ url_hostname() {
   printf '%s' "$authority"
 }
 
-validate_cookie_domains_or_die() {
-  local staff_dom portal_dom portal_url
-  env_einlesen || die "$ENVFILE konnte nicht gelesen werden."
-  staff_dom="$(get_env STAFF_COOKIE_DOMAIN)"
-  portal_dom="$(get_env PORTAL_COOKIE_DOMAIN)"
-  portal_url="$(get_env PORTAL_PUBLIC_URL)"
-
-  [[ -z "$staff_dom" && -z "$portal_dom" ]] && return 0
-  # B4: Einseitige Cookie-Domains sind wie im App-Schema nur eine Warnung (beide
-  # Surfaces teilen sich dann den Hostnamen); die uebrigen Regeln entfallen dann.
-  if [[ -z "$staff_dom" || -z "$portal_dom" ]]; then
-    warn "STAFF_COOKIE_DOMAIN und PORTAL_COOKIE_DOMAIN sind nur einseitig gesetzt: keine Cookie-Trennung zwischen Kanzlei- und Mandantenportal. Beide setzen oder beide leeren."
-    return 0
+# Kanzlei und Mandantenportal laufen als zwei Webprozesse und brauchen je einen
+# eigenen Host; ein anderer Port genuegt nicht, weil Browser Cookies je Host
+# trennen. Gibt das Problem aus, leer heisst in Ordnung. $1: NEXTAUTH_URL, $2:
+# PORTAL_PUBLIC_URL.
+domaintrennung_problem() {
+  local staff_host portal_host
+  staff_host="$(url_hostname "${1:-}")"; staff_host="${staff_host,,}"
+  portal_host="$(url_hostname "${2:-}")"; portal_host="${portal_host,,}"
+  if [[ -z "${2:-}" ]]; then
+    printf 'PORTAL_PUBLIC_URL fehlt; das Mandantenportal braucht eine eigene Domain'
+  elif [[ -z "$portal_host" ]]; then
+    printf 'PORTAL_PUBLIC_URL ist keine vollstaendige URL (https://<host>)'
+  elif [[ -n "$staff_host" && "${portal_host%.}" == "${staff_host%.}" ]]; then
+    printf 'PORTAL_PUBLIC_URL und NEXTAUTH_URL haben denselben Host (%s); das Mandantenportal braucht eine eigene Domain' "$staff_host"
   fi
-  [[ -n "$portal_url" ]] || \
-    die "PORTAL_PUBLIC_URL muss gesetzt sein, wenn STAFF_COOKIE_DOMAIN/PORTAL_COOKIE_DOMAIN gesetzt sind."
-  [[ "$staff_dom" != "$portal_dom" ]] || \
-    die "STAFF_COOKIE_DOMAIN und PORTAL_COOKIE_DOMAIN muessen unterschiedliche Subdomains sein."
-  [[ "$staff_dom" != .* && "$portal_dom" != .* ]] || \
-    die "STAFF_COOKIE_DOMAIN/PORTAL_COOKIE_DOMAIN duerfen keine Parent-Domain mit fuehrendem Punkt sein."
-  [[ "$staff_dom" != *"://"* && "$portal_dom" != *"://"* && "$staff_dom" != *"/"* && "$portal_dom" != *"/"* && "$staff_dom" != *":"* && "$portal_dom" != *":"* ]] || \
-    die "STAFF_COOKIE_DOMAIN/PORTAL_COOKIE_DOMAIN sind reine Hostnames, keine URLs, Pfade oder host:port-Werte."
+}
+
+# Startsperre: Der Portalprozess bediente sonst dieselbe Adresse wie die Kanzlei,
+# und einer der beiden liesse sich nicht erreichen.
+assert_getrennte_domains() {
+  portal_vorgesehen || return 0
+  local problem
+  problem="$(domaintrennung_problem "${NEXTAUTH_URL:-$(get_env NEXTAUTH_URL)}" "${PORTAL_PUBLIC_URL:-$(get_env PORTAL_PUBLIC_URL)}")"
+  [[ -z "$problem" ]] || die "$problem. In .env korrigieren (docs/operations/subdomain-trennung.md); Dienste starten vorher nicht."
+}
+
+# Eine gesetzte Cookie-Domain muss genau der Host der eigenen Adresse sein. Leer
+# bindet der Browser das Cookie fester an diesen Host (__Host- statt __Secure-).
+# Nachtraeglich setzt die CLI sie nie: Mit dem Namen des Cookies enden alle Sitzungen.
+validate_cookie_domains_or_die() {
+  local paar name url dom host
+  env_einlesen || die "$ENVFILE konnte nicht gelesen werden."
+  for paar in STAFF_COOKIE_DOMAIN:NEXTAUTH_URL PORTAL_COOKIE_DOMAIN:PORTAL_PUBLIC_URL; do
+    name="${paar%%:*}"; url="${paar#*:}"
+    dom="$(get_env "$name")"
+    [[ -n "$dom" ]] || continue
+    host="$(url_hostname "$(get_env "$url")")"
+    [[ -n "$host" && "${dom,,}" == "${host,,}" ]] || \
+      die "$name muss genau der Host aus $url sein (${host:-$url fehlt}) oder leer bleiben; Parent-Domains, URLs und Ports sind nicht erlaubt."
+  done
 }
 
 configure_surface_domains_interactive() {
   load_env
-  local input portal_url staff_dom portal_dom staff_host portal_host
-  portal_url="${PORTAL_PUBLIC_URL:-}"
-
-  if [[ -t 0 && -z "$portal_url" ]]; then
-    read -rp "Oeffentliche Mandantenportal-URL (PORTAL_PUBLIC_URL, leer = Single-Host) []: " input || true
-    if [[ -n "$input" ]]; then
-      set_env PORTAL_PUBLIC_URL "$input"
-      portal_url="$input"
-    fi
+  local input="" problem
+  problem="$(domaintrennung_problem "${NEXTAUTH_URL:-}" "${PORTAL_PUBLIC_URL:-}")"
+  if [[ -n "$problem" && ! -t 0 ]]; then
+    warn "$problem (kein TTY) — PORTAL_PUBLIC_URL in .env setzen."
   fi
-
-  staff_dom="${STAFF_COOKIE_DOMAIN:-}"
-  portal_dom="${PORTAL_COOKIE_DOMAIN:-}"
-  if [[ -t 0 ]]; then
-    staff_host="$(url_hostname "${NEXTAUTH_URL:-}")"
-    portal_host="$(url_hostname "$portal_url")"
-    if [[ -z "$portal_url" ]]; then
-      staff_host=""
-      portal_host=""
-    fi
-
-    if [[ -z "$staff_dom" ]]; then
-      read -rp "Kanzlei-Cookie-Domain (STAFF_COOKIE_DOMAIN, nur Hostname) [$staff_host]: " input || true
-      set_env STAFF_COOKIE_DOMAIN "${input:-$staff_host}"
-    fi
-    if [[ -z "$portal_dom" ]]; then
-      read -rp "Mandanten-Cookie-Domain (PORTAL_COOKIE_DOMAIN, nur Hostname) [$portal_host]: " input || true
-      set_env PORTAL_COOKIE_DOMAIN "${input:-$portal_host}"
-    fi
-  else
-    if [[ -z "$staff_dom" || -z "$portal_dom" ]]; then
-      warn "STAFF_COOKIE_DOMAIN/PORTAL_COOKIE_DOMAIN nicht vollstaendig gesetzt (Single-Host oder manuell in .env setzen)."
-    fi
-  fi
-
+  while [[ -n "$problem" && -t 0 ]]; do
+    warn "$problem."
+    read -rp "Oeffentliche Adresse des Mandantenportals (PORTAL_PUBLIC_URL, z. B. https://mandanten.example.de): " input || break
+    problem="$(domaintrennung_problem "${NEXTAUTH_URL:-}" "$input")"
+    [[ -n "$problem" ]] || set_env PORTAL_PUBLIC_URL "$input"
+  done
   validate_cookie_domains_or_die
-  if [[ -t 0 && -z "$(get_env STAFF_COOKIE_DOMAIN)" && -z "$(get_env PORTAL_COOKIE_DOMAIN)" ]]; then
-    warn "Single-Host-Deploy gewaehlt: STAFF_COOKIE_DOMAIN/PORTAL_COOKIE_DOMAIN bleiben leer."
-  fi
 }
 
 configure_n8n_domain_interactive() {

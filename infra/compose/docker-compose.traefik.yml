@@ -15,7 +15,17 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     # Der tmpfs unten zählt zum Speicher des Containers.
-    mem_limit: 512m
+    mem_limit: 2g
+    # Nur HTTP/1.1. Über HTTP/2 hält Traefik je Verbindung viele Anfragen samt Kopfzeilen und
+    # angefangene Rahmen von 1 MB: Ein Absender füllte so den Speicher, über Port 80 in Sekunden.
+    # Dass er es auf Port 443 auch nicht anbietet, steht in scripts/ops/traefik.sh.
+    environment:
+      GODEBUG: http2server=0
+    # Ohne Angabe hält der Kernel je langsamem Download bis zu 4 MB für den Empfänger und
+    # noch mehr vom Webprozess. Bei 40 ms Umlaufzeit bleiben je Download rund 90 Mbit/s.
+    sysctls:
+      net.ipv4.tcp_wmem: 4096 16384 262144
+      net.ipv4.tcp_rmem: 4096 131072 262144
     pids_limit: 256
     read_only: true
     security_opt:
@@ -25,11 +35,10 @@ services:
     cap_add:
       - NET_BIND_SERVICE
     tmpfs:
-      # Das Buffering-Middleware legt Upload-Bodies oberhalb 1 MiB hier ab. Der
-      # Platz reicht für alle zugelassenen Uploads: je sechs für Staff und
-      # Portal zu höchstens 26 MiB (scripts/ops/traefik.sh). Belegt wird nur,
-      # was gerade hochgeladen wird.
-      - /tmp:size=320m,mode=1777
+      # Das Buffering-Middleware legt den Inhalt von Uploads oberhalb 1 MiB hier ab, höchstens
+      # 26 MiB je Upload und vier Uploads je Absender (scripts/ops/traefik.sh). Belegt wird
+      # nur, was gerade hochgeladen wird; ist kein Platz mehr, scheitern weitere mit 500.
+      - /tmp:size=512m,mode=1777
     command:
       - --global.checknewversion=false
       - --global.sendanonymoususage=false
@@ -39,23 +48,37 @@ services:
       - --entrypoints.web.http.redirections.entrypoint.to=websecure
       - --entrypoints.web.http.redirections.entrypoint.scheme=https
       - --entrypoints.websecure.address=:443
+      # Mehr nimmt Node nicht an; die Vorgabe von Traefik ist 1 MB.
+      - --entrypoints.web.http.maxheaderbytes=16384
+      - --entrypoints.websecure.http.maxheaderbytes=16384
+      - --entrypoints.websecure.http.middlewares=taxtronik-takt@file,taxtronik-absender@file
+      # Wer viele Anfragen am Stück schickt, ohne auf Antworten zu warten, beschäftigt Traefik
+      # sonst je Verbindung ohne Pause; andere warteten auf vier Kernen bis zu 18 Sekunden.
+      # Port 80 leitet nur um.
+      - --entrypoints.web.transport.keepalivemaxrequests=1
+      - --entrypoints.websecure.transport.keepalivemaxrequests=30
       # Vorgabe von Traefik v3 sind 60 s für die gesamte Anfrage: Ein Upload von
-      # 25 MB bräche bei weniger als 3,5 Mbit/s ab. 300 s wie proxy_read_timeout
-      # im nginx-Beispiel; Downloads betrifft das Limit nicht.
-      - --entrypoints.websecure.transport.respondingTimeouts.readTimeout=300s
+      # 25 MB bräche bei weniger als 3,5 Mbit/s ab. Downloads betrifft das Limit nicht.
+      - --entrypoints.websecure.transport.respondingTimeouts.readTimeout=360s
       - --providers.file.filename=/etc/traefik/dynamic.yml
       - --providers.file.watch=true
       - --certificatesresolvers.letsencrypt.acme.email=${TRAEFIK_ACME_EMAIL:?TRAEFIK_ACME_EMAIL fehlt}
-      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
+      # Mit RSA 4096, der Vorgabe, kostet jeder Handschlag den Server mehrere Millisekunden und
+      # den Absender nichts. In einer neuen Datei, damit auch vorhandene Installationen wechseln.
+      - --certificatesresolvers.letsencrypt.acme.keytype=EC256
+      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme-ec256.json
       - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
       - --log.level=INFO
-    # Der öffentlich erreichbare Proxy erreicht nur app und n8n, nicht das Netz
-    # von Object-Store, Redis und Postgres.
+    # Der öffentlich erreichbare Proxy erreicht nur app, portal und n8n, nicht das
+    # Netz von Object-Store, Redis und Postgres.
     networks:
       proxy: {}
+      portal-proxy: {}
+    # Nur IPv4: Das Netz hat kein IPv6. Docker reichte solche Verbindungen über sein Gateway
+    # weiter, und alle Absender mit IPv6 zählten bei Uploads und Anmeldesperren als einer.
     ports:
-      - '80:80'
-      - '443:443'
+      - '0.0.0.0:80:80'
+      - '0.0.0.0:443:443'
     volumes:
       - ${TRAEFIK_DYNAMIC_CONFIG_PATH:?TRAEFIK_DYNAMIC_CONFIG_PATH fehlt}:/etc/traefik/dynamic.yml:ro
       - traefik_acme:/letsencrypt

@@ -7,7 +7,7 @@ const m = vi.hoisted(() => ({
   isStaffAdmin: vi.fn(),
   withTenantContext: vi.fn(),
   record: vi.fn(),
-  tenants: vi.fn(),
+  onlyTenant: vi.fn(),
   latest: vi.fn(),
   rateLimit: vi.fn(),
   enqueue: vi.fn(),
@@ -19,7 +19,6 @@ vi.mock('@taxtronik/db', () => ({ withTenantContext: m.withTenantContext }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: m.staffAuth }));
 vi.mock('@/server/auth/rbac', () => ({ isStaffAdmin: m.isStaffAdmin }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.record } }));
-vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: { tenant: { findMany: m.tenants } } }));
 vi.mock('@/server/http/assert-same-origin', () => ({ assertSameOrigin: () => null }));
 vi.mock('@/server/rate-limit', () => ({
   getClientIp: () => '203.0.113.7',
@@ -50,12 +49,12 @@ beforeEach(() => {
   m.staffAuth.mockResolvedValue({ user: { tenantId: 'tenant-1', staffId: 'staff-1' } });
   m.isStaffAdmin.mockReturnValue(true);
   m.rateLimit.mockResolvedValue({ ok: true });
-  m.tenants.mockResolvedValue([{ id: 'tenant-1' }]);
+  m.onlyTenant.mockResolvedValue([{ only: true }]);
   m.latest.mockResolvedValue(null);
   m.jobState.mockResolvedValue(null);
   m.enqueue.mockResolvedValue(true);
   m.withTenantContext.mockImplementation(async (_ctx, fn) =>
-    fn({ backupRecord: { findFirst: m.latest } }),
+    fn({ backupRecord: { findFirst: m.latest }, $queryRaw: m.onlyTenant }),
   );
 });
 
@@ -107,7 +106,7 @@ describe('POST /api/staff/admin/backups/run', () => {
   });
 
   it('startet in Multi-Tenant-Installationen kein Browser-Backup', async () => {
-    m.tenants.mockResolvedValue([{ id: 'tenant-1' }, { id: 'tenant-2' }]);
+    m.onlyTenant.mockResolvedValue([{ only: false }]);
 
     const res = await POST(request());
 

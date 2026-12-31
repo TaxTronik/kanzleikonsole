@@ -9,10 +9,10 @@
 //   - Nach dem bestätigten Verwerfen werden die Anlagen einer Portal-Meldung
 //     freigegeben – mit der Antwort des Dienstes und dem gebundenen Mandanten
 //     (TCMS-NACHWEIS-001; Eindeutigkeit prüft portal-meldung.test.ts).
-//   - Ungeklärte Anlagen einer Portal-Meldung (kk-tcms-s10nach) ordnen nur
+//   - Ungeklärte Anlagen einer Portal-Meldung ordnen nur
 //     Admins/Partner zu, und nur einem Ereignis, für das das Tax-CMS dieselbe
 //     Anlage (SHA-256 und Dokument-ID) bestätigt.
-//   - Freigeben (kk-tcms-s11) nur Admins/Partner mit Pflichtbegründung, nur
+//   - Freigeben nur Admins/Partner mit Pflichtbegründung, nur
 //     bei leerer Liste des Dienstes zu genau dieser Dokument-ID; sonst und bei
 //     jedem Fehler bleibt die Anlage gesperrt (Ende-zu-Ende mit bösartigem
 //     Dienst: server/tcms/__tests__/redteam-anlage-freigeben-db.test.ts).
@@ -380,7 +380,7 @@ describe('übrige Triage-Schritte', () => {
   });
 });
 
-describe('ungeklaerteAnlageZuordnenAction (kk-tcms-s10nach)', () => {
+describe('ungeklaerteAnlageZuordnenAction', () => {
   const VERKNUEPFUNG = '0b6f3c1e-2d4a-4f5b-9c8d-7e6f5a4b3c2d';
   const DOKUMENT = '5f0c7a1b-8e2d-4c3f-a1b0-9d8e7f6a5b4c';
   const SHA = 'ab'.repeat(32);
@@ -461,7 +461,7 @@ describe('ungeklaerteAnlageZuordnenAction (kk-tcms-s10nach)', () => {
       errorCode: 'VALIDATION_ERROR',
       fieldErrors: { ereignisId: [expect.stringContaining('enthält die Anlage nicht')] },
     });
-    // kk-tcms-fix4: Auch der SHA-256 der Antwort muss der Anlage entsprechen
+    // Auch der SHA-256 der Antwort muss der Anlage entsprechen
     // (wie in der Datei-Route), nicht nur der angefragte Pfad.
     const andererHash = await lauf({ ...ANTWORT, sha256: 'cd'.repeat(32) });
     expect(andererHash.r).toMatchObject({
@@ -515,7 +515,7 @@ describe('ungeklaerteAnlageZuordnenAction (kk-tcms-s10nach)', () => {
   });
 });
 
-describe('ungeklaerteAnlageFreigebenAction (kk-tcms-s11)', () => {
+describe('ungeklaerteAnlageFreigebenAction', () => {
   const VERKNUEPFUNG = '0b6f3c1e-2d4a-4f5b-9c8d-7e6f5a4b3c2d';
   const DOKUMENT = '5f0c7a1b-8e2d-4c3f-a1b0-9d8e7f6a5b4c';
   const GRUND = 'Kein Ereignis im Tax-CMS führt diese Anlage; Meldung nie eingegangen.';

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   upserts: new Map<string, ReturnType<typeof vi.fn>>(),
   removals: new Map<string, ReturnType<typeof vi.fn>>(),
+  adds: new Map<string, ReturnType<typeof vi.fn>>(),
   /** Schedulers already registered in Redis (previous version), by scheduler ID. */
   stored: new Map<string, { every?: number; offset?: number }>(),
   logInfo: vi.fn(),
@@ -16,8 +17,10 @@ vi.mock('../queues', async () => {
     const removeJobScheduler = vi.fn().mockResolvedValue(true);
     const getJobScheduler = vi.fn(async (id: string) => mocks.stored.get(id));
     mocks.upserts.set(key, upsertJobScheduler);
+    const add = vi.fn().mockResolvedValue(undefined);
     mocks.removals.set(key, removeJobScheduler);
-    queues[key] = { upsertJobScheduler, getJobScheduler, removeJobScheduler };
+    mocks.adds.set(key, add);
+    queues[key] = { upsertJobScheduler, getJobScheduler, removeJobScheduler, add };
   }
   return { queues };
 });
@@ -77,6 +80,7 @@ const LEGACY_SCHEDULES: Record<string, [string, object, object | undefined]> = {
   workflowAutoResume: ['workflow-auto-resume', { every: 5 * MINUTE }, undefined],
   storageOrphanCleanup: ['storage-orphan-cleanup', { every: 6 * 60 * MINUTE }, DAILY_RETRY],
   portalInboxCleanup: ['portal-inbox-cleanup', { every: 6 * 60 * MINUTE }, DAILY_RETRY],
+  interneAblageUmzug: ['interne-ablage-umzug', { every: 6 * 60 * MINUTE }, DAILY_RETRY],
   // DOC-VERSION-IMMUTABILITY-001: nightly, before pdfPageCountBackfill (it relies on this type).
   documentVersionMimeBackfill: [
     'daily-document-version-mime-backfill',
@@ -89,11 +93,13 @@ const LEGACY_SCHEDULES: Record<string, [string, object, object | undefined]> = {
     { pattern: '30 4 * * *', tz: UTC },
     DAILY_RETRY,
   ],
-  // RT3D-K-01 (kk-tcms-fix5): hourly, no retry (state lives in gwg_object_lock_extension).
+  // RT3D-K-01: hourly, no retry (state lives in gwg_object_lock_extension).
   gwgObjectLockExtend: ['gwg-object-lock-extend', { every: 60 * MINUTE }, undefined],
   n8nRetention: ['daily-n8n-retention', { pattern: '45 3 * * *', tz: UTC }, DAILY_RETRY],
   // F-08: new scheduler, no retry (state lives in mail_outbox; runs every minute).
   mailOutboxDeliver: ['mail-outbox-deliver', { every: MINUTE }, undefined],
+  loginLinkDeliver: ['login-link-deliver', { every: MINUTE }, undefined],
+  uploadAbschluss: ['upload-abschluss', { every: MINUTE }, undefined],
   // Welle 15 (A8): new nightly retention scheduler for mail_outbox.
   mailOutboxRetention: [
     'daily-mail-outbox-retention',
@@ -154,6 +160,17 @@ describe('R-13 generated repeat schedulers', () => {
     ]);
     const removal = mocks.removals.get('fibuAbholung')!.mock.invocationCallOrder[0]!;
     expect(mocks.upserts.get('fibuAbholung')!.mock.invocationCallOrder[1]).toBeGreaterThan(removal);
+  });
+
+  // DOC-OBJECT-LOCK-001: a restored database may name the old bucket again.
+  it('starts interne-ablage-umzug once more on every start and no other job', () => {
+    const added = [...mocks.adds].filter(([, add]) => add.mock.calls.length > 0);
+    expect(added.map(([key, add]) => [key, add.mock.calls])).toEqual([
+      [
+        'interneAblageUmzug',
+        [['interne-ablage-umzug', {}, { ...DAILY_RETRY, deduplication: { id: 'start' } }]],
+      ],
+    ]);
   });
 
   it('logs the shared schedule labels once all schedulers are registered', () => {

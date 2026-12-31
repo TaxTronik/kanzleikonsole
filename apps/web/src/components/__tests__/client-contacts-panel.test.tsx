@@ -84,6 +84,7 @@ describe('Login-Link beim Anlegen', () => {
     ['not_eligible', 'alert', /nicht freigegeben/],
     ['rate_limited', 'alert', /Minute/],
     ['failed', 'alert', /Mailversand ist fehlgeschlagen/],
+    ['pending', 'alert', /beauftragt, aber noch nicht versendet/],
     ['sent', 'status', /^Login-Link versendet/],
   ])('nennt nach dem Schließen des Formulars den Ausgang %s', async (loginLink, rolle, text) => {
     zeigen({ actions: { invite: vi.fn().mockResolvedValue({ ok: true, loginLink }) } });
@@ -137,7 +138,7 @@ describe('Login-Link aus der Zeile', () => {
 
   it('fragt nach und bestätigt den Versand', async () => {
     const { sendLoginLink } = zeigen({
-      actions: { sendLoginLink: vi.fn().mockResolvedValue({ ok: true }) },
+      actions: { sendLoginLink: vi.fn().mockResolvedValue({ ok: true, loginLink: 'sent' }) },
     });
     oeffnen();
     expect(screen.getByRole('dialog').textContent).toContain(KONTAKT.email);
@@ -146,6 +147,16 @@ describe('Login-Link aus der Zeile', () => {
     expect(sendLoginLink).toHaveBeenCalledWith({ contactId: KONTAKT.id, clientId: 'client-1' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('status').textContent).toBe('Login-Link versendet.');
+  });
+
+  it('meldet einen beauftragten Link nicht als versendet', async () => {
+    zeigen({
+      actions: { sendLoginLink: vi.fn().mockResolvedValue({ ok: true, loginLink: 'pending' }) },
+    });
+    oeffnen();
+    await senden();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toMatch(/noch nicht versendet/);
   });
 
   it('zeigt den Grund, wenn kein Link versendet wurde', async () => {

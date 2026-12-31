@@ -1,20 +1,19 @@
 // =============================================================================
-// Worker-Eintritt
-//
-// Startet alle BullMQ-Worker und registriert die täglichen Schedules.
+// Startet alle BullMQ-Worker und registriert die täglichen Schedules; geladen von
+// ./start.ts, dem Einstieg.
 // Sauberes SIGTERM-Handling für Graceful Shutdown.
 // =============================================================================
 
-// K-09: ENV-Profil „worker“ wählen, bevor ein Modul @taxtronik/config
-// auswertet. Muss der erste Import bleiben (Regel in eslint.config.mjs).
-import '@taxtronik/config/profiles/worker';
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setupSchedules } from './scheduler';
-import { connection } from './queues';
+import { connection, queues } from './queues';
+import { verbindePortalRedis } from './portal-redis';
+import { starteAnstoesse } from './anstoesse';
 import { prisma } from '@taxtronik/db';
 import { prismaOwner } from './prisma-owner';
+import { env } from './env';
 import { log } from './logger';
 // Eine Quelle für Ready-Log UND Shutdown: früher waren die Worker-Namen in
 // drei Listen dupliziert (Ready-Log, Shutdown, queue-status im Web) und driften
@@ -38,6 +37,20 @@ const HEARTBEAT_INTERVAL_MS = WORKER_LEBENSZEICHEN.taktMs;
 const WORKER_ID = workerKennung();
 const GESTARTET_AM = new Date();
 let heartbeatTimer: NodeJS.Timeout | null = null;
+let beendeAnstoesse: (() => void)[] = [];
+// Ohne Adresse teilen sich Kanzlei und Portal ein Redis (nur außerhalb von Produktion).
+const portalRedis = env.REDIS_PORTAL_URL ? verbindePortalRedis(env.REDIS_PORTAL_URL) : null;
+
+/** Anstöße der Kanzlei aus dem eigenen Redis, die des Portals aus dessen Redis (ADR 0019). */
+function startAnstoesse(): void {
+  const bereit = () => connection.status === 'ready';
+  beendeAnstoesse = [
+    starteAnstoesse('kanzlei', connection, (anstoss) => queues[anstoss], bereit),
+    ...(portalRedis
+      ? [starteAnstoesse('portal', portalRedis, (anstoss) => queues[anstoss], bereit)]
+      : []),
+  ];
+}
 
 function startHeartbeat(): void {
   const touch = () => {
@@ -94,12 +107,15 @@ async function main() {
       'worker: reminder-done-notify-Historie nicht bereinigt',
     ),
   );
+  startAnstoesse();
   log.info({ workers: ALL_WORKERS.map((w) => w.name) }, 'worker: ready');
 }
 
 async function shutdown(reason: string) {
   log.warn({ reason }, 'worker: shutting down');
   if (heartbeatTimer) clearInterval(heartbeatTimer);
+  for (const beende of beendeAnstoesse) beende();
+  portalRedis?.disconnect();
   try {
     if (!(await closeWorkers(ALL_WORKERS, connection, runningJobCount))) {
       log.warn('worker: Redis nicht erreichbar, beendet ohne Abmeldung');

@@ -11,7 +11,7 @@ import { redirect } from 'next/navigation';
 import { Inbox, CheckCircle2, Clock } from 'lucide-react';
 import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requirePortalModulePage } from '@/server/settings/portal-module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { firstListParam, loadListPage, type ListParam } from '@/lib/list-page';
 import { PORTAL_LIST_PAGE_SIZE } from '@/server/portal/list-query';
@@ -21,6 +21,16 @@ import { portalPage } from '@/components/portal-page';
 import { HANDOVER_STATUS_LABELS } from '@/lib/domain-labels';
 import { fmtDateShort } from '@/lib/fmt';
 
+const HANDOVER_SELECT = {
+  id: true,
+  label: true,
+  contents: true,
+  status: true,
+  receivedAt: true,
+  readyAt: true,
+  pickedUpAt: true,
+} as const;
+
 async function PortalHandoversPage({
   searchParams,
 }: {
@@ -28,7 +38,7 @@ async function PortalHandoversPage({
 }) {
   const session = await portalAuth();
   if (!session?.user) redirect(await loginPath('portal'));
-  await requireModulePage('portal', 'handovers');
+  await requirePortalModulePage('handovers');
 
   const { tenantId, contactId, clientId } = session.user;
   const features = await readPortalFeatures({
@@ -47,6 +57,7 @@ async function PortalHandoversPage({
         current: await tx.clientHandover.findMany({
           where: { clientId, status: { not: 'PICKED_UP' } },
           orderBy: [{ status: 'asc' }, { receivedAt: 'desc' }],
+          select: HANDOVER_SELECT,
         }),
         pickedUp: await loadListPage(sp.page, PORTAL_LIST_PAGE_SIZE, {
           count: () => tx.clientHandover.count({ where: done }),
@@ -55,6 +66,7 @@ async function PortalHandoversPage({
               ...range,
               where: done,
               orderBy: [{ receivedAt: 'desc' }, { id: 'asc' }],
+              select: HANDOVER_SELECT,
             }),
         }),
       };

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { Plus } from 'lucide-react';
@@ -17,18 +17,48 @@ import type {
 // vorgeladen bei Hover/Fokus des Auslösers.
 const NewRequestForm = dynamic(
   () => import('@/components/requests/new-request-form').then((m) => m.NewRequestForm),
-  {
-    ssr: false,
-    loading: () => (
-      <p className="text-sm text-muted" role="status">
-        Formular wird geladen …
-      </p>
-    ),
-  },
+  { ssr: false, loading: () => <FormLoading /> },
 );
 
-function preloadForm() {
-  void import('@/components/requests/new-request-form');
+function FormLoading() {
+  return (
+    <p className="text-sm text-muted" role="status">
+      Formular wird geladen …
+    </p>
+  );
+}
+
+interface CreationOptions {
+  requestTemplates: RequestTemplateOption[];
+  requestFormTemplates: RequestFormTemplateOption[];
+  templatesLimited: boolean;
+  formTemplatesLimited: boolean;
+}
+
+/**
+ * Vorlagen zur Auswahl. Wie das Formular erst bei Hover, Fokus oder Öffnen geladen,
+ * je Öffnung neu; ohne Verbindung bietet der Dialog einen zweiten Versuch an.
+ */
+function useCreationOptions() {
+  const [options, setOptions] = useState<CreationOptions | null>(null);
+  const [failed, setFailed] = useState(false);
+  const loading = useRef(false);
+  const load = useCallback(async () => {
+    if (loading.current) return;
+    loading.current = true;
+    setFailed(false);
+    try {
+      const response = await fetch('/api/staff/requests/creation-options');
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      setOptions((await response.json()) as CreationOptions);
+    } catch {
+      setFailed(true);
+    } finally {
+      loading.current = false;
+    }
+  }, []);
+  const discard = useCallback(() => setOptions(null), []);
+  return { options, failed, load, discard };
 }
 
 interface Props {
@@ -36,10 +66,6 @@ interface Props {
   createAction: RequestCreationAction;
   requestId: string;
   client?: RequestClientOption;
-  templates: RequestTemplateOption[];
-  formTemplates: RequestFormTemplateOption[];
-  templatesLimited?: boolean;
-  formTemplatesLimited?: boolean;
   buttonLabel?: string;
   buttonClassName?: string;
 }
@@ -53,10 +79,6 @@ export function QuickRequestDialog({
   createAction,
   requestId,
   client,
-  templates,
-  formTemplates,
-  templatesLimited = false,
-  formTemplatesLimited = false,
   buttonLabel = 'Anforderung erstellen',
   buttonClassName = 'btn-primary',
 }: Props) {
@@ -64,6 +86,7 @@ export function QuickRequestDialog({
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [created, setCreated] = useState(false);
+  const { options, failed, load, discard } = useCreationOptions();
   const [requestIdState, setRequestIdState] = useState({ source: requestId, current: requestId });
   const currentRequestId = requestIdState.source === requestId ? requestIdState.current : requestId;
 
@@ -72,18 +95,25 @@ export function QuickRequestDialog({
   // Grund direkt am Auslöser erklären, statt ein totes Overlay zu öffnen.
   const creationBlocked = Boolean(client && !client.allowActive);
 
+  const preload = () => {
+    void import('@/components/requests/new-request-form');
+    if (!options) void load();
+  };
   const close = useCallback(() => {
-    if (!pending) setOpen(false);
-  }, [pending]);
+    if (pending) return;
+    setOpen(false);
+    discard();
+  }, [pending, discard]);
   const handleCreated = useCallback(
     (result: { nextRequestId: string }) => {
       setRequestIdState({ source: requestId, current: result.nextRequestId });
       setCreated(true);
       setPending(false);
       setOpen(false);
+      discard();
       router.refresh();
     },
-    [requestId, router],
+    [requestId, router, discard],
   );
 
   return (
@@ -98,9 +128,10 @@ export function QuickRequestDialog({
           onClick={() => {
             setCreated(false);
             setOpen(true);
+            if (!options) void load();
           }}
-          onPointerEnter={creationBlocked ? undefined : preloadForm}
-          onFocus={creationBlocked ? undefined : preloadForm}
+          onPointerEnter={creationBlocked ? undefined : preload}
+          onFocus={creationBlocked ? undefined : preload}
           aria-haspopup="dialog"
           disabled={creationBlocked}
           title={
@@ -138,20 +169,31 @@ export function QuickRequestDialog({
                   ? `${client.name} ist noch nicht aktiv. Eine Portal-Anforderung ist erst nach abgeschlossener GwG-Prüfung möglich.`
                   : 'Suchen und wählen Sie den Mandanten direkt aus. Mandanten mit offener GwG-Prüfung werden mit ihrem Status angezeigt.'}
             </p>
-            <NewRequestForm
-              action={createAction}
-              requestId={currentRequestId}
-              clientId={client?.id}
-              disabled={client ? !client.allowActive : false}
-              templates={templates}
-              formTemplates={formTemplates}
-              templatesLimited={templatesLimited}
-              formTemplatesLimited={formTemplatesLimited}
-              mode="quick"
-              autoFocus
-              onPendingChange={setPending}
-              onCreated={handleCreated}
-            />
+            {options ? (
+              <NewRequestForm
+                action={createAction}
+                requestId={currentRequestId}
+                clientId={client?.id}
+                disabled={client ? !client.allowActive : false}
+                templates={options.requestTemplates}
+                formTemplates={options.requestFormTemplates}
+                templatesLimited={options.templatesLimited}
+                formTemplatesLimited={options.formTemplatesLimited}
+                mode="quick"
+                autoFocus
+                onPendingChange={setPending}
+                onCreated={handleCreated}
+              />
+            ) : failed ? (
+              <p role="alert" className="text-sm">
+                Die Vorlagen konnten nicht geladen werden.{' '}
+                <button type="button" className="underline" onClick={() => void load()}>
+                  Erneut laden
+                </button>
+              </p>
+            ) : (
+              <FormLoading />
+            )}
           </div>
         </Modal>
       )}

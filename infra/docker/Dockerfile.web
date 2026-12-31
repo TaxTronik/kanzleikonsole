@@ -47,13 +47,13 @@ RUN pnpm fetch --store-dir /pnpm-store
 
 # Build-Time-Dummies für ENV-Validierung (@taxtronik/config wirft beim Modul-Load,
 # wenn ENV-Vars fehlen — Next evaluiert Server-Components bei der Page-Data-
-# Collection; prisma generate wertet datasource.url=env('DATABASE_URL') aus).
+# Collection). DATABASE_URL (Owner-Verbindung) braucht nur prisma generate.
 # Im Runtime-Container überschreibt docker-compose alle Werte mit den echten.
 ENV NEXT_TELEMETRY_DISABLED=1 \
-    DATABASE_URL=postgresql://build:build@build/build \
     DATABASE_APP_URL=postgresql://build:build@build/build \
     REDIS_URL=redis://build:6379 \
     NEXTAUTH_URL=https://build.local \
+    PORTAL_PUBLIC_URL=https://portal.build.local \
     NEXTAUTH_TRUST_HOST=true \
     S3_ENDPOINT=https://build.local \
     SMTP_HOST=build.local \
@@ -79,10 +79,11 @@ RUN pnpm install --frozen-lockfile --offline --store-dir /pnpm-store \
 
 # Prisma direkt aus dem gefilterten Build-Workspace aufrufen.
 # cd packages/db: @prisma/client (Generate-Ziel) + prisma/config (für die
-# prisma.config.ts) sind dort auflösbar; ENV-Dummy-DATABASE_URL fürs Config-Load.
+# prisma.config.ts) sind dort auflösbar.
 RUN cd packages/db && \
     PRISMA=$(find /repo -path "*/prisma/build/index.js" -not -path "*/cache/*" 2>/dev/null | head -1) && \
-    test -n "$PRISMA" && node "$PRISMA" generate
+    test -n "$PRISMA" && \
+    DATABASE_URL=postgresql://build:build@build/build node "$PRISMA" generate
 
 # Der direkte Next-Aufruf unten umgeht package.json-Buildskripte. Deshalb
 # OCR-/PDF-Worker und Sprachmodelle hier explizit fuer das Runtime-public kopieren.
@@ -98,10 +99,12 @@ RUN --mount=type=cache,target=/repo/apps/web/.next/cache \
     test -n "$NEXT" && \
     NODE_OPTIONS="--max-old-space-size=4096" \
     AUTH_SECRET=build-time-dummy-not-used-at-runtime-padding-padding \
+    SECRET_BOX_KEY=build-time-box-key-not-used-at-runtime-padding \
     N8N_HMAC_SECRET=build-time-hmac-secret-padding-padding-padding-padding \
     S3_ACCESS_KEY=build-time-access-key \
     S3_SECRET_KEY=build-time-s3-secret-padding-padding-padding \
-    node "$NEXT" build
+    node "$NEXT" build && \
+    node scripts/prozesse-trennen.mjs
 
 # ----- Runtime ---------------------------------------------------------------
 FROM ${NODE_BASE_IMAGE} AS runner
@@ -120,7 +123,9 @@ LABEL org.opencontainers.image.title="taxtronik-web" \
 # Lokalzeit bliebe UTC (Intl funktioniert dank Node-ICU unabhängig davon).
 # Kein PostgreSQL-Client: pg_dump/pg_restore laufen im Worker und in der CLI auf
 # dem Host, nie im Webprozess.
-RUN apk add --no-cache openssl wget tzdata 'zlib>=1.4-r0' && \
+# busybox (samt busybox-binsh und ssl_client): Alpine behebt CVE-2026-140044, CVE-2026-38754 und
+# CVE-2026-124747 erst mit r35, das gepinnte Basis-Image bringt r31 mit.
+RUN apk add --no-cache openssl wget tzdata 'zlib>=1.4-r0' 'busybox>=1.37.0-r35' && \
     rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* && \
     rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
       /usr/local/bin/yarn /usr/local/bin/yarnpkg
@@ -140,6 +145,19 @@ ENV NODE_ENV=production \
 COPY --from=builder /repo/apps/web/.next/standalone ./
 COPY --from=builder /repo/apps/web/.next/static ./apps/web/.next/static
 COPY --from=builder /repo/apps/web/public ./apps/web/public
+# Kanzlei und Portal laufen aus diesem Image als zwei Prozesse. Ihre Startordner sind
+# Verknüpfungen auf die Dateien daneben; static und public kommen erst hier dazu.
+RUN set -eu; \
+    test ! -e /app/apps/web/server.js; \
+    test ! -e /app/apps/web/.next/server/server-reference-manifest.json; \
+    for prozess in kanzlei portal; do \
+      cd "/app/apps/web/prozesse/$prozess"; \
+      test -f server.js; \
+      test -f .next/server/server-reference-manifest.json; \
+      test -d .next/static; \
+      test -d public; \
+      test -d assets/fonts/noto; \
+    done
 # S-10: Die PDF-Schriften kommen nur über das Standalone-Paket (Tracing) ins
 # Image und dürfen nicht öffentlich unter /fonts liegen. Prüfsummen prüft die
 # App vor der ersten Einbettung.
@@ -159,4 +177,7 @@ USER node
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
   CMD wget --quiet --tries=1 --spider http://127.0.0.1:3000/api/live || exit 1
 
-CMD ["node", "apps/web/server.js"]
+# Welcher der beiden Prozesse startet, sagt TAXTRONIK_PROZESS (kanzlei oder portal).
+# Ohne Angabe beendet sich der Container. Aufrufe mit vielen kleinen Objekten füllen den Bereich
+# für neue Objekte: In der Vorgabe von 16 MB hielt ihn eine Bereinigung bis zu 177 ms an.
+CMD ["node", "--max-semi-space-size=8", "apps/web/start.mjs"]

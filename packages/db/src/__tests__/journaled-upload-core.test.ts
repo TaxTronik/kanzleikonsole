@@ -47,7 +47,7 @@ function optionen(ueber: Partial<Optionen> = {}): Optionen {
     tenantId: 'tenant-1',
     source: 'test.upload',
     journal: createStorageIntentJournal({
-      owner: speicher.owner,
+      transaction: speicher.transaction,
       log: speicher.log,
       put: speicher.put,
     }),
@@ -313,6 +313,7 @@ describe('createDocumentWithVersion', () => {
     expect(ergebnis).toEqual({ document: { id: 'document-1' }, version: { id: 'version-1' } });
     expect(documentCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({ retentionUntil: FRIST, title: 'Rechnung Beispiel GmbH' }),
+      select: { id: true },
     });
     expect(versionCreate).toHaveBeenCalledWith({
       data: {
@@ -330,6 +331,7 @@ describe('createDocumentWithVersion', () => {
         mimeType: 'application/pdf',
         createdById: '22222222-2222-4222-8222-222222222222',
       },
+      select: { id: true },
     });
   });
 
@@ -353,6 +355,7 @@ describe('createDocumentWithVersion', () => {
     });
     expect(documentCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({ id: '33333333-3333-4333-8333-333333333333' }),
+      select: { id: true },
     });
     expect(versionCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -360,6 +363,7 @@ describe('createDocumentWithVersion', () => {
         documentId: '33333333-3333-4333-8333-333333333333',
         versionNo: 1,
       }),
+      select: { id: true },
     });
   });
 
@@ -394,6 +398,7 @@ describe('createDocumentWithVersion', () => {
         mimeType: 'image/png',
         createdById: '22222222-2222-4222-8222-222222222222',
       },
+      select: { id: true },
     });
   });
 });
@@ -412,7 +417,7 @@ describe('runJournaledUploads', () => {
       tenantId: 'tenant-1',
       source: 'test.uploads',
       journal: createStorageIntentJournal({
-        owner: speicher.owner,
+        transaction: speicher.transaction,
         log: speicher.log,
         put: speicher.put,
       }),

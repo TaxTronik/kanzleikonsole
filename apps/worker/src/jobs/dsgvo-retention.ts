@@ -19,9 +19,9 @@
 //
 // Request-Löschung: RequestResponse hängt per onDelete:Cascade am Request und
 // geht automatisch mit. Das referenzierte Dokument bleibt (eigene Object-Lock-
-// Retention). tax_deadline.request_id und form_submission.request_id sind lose
-// Spalten ohne FK — sie würden sonst verwaisen, daher werden sie pro Batch in
-// derselben Transaktion zuerst genullt. Bei einer bereits terminalisierten
+// Retention). tax_deadline.request_id wird pro Batch in derselben Transaktion
+// zuerst geleert; form_submission.request_id behält die Kennung als Sperre
+// (siehe purgeRequests). Bei einer bereits terminalisierten
 // Auto-Benachrichtigung ist tax_deadline.request_id schon leer; ihre stabile
 // Herkunft wird vor dem Request-Delete über request.tax_deadline_id aufgelöst.
 //

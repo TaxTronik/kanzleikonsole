@@ -152,10 +152,10 @@ vor dem Prüfentwurf der Kanzlei. Gespeichert werden Angaben, Schritt und
 Dateiverweise ohne `localFile`/`previewUrl`; Datenschutz-Bestätigung und
 Auswahl nie, deshalb beginnt ein wiederhergestellter Stand höchstens beim
 Datenschutz-Schritt. `reservePersonIds` verhindert doppelte lokale IDs nach
-dem Wiederherstellen. Die Action nimmt vor dem Schreiben denselben
-Lifecycle-Lock wie der Upload (`revalidateOpenGwgInviteRevisionTx`) und
-schreibt nur auf die erwartete Revision. Ist derselbe Inhalt schon gespeichert,
-bestätigt sie ihn mit der aktuellen Revision; bei anderem Inhalt meldet der
+dem Wiederherstellen. Die Datenbankfunktion `app.gwg_guest_draft_save` nimmt
+vor dem Schreiben denselben Lifecycle-Lock wie der Upload und schreibt nur auf
+die erwartete Revision. Ist derselbe Inhalt schon gespeichert,
+bestätigt die Action ihn mit der aktuellen Revision; bei anderem Inhalt meldet der
 Wizard den Konflikt mit „Neu laden“. Nach einer verlorenen Antwort sendet er
 zuerst denselben Inhalt erneut und neuere Eingaben erst danach. Die Einreichung
 sendet die Revision als `draftRevision` mit und löscht den Zwischenstand in ihrer

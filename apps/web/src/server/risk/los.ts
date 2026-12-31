@@ -827,7 +827,7 @@ export async function pruefeLosNachweis(
   // gegen die Listen-Tabelle risk_los_ziehung.
   const row = await withTenantContext(ctx, (tx) =>
     tx.auditLog.findFirst({
-      where: { id: BigInt(auditId), action: 'risk.los.gezogen' },
+      where: { id: BigInt(auditId), actorType: 'STAFF', action: 'risk.los.gezogen' },
       select: { after: true },
     }),
   );
@@ -835,7 +835,7 @@ export async function pruefeLosNachweis(
 
   const after = row.after as { nachweis?: unknown; rahmen?: unknown } | null;
   const nachweis = LosNachweisSchema.parse(after?.nachweis);
-  const rahmen = (after?.rahmen ?? []) as string[];
+  const rahmen = z.array(z.string()).parse(after?.rahmen ?? []);
 
   const c = client ?? new RiskLayerClient();
   const res = await c.losPruefen({

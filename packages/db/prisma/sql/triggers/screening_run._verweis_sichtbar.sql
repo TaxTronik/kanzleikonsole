@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF previous_run_id, snapshot_id ON public.screening_run FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('previous_run_id', 'screening_run', 'snapshot_id', 'sanctions_snapshot');

@@ -261,7 +261,7 @@ function EditableRiskAssessment({
   const shownLevel = preview?.level ?? currentLevel;
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
+    <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
       <RiskFactorFields
         checkId={checkId}
         factors={factors}

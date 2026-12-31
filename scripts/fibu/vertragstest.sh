@@ -10,7 +10,8 @@
 # Migrationsläufer, die API und den Worker (erstellt den Export der
 # Prüferansicht) mit Geheimnissen nur als Dateien, veröffentlicht die API nur
 # auf 127.0.0.1 und führt vertrag-dienst.test.ts und vertrag-pruefer.test.ts
-# (packages/fibu-client/src/__tests__) mit dem echten Client aus. Mit
+# (packages/fibu-client/src/__tests__) mit dem echten Client aus, mit eigenem
+# Token und Schlüssel je Aufrufer (`kanzlei` und `portal`). Mit
 # FIBU_VERTRAG_AUFZEICHNEN=1 schreibt der zweite die Antworten neu, mit denen die
 # Tests der Prüferseiten rendern (packages/fibu-client/src/testing). Die Bausteine (Bauen aus `git archive`, Wegwerfwerte, Volume,
 # Start) teilt das Skript mit dem E2E-Lauf (scripts/fibu/dienst-lib.sh).
@@ -61,6 +62,9 @@ FIBU_VERTRAG_URL="http://127.0.0.1:$PORT" \
   FIBU_VERTRAG_TOKEN_DATEI="$(fibu_nativ "$TMP/konsole/token")" \
   FIBU_VERTRAG_SCHLUESSEL_DATEI="$(fibu_nativ "$TMP/konsole/schluessel.pem")" \
   FIBU_VERTRAG_KID=konsole-vertrag \
+  FIBU_VERTRAG_PORTAL_TOKEN_DATEI="$(fibu_nativ "$TMP/portal/token")" \
+  FIBU_VERTRAG_PORTAL_SCHLUESSEL_DATEI="$(fibu_nativ "$TMP/portal/schluessel.pem")" \
+  FIBU_VERTRAG_PORTAL_KID=konsole-vertrag-portal \
   pnpm --filter @taxtronik/fibu-client exec vitest run \
   src/__tests__/vertrag-dienst.test.ts src/__tests__/vertrag-pruefer.test.ts ||
   { docker logs "$P-api" 2>&1 | tail -40 >&2 || true; fehler 'Vertragstest rot'; }

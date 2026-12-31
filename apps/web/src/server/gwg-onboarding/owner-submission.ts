@@ -88,11 +88,11 @@ export const GwgOnboardingOwnerSchema = z
 
 export type GwgOnboardingOwnerInput = z.infer<typeof GwgOnboardingOwnerSchema>;
 
-/** Kanonische Felder fuer den gespeicherten Berechtigten-Snapshot. */
+/** Kanonische Felder für den gespeicherten Berechtigten. */
 export function toBeneficialOwnerSnapshot(owner: GwgOnboardingOwnerInput) {
   return {
-    fullName: owner.fullName,
-    birthDate: new Date(`${owner.birthDate}T00:00:00.000Z`),
+    fullName: owner.fullName.trim(),
+    birthDate: owner.birthDate,
     birthPlace: owner.birthPlace.trim(),
     nationality: owner.nationality.trim(),
     residence: joinResidence(owner),

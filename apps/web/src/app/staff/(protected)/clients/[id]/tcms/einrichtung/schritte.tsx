@@ -548,7 +548,7 @@ export function SchrittZiele({
   start: Pick<SetupEntwurf, 'ziele' | 'freigabe'>;
   /**
    * Gesetzliche Vertretungen (Kontakte dieses Mandanten mit Rolle im Tax-CMS)
-   * mit Kennzeichen für den aktiven Portalzugang (kk-tcms-s11).
+   * mit Kennzeichen für den aktiven Portalzugang.
    */
   gv: readonly Empfaenger[];
 }) {

@@ -24,7 +24,7 @@ import {
   type PersistedVerifyResult,
   type VerificationResult,
 } from '@taxtronik/evidence';
-import { evidenceService } from '@/server/container';
+import { chainService } from './chain-service';
 
 export interface FullVerifyOutcome {
   result: VerificationResult;
@@ -54,7 +54,7 @@ async function* verifySteps(
     )) ?? null) as PersistedRecoveryCheckpoint | null,
   }));
   const result = yield* verifyChainStepwise(
-    evidenceService,
+    chainService,
     (work) => withSystemContext(tenantId, work),
     tenantId,
   );

@@ -4,6 +4,9 @@
 // Public-Endpoint für Reverse-Proxy/K8s-Liveness-Probes. Liefert nur einen
 // binären Status — keine internen Hostnamen, Ports oder Fehlertexte (N3).
 //
+// Kanzlei und Portal antworten je für sich, mit den eigenen Verbindungen. ClamAV prüft nur die
+// Kanzlei: Uploads aus dem Portal scannt der Worker.
+//
 // Detail-Diagnose ist Admin-only: GET /api/health/detail (gated via staffAuth
 // + ADMIN/PARTNER). Dort sind die `error`-Felder der Sub-Checks sichtbar.
 //
@@ -23,6 +26,10 @@
 // Antwort bleiben wie bisher. Nach außen nur der Gesamtstatus, kein Hinweis
 // auf fibu; die Einzelheiten stehen in /api/health/detail.
 //
+// Das gilt für die Kanzlei. Der Portalprozess prüft weder fibu noch Tax-CMS: Sein
+// Zugang gilt nur für Mandanten, `/v1/health` weist ihn ab (403), und das Portal
+// bliebe damit dauerhaft unbereit. Seine übrigen Seiten hängen nicht an den Diensten.
+//
 // Der Lesedienst (docs/adr/0024) fehlt hier mit Absicht: Ohne ihn bleiben nur
 // fremde Dateien ungelesen, und die Oberfläche sagt das. Sein Ausfall soll die
 // übrige Anwendung nicht als nicht bereit melden; er steht in
@@ -36,7 +43,8 @@ import {
   checkObjectStore,
   checkClamAV,
   checkFibu,
-} from '@/server/health/checks';
+} from '@/server/health/bereitschaft';
+import { bedient } from '@/lib/prozess';
 
 const CACHE_TTL_MS = 5_000;
 
@@ -57,11 +65,10 @@ async function computeHealth(): Promise<CachedHealth> {
     checkPostgres(),
     checkRedis(),
     checkObjectStore(),
-    checkClamAV(),
-    checkFibu(),
+    bedient('kanzlei') ? checkClamAV() : null,
+    bedient('kanzlei') ? checkFibu() : null,
   ]);
-  const allOk =
-    postgres.ok && redis.ok && objectStore.ok && clamav.ok && (fibu === null || fibu.ok);
+  const allOk = [postgres, redis, objectStore, clamav, fibu].every((dienst) => dienst?.ok ?? true);
   return {
     expires: Date.now() + CACHE_TTL_MS,
     payload: {

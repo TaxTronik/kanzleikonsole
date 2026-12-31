@@ -53,7 +53,8 @@ dbSuite('Antwort per eingehender Mail', () => {
     });
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     const suffix = randomUUID();
     tenantId = (
       await owner.tenant.create({ data: { slug: `mail-${suffix}`, name: 'Kanzlei Beispiel' } })

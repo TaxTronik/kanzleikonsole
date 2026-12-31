@@ -17,12 +17,13 @@ const alle = { query: '', state: 'ALL' as const, clientId: '' };
 
 dbSuite('GwG-Kontrollliste gegen PostgreSQL', () => {
   let db: typeof import('@taxtronik/db');
+  let owner: typeof import('@taxtronik/db/owner-client').prismaOwner;
   let tenantId = '';
   let session: StaffSession;
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
-    const owner = db.prismaOwner;
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({ data: { slug: `kontrolle-${randomUUID()}`, name: 'Kontrolle' } })
     ).id;
@@ -99,7 +100,7 @@ dbSuite('GwG-Kontrollliste gegen PostgreSQL', () => {
 
   afterAll(async () => {
     await db?.prisma.$disconnect();
-    await db?.prismaOwner.$disconnect();
+    await owner?.$disconnect();
   });
 
   const lies = <T>(run: (tx: Parameters<typeof loadGwgControlListTx>[0]) => Promise<T>) =>

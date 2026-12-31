@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   tx: {
     $queryRaw: vi.fn(async () => [{ managed: false }]),
     request: { findFirst: vi.fn() },
+    requestResponse: { findMany: async () => [] },
   },
   forms: true,
 }));
@@ -17,7 +18,6 @@ vi.mock('@/server/auth/portal', () => ({
     user: { tenantId: 'tenant-1', contactId: 'contact-1', clientId: 'client-1' },
   }),
 }));
-vi.mock('@/server/auth/portal-profiles', () => ({ findPortalProfilesForContact: vi.fn() }));
 vi.mock('@/server/settings/instanz-name', () => ({ readInstanzName: async () => 'Kanzlei' }));
 vi.mock('@/server/settings/modules', () => ({ readModules: async () => ({ forms: h.forms }) }));
 vi.mock('@taxtronik/db', () => ({
@@ -43,7 +43,6 @@ const request = (formSubmission: object | null) => ({
   description: 'Bitte ausfüllen.',
   status: 'OPEN',
   dueAt: null,
-  responses: [],
   formSubmission,
 });
 

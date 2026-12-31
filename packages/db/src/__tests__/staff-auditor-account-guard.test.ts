@@ -9,11 +9,12 @@
 // - ohne das Recht abgewiesen, auch mit FIBU_ADMIN; mit dem Recht, als ADMIN
 //   oder PARTNER erlaubt (Anlegen, Sperren, Löschen);
 // - ein Prüferkonto ändert nie ein anderes Prüferkonto und nie den eigenen
-//   Status, Namen oder die Adresse; die eigene Anmeldung (letzte Anmeldung)
-//   bleibt möglich;
+//   Status, Namen oder die Adresse; das eigene Kennwort bleibt möglich, die
+//   letzte Anmeldung schreibt nur der Eigentümer (staff_user_column_guard);
 // - ein deaktivierter Akteur mit dem Recht und ein Portal-Kontakt werden
 //   abgewiesen; ohne Akteurskontext (Owner: Anmeldung, CLI, Seeds) und als
-//   Systemakteur gilt der Trigger nicht;
+//   Systemakteur gilt der Trigger nicht, ein Systemakteur ändert aber gar kein
+//   Konto (Policy staff_user_update);
 // - Konten der Kanzlei bleiben unberührt (Gegenprobe).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -32,6 +33,8 @@ const app = new PrismaClient({
 type Tx = Prisma.TransactionClient;
 type AkteurTyp = 'STAFF' | 'SYSTEM' | 'CLIENT_CONTACT';
 
+/** Die Zeile ist für die Person nicht vorhanden. */
+const UNSICHTBAR = { prismaCode: 'P2025' } as const;
 const ABGEWIESEN = {
   sqlState: '42501',
   meldung: 'auditor accounts require FIBU_AUDITOR_MANAGE',
@@ -210,7 +213,7 @@ describe('staff_user_auditor_account_guard (E18)', () => {
       als(tenantId, k['pruefer']!, (tx) =>
         tx.staffUser.update({ where: { id: k['pruefer2'] }, data: { active: false } }),
       ),
-      ABGEWIESEN,
+      UNSICHTBAR,
     );
     for (const data of [
       { active: false },
@@ -225,41 +228,53 @@ describe('staff_user_auditor_account_guard (E18)', () => {
         JSON.stringify(data),
       );
     }
-    const jetzt = new Date('2026-12-18T23:30:00.000Z');
     await als(tenantId, k['pruefer']!, (tx) =>
-      tx.staffUser.update({ where: { id: k['pruefer'] }, data: { lastLoginAt: jetzt } }),
+      tx.staffUser.update({
+        where: { id: k['pruefer'] },
+        data: {
+          passwordHash: 'neu',
+          failedLoginCount: 0,
+          lastLoginAt: new Date(),
+          authRevision: { increment: 1 },
+        },
+      }),
     );
     expect(
-      (await owner.staffUser.findUniqueOrThrow({ where: { id: k['pruefer'] } })).lastLoginAt,
-    ).toEqual(jetzt);
+      await owner.staffUser.findUniqueOrThrow({
+        where: { id: k['pruefer'] },
+        select: { passwordHash: true, authRevision: true, lastLoginAt: true },
+      }),
+    ).toEqual({ passwordHash: 'neu', authRevision: 1, lastLoginAt: expect.any(Date) });
   });
 
-  it('Löschen: ohne das Recht abgewiesen, mit dem Recht erlaubt', async () => {
+  it('Löschen: über die App-Rolle niemand, auch nicht mit dem Recht oder als ADMIN', async () => {
     const opfer = await konto('loeschen', { accountKind: 'FIBU_AUDITOR' });
-    await dbAbgewiesen(
-      als(tenantId, k['fibuAdmin']!, (tx) => tx.staffUser.delete({ where: { id: opfer } })),
-      ABGEWIESEN,
-    );
+    for (const akteur of ['fibuAdmin', 'beauftragt', 'admin'] as const) {
+      await dbAbgewiesen(
+        als(tenantId, k[akteur]!, (tx) => tx.staffUser.delete({ where: { id: opfer } })),
+        UNSICHTBAR,
+        akteur,
+      );
+    }
     expect(await owner.staffUser.count({ where: { id: opfer } })).toBe(1);
-    await als(tenantId, k['beauftragt']!, (tx) => tx.staffUser.delete({ where: { id: opfer } }));
-    expect(await owner.staffUser.count({ where: { id: opfer } })).toBe(0);
   });
 
-  it('ohne Akteurskontext (Owner) und als Systemakteur gilt der Trigger nicht', async () => {
+  it('ohne Akteurskontext (Owner) gilt der Trigger nicht, ein Systemakteur ändert kein Konto', async () => {
     await owner.staffUser.update({ where: { id: k['pruefer2'] }, data: { active: false } });
     await owner.staffUser.update({ where: { id: k['pruefer2'] }, data: { active: true } });
-    await als(
-      tenantId,
-      randomUUID(),
-      (tx) => tx.staffUser.update({ where: { id: k['pruefer2'] }, data: { failedLoginCount: 1 } }),
-      'SYSTEM',
+    await dbAbgewiesen(
+      als(
+        tenantId,
+        randomUUID(),
+        (tx) =>
+          tx.staffUser.update({ where: { id: k['pruefer2'] }, data: { failedLoginCount: 1 } }),
+        'SYSTEM',
+      ),
+      { sqlState: '42501', meldung: /row-level security policy for table "staff_user"/ },
     );
-    expect(
-      (await owner.staffUser.findUniqueOrThrow({ where: { id: k['pruefer2'] } })).failedLoginCount,
-    ).toBe(1);
   });
 
-  it('Gegenprobe: Konten der Kanzlei bleiben ohne das Recht änderbar', async () => {
+  it('Gegenprobe: Konten der Kanzlei bleiben für Person und Leitung änderbar', async () => {
     await als(tenantId, k['mitarbeiterin']!, (tx) =>
       tx.staffUser.update({
         where: { id: k['mitarbeiterin'] },
@@ -269,7 +284,7 @@ describe('staff_user_auditor_account_guard (E18)', () => {
     await als(tenantId, k['admin']!, (tx) =>
       tx.staffUser.update({ where: { id: k['mitarbeiterin'] }, data: { active: false } }),
     );
-    const { id } = await als(tenantId, k['fibuAdmin']!, (tx) =>
+    const { id } = await als(tenantId, k['admin']!, (tx) =>
       tx.staffUser.create({
         data: {
           tenantId,

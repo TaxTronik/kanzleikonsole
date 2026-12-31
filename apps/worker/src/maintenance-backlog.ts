@@ -82,7 +82,7 @@ const JOB_ALARM: Readonly<Record<MaintenanceJob, JobAlarm>> = {
     label: 'Bereinigung verwaister Speicherobjekte',
     pending: 'Fällige, noch nicht bereinigte Speicherobjekte',
   },
-  // RT3D-K-01 (kk-tcms-fix5): Der Object-Lock gebundener GwG-Belege (steuerliche
+  // RT3D-K-01: Der Object-Lock gebundener GwG-Belege (steuerliche
   // Unterlage) ließ sich nicht bis zum Aufbewahrungsende verlängern; die Frist
   // hält dann allein die Datenbank.
   gwgObjectLockExtend: {

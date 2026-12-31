@@ -2,7 +2,7 @@
 import { notFound } from 'next/navigation';
 import { ArrowLeft, ScrollText, Plus } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { ListPageNav } from '@/components/offset-pagination';
 import { loadListPage, type ListParam } from '@/lib/list-page';
@@ -20,7 +20,7 @@ export default async function PoaListPage({
   searchParams: Promise<{ clientId?: string; page?: ListParam }>;
 }) {
   const session = await requireStaffPage();
-  await requireModulePage('staff', 'poa');
+  await requireStaffModulePage('poa');
 
   const query = await searchParams;
   if (query.clientId && !isUuid(query.clientId)) notFound();

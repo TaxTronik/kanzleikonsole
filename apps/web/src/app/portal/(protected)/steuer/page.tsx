@@ -4,7 +4,7 @@ import { FileText, Info, CheckCircle2, AlertCircle } from 'lucide-react';
 import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requirePortalModulePage } from '@/server/settings/portal-module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { PORTAL_ABRUF_SELECT, portalAbruf } from '@/server/documents/delivery-readiness';
 import { portalPage } from '@/components/portal-page';
@@ -44,7 +44,7 @@ const farbe = <T extends string>(wert: unknown, accent: T): T | undefined =>
 async function PortalSteuerPage() {
   const session = await portalAuth();
   if (!session?.user) redirect(await loginPath('portal'));
-  await requireModulePage('portal', 'taxNotices');
+  await requirePortalModulePage('taxNotices');
   const { tenantId, contactId, clientId } = session.user;
   const instanzName = await readInstanzName({
     tenantId,
@@ -58,7 +58,16 @@ async function PortalSteuerPage() {
       tx.taxFiling.findMany({
         where: { clientId, sharedWithClient: true },
         orderBy: [{ filingDate: 'desc' }, { sharedAt: 'desc' }],
-        include: {
+        select: {
+          id: true,
+          kind: true,
+          period: true,
+          filingDate: true,
+          expectedAssessed: true,
+          expectedPrepaid: true,
+          expectedRefund: true,
+          expectedPay: true,
+          clientNote: true,
           // DOC-PORTAL-SHARING-001: Die Freigabe der Erklärung gibt ihre PDFs
           // nicht mit frei; verlinkt wird nur, was die Route ausliefert.
           document: { select: PORTAL_ABRUF_SELECT },

@@ -74,7 +74,7 @@ Quell-Commit und je Datei den SHA-256 fest.
   [Domain](../../packages/tcms-domain/VENDOR.json). Beide Pakete und die
   eingesetzte Dienstversion müssen zusammenpassen. Die hier beschriebenen
   Formulare integrieren die Vertragsänderungen bis zum Quellstand
-  `2467b23f`. Eine Dienstbereitstellung benötigt ein aus demselben Stand
+  `2c7771fc`. Eine Dienstbereitstellung benötigt ein aus demselben Stand
   gebautes und gemeinsam geprüftes Image. Der Quellstand bezeichnet keine
   freigegebene Image-Version. Stufe 4: Akteursarten `KANZLEI`, `MANDANT`, `SYSTEM` mit
   `akteure` je Endpunkt, strukturierter Postausgang; Härtungen s5/s6:
@@ -161,7 +161,7 @@ Regeln.
 | `TCMS_DEPLOYMENT`        | `managed`, `external` oder `disabled` (Standard, auch leer). Bei `managed`/`external` sind die vier folgenden Werte Pflicht.                                                                                                        |
 | `TCMS_URL`               | nur `http(s)://host[:port]` – kein Pfad (der Client signiert `/v1/…` exakt wie gesendet), keine Query, kein Fragment, keine Zugangsdaten. In Produktion `https://`; `http://` nur bei `managed` zum Compose-Dienst `tcms-api:3200`. |
 | `TCMS_SERVICE_TOKEN`     | Regeln des Dienstes: 32–512 Zeichen, b64token-Zeichensatz, kein Platzhalter, mindestens 8 verschiedene Zeichen.                                                                                                                     |
-| `TCMS_ACTOR_PRIVATE_KEY` | privater Ed25519-Schlüssel, PKCS#8-DER als kanonisches base64 (`pnpm akteur:schluessel` im TCMS-Repo).                                                                                                                              |
+| `TCMS_ACTOR_PRIVATE_KEY` | privater Ed25519-Schlüssel, PKCS#8-DER als kanonisches base64 (`pnpm akteur:schluessel --aufrufer <name> --arten <Arten>` im TCMS-Repo).                                                                                            |
 | `TCMS_ACTOR_KEY_ID`      | kid im Format der Schlüsselliste des Dienstes: 1–64 Zeichen `A-Z a-z 0-9 . _ -`.                                                                                                                                                    |
 
 Fehlermeldungen nennen Variable und Grund, nie den Wert. `getTcmsConfig()`
@@ -171,9 +171,16 @@ im Konfigurationsobjekt nicht aufzählbar und erscheint weder in
 und `TCMS_COMPOSE_PORT` halten Dienstname und Port für den Compose-Betrieb
 fest.
 
-**Rotation.** Der Dienst akzeptiert mehrere Dienst-Tokens
-(`TCMS_SERVICE_TOKENS`) und öffentliche Schlüssel (`TCMS_ACTOR_PUBLIC_KEYS`)
-gleichzeitig. Neues Token bzw. neuen Schlüssel zuerst beim Dienst ergänzen,
+**Zugang je Aufrufer.** Der Dienst führt Token und Schlüssel unter einem Aufrufer
+und bindet jeden Schlüssel an Akteursarten:
+`TCMS_SERVICE_TOKENS=kanzlei:<token>,portal:<token>` und
+`TCMS_ACTOR_PUBLIC_KEYS=kanzlei:<kid>:KANZLEI+SYSTEM=<SPKI>,portal:<kid>:MANDANT=<SPKI>`.
+Die vier Werte oben gehören immer zu demselben Aufrufer. Was sonst passiert, steht
+unter [Nicht zugelassener Zugang](dienst-client.md#3-fehlerklassen).
+
+**Rotation.** Der Dienst akzeptiert je Aufrufer mehrere Dienst-Tokens und öffentliche
+Schlüssel gleichzeitig; alle Schlüssel eines Aufrufers tragen dieselben Akteursarten.
+Neues Token bzw. neuen Schlüssel zuerst beim Dienst ergänzen,
 dann `TCMS_SERVICE_TOKEN` bzw. `TCMS_ACTOR_PRIVATE_KEY` und `TCMS_ACTOR_KEY_ID`
 der kanzleikonsole umstellen und neu starten, zuletzt den alten Eintrag beim
 Dienst entfernen. Bestätigungen leben höchstens 60 Sekunden; nach dem Neustart
@@ -220,19 +227,19 @@ der kanzleikonsole. Einstiege: `kanzleiAkteurTx(tx, session, { mandantId? })`,
 `kanzleiMandantenListeTx(tx, session)`, `portalAkteurTx(tx, session)`; sie
 nehmen eine bereits geprüfte Sitzung und eine Tenant-Transaktion.
 
-| Claim     | Quelle in der kanzleikonsole                                                                                                | Begründung                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| --------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `knd`     | `KANZLEI` für Staff-Sitzungen, `MANDANT` für Portal-Sitzungen                                                               | Art der Sitzung, nicht wählbar.                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `tnt`     | `session.user.tenantId`, Person/Kontakt muss in genau diesem Tenant existieren                                              | Tenant-Wechsel oder fremde Personen ergeben keine Bestätigung (Abfrage mit Tenant-Filter und RLS).                                                                                                                                                                                                                                                                                                                                          |
-| `sub`     | StaffUser-ID bzw. ClientContact-ID der Sitzung                                                                              | Personen-IDs der kanzleikonsole (ADR §5).                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `nam`     | `fullName` frisch aus der DB, mit der Zeichenregel des Vertrags bereinigt (TCMS s8), getrimmt, höchstens 200 Zeichen        | Anzeigename zum Zeitpunkt der Anfrage (Audit im TCMS); leer → keine Bestätigung.                                                                                                                                                                                                                                                                                                                                                            |
-| `rol.adm` | `isStaffAdmin(session)`: Rolle `ADMIN` oder `PARTNER`                                                                       | Die kanzleikonsole behandelt beide identisch als Kanzleileitung (alle Einzelrechte, Zugriff auf alle Mandanten, Schreiben an jedem Mandanten: `hasStaffPermission`, `canAccessClientTx`, `canWriteClientTx`); ADR §3.2 nennt „Admin/Partner“. `kannBearbeiten` im TCMS (`adm` oder `cli.bt` oder `cli.hb`) gewährt damit höchstens, was `canWriteClientTx` gewährt. Nur `ADMIN` wäre strenger als die eigene Regel und sperrte Partner aus. |
-| `rol.bt`  | `StaffUser.isProfessional` frisch aus der DB                                                                                | Berufsträgereigenschaft der Person; Voraussetzung jeder §-153-Würdigung im TCMS.                                                                                                                                                                                                                                                                                                                                                            |
-| `cli`     | nur wenn `canStaffAccessClientTx` (gemeinsame Policy ACCESS-CLIENT-MODE-001) den Zugriff erlaubt                            | OPEN/RESTRICTED/vertraulich wie überall; frische Rollen, Mandant muss im Tenant existieren (auch für Admins). Ohne Zugriff: keine Bestätigung, kein Aufruf.                                                                                                                                                                                                                                                                                 |
-| `cli.bt`  | `canStaffReviewGwgTx`: Zuordnung `BERUFSTRAEGER` und Person aktiv, `isProfessional`, mit Rolle                              | „Zuständige Berufsträgerin“ nach aktuellem Stand; eine Zuordnung ohne (noch gültige) Qualifikation bleibt Zugriff, aber nicht `bt`.                                                                                                                                                                                                                                                                                                         |
-| `cli.hb`  | Zuordnung `HAUPTBEARBEITER` (`ClientResponsibility`)                                                                        | Hauptbearbeitung; `VERTRETER`/`FACHLICH` zählen nicht (wie in `canWriteClientTx`).                                                                                                                                                                                                                                                                                                                                                          |
-| Liste     | `accessibleClientsWhereFor` (höchstens 5 000), `bt`/`hb` wie oben je Mandant                                                | Für Portfolio/Arbeitskorb im Body, über `req.b` gebunden; mehr Mandanten → keine Bestätigung statt stiller Kürzung. Ein Differenztest hält Liste, `bt`, `hb` deckungsgleich mit den Einzelprüfungen.                                                                                                                                                                                                                                        |
-| Portal    | `findPortalProfilesForContactTx`: aktiver Kontakt, Mandant zugelassen, nicht anonymisiert, Mandat aktiv, E-Mail der Sitzung | `cli.id` = Mandant der Portal-Sitzung, `bt`/`hb` immer `false` (Vertrag).                                                                                                                                                                                                                                                                                                                                                                   |
+| Claim     | Quelle in der kanzleikonsole                                                                                         | Begründung                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| --------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `knd`     | `KANZLEI` für Staff-Sitzungen, `MANDANT` für Portal-Sitzungen                                                        | Art der Sitzung, nicht wählbar.                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `tnt`     | `session.user.tenantId`, Person/Kontakt muss in genau diesem Tenant existieren                                       | Tenant-Wechsel oder fremde Personen ergeben keine Bestätigung (Abfrage mit Tenant-Filter und RLS).                                                                                                                                                                                                                                                                                                                                          |
+| `sub`     | StaffUser-ID bzw. ClientContact-ID der Sitzung                                                                       | Personen-IDs der kanzleikonsole (ADR §5).                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `nam`     | `fullName` frisch aus der DB, mit der Zeichenregel des Vertrags bereinigt (TCMS s8), getrimmt, höchstens 200 Zeichen | Anzeigename zum Zeitpunkt der Anfrage (Audit im TCMS); leer → keine Bestätigung.                                                                                                                                                                                                                                                                                                                                                            |
+| `rol.adm` | `isStaffAdmin(session)`: Rolle `ADMIN` oder `PARTNER`                                                                | Die kanzleikonsole behandelt beide identisch als Kanzleileitung (alle Einzelrechte, Zugriff auf alle Mandanten, Schreiben an jedem Mandanten: `hasStaffPermission`, `canAccessClientTx`, `canWriteClientTx`); ADR §3.2 nennt „Admin/Partner“. `kannBearbeiten` im TCMS (`adm` oder `cli.bt` oder `cli.hb`) gewährt damit höchstens, was `canWriteClientTx` gewährt. Nur `ADMIN` wäre strenger als die eigene Regel und sperrte Partner aus. |
+| `rol.bt`  | `StaffUser.isProfessional` frisch aus der DB                                                                         | Berufsträgereigenschaft der Person; Voraussetzung jeder §-153-Würdigung im TCMS.                                                                                                                                                                                                                                                                                                                                                            |
+| `cli`     | nur wenn `canStaffAccessClientTx` (gemeinsame Policy ACCESS-CLIENT-MODE-001) den Zugriff erlaubt                     | OPEN/RESTRICTED/vertraulich wie überall; frische Rollen, Mandant muss im Tenant existieren (auch für Admins). Ohne Zugriff: keine Bestätigung, kein Aufruf.                                                                                                                                                                                                                                                                                 |
+| `cli.bt`  | `canStaffReviewGwgTx`: Zuordnung `BERUFSTRAEGER` und Person aktiv, `isProfessional`, mit Rolle                       | „Zuständige Berufsträgerin“ nach aktuellem Stand; eine Zuordnung ohne (noch gültige) Qualifikation bleibt Zugriff, aber nicht `bt`.                                                                                                                                                                                                                                                                                                         |
+| `cli.hb`  | Zuordnung `HAUPTBEARBEITER` (`ClientResponsibility`)                                                                 | Hauptbearbeitung; `VERTRETER`/`FACHLICH` zählen nicht (wie in `canWriteClientTx`).                                                                                                                                                                                                                                                                                                                                                          |
+| Liste     | `accessibleClientsWhereFor` (höchstens 5 000), `bt`/`hb` wie oben je Mandant                                         | Für Portfolio/Arbeitskorb im Body, über `req.b` gebunden; mehr Mandanten → keine Bestätigung statt stiller Kürzung. Ein Differenztest hält Liste, `bt`, `hb` deckungsgleich mit den Einzelprüfungen.                                                                                                                                                                                                                                        |
+| Portal    | `findPortalProfilesTx`: aktiver Kontakt, Mandant zugelassen, nicht anonymisiert, Mandat aktiv, E-Mail der Sitzung    | `cli.id` = Mandant der Portal-Sitzung, `bt`/`hb` immer `false` (Vertrag).                                                                                                                                                                                                                                                                                                                                                                   |
 
 Keine Bestätigung (`TcmsAkteurVerweigert`, UI-Meldung „Kein Zugriff auf das
 Tax-CMS.“, Grund nur als Eigenschaft) bei: ungültiger oder abgelaufener
@@ -258,7 +265,7 @@ Fehlversuche Dritter einer angemeldeten Person das TCMS sperren.
 - **Modulbereich und Navigation (Stufe 3):** Bereich `tcms` im
   Modul-Register (`apps/web/src/lib/module-registry.ts`) mit `/staff/tcms`,
   `/staff/clients/[id]/tcms` und `/portal/tcms` (Layout-Gate und
-  `requireModulePage`: Modul aus → 404). Die Einträge „Tax-CMS“ in der
+  `requireStaffModulePage`/`requirePortalModulePage`: Modul aus → 404). Die Einträge „Tax-CMS“ in der
   Seitenleiste (Staff: Gruppe Mandatsarbeit, Portal: Zusammenarbeit),
   „Tax-CMS-Arbeitskorb“ (Mandatsarbeit), „Tax-CMS-Audit“ (Administration,
   nur Admin/Partner) und der Reiter der Mandantenakte erscheinen zusätzlich
@@ -289,7 +296,8 @@ gegen eine laufende TCMS-API: Health mit dem Vertragsstand der Kopie; signierter
 „Anna Muster“, UUIDs aus `packages/db/seeds/demo.ts` des TCMS); `POST
 /v1/portfolio` mit Mandantenliste im Body; eine Query mit Umlauten und
 Sonderzeichen (400 statt 401 belegt die Bindung, weil der Dienst die
-Bestätigung vor der Query prüft); Portal-Endpunkt mit Portal-Akteur; jeder
+Bestätigung vor der Query prüft); Portal-Endpunkt mit Portal-Akteur und dem Zugang
+des Portals; jeder
 GET-Endpunkt des Registers, der nur den Mandanten als Parameter braucht, über
 `client.rufe` (jede Erfolgsantwort gegen das `antwortSchema` des Registers,
 fachliche Abweisungen über das `FehlerSchema`). Negativ:
@@ -297,7 +305,10 @@ falscher Schlüssel, unbekannte kid und falsches Token (401), fremder Mandant
 (404), `cli` ≠ Mandant im Pfad (404), Portal-Akteur auf Kanzlei-Endpunkt
 (404), Body nach der Signatur verändert (401), Replay derselben Bestätigung
 (401 mit `Connection: close`), Größenlimit gegen eine echte Antwort und gegen
-einen lokalen Testserver (8 MiB).
+einen lokalen Testserver (8 MiB). Mit `ZUGANG_NICHT_ZUGELASSEN` (403) enden: eine
+Kanzleiperson oder der Systemakteur mit dem Schlüssel des Portals, ein Kontakt mit dem
+Schlüssel der Kanzlei, Token und Schlüssel verschiedener Aufrufer und
+`/v1/health` mit dem Token des Portals.
 
 Mit Docker genügt ein Aufruf; er baut den Dienst aus dem vendorten Commit,
 spielt die Demodaten ein und räumt danach auf. Ein zweites Argument wählt einen
@@ -324,17 +335,22 @@ pnpm install --frozen-lockfile && pnpm db:generate
 # Code-Schlüssel startet der Dienst nicht (TCMS s8); Werte nie ausgeben.
 pnpm env:lokal
 bash /home/claude/work/tcms-mkdb.sh tcms_kkct /home/claude/wt/tcms-kkct
-# Schlüsselpaar: Ausgabe in eine Datei mit Modus 600, nie ins Terminal-Log.
-umask 077 && node scripts/akteur-schluessel.mjs --kid kk-vertrag > ~/kkct-schluessel.txt
+# Je Aufrufer ein Schlüsselpaar: Ausgabe in Dateien mit Modus 600, nie ins Terminal-Log.
+umask 077
+node scripts/akteur-schluessel.mjs --aufrufer kanzlei --arten KANZLEI+SYSTEM --kid kk-vertrag > ~/kkct-kanzlei.txt
+node scripts/akteur-schluessel.mjs --aufrufer portal --arten MANDANT --kid kk-vertrag-portal > ~/kkct-portal.txt
 # API auf freiem Port (Token zufällig, z. B. openssl rand -base64 48); den
 # Code-Schlüssel liest der Dienst aus der .env von `pnpm env:lokal`:
-TCMS_SERVICE_TOKENS=<token> TCMS_ACTOR_PUBLIC_KEYS=<kid>=<spki> \
+TCMS_SERVICE_TOKENS=kanzlei:<token>,portal:<token> \
+  TCMS_ACTOR_PUBLIC_KEYS=<Eintrag kanzlei>,<Eintrag portal> \
   DATABASE_URL=postgresql://tcms_app:<passwort>@127.0.0.1:55432/tcms_kkct \
   HOST=127.0.0.1 PORT=<port> node_modules/.bin/tsx --env-file=.env apps/api/src/server.ts
 # Vertragstest in der kanzleikonsole:
 cd <kanzleikonsole>/packages/tcms-client
 TCMS_CONTRACT_TESTS=1 TCMS_URL=http://127.0.0.1:<port> TCMS_SERVICE_TOKEN=<token> \
-  TCMS_ACTOR_PRIVATE_KEY=<pkcs8> TCMS_ACTOR_KEY_ID=<kid> pnpm test:contract
+  TCMS_ACTOR_PRIVATE_KEY=<pkcs8> TCMS_ACTOR_KEY_ID=<kid> \
+  TCMS_VERTRAG_PORTAL_TOKEN=<token> TCMS_VERTRAG_PORTAL_SCHLUESSEL=<pkcs8> \
+  TCMS_VERTRAG_PORTAL_KID=<kid> pnpm test:contract
 ```
 
 Ab TCMS s8 startet der Dienst ohne gültigen `TCMS_CODE_SCHLUESSEL` nicht
@@ -356,15 +372,15 @@ Fundament für alle Seiten und Aktionen; Anleitung mit Beispielen im
 [Leitfaden Tax-CMS-Oberflächen](tcms-oberflaechen.md), fachliche Regeln
 TCMS-AKTEUR-001 und TCMS-DIENST-001 (ungeprüfte Entwürfe).
 
-| Baustein                                             | Aufgabe                                                                                                                                                                                                                            |
-| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server/tcms/seite.ts`                               | Einstiege `tcmsMandantSeite(id)`, `tcmsKanzleiSeite()`, `tcmsAdminSeite()`, `tcmsPortalSeite()`; Lesen mit `tcmsLesen`/`tcmsLesenOptional` (Akteur, Mandant und Mandantenliste aus der Seite), `tcmsTenantLesen`, `tcmsNamenLesen` |
-| `server/tcms/aktion.ts`                              | `tcmsKanzleiAktion`/`tcmsPortalAktion`: Gate mit Modul `tcms`, eine Tenant-Transaktion für Aktivierung, Akteur und `vorbereiten`, Dienstaufruf außerhalb, feste Fehlerabbildung, Revalidierung nur des TCMS-Bereichs               |
-| `server/tcms/route.ts`                               | Route-Handler-Einstiege `tcmsMandantRoute(id)`, `tcmsPortalRoute()` für Datei-Abrufe (Prüfkette wie die Seiten, feste JSON-Antworten); `tcmsRouteLesen` nur für GET mit Mandant im Pfad (Leitfaden, Abschnitt 11)                  |
-| `server/tcms/zustand.ts`                             | einzige Abbildung von Fehlern auf Seitenzustände und `ActionResult` mit festen Texten (`TCMS_SEITEN_TEXTE`, `TCMS_KEIN_RECHT`, `TCMS_AKTION_TEXTE`); Protokoll ohne Inhalte des Dienstes                                           |
-| `server/tcms/namen.ts`, `server/tcms/personen.ts`    | Namen zu Personen-IDs nur aus dem Tenant bzw. vom Mandanten; Personen aus Formularen gegen den Mandanten prüfen (`TcmsPersonUnzulaessig` als Feldfehler)                                                                           |
-| `server/tcms/mandant.ts`, `server/tcms/portfolio.ts` | Mandantenanker (Name, Rechtsform, DATEV-Nr.) aus der kanzleikonsole; Portfolio-Zeilen mit Namen und Zuständigkeit aus der Mandantenliste                                                                                           |
-| `components/tcms/*`                                  | gemeinsame Anzeige-Bausteine (Zustände, Badges, Phasen, Heatmap, Kopf mit Stichtag, Unternavigation mit 14 Bereichen, Pflichthinweis), Tokens der kanzleikonsole, Labels aus `@taxtronik/tcms-domain`                              |
+| Baustein                                             | Aufgabe                                                                                                                                                                                                                                                            |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `server/tcms/seite.ts`                               | Einstiege `tcmsMandantSeite(id)`, `tcmsKanzleiSeite()`, `tcmsAdminSeite()`, im Portal `tcmsPortalSeite()` aus `portal-seite.ts`; Lesen mit `tcmsLesen`/`tcmsLesenOptional` (Akteur, Mandant und Mandantenliste aus der Seite), `tcmsTenantLesen`, `tcmsNamenLesen` |
+| `server/tcms/aktion.ts`                              | `tcmsKanzleiAktion`, im Portal `tcmsPortalAktion` aus `portal-aktion.ts`: Gate mit Modul `tcms`, eine Tenant-Transaktion für Aktivierung, Akteur und `vorbereiten`, Dienstaufruf außerhalb, feste Fehlerabbildung, Revalidierung nur des TCMS-Bereichs             |
+| `server/tcms/route.ts`                               | Route-Handler-Einstiege `tcmsMandantRoute(id)`, im Portal `tcmsPortalRoute()` aus `portal-route.ts`, für Datei-Abrufe (Prüfkette wie die Seiten, feste JSON-Antworten); `tcmsRouteLesen` nur für GET mit Mandant im Pfad (Leitfaden, Abschnitt 11)                 |
+| `server/tcms/zustand.ts`                             | einzige Abbildung von Fehlern auf Seitenzustände und `ActionResult` mit festen Texten (`TCMS_SEITEN_TEXTE`, `TCMS_KEIN_RECHT`, `TCMS_AKTION_TEXTE`); Protokoll ohne Inhalte des Dienstes                                                                           |
+| `server/tcms/namen.ts`, `server/tcms/personen.ts`    | Namen zu Personen-IDs nur aus dem Tenant bzw. vom Mandanten; Personen aus Formularen gegen den Mandanten prüfen (`TcmsPersonUnzulaessig` als Feldfehler)                                                                                                           |
+| `server/tcms/mandant.ts`, `server/tcms/portfolio.ts` | Mandantenanker (Name, Rechtsform, DATEV-Nr.) aus der kanzleikonsole; Portfolio-Zeilen mit Namen und Zuständigkeit aus der Mandantenliste                                                                                                                           |
+| `components/tcms/*`                                  | gemeinsame Anzeige-Bausteine (Zustände, Badges, Phasen, Heatmap, Kopf mit Stichtag, Unternavigation mit 14 Bereichen, Pflichthinweis), Tokens der kanzleikonsole, Labels aus `@taxtronik/tcms-domain`                                                              |
 
 **Seiten.** Unter `/staff/clients/[id]/tcms` das Cockpit (mit „Mandant im
 Tax-CMS anlegen“ bzw. „Stammdaten übernehmen“) und die 13 Bereiche der
@@ -382,8 +398,10 @@ Datei-Abrufe laufen über Route Handler unter `/api/staff/…/tcms/…` und
 - Jede Seite beginnt mit genau einem Einstieg; `requireClientPageAccess`
   läuft im Mandanten-Einstieg als erster Aufruf. Die Guards
   `client-page-authz`, `module-page-guard` und `staff-page-authz` erkennen die
-  Einstiege nur als Import aus `@/server/tcms/seite`, `server-action-authz` und
-  `server-action-style` die Aktions-Helfer nur aus `@/server/tcms/aktion`.
+  Einstiege nur als Import aus `@/server/tcms/seite` bzw. `portal-seite`,
+  `server-action-authz` und `server-action-style` die Aktions-Helfer nur aus
+  `@/server/tcms/aktion` bzw. `portal-aktion`. Portal-Einstiege laden die Dateien
+  der Kanzlei nicht (`portal-importgrenze.test.ts`).
 - Der Mandant eines Aufrufs stammt nur aus der geprüften Seite bzw. dem
   gebundenen Aktionsargument (Kanzlei) oder der Sitzung (Portal); eine Seite
   oder Aktion kann `mandantId`, Akteur und Mandantenliste nicht
@@ -444,7 +462,7 @@ Mitteilung verlängert):
    `tcms_nachricht_zustellung` (eindeutig je Tenant und Nachrichten-ID) sperren
    bzw. mit `ON CONFLICT DO NOTHING` anlegen, Empfänger prüfen, einplanen.
 3. Nach dem Commit melden – „zugestellt“ erst, wenn zugestellt ist
-   (kk-tcms-s11, Zustandsmaschine unten): angenommen →
+   (Zustandsmaschine unten): angenommen →
    `POST /v1/nachrichten/:id/zugestellt`, gescheitert bzw. unzustellbar →
    `POST /v1/nachrichten/:id/unzustellbar` mit `{ grund }` (TCMS s6). 404 und
    409 (dort bereits zugestellt bzw. unzustellbar, auch mit anderem Grund)
@@ -453,7 +471,7 @@ Mitteilung verlängert):
    Meldungen eines Laufs zusammen 60 Sekunden gedauert
    (`TCMS_MELDEZEIT_JE_LAUF_MS`), plant der Lauf nur noch ein; die übrigen
    Meldungen folgen im nächsten.
-4. Nachführen (kk-tcms-s11): Nach dem Abruf geht der Lauf die übrigen
+4. Nachführen: Nach dem Abruf geht der Lauf die übrigen
    Zeilen ohne Meldung durch (höchstens 50, am längsten nicht geprüfte zuerst,
    damit dauerhaft offene die übrigen nicht verdrängen): Eine eingeplante
    Mail übernimmt den Endstatus ihres Versandauftrags, eine abgeschlossene
@@ -486,7 +504,7 @@ inaktiv bzw. unbestätigt → `KONTAKT_INAKTIV`/`KONTAKT_UNBESTAETIGT`, Adresse
 ohne zustellbare Form → `KONTAKT_OHNE_EMAIL`, fremd →
 `KONTAKT_ANDERER_MANDANT`, Mandat inaktiv → `MANDANT_INAKTIV`, sonst
 `VERSAND_VERWORFEN`). Ob der Empfänger noch aktiven Portalzugang hat, prüft die
-Aktualitätsprüfung seit kk-tcms-fix5 mit derselben Regel wie die Einplanung
+Aktualitätsprüfung mit derselben Regel wie die Einplanung
 (`@taxtronik/db/portal-zugang`: Mandant, Kontakt, Adressform, Anmeldung) und
 verlangt zusätzlich, dass die Adresse noch die des Auftrags ist. Die Mail-Outbox entfernt Inhalt und Code bei jedem
 Endstatus unverändert (`mail_outbox_tcms_content_check`).
@@ -546,12 +564,12 @@ Grund idempotent an).
 | `KONTAKT_UNBESTAETIGT`, `KONTAKT_INAKTIV`, `KONTAKT_OHNE_EMAIL`                                             | `KEIN_PORTALZUGANG`    |
 | `KONTAKT_UNBEKANNT`, `KONTAKT_ANDERER_MANDANT`, `PERSON_UNBEKANNT`, `PERSON_INAKTIV`, `PERSON_OHNE_ZUGRIFF` | `EMPFAENGER_UNGUELTIG` |
 | `MANDANT_UNBEKANNT`, `MANDANT_INAKTIV`                                                                      | `SONSTIGES`            |
-| `VERSAND_GESCHEITERT`, `VERSAND_UNKLAR`, `VERSAND_VERWORFEN`, `AUFTRAG_FEHLT` (kk-tcms-s11)                 | `SONSTIGES`            |
+| `VERSAND_GESCHEITERT`, `VERSAND_UNKLAR`, `VERSAND_VERWORFEN`, `AUFTRAG_FEHLT`                               | `SONSTIGES`            |
 
 Das Tax-CMS zeigt den Zustellstatus an Freigabenhistorie, Beschreibung und
 Risikoakzeptanz; die kanzleikonsole bietet dort die Neuadressierung an
 (`components/tcms/zustellung.tsx`, „Nachricht zugestellt (vom Mailserver
-angenommen)“). „Zugestellt“ heißt seit kk-tcms-s11: Der Mailserver des
+angenommen)“). „Zugestellt“ heißt: Der Mailserver des
 Anbieters hat die Mail angenommen (bzw. der Hinweis an die Kanzleiperson ist
 angelegt); bis dahin bleibt die Mitteilung im Tax-CMS offen, jeder andere
 Endstatus des Versandauftrags wird als unzustellbar gemeldet.
@@ -561,7 +579,7 @@ Fehlerklasse des Clients (Status, Code, Request-ID); nie Code, Text, Betreff, Ti
 Personen-IDs. Gemeldete Zustellzeilen (und lange nicht mehr gesehene
 zurückgestellte) löscht der Job nach 30 Tagen.
 
-**Meldevorgänge des Portals (kk-tcms-s10nach, TCMS s10).** Zu Beginn jedes
+**Meldevorgänge des Portals (TCMS s10).** Zu Beginn jedes
 Laufs – vor der Prüfung, ob das Tax-CMS konfiguriert ist – löscht der Job
 tenantübergreifend (Owner) die Meldevorgänge einer Portal-Meldung
 (`tcms_portal_report`), deren Wiederholungsfenster abgelaufen ist: gesendet

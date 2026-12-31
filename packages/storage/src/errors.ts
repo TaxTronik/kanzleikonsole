@@ -47,3 +47,19 @@ export class UploadRejectedError extends Error {
     this.name = 'UploadRejectedError';
   }
 }
+
+const MISSING_OBJECT_NAMES: ReadonlySet<string> = new Set([
+  'NoSuchKey',
+  'NoSuchVersion',
+  'NotFound',
+]);
+
+/** HTTP-Status, mit dem der Objektspeicher einen Aufruf abgelehnt hat; ohne Antwort `undefined`. */
+export function storeResponseStatus(error: unknown): number | undefined {
+  return (error as { $metadata?: { httpStatusCode?: number } } | null)?.$metadata?.httpStatusCode;
+}
+
+/** So meldet der Objektspeicher, dass es genau dieses Objekt nicht (mehr) gibt (404). */
+export function isMissingObject(error: unknown): boolean {
+  return error instanceof Error && MISSING_OBJECT_NAMES.has(error.name);
+}

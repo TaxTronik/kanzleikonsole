@@ -27,6 +27,7 @@ const HEUTE_WIE = {
 } as const;
 
 const ohne = (rechte: string, weg = '') => [...rechte].filter((r) => !weg.includes(r)).join('');
+const gemeinsam = (a: string, b: string) => [...a].filter((r) => b.includes(r)).join('');
 const vereint = (...rechte: string[]) =>
   [...'rawd'].filter((recht) => rechte.some((menge) => menge.includes(recht))).join('');
 
@@ -43,33 +44,14 @@ const plus = (ziel: Schutzbild, mehr: Schutzbild): Schutzbild =>
 export const mandantentabellen = (): string[] =>
   Object.keys(SCHUTZKLASSEN).filter((tabelle) => SCHUTZKLASSEN[tabelle]![0] === 'MANDANT');
 
-/**
- * Konten, für die das Ziel an Tabellen der ganzen Kanzlei nichts festlegt: Ob die
- * Datenbank dort auch Prüferkonten und inaktive Konten ausschließt, ist offen. Sie
- * dürfen nur nicht mehr als `fremd` und `kontaktFremd`.
- */
-const offenGelassen = (tabelle: string): boolean =>
-  ['KANZLEI', 'GLOBAL'].includes(SCHUTZKLASSEN[tabelle]![0]);
-
-/** Trennt vom gemessenen Bild ab, was das Ziel offen lässt, und nennt dort zu weite Rechte. */
-export function gemessen(tabelle: string, bild: Schutzbild): [Schutzbild, string[]] {
-  if (!offenGelassen(tabelle)) return [bild, []];
-  const offen = { pruefer: 'fremd', gesperrt: 'fremd', kontaktGesperrt: 'kontaktFremd' } as const;
-  const zuweit = Object.entries(offen).filter(
-    ([person, bezug]) => ohne(bild[person as Person], bild[bezug]) !== '',
-  );
-  return [{ ...bild, pruefer: '', gesperrt: '', kontaktGesperrt: '' }, zuweit.map(([p]) => p)];
-}
-
 /** Ziel an der Zeile des vertraulichen Mandanten. */
 export function ziel(tabelle: string): Schutzbild {
   const [klasse, kanzlei, portal = '', einzeln = {}] = SCHUTZKLASSEN[tabelle]!;
   const [leitung, zustaendig = leitung, system = leitung] = kanzlei.split('/') as [string];
   const alle = klasse === 'KANZLEI' || klasse === 'GLOBAL';
-  const global = klasse === 'GLOBAL' ? 'r' : '';
   const fremd = einzeln.fremd ?? (alle ? zustaendig : '');
-  // Diese Person hat Zugriff, die Zeile stammt aber nicht von ihr: wie die Leitung.
-  const zugeordnet = klasse === 'MANDANT' ? leitung : alle ? fremd : '';
+  // Diese Person hat Zugriff, die Zeile stammt aber nicht von ihr und sie leitet nicht.
+  const zugeordnet = klasse === 'MANDANT' ? gemeinsam(leitung, zustaendig) : alle ? fremd : '';
   return ergaenzt(
     {
       leitung,
@@ -80,8 +62,7 @@ export function ziel(tabelle: string): Schutzbild {
       kontakt: portal,
       kontaktFremd: alle ? portal : '',
       kontaktZweitprofil: alle ? portal : '',
-      andereKanzlei: global,
-      ohneKontext: global,
+      andereKanzlei: klasse === 'GLOBAL' ? 'r' : '',
       ...einzeln,
     },
     ZIEL_WIE,
@@ -90,16 +71,14 @@ export function ziel(tabelle: string): Schutzbild {
 
 const mehr = (tabelle: string): Schutzbild => ergaenzt(ABWEICHUNGEN[tabelle] ?? {}, HEUTE_WIE);
 
-const ohneOffene = (tabelle: string, bild: Schutzbild): Schutzbild => gemessen(tabelle, bild)[0];
-
 export function heute(tabelle: string): Schutzbild {
-  return ohneOffene(tabelle, plus(ziel(tabelle), mehr(tabelle)));
+  return plus(ziel(tabelle), mehr(tabelle));
 }
 
 /**
  * ACCESS-CLIENT-MODE-001: Mit OPEN arbeiten alle Mitarbeitenden daran, mit RESTRICTED nur
  * Zuständige und Leitung. Eigene Vorgänge kann dort niemand außer `fremd` haben, deshalb
- * gelten sonst die Rechte der Leitung.
+ * gelten sonst nur die Rechte, die Leitung und Zuständige gemeinsam haben.
  */
 export function heuteAmOffenen(
   tabelle: string,
@@ -108,7 +87,10 @@ export function heuteAmOffenen(
   const soll = ziel(tabelle);
   const zuviel = mehr(tabelle);
   const offen = modus === 'OPEN';
-  const ohneZuordnung = vereint(offen ? soll.leitung : '', zuviel.fremd);
+  const ohneZuordnung = vereint(
+    offen ? gemeinsam(soll.leitung, soll.zustaendig) : '',
+    zuviel.fremd,
+  );
   return {
     leitung: vereint(soll.leitung, zuviel.leitung),
     zustaendig: ohneZuordnung,
@@ -120,8 +102,8 @@ export function heuteAmOffenen(
   };
 }
 
-export const heuteAnSonderzeile = ({ tabelle, ziel: soll, mehr: zuviel = {} }: Sonderzeile) =>
-  ohneOffene(tabelle, plus(ergaenzt(soll, ZIEL_WIE), ergaenzt(zuviel, HEUTE_WIE)));
+export const heuteAnSonderzeile = ({ ziel: soll, mehr: zuviel = {} }: Sonderzeile) =>
+  plus(ergaenzt(soll, ZIEL_WIE), ergaenzt(zuviel, HEUTE_WIE));
 
 /** Abweichungen, die das Ziel ohnehin erlaubt, als `tabelle.person`. */
 export function ueberfluessigeAbweichungen(sonderzeilen: readonly Sonderzeile[]): string[] {

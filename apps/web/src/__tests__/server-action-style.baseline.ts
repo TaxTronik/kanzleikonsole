@@ -18,11 +18,11 @@ export const PUBLIC_ACTION_ENTRY_POINTS: Readonly<Record<string, string>> = {
     'Magic-Link-Login des Portals: etabliert erst die Identität, es gibt keine Session zu prüfen.',
   'app/staff/(auth)/login/actions.ts':
     'Passwort-, TOTP- und Hardware-Login: etabliert erst die Identität, es gibt keine Session zu prüfen.',
-  'app/staff/(protected)/poa/sign-actions.ts::loadPoaForSigning':
+  'app/poa/sign/actions.ts::loadPoaForSigning':
     'Öffentlicher Vollmacht-Signaturflow: Lookup über den Hash des rawToken, rate-limitiert, ohne Session.',
-  'app/staff/(protected)/poa/sign-actions.ts::requestSigningOtpAction':
+  'app/poa/sign/actions.ts::requestSigningOtpAction':
     'Öffentlicher Vollmacht-Signaturflow: autorisiert über Besitz des rawToken, ohne Session.',
-  'app/staff/(protected)/poa/sign-actions.ts::signPoaAction':
+  'app/poa/sign/actions.ts::signPoaAction':
     'Öffentlicher Vollmacht-Signaturflow: autorisiert über rawToken und OTP, ohne Session.',
 };
 
@@ -38,15 +38,15 @@ export const HANDWRITTEN_ACTION_BASELINE: Readonly<
     actions: 4,
     reason:
       'Gastzugang des Arbeitnehmers: keine Staff-/Portal-Sitzung, autorisiert über die ' +
-      'Capability-Session (guardPayrollEmployee*, withPayrollCapability); payrollAction nutzt ' +
+      'Capability-Session (guardPayrollEmployee*, withEmptyContext); payrollAction nutzt ' +
       'dasselbe Lohn-Fehler-Mapping (payrollActionError) und Revalidate wie die Bausteine.',
   },
   'app/portal/(protected)/profile-actions.ts': {
     actions: 1,
     reason:
       'switchPortalProfileAction: Navigations-Action ohne Ergebnis-Kanal (form action) — jeder ' +
-      'Ausgang ist eine Weiterleitung (Login, Dashboard, Rücksprung); der Wechsel schreibt das ' +
-      'Session-Cookie. Kein ActionResult-Vertrag.',
+      'Ausgang ist eine Weiterleitung (Login, Dashboard, Rücksprung); der Wechsel schreibt die ' +
+      'Sitzung in der Datenbank. Kein ActionResult-Vertrag.',
   },
   'app/staff/(protected)/clients/[id]/subsumtion/actions.ts': { actions: 14, reason: SUBSUMTION },
   'app/staff/(protected)/clients/[id]/subsumtion/norm-actions.ts': {
@@ -88,20 +88,10 @@ export const HANDWRITTEN_ACTION_BASELINE: Readonly<
 export const HAND_FILLED_AUDIT_BASELINE: Readonly<
   Record<string, { calls: number; reason: string }>
 > = {
-  'app/gwg-onboarding/actions.ts': {
-    calls: 3,
-    reason:
-      'Öffentlicher GwG-Onboarding-Flow ohne Sitzung: Akteur ist der Kontakt des Einladungs-Tokens (actorId null).',
-  },
   'app/portal/(protected)/forms/[id]/actions.ts': {
     calls: 2,
     reason:
       'discardOpenFormUploadTx: Helfer erhält Mandant und Kontakt als Parameter (kein Gate-Kontext im Helfer).',
-  },
-  'app/portal/(protected)/profile-actions.ts': {
-    calls: 1,
-    reason:
-      'switchPortalProfileAction: Akteur ist die Sitzung vor dem Profilwechsel (Navigations-Action ohne Gate-Kontext).',
   },
   'app/staff/(auth)/login/actions.ts': {
     calls: 1,
@@ -111,17 +101,6 @@ export const HAND_FILLED_AUDIT_BASELINE: Readonly<
     calls: 2,
     reason:
       'finalizeInvoiceSendTx/cancelOriginalAfterDeliveredStornoTx: Helfer erhalten Mandant und Mitarbeiter als Parameter.',
-  },
-  'app/staff/(protected)/poa/sign-actions.ts': {
-    calls: 1,
-    reason:
-      'signPoaAction: öffentlicher Signaturflow ohne Sitzung — Akteur ist der Unterzeichner-Kontakt ' +
-      '(CLIENT_CONTACT, ohne Kontakt SYSTEM), Mandant aus dem Token-Lookup; kein Gate-Kontext.',
-  },
-  'server/actions/accessible-display.ts': {
-    calls: 1,
-    reason:
-      'updateOptions: gemeinsamer Helfer beider Oberflächen; Akteur als Parameter, actorType aus der Oberfläche.',
   },
 };
 

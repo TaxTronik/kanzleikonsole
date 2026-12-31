@@ -3,7 +3,9 @@
 import { useRef, useState, useTransition, type ReactNode, type ChangeEvent } from 'react';
 import { FileText, Upload, X } from 'lucide-react';
 import type { FormFieldType } from '@prisma/client';
+import type { DocumentVersionReadiness } from '@taxtronik/db/document-version-ready';
 import { fmtTimeMedium } from '@/lib/fmt';
+import { ScanState } from '@/components/scan-state';
 import { confirmDialog } from '@/components/ui/modal';
 import { Betragsfeld } from '@/components/ui/betragsfeld';
 import { alsEingabe, alsZahltext } from '@/lib/betrag';
@@ -58,11 +60,14 @@ export function PortalFormFiller({
   initialAnswers,
   revision,
   fields,
+  fileStates,
 }: {
   submissionId: string;
   submitted: boolean;
   requestClosed: boolean;
   initialAnswers: Record<string, unknown>;
+  /** Virenprüfung je Dokument; ein eben erst hochgeladenes fehlt noch. */
+  fileStates: Record<string, DocumentVersionReadiness>;
   /** Stand von `initialAnswers` (`answersRevision`). */
   revision: string;
   fields: FieldDef[];
@@ -207,6 +212,7 @@ export function PortalFormFiller({
               submitted || requestClosed,
               submissionId,
               helpId,
+              fileStates,
             )}
           </div>
         );
@@ -255,7 +261,8 @@ function renderField(
   set: (next: AnswerValue) => void,
   disabled: boolean,
   submissionId: string,
-  helpId?: string,
+  helpId: string | undefined,
+  fileStates: Record<string, DocumentVersionReadiness>,
 ): ReactNode {
   const control = { id: f.id, 'aria-describedby': helpId };
   switch (f.type) {
@@ -373,6 +380,7 @@ function renderField(
           fieldKey={f.key}
           submissionId={submissionId}
           value={v as FileAnswer | null}
+          fileStates={fileStates}
           set={set}
           disabled={disabled}
         />
@@ -392,6 +400,7 @@ function FileUploadField({
   fieldKey,
   submissionId,
   value,
+  fileStates,
   set,
   disabled,
 }: {
@@ -400,6 +409,7 @@ function FileUploadField({
   fieldKey: string;
   submissionId: string;
   value: FileAnswer | null;
+  fileStates: Record<string, DocumentVersionReadiness>;
   set: (next: AnswerValue) => void;
   disabled: boolean;
 }) {
@@ -459,17 +469,24 @@ function FileUploadField({
   }
 
   if (value && value.documentId) {
+    const scan = fileStates[value.documentId] ?? 'scan_pending';
     return (
       <div className="space-y-1">
         <div className="flex items-center gap-2">
-          <a
-            href={`/api/portal/documents/${value.documentId}/download`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-sm text-brand-700 hover:underline"
-          >
-            <FileText className="h-4 w-4" /> {value.fileName}
-          </a>
+          {scan === 'ready' ? (
+            <a
+              href={`/api/portal/documents/${value.documentId}/download`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-sm text-brand-700 hover:underline"
+            >
+              <FileText className="h-4 w-4" /> {value.fileName}
+            </a>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-sm">
+              <FileText className="h-4 w-4" /> {value.fileName} <ScanState state={scan} />
+            </span>
+          )}
           {!disabled && (
             <button
               type="button"

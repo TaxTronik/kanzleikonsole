@@ -22,7 +22,7 @@ export interface Auftragsgrenzen {
 }
 
 /**
- * Die Speichergrenzen gelten je Datei. Zwei Dateien zugleich passen damit in den
+ * Die Speichergrenzen gelten je Datei. Drei Dateien zugleich passen damit in den
  * Container (mem_limit in docker-compose.app.yml). Uploads sind höchstens 25 MiB
  * groß; ein Beleg bringt zusätzlich die eigene Ergänzung mit.
  */

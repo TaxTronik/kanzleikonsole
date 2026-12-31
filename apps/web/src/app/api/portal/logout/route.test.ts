@@ -2,9 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
 const mocks = vi.hoisted(() => ({
-  portalSessionSubject: vi.fn(),
   portalSignOut: vi.fn(),
-  revokeAllSessions: vi.fn(),
+  endPortalSessions: vi.fn(),
 }));
 
 vi.mock('@taxtronik/config', () => ({
@@ -13,12 +12,12 @@ vi.mock('@taxtronik/config', () => ({
 }));
 
 vi.mock('@/server/auth/portal', () => ({
-  portalSessionSubject: mocks.portalSessionSubject,
   portalSignOut: mocks.portalSignOut,
 }));
 
-vi.mock('@/server/auth/revocation', () => ({
-  revokeAllSessions: mocks.revokeAllSessions,
+vi.mock('@/server/auth/portal-session', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/server/auth/portal-session')>()),
+  endPortalSessions: mocks.endPortalSessions,
 }));
 
 vi.mock('@/server/auth/session-cookie', async (importOriginal) => ({
@@ -47,19 +46,17 @@ function request(fetchSite: string, origin = 'https://portal.example.test'): Nex
 
 describe('POST /api/portal/logout', () => {
   beforeEach(() => {
-    mocks.portalSessionSubject.mockReset();
-    mocks.portalSessionSubject.mockResolvedValue('contact-1');
     mocks.portalSignOut.mockReset();
     mocks.portalSignOut.mockResolvedValue(undefined);
-    mocks.revokeAllSessions.mockReset();
-    mocks.revokeAllSessions.mockResolvedValue(undefined);
+    mocks.endPortalSessions.mockReset();
+    mocks.endPortalSessions.mockResolvedValue(undefined);
   });
 
   it('meldet ab, loescht alle Cookie-Varianten und leitet hosttreu um', async () => {
     const response = await POST(request('same-origin'));
 
     expect(mocks.portalSignOut).toHaveBeenCalledWith({ redirect: false });
-    expect(mocks.revokeAllSessions).toHaveBeenCalledWith('portal', 'contact-1');
+    expect(mocks.endPortalSessions).toHaveBeenCalledOnce();
     expect(response.status).toBe(303);
     expect(response.headers.get('location')).toBe('/portal/login');
     expect(response.headers.get('cache-control')).toBe('no-store');
@@ -84,8 +81,7 @@ describe('POST /api/portal/logout', () => {
     const response = await POST(request('same-site', 'https://attacker.example.test'));
 
     expect(response.status).toBe(403);
-    expect(mocks.portalSessionSubject).not.toHaveBeenCalled();
-    expect(mocks.revokeAllSessions).not.toHaveBeenCalled();
+    expect(mocks.endPortalSessions).not.toHaveBeenCalled();
     expect(mocks.portalSignOut).not.toHaveBeenCalled();
   });
 
@@ -94,12 +90,12 @@ describe('POST /api/portal/logout', () => {
 
     expect(response.status).toBe(303);
     expect(response.headers.get('location')).toBe('/portal/login');
-    expect(mocks.revokeAllSessions).toHaveBeenCalledWith('portal', 'contact-1');
+    expect(mocks.endPortalSessions).toHaveBeenCalledOnce();
     expect(mocks.portalSignOut).toHaveBeenCalledWith({ redirect: false });
   });
 
   it('meldet bei fehlgeschlagenem serverseitigem Widerruf keinen Erfolg', async () => {
-    mocks.revokeAllSessions.mockRejectedValueOnce(new Error('redis down'));
+    mocks.endPortalSessions.mockRejectedValueOnce(new Error('Datenbank nicht erreichbar'));
 
     const response = await POST(request('same-origin'));
 

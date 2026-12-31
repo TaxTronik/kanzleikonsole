@@ -17,8 +17,8 @@ import { hasUnsavedInput } from '@/components/form-saved-values';
  * `savedInput`: die gespeicherten Angaben dieses Formulars, wenn der Stand für einen
  * größeren Datensatz gilt. Sind sie unverändert, folgt er auch bei offenen Eingaben.
  *
- * Das Formular braucht `autoComplete="off"`: Firefox stellt sonst nach dem
- * Neuladen die alten Eingaben zum neuen Stand wieder her.
+ * Das Formular braucht `autoComplete="off"` (setzt `useActionForm`): Der Browser stellt
+ * sonst nach dem Neuladen die alten Eingaben zum neuen Stand wieder her.
  */
 export function FormRevision({
   name = 'expectedRevision',

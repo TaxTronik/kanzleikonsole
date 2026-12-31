@@ -82,26 +82,15 @@ BEGIN
          OR NEW.accepted_document_id IS DISTINCT FROM OLD.accepted_document_id
          OR NEW.decided_by_staff_id IS DISTINCT FROM OLD.decided_by_staff_id
          OR NEW.decided_at IS DISTINCT FROM OLD.decided_at
-         OR NEW.rejection_reason IS DISTINCT FROM OLD.rejection_reason THEN
-        RAISE EXCEPTION 'Portal-Kontakt darf nur seinen offenen Staging-Anhang finalisieren oder binden';
-      END IF;
-      IF OLD.scan_status <> 'PENDING'
-         AND ROW(NEW.scan_status, NEW.storage_version_id, NEW.decision)
-           IS DISTINCT FROM ROW(OLD.scan_status, OLD.storage_version_id, OLD.decision) THEN
-        RAISE EXCEPTION 'Scannergebnis ist terminal';
-      END IF;
-      IF OLD.scan_status = 'PENDING'
-         AND NEW.scan_status NOT IN ('PENDING', 'CLEAN', 'BLOCKED') THEN
-        RAISE EXCEPTION 'Unzulässiger Scanübergang';
-      END IF;
-      IF NEW.scan_status = 'BLOCKED' THEN
-        NEW.decision := 'BLOCKED';
-      ELSIF NEW.decision <> 'PENDING_REVIEW' THEN
-        RAISE EXCEPTION 'Portal-Kontakt trifft keine Kanzleientscheidung';
+         OR NEW.rejection_reason IS DISTINCT FROM OLD.rejection_reason
+         OR NEW.decision IS DISTINCT FROM OLD.decision
+         OR NEW.scan_status IS DISTINCT FROM OLD.scan_status
+         OR NEW.storage_version_id IS DISTINCT FROM OLD.storage_version_id THEN
+        RAISE EXCEPTION 'Portal-Kontakt darf seinen offenen Staging-Anhang nur an eine Nachricht binden';
       END IF;
       IF NEW.message_id IS NOT NULL AND OLD.message_id IS NULL THEN
-        IF NEW.scan_status <> 'CLEAN' THEN
-          RAISE EXCEPTION 'Nur sauber abgeschlossene Anhänge dürfen abgesendet werden';
+        IF NEW.scan_status = 'BLOCKED' THEN
+          RAISE EXCEPTION 'Eine abgewiesene Datei darf nicht abgesendet werden';
         END IF;
         SELECT * INTO message_row
           FROM public.portal_inbox_message message

@@ -21,7 +21,8 @@ implementation:
     zusätzlich und unabhängig von einem etwaigen Mandantenzugriff geprüft.
     Seit E18 verlangt die Verwaltung von Prüferkonten das Einzelrecht
     FIBU_AUDITOR_MANAGE (FIBU-AKTEUR-001), in der Anwendung und per Trigger
-    in der Datenbank.
+    in der Datenbank. Rollen, Einzelrechte und Kontodaten schützt die Datenbank
+    seit dem 29. Dezember 2026 nach denselben Regeln wie die Benutzerverwaltung.
 sources:
   - kind: product_documentation
     citation: Fachkatalog-Inventur, Einzelrechte und getrennte Gates
@@ -56,7 +57,13 @@ code_refs:
   - apps/web/src/server/risk/prompt-templates.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-composer.tsx
+  - packages/db/prisma/migrations/20261229200300_personal_rechte_einstellungen/migration.sql
+  - packages/db/prisma/migrations/20261229200000_kanzleitabellen_policies/migration.sql
+  - packages/db/prisma/sql/functions/app.staff_is_admin().sql
+  - packages/db/prisma/sql/functions/app.staff_guard_account_columns().sql
 test_refs:
+  - packages/db/src/__tests__/personal-und-kanzlei-rls.test.ts
+  - packages/db/src/__tests__/staff-auditor-account-guard.test.ts
   - apps/web/src/server/documents/__tests__/delivery.test.ts
   - apps/web/src/server/auth/__tests__/rbac.test.ts
   - apps/web/src/server/actions/__tests__/staff-action.test.ts
@@ -206,7 +213,35 @@ kann eine Vorlage nur, wer sie angelegt hat, sonst Admin oder Partner. Das
 Schreibrecht am gerade geöffneten Mandanten spielt dafür keine Rolle, ein eigenes
 Einzelrecht gibt es nicht. Die Entscheidung nannte nur „Admin“; dass Partner
 eingeschlossen sind, folgt der sonst geltenden Gleichstellung beider Rollen und ist
-von der Kanzlei noch zu bestätigen.
+von der Kanzlei noch zu bestätigen. Die Datenbank prüft Urheberschaft und Rolle beim
+Löschen ebenfalls.
+
+### Rollen, Rechte und Konten in der Datenbank (Nachtrag 29. Dezember 2026)
+
+Ungeprüfter Entwurf. Bis dahin prüfte nur die Anwendung, wer Rollen, Einzelrechte und Konten
+ändert. Die Datenbank hielt allein die Mindestzahl an ADMIN, die Kontoart und die Verwaltung
+der Prüferkonten fest. Jetzt gilt dort:
+
+| Vorgang                                                 | Erlaubt für                                                                             |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Rolle oder Einzelrecht erteilen, entziehen              | Leitung, nie am eigenen Konto; die Rolle ADMIN erteilt nur ein ADMIN                    |
+| Konto anlegen                                           | Leitung; Prüferkonten auch mit `FIBU_AUDITOR_MANAGE`                                    |
+| eigenes Konto                                           | Kennwort, zweiter Faktor, Anzeige, Dashboard und Hinweise; alles Übrige nur als Leitung |
+| fremdes Konto ändern, sperren, entsperren               | Leitung; ein ADMIN-Konto nur ein ADMIN                                                  |
+| Kennwort oder zweiten Faktor eines PARTNER zurücksetzen | ADMIN                                                                                   |
+| Kennwort oder zweiten Faktor eines ADMIN zurücksetzen   | niemand über die Anwendung, nur die Administrations-CLI                                 |
+| Konto löschen                                           | niemand                                                                                 |
+
+Ein gesperrtes Konto ändert auch sich selbst nicht mehr. Welche Spalten eine Person am
+eigenen Konto ändern darf, zählt `app.staff_guard_account_columns` einzeln auf; eine neue
+Spalte ist dort zunächst gesperrt. Eine Policy sieht beim Ändern nur die neue Zeile,
+deshalb prüft diesen Teil ein Trigger. Ohne handelnde Person (Anmeldung,
+Administrations-CLI, Worker) greift er nicht; dort schreibt der Eigentümer.
+
+Einstellungen der Kanzlei (`tenant_setting`) ändern die Leitung und der Systemprozess. Jede
+Person schreibt daneben nur den Zeitpunkt ihres letzten Nachrichtenabrufs. Eine Einstellung
+behält ihren Schlüssel; sonst ließe sich der Zugriffsmodus durch Umbenennen aufheben. Ein
+Prüferkonto liest nur, welche Module laufen.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -222,6 +257,8 @@ Call-Sites.
 - Sollen ADMIN/PARTNER in bestimmten Bereichen ebenfalls explizit beschränkbar sein?
 - Wer darf Grants vergeben und in welchem Turnus werden sie rezertifiziert?
 - Ist die Kombination aus Rolle, Grant, Mandantenzugriff und Modulstatus verständlich dokumentiert?
+- Darf ein PARTNER am eigenen Konto alles außer Rollen und Rechten ändern, auch die
+  Berufsträgerqualifikation? So ist es umgesetzt; von der Kanzlei noch zu bestätigen.
 
 ## Technische Nachweise
 
@@ -229,3 +266,6 @@ Die Unit- und Property-Tests belegen die Wahrheitstabelle für Session,
 Adminanforderung und Permission. RBAC-Tests belegen implizite Rechte und den
 fail-closed-Fall ohne Session oder Grant. Sie prüfen keine vollständige
 rollenfachliche Rezertifizierung.
+
+`personal-und-kanzlei-rls.test.ts` führt die Vorgänge der Tabelle mit der App-Rolle direkt in
+PostgreSQL aus und probiert jede Spalte des eigenen Kontos einzeln.

@@ -1,12 +1,13 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { portalUrl } from './helpers/adressen';
 import { loginAsAdmin } from './helpers/auth';
 import { expectServerActionResponse, gotoReady, reloadReady } from './helpers/page-ready';
 import { loginAsMandant } from './helpers/portal-auth';
 
 const DISPLAY_LABEL = 'Barrierearmen Anzeigemodus aktivieren';
 const STAFF_PROFILE = '/staff/profile';
-const PORTAL_SETTINGS = '/portal/settings';
+const PORTAL_SETTINGS = portalUrl('/portal/settings');
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
 interface DisplayOptions {

@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { ArrowLeft, FileText } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { canAccessClientTx, hasStaffPermission } from '@/server/auth/rbac';
 import { withTenantContext, type InvoiceFormat, type InvoiceStatus } from '@taxtronik/db';
 import { documentVersionMime } from '@taxtronik/db/document-version-mime';
@@ -50,7 +50,7 @@ function isCancellable(inv: { status: InvoiceStatus; stornoOfId: string | null }
 
 export default async function InvoiceDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireStaffPage();
-  await requireModulePage('staff', 'invoices');
+  await requireStaffModulePage('invoices');
 
   const { id } = await params;
   notFoundUnlessUuid(id);
@@ -87,6 +87,8 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
           tenantId,
           clientId: row.clientId,
           classification: 'GOBD_INVOICE',
+          // Den Titel eines Uploads wählt der Kontakt selbst; er ist nie ein Rechnungsbeleg der Kanzlei.
+          origin: { notIn: ['PORTAL_UPLOAD', 'PORTAL_ASSISTANCE'] },
           deletedAt: null,
           versions: { some: {} },
           OR: artifactOr,

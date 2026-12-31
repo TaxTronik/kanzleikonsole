@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import type { AuditActorType, Prisma } from '@prisma/client';
 import { NextResponse, type NextRequest } from 'next/server';
 import { getClientIp, checkStaffExportLimit } from '@/server/rate-limit';
 import { staffAuth } from '@/server/auth/staff';
@@ -30,10 +30,10 @@ import {
  * ohne ID-Liste zeigen nur die Anzahl. Andere Ereignisse bleiben leer.
  */
 const DOCUMENT_LIST_ACTIONS = new Set(['document.download.bulk', 'client.belege.export']);
+const listsDocuments = (row: { action: string; actorType: AuditActorType }) =>
+  row.actorType === 'STAFF' && DOCUMENT_LIST_ACTIONS.has(row.action);
 
-function auditDetails(row: { action: string; after: Prisma.JsonValue }): string {
-  const after = row.after;
-  if (!DOCUMENT_LIST_ACTIONS.has(row.action)) return '';
+function documentList(action: string, after: Prisma.JsonValue): string {
   if (!after || typeof after !== 'object' || Array.isArray(after)) return '';
   const listedIds = after['documentIds'];
   const ids = Array.isArray(listedIds)
@@ -41,7 +41,7 @@ function auditDetails(row: { action: string; after: Prisma.JsonValue }): string 
     : [];
   const recordedCount = after['documentCount'] ?? after['documents'];
   const count = typeof recordedCount === 'number' ? recordedCount : ids.length;
-  if (!Array.isArray(listedIds) && row.action === 'client.belege.export') {
+  if (!Array.isArray(listedIds) && action === 'client.belege.export') {
     return `${count} Dokumente (ohne ID-Liste)`;
   }
   return `${count} Dokumente: ${ids.join(' ')}`;
@@ -80,7 +80,7 @@ export async function GET(req: NextRequest) {
 
   const where = auditWhere(q);
 
-  const { rows, truncated } = await withTenantContext(
+  const { rows, truncated, details } = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
     async (tx) => {
       // +1 lesen, um Trunkierung zu ERKENNEN (kein Extra-count nötig).
@@ -88,8 +88,14 @@ export async function GET(req: NextRequest) {
         where,
         orderBy: { id: q.sort === 'oldest' ? 'asc' : 'desc' },
         take: MAX_EXPORT_ROWS + 1,
+        // Tausende Zustände auf einmal sprengten den Speicher; gebraucht werden nur die Listen.
+        omit: { before: true, after: true },
       });
       const { rows: out, truncated } = applyRowCap(list);
+      const documentLists = await tx.auditLog.findMany({
+        where: { id: { in: out.filter(listsDocuments).map((row) => row.id) } },
+        select: { id: true, action: true, after: true },
+      });
 
       // Audit den Export selbst — inkl. Trunkierungs-Flag (Compliance: ein
       // still gekürzter Prüfer-Export muss im Audit-Trail erkennbar sein).
@@ -106,7 +112,10 @@ export async function GET(req: NextRequest) {
         ip: getClientIp(req.headers),
         userAgent: req.headers.get('user-agent'),
       });
-      return { rows: out, truncated };
+      const details = new Map(
+        documentLists.map((row) => [row.id, documentList(row.action, row.after)]),
+      );
+      return { rows: out, truncated, details };
     },
   );
 
@@ -135,7 +144,7 @@ export async function GET(req: NextRequest) {
       accessor: (r) => Buffer.from(r.prevHash).toString('hex'),
     },
     // Hinten angefügt: bestehende Spaltenpositionen bleiben unverändert.
-    { key: 'details', label: 'Details', accessor: auditDetails },
+    { key: 'details', label: 'Details', accessor: (r) => details.get(r.id) ?? '' },
   ];
 
   return csvResponse(

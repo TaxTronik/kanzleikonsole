@@ -7,7 +7,7 @@ import { fmtDateShort, fmtDateTimeMedium } from '@/lib/fmt';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { latestScreeningContextTx } from '@/server/gwg/screening-gate';
 import { assertClientAccessTx } from '@/server/auth/rbac';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { staffNamesTx } from '@/server/staff/names';
 import { ListPageNav } from '@/components/offset-pagination';
 import { loadListPage, type ListParam } from '@/lib/list-page';
@@ -30,7 +30,7 @@ export default async function ScreeningPage({
     actorId: session.user.staffId,
     actorType: 'STAFF',
   };
-  await requireModulePage('staff', 'sanctionsScreening');
+  await requireStaffModulePage('sanctionsScreening');
   const data = await withTenantContext(
     ctx,
     async (tx) => {

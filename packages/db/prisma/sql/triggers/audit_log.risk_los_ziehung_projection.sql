@@ -1,1 +1,1 @@
-CREATE TRIGGER risk_los_ziehung_projection AFTER INSERT ON public.audit_log FOR EACH ROW WHEN ((new.action = 'risk.los.gezogen'::text)) EXECUTE FUNCTION app.project_risk_los_ziehung();
+CREATE TRIGGER risk_los_ziehung_projection AFTER INSERT ON public.audit_log FOR EACH ROW WHEN (((new.action = 'risk.los.gezogen'::text) AND (new.actor_type <> 'CLIENT_CONTACT'::public.audit_actor_type))) EXECUTE FUNCTION app.project_risk_los_ziehung();

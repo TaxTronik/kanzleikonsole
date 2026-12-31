@@ -10,8 +10,11 @@
 import type { Socket } from 'node:net';
 import type { Readable } from 'node:stream';
 
-/** Anfragen, auf die jemand wartet, und Erreichbarkeitsprüfungen. */
-export const S3_TIMEOUTS = { connectionTimeout: 5_000, socketTimeout: 30_000 } as const;
+/** Webprozesse: Ein Browser wartet und belegt so lange seinen Platz am Reverse Proxy. */
+export const S3_TIMEOUTS = { connectionTimeout: 5_000, socketTimeout: 5_000 } as const;
+
+/** Worker und Werkzeuge: Eine langsame Platte darf Ablage und Aufräumen nicht scheitern lassen. */
+export const S3_HINTERGRUND_TIMEOUTS = { connectionTimeout: 5_000, socketTimeout: 30_000 } as const;
 
 /** So lange darf ein Empfänger zwischen zwei Abnahmen pausieren. */
 export const RECEIVER_PAUSE_LIMIT = 10 * 60_000;

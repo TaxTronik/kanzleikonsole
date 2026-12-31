@@ -27,11 +27,11 @@ import {
 import { parseActionInput, parseFormData } from '@/server/actions/form-data';
 import type { ActionFailure } from '@/server/actions/action-runner';
 import type { ActionResult } from '@/server/actions/types';
-import { tcmsPortalAktion } from '@/server/tcms/aktion';
+import { tcmsPortalAktion } from '@/server/tcms/portal-aktion';
 import { gesehenFehlt } from '@/server/tcms/gesehen';
 import { readInstanzNameTx } from '@/server/settings/instanz-name';
 import { entwurfOhneFolgeschritt, keinRechtText } from '@/server/tcms/zustand';
-import { nachweisEntfernenUndFreigeben } from '@/server/tcms/durchfuehrung/nachweis-aktion';
+import { nachweisEntfernenUndFreigeben } from '@/server/tcms/durchfuehrung/nachweis-binden';
 import { dateiSha256, portalAblageKontext, portalDateienFeld } from '@/server/tcms/portal/anlagen';
 import { portalAnlagenAnhaengen } from '@/server/tcms/portal/anlagen-anhaengen';
 import { koerperAusFormular, type AufgabeFormular } from '@/server/tcms/portal/aufgabe';

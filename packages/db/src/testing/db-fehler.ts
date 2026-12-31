@@ -1,5 +1,5 @@
 // =============================================================================
-// Abgleich gegen Datenbankfehler in DB-Suiten (TCMS Stufe 3, kk-tcms-qual).
+// Abgleich gegen Datenbankfehler in DB-Suiten (TCMS Stufe 3).
 //
 // Prisma hängt an die Meldung eines Fehlers einen Codeausschnitt der
 // aufrufenden Stelle: Quellpfad, Modell und Methode, die Zeilen vor dem Aufruf

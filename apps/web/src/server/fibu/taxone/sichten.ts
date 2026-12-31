@@ -33,7 +33,7 @@ import {
   type FibuLeseErgebnis,
   type FibuMandantSeite,
   type FibuPortalSeite,
-} from '../seite';
+} from '../seitenabruf';
 import { protokolliereFibuFehler } from '../zustand';
 
 type Kern = TaxoneService;

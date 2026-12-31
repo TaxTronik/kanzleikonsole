@@ -1,0 +1,16 @@
+id: FK-EXC-20261231-950
+date: '2026-12-31'
+paths:
+  - apps/web/src/app/api/staff/documents/commit/__tests__/route-analysis-access.test.ts
+  - apps/web/src/app/api/staff/documents/commit/__tests__/route-toctou.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/actions-journal.test.ts
+  - apps/web/src/app/staff/(protected)/poa/__tests__/actions.test.ts
+rule_ids:
+  - GWG-ACTIVATION-GATE-001
+reason: >-
+  Die nachgebildeten Mandanten dieser Tests tragen jetzt die GwG-Freigabe, weil Upload,
+  Steuererklärung und Vollmacht sie vor dem Speichern lesen. Erwartungen und Abläufe der Tests
+  sind unverändert; den Fall ohne Freigabe prüft gwg-schranke-db.test.ts. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/documents/__tests__/gwg-schranke-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

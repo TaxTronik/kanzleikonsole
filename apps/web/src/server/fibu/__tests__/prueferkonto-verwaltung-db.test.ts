@@ -80,7 +80,7 @@ dbSuite('E18: Prüferkonten nur mit FIBU_AUDITOR_MANAGE', () => {
   }
 
   beforeAll(async () => {
-    ({ prismaOwner: owner } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({ data: { slug: `e18-${randomUUID()}`, name: 'E18 Prüferkonten' } })
     ).id;
@@ -141,7 +141,11 @@ dbSuite('E18: Prüferkonten nur mit FIBU_AUDITOR_MANAGE', () => {
 
   it('Sperren: ohne das Recht abgewiesen, mit dem Recht gesperrt und wieder entsperrt', async () => {
     await dbAbgewiesen(prueferkontoAktivSetzen(ctx('fibuAdmin'), k['pruefer']!, false), ABGEWIESEN);
-    await dbAbgewiesen(prueferkontoAktivSetzen(ctx('pruefer2'), k['pruefer']!, false), ABGEWIESEN);
+    // Einem Prüferkonto verbirgt die Datenbank jedes andere Konto.
+    await anwendungAbgewiesen(
+      prueferkontoAktivSetzen(ctx('pruefer2'), k['pruefer']!, false),
+      PRUEFERKONTO_VERWALTUNG_TEXTE.nichtGefunden,
+    );
     expect((await owner.staffUser.findUniqueOrThrow({ where: { id: k['pruefer'] } })).active).toBe(
       true,
     );
@@ -151,7 +155,7 @@ dbSuite('E18: Prüferkonten nur mit FIBU_AUDITOR_MANAGE', () => {
     expect(await prueferkontoAktivSetzen(ctx('beauftragt'), k['pruefer']!, false)).toEqual({
       geaendert: true,
     });
-    expect(revoke).toHaveBeenCalledWith('staff', k['pruefer']);
+    expect(revoke).toHaveBeenCalledWith(k['pruefer']);
     expect((await owner.staffUser.findUniqueOrThrow({ where: { id: k['pruefer'] } })).active).toBe(
       false,
     );

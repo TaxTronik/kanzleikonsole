@@ -280,7 +280,7 @@ export function AufgabeEditor({
   const {
     ergebnis: antwort,
     laeuft,
-    onSubmit,
+    formular,
   } = useTcmsFormular(
     aktion ?? (async () => ({ ok: false, error: sperrGrund ?? 'Bearbeitung nicht möglich.' })),
     { zuruecksetzen: false },
@@ -439,7 +439,7 @@ export function AufgabeEditor({
       {fussleiste ? (
         <div className="space-y-2">
           <TcmsErgebnisMeldung ergebnis={antwort} titel="Nicht gespeichert." />
-          <form id={formId} onSubmit={onSubmit} className="form-actions flex-wrap">
+          <form id={formId} {...formular} className="form-actions flex-wrap">
             <input type="hidden" name="bisher" value={bisher} />
             <button
               type="submit"

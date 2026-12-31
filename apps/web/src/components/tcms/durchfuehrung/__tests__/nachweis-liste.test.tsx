@@ -2,21 +2,20 @@
 // Integration TCMS Stufe 3: eine Darstellung der Nachweise für die
 // Durchführung der Kanzlei (Bereich C) und die Kontrollaufgabe im Portal
 // (Bereich D). Schutzregeln der Anzeige:
-//   - Kennt die Seite den Abgleich mit der Ablage, gibt es bei Abweichung oder
-//     fehlendem Dokument keinen Link und keinen Download (die Route prüft
-//     zusätzlich selbst).
-//   - Ohne Abgleich (Portal) verlinkt die Liste auf die Route; nur diese
-//     liefert nach dem SHA-256-Abgleich aus.
+//   - Bei Abweichung, fehlendem Dokument oder offener Virenprüfung gibt es
+//     keinen Link und keinen Download (die Route prüft zusätzlich selbst).
 //   - Entfernen nur über das Bedienelement der Seite (Recht und Sperre laut
 //     Dienst entscheidet die Seite).
 //   - Dateinamen aus der eigenen Ablage; ohne Dokument der Dienstwert nur
 //     bereinigt (RT3B-K-04).
 // Fachkatalog: TCMS-NACHWEIS-001
 import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { tcmsFixtures } from '@/__tests__/tcms-fixtures';
 import { erwarteIsoliert, MARKE } from '@/__tests__/tcms-isolation';
 import { NachweisListe, type Nachweis, type NachweisListeProps } from '../nachweis-liste';
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 const namen = { name: (id: string | null | undefined) => (id ? `Person ${id.slice(-2)}` : '—') };
 
@@ -32,6 +31,7 @@ function liste(nachweise: readonly Nachweis[], extra: Partial<NachweisListeProps
       ausgeblendet={0}
       namen={namen}
       abrufHref={(id) => `/api/x/${id}`}
+      abgleich={new Map(nachweise.map(({ id }) => [id, 'OK'] as const))}
       aenderbarBis="Übermitteln"
       entfernen={() => null}
       fuss={<p>Fuß</p>}
@@ -43,7 +43,7 @@ function liste(nachweise: readonly Nachweis[], extra: Partial<NachweisListeProps
 describe('NachweisListe', () => {
   const nachweise = tcmsFixtures.portalAufgabeK23Murat().nachweise;
 
-  it('ohne Abgleich (Portal): Link und Herunterladen über die Route, Zähler gegen die Mindestanzahl', () => {
+  it('abrufbar: Link und Herunterladen über die Route, Zähler gegen die Mindestanzahl', () => {
     liste(nachweise);
     const region = screen.getByRole('region', { name: 'Anlagen' });
     expect(within(region).getByRole('heading', { level: 2, name: 'Anlagen' })).toBeTruthy();
@@ -58,7 +58,7 @@ describe('NachweisListe', () => {
     expect(within(region).getByText('Fuß')).toBeTruthy();
   });
 
-  it('mit Abgleich (Kanzlei): Abweichung oder fehlendes Dokument ohne Link, mit Hinweis', () => {
+  it('Abweichung oder fehlendes Dokument: ohne Link, mit Hinweis', () => {
     const [a, b] = nachweise;
     liste([a!, b!], {
       titel: 'Nachweise',
@@ -70,6 +70,20 @@ describe('NachweisListe', () => {
     expect(within(region).getByText('Abweichung zur Ablage – nicht abrufbar')).toBeTruthy();
     expect(within(region).getByText('Dokument in der Ablage nicht verfügbar')).toBeTruthy();
     expect(within(region).getByRole('heading', { level: 3, name: 'Nachweise' })).toBeTruthy();
+  });
+
+  it('ungeprüfte oder abgewiesene Datei: ohne Link, mit Stand der Virenprüfung', () => {
+    const [a, b] = nachweise;
+    liste([a!, b!], {
+      abgleich: new Map([
+        [a!.id, 'scan_pending' as const],
+        [b!.id, 'scan_rejected' as const],
+      ]),
+    });
+    const region = screen.getByRole('region', { name: 'Anlagen' });
+    expect(within(region).queryAllByRole('link')).toHaveLength(0);
+    expect(within(region).getByText('Virenprüfung läuft')).toBeTruthy();
+    expect(within(region).getByText('Virenprüfung nicht bestanden')).toBeTruthy();
   });
 
   it('RT3B-K-04: Dateiname aus der eigenen Ablage; ohne Ablage nur bereinigt, nie der Dienstwert', () => {
@@ -89,7 +103,7 @@ describe('NachweisListe', () => {
     expect(screen.getAllByRole('link', { name: /Liste_\.\._x\.csv/ })).toHaveLength(2);
   });
 
-  it('Richtungsisolation (kk-tcms-qual): eigener Name und bereinigter Dienstwert in <bdi>', () => {
+  it('Richtungsisolation: eigener Name und bereinigter Dienstwert in <bdi>', () => {
     const [a, b] = nachweise;
     const { container } = liste([a!, { ...b!, dateiname: `${MARKE}Liste.csv${MARKE}` }], {
       dateinamen: new Map([[a!.id, `${MARKE}Kassenbericht Oktober.pdf${MARKE}`]]),
@@ -117,7 +131,7 @@ describe('NachweisListe', () => {
 
   it('leer: Erwartung der Kontrolle statt Liste', () => {
     liste([]);
-    // Die Erwartung des Dienstes steht in <bdi> (kk-tcms-qual): ganzer Absatz.
+    // Die Erwartung des Dienstes steht in <bdi>: ganzer Absatz.
     expect(
       screen.getByText(
         (_, e) =>

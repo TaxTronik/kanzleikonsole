@@ -132,7 +132,7 @@ describe('PAYROLL-INTAKE-001 live restricted app role and capability boundary', 
           revision: 0,
           filename: 'private.pdf',
           mimeType: 'application/pdf',
-          storageBucket: 'test',
+          storageBucket: 'general',
           storageKey: 'tenants/' + tenantId + '/none/test/private.bin',
           sha256: 'ab'.repeat(32),
           sizeBytes: 12n,
@@ -292,7 +292,7 @@ describe('PAYROLL-INTAKE-001 live restricted app role and capability boundary', 
         revision: 1,
         filename: 'staff-source.pdf',
         mimeType: 'application/pdf',
-        storageBucket: 'test',
+        storageBucket: 'general',
         storageKey: 'tenants/' + tenantId + '/none/test/staff-source.bin',
         sha256: 'cd'.repeat(32),
         sizeBytes: 10n,
@@ -379,7 +379,7 @@ describe('PAYROLL-INTAKE-001 live restricted app role and capability boundary', 
           revision: 4,
           filename: 'late.pdf',
           mimeType: 'application/pdf',
-          storageBucket: 'test',
+          storageBucket: 'general',
           storageKey: 'tenants/' + tenantId + '/none/test/late.bin',
           sha256: 'ef'.repeat(32),
           sizeBytes: 10n,
@@ -404,15 +404,21 @@ describe('PAYROLL-INTAKE-001 live restricted app role and capability boundary', 
     await owner.payrollEmployerGrant.create({
       data: { tenantId, intakeId: draft.id, contactId: employerId },
     });
-    await dbAbgewiesen(
+    const change = (data: Prisma.PayrollIntakeUpdateInput) =>
       context(tenantId, employerId, 'CLIENT_CONTACT', (tx) =>
         tx.payrollIntake.update({
           where: { id: draft.id },
-          data: { revision: 1, employerAnswers: { pay: 'changed' }, employerConfirmedAt: null },
+          data: { revision: 1, employerAnswers: { pay: 'changed' }, ...data },
         }),
-      ),
-      { sqlState: 'P0001', meldung: 'Confirmed employer part requires staff return' },
-    );
+      );
+    await dbAbgewiesen(change({}), {
+      sqlState: 'P0001',
+      meldung: 'Confirmed employer part requires staff return',
+    });
+    await dbAbgewiesen(change({ employerConfirmedAt: null }), {
+      sqlState: '42501',
+      meldung: 'Ein Kontakt setzt payroll_intake.employer_confirmed_at nur auf die aktuelle Zeit.',
+    });
     await context(tenantId, staffId, 'STAFF', (tx) =>
       tx.payrollIntake.update({
         where: { id: draft.id },

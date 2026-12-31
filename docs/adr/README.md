@@ -23,12 +23,15 @@ getroffen haben. Format inspiriert von Michael Nygard.
 | [0013](./0013-workflow-spezifische-n8n-ziele.md)              | Workflow-spezifische n8n-Ziele und explizites Routing       | Akzeptiert   | Release |
 | [0014](./0014-tax-notice-verfahrensereignisse.md)             | TaxNotice: Verfahrensereignisse statt Spaltengruppen        | Vorschlag    | D-02    |
 | [0016](./0016-fibu-als-eigener-dienst.md)                     | Finanzbuchführung als eigener Dienst fibu (ersetzt 0015)    | Akzeptiert   | F5      |
+| [0017](./0017-gemeinsamer-dienst-client.md)                   | Ein Dienst-Client für Tax-CMS und fibu, Vertragsstand       | Vorschlag    | E6      |
 | [0018](./0018-betriebswerkzeuge-im-container.md)              | Betriebswerkzeuge im Einmal-Container                       | Vorschlag    | Härtung |
 | [0019](./0019-redis-zugaenge-ausgangsnetze-prozessgrenzen.md) | Redis-Zugang je Dienst, Netze ohne Internet, Prozessgrenzen | Vorschlag    | Härtung |
-| [0017](./0017-gemeinsamer-dienst-client.md)                   | Ein Dienst-Client für Tax-CMS und fibu, Vertragsstand       | Vorschlag    | E6      |
 | [0024](./0024-lesedienst-fuer-fremde-dateien.md)              | Lesedienst: fremde Dateien in einem eigenen Dienst          | Vorschlag    | S4      |
 | [0025](./0025-passwort-hashes-argon2id.md)                    | Passwort-Hashes: argon2id aus node:crypto                   | Vorschlag    | S-09    |
 | [0026](./0026-betriebs-cli-in-typescript.md)                  | Betriebs-CLI in TypeScript, ohne Übersetzung und Pakete     | Vorschlag    | T5      |
+| [0027](./0027-portal-eigener-prozess.md)                      | Portal als eigener Prozess mit eigener Datenbankrolle       | Vorschlag    | Portal  |
+
+0015 lag nur auf einem nicht übernommenen Zweig (siehe 0016); 0020 bis 0023 sind nicht vergeben.
 
 ## Wann ein ADR?
 

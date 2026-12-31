@@ -1,7 +1,7 @@
 // =============================================================================
-// Red-Team kk-tcms-rt3c (TCMS stage 3): Zuordnen ungeklärter Portal-Anlagen und
-// Dokumentsperren der Bindung (kk-tcms-s10nach) gegen echtes PostgreSQL,
-// App-Rolle unter RLS. Datenbank-Ablehnungen nur über @taxtronik/db/testing/
+// Zuordnen ungeklärter Portal-Anlagen und
+// Dokumentsperren der Bindung gegen echtes PostgreSQL,
+// App- und Portalrolle unter RLS. Datenbank-Ablehnungen nur über @taxtronik/db/testing/
 // db-fehler (Guard).
 //
 // Geprüfte Schutzziele (TCMS-NACHWEIS-001):
@@ -17,6 +17,7 @@
 //     src/server/tcms/__tests__/redteam-zuordnen-db.test.ts
 // Fachkatalog: TCMS-NACHWEIS-001
 // =============================================================================
+import { imPortalprozess } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
@@ -81,21 +82,21 @@ dbSuite('RT3C: Zuordnen und Dokumentsperren', () => {
   /** Gebundene, ungeklärte EVENT-Anlage (ohne Ereignis-ID, ohne Meldevorgang). */
   async function ungeklaerteAnlage(mandant: string) {
     const doc = await dokument(mandant);
-    const verknuepfungId = await withTenantContext(
-      { tenantId, actorId: kontakt, actorType: 'CLIENT_CONTACT' },
-      (tx) =>
+    const verknuepfungId = await imPortalprozess(() =>
+      withTenantContext({ tenantId, actorId: kontakt, actorType: 'CLIENT_CONTACT' }, (tx) =>
         meldungsAnlageVerknuepfenTx(
           tx,
           { tenantId, mandantId: mandant, kontaktId: kontakt },
           doc.id,
           randomUUID(),
         ),
+      ),
     );
     return { ...doc, verknuepfungId };
   }
 
   beforeAll(async () => {
-    ({ prismaOwner: owner } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({
         data: { slug: `rt3c-zuordnen-${randomUUID()}`, name: 'RT3C Zuordnen' },

@@ -1,0 +1,18 @@
+id: FK-EXC-20261231-970
+date: '2026-12-31'
+paths:
+  - scripts/ops/backup.sh
+  - scripts/ops/doctor.sh
+rule_ids:
+  - BACKUP-DRILL-INTEGRITY-001
+  - TCMS-DIENST-001
+  - FIBU-DIENST-001
+reason: >-
+  backup-full lehnt vor dem Anhalten der Dienste auch einen Ordner statt der Schlüsseldatei und zwei
+  Manifest-Schlüssel ab, die nicht zusammengehören; daran scheiterte bisher erst das Versiegeln.
+  Inhalt, Verschlüsselung, Signatur und Prüfung der Sicherung bleiben unverändert. doctor nennt für
+  den Tunnel zu n8n die Adresse aus N8N_BIND; seine Prüfungen zu Tax-CMS und fibu sind unverändert.
+  Beide Fälle prüft scripts/tests/ops-lib.test.sh. Keine fachliche Freigabe.
+tests:
+  - scripts/tests/backup-rechte-compose.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

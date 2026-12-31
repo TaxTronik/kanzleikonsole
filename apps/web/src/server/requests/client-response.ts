@@ -38,7 +38,7 @@ export async function acceptClientResponseTx(
   const { tenantId, clientId, requestId } = input;
   const open = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT id
-      FROM "request"
+      FROM public.request
      WHERE id = ${requestId}::uuid
        AND tenant_id = ${tenantId}::uuid
        AND client_id = ${clientId}::uuid

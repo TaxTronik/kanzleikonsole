@@ -12,7 +12,7 @@
 // Zeitpunkt der Handlung) – bewusst nicht mit dem heutigen Namen. Mandanten
 // mit dem Namen aus der kanzleikonsole.
 //
-// Vertrauliche Feststellungen (TCMS s11, kk-tcms-s11 Punkt 7): Die Seite ist
+// Vertrauliche Feststellungen (TCMS s11): Die Seite ist
 // mandantenübergreifend und sendet keinen Mandantenbezug; der Dienst liefert
 // Einträge zu vertraulichen Feststellungen und ihren Maßnahmen deshalb
 // maskiert. Angezeigt werden nur die Felder der maskierten Variante, die

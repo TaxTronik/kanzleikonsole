@@ -3,9 +3,10 @@
 // Mandantenzugriff selbst, nicht nur das Segment-Layout.
 //
 // Layouts rendern bei Navigation zwischen Unterseiten nicht erneut, und ein
-// gezielt gebauter RSC-Request kann das Layout überspringen; RLS trennt nur
-// nach Tenant. Deshalb muss jede page.tsx (und jedes exportierte
-// generateMetadata) nach dem Auflösen der Route-Params als ERSTES
+// gezielt gebauter RSC-Request kann das Layout überspringen. Die Datenbank gibt
+// dann zwar nichts heraus, die Seite zeigte aber eine leere Akte statt des
+// Hinweises. Deshalb muss jede page.tsx (und jedes exportierte generateMetadata)
+// nach dem Auflösen der Route-Params als ERSTES
 // `await requireClientPageAccess(<id aus params>)` rufen — oder einen der
 // geprüften Wrapper, der ihn seinerseits als Erstes ruft: den
 // Subsumtions-Guard (`guardSubsumtionPage`) bzw. die Seiten-Helfer des
@@ -503,12 +504,10 @@ describe('Prüflogik des Guardrails', () => {
     ).toEqual([]);
     expect(
       tcmsSeiteViolations(
-        helfer(
-          "await requireModulePage('staff', 'tcms');\nawait requireClientPageAccess(clientId);",
-        ),
+        helfer("await requireStaffModulePage('tcms');\nawait requireClientPageAccess(clientId);"),
       ),
     ).toEqual([
-      "server/tcms/seite.ts#tcmsMandantSeite: lädt vor dem Zugriffs-Guard: await requireModulePage('staff', 'tcms')",
+      "server/tcms/seite.ts#tcmsMandantSeite: lädt vor dem Zugriffs-Guard: await requireStaffModulePage('tcms')",
     ]);
     expect(tcmsSeiteViolations(helfer('return null;'))).toEqual([
       'server/tcms/seite.ts#tcmsMandantSeite: ruft weder requireClientPageAccess noch einen geprüften Wrapper',
@@ -566,12 +565,10 @@ describe('Prüflogik des Guardrails', () => {
     ).toEqual([]);
     expect(
       fibuSeiteViolations(
-        helfer(
-          "await requireModulePage('staff', 'fibu');\nawait requireClientPageAccess(clientId);",
-        ),
+        helfer("await requireStaffModulePage('fibu');\nawait requireClientPageAccess(clientId);"),
       ),
     ).toEqual([
-      "server/fibu/seite.ts#fibuMandantSeite: lädt vor dem Zugriffs-Guard: await requireModulePage('staff', 'fibu')",
+      "server/fibu/seite.ts#fibuMandantSeite: lädt vor dem Zugriffs-Guard: await requireStaffModulePage('fibu')",
     ]);
     expect(
       fibuSeiteViolations(helfer("const s = await requireClientPageAccess('fest');\nreturn s;")),

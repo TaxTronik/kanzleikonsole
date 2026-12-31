@@ -46,8 +46,11 @@ vi.mock('../session-cookie', async (importOriginal) => ({
   ) => names.map((name) => jar.get(name)?.value).find(Boolean) ?? null,
 }));
 vi.mock('../totp-replay', () => ({ consumeTotpCode: vi.fn() }));
-vi.mock('@/server/db/prisma-owner', () => ({
-  prismaOwner: { staffUser: { findUnique: mocks.staffFindUnique } },
+// Die Sitzungsprüfung liest über den Unterpfad; `mocks.withTenantContext` unten zählt
+// jeden Zugriff einer Route.
+vi.mock('../staff-context', () => ({
+  withStaffAccount: async (_account: unknown, fn: (tx: unknown) => unknown) =>
+    fn({ staffUser: { findUnique: mocks.staffFindUnique } }),
 }));
 vi.mock('../webauthn', () => ({ authenticateStaffHardwareCredential: vi.fn() }));
 // Kein Zugriff auf die Datenbank: Erreicht eine Route sie, scheitert der Test.
@@ -67,7 +70,7 @@ vi.mock('next/navigation', () => ({
 import { GET as benachrichtigungenGET } from '@/app/api/staff/notifications/count/route';
 import { GET as dokumentGET } from '@/app/api/staff/documents/[id]/download/route';
 import { staffActionGuard } from '@/server/actions/staff-action';
-import { requireStaffSession } from '../rbac';
+import { requireStaffSession } from '../staff-gate';
 import { requireFibuAuditorPage } from '../fibu-auditor-page';
 import { requireStaffPage } from '../staff-page';
 import { UnauthorizedError } from '@/server/actions/action-error';

@@ -1,0 +1,17 @@
+id: FK-EXC-20261229-020
+date: '2026-12-29'
+paths:
+  - apps/web/src/app/gwg-onboarding/actions.ts
+  - apps/web/src/server/payroll/capability.ts
+rule_ids:
+  - GWG-SELF-ONBOARDING-001
+  - PAYROLL-INTAKE-001
+reason: >-
+  Kanzlei und Portal laufen als getrennte Prozesse (ACCESS-TENANT-RLS-001).
+  Selbstauskunft und Personalfragebogen brechen im Kanzleiprozess ab, bevor sie
+  Eingaben lesen; im Portalprozess bleibt ihr Ablauf gleich. Keine fachliche
+  Freigabe.
+tests:
+  - apps/web/src/__tests__/server-action-authz.test.ts
+  - apps/web/src/server/payroll/__tests__/capability.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

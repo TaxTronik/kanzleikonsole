@@ -26,7 +26,7 @@ ist später ohne API-Bruch möglich.
   Klartext-Credential-Datei im Repository oder persistenten Bind-Mount.
 
 Fünf Buckets — angelegt vom `seaweedfs-init`-Container über die AWS-CLI
-(Stand der ursprünglichen Entscheidung; aktueller Stand siehe Addendum):
+(Stand der ursprünglichen Entscheidung; aktueller Stand siehe Addenda):
 
 - `gobd` mit Object-Lock-Mode `COMPLIANCE` und Default-Retention 10 Jahre
 - `general` (transiente Anhänge, KB-Bilder)
@@ -199,6 +199,8 @@ mit Zusatz.
 | `S3_ACCESS_KEY-init`   | `seaweedfs-init`, einmal je Deploy      | Admin: Buckets, Versionierung, Sperrvorgaben                                        |
 | `S3_ACCESS_KEY`        | Betriebswerkzeuge auf dem Host, Restore | alle Buckets lesen und schreiben, Fristen, GwG-Sperre aufheben, Sperrvorgaben lesen |
 
+Rechte von Portal, Webdienst und Worker seit 2026-12-30: siehe Addendum unten.
+
 Kein Zugang eines dauerhaft laufenden Dienstes hat Admin-Recht. Der Webdienst hat
 kein Recht am Bucket `backups`.
 
@@ -215,3 +217,62 @@ SeaweedFS die dort aufgeführten Vorgänge mit jedem Zugang (CI-Job `deploy-read
   [Disaster Recovery](../operations/disaster-recovery.md)).
 - Rechte gelten je Bucket, nicht je Kanzlei. Kanzleien trennt weiter die
   Anwendung über das Präfix des Schlüssels.
+
+## Addendum (2026-12-30): Das Portal liest und legt im Eingang ab
+
+**Status**: Vorschlag, von der Produktverantwortung noch zu bestätigen
+
+**Befund.** Das Portal hatte einen fünften Zugang mit Rechten je Bucket. Gemessen an SeaweedFS
+4.54 schließt `Write` das Löschen ein. Ein übernommener Portalprozess konnte `gobd`, `gwg` und
+`general` auflisten, in `general` überschreiben und löschen, darunter interne Dokumente
+(`STAFF_PRIVATE`, `PERSONNEL`), und fremde Objekte unter COMPLIANCE auf Jahrzehnte sperren. Das
+Ergebnis der Virenprüfung trug er selbst ein.
+
+**Entscheidung.**
+
+1. **Rechte nach Aktion und Schlüsselbereich.** Web und Portal bekommen Regeln (Policies) statt
+   der groben Rechte je Bucket.
+
+   | Zugang                 | Rechte                                                                                                                                                 |
+   | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+   | `S3_ACCESS_KEY-portal` | einzelne Objekte unter `tenants/` in `gobd`, `gwg` und `general` lesen, im Bucket `eingang` schreiben; kein Auflisten, Löschen oder Setzen von Fristen |
+   | `S3_ACCESS_KEY-web`    | wie bisher, aber kein Löschen in `gobd` und keine Rechte an `eingang` und `backups`                                                                    |
+   | `S3_ACCESS_KEY-worker` | wie bisher, dazu `eingang` und das Aufheben der GwG-Sperre für verworfene Dateien der Selbstauskunft                                                   |
+
+2. **Bucket `eingang`.** Das Portal prüft Größe und Dateityp, legt die Datei im Eingang ab und
+   trägt eine Fassung mit `PENDING` ein;
+   ein anderes Ergebnis nimmt die Datenbank von ihm nicht an. Der Worker (`upload-abschluss`)
+   prüft Prüfsumme und Viren, legt die Datei mit ihrer Aufbewahrungsfrist an den Zielort
+   und trägt Ergebnis und Fassung ein. Bis dahin gilt sie überall als ungeprüft. Die Zeile
+   selbst ist der Auftrag: Ein verlorener Anstoß wird nach Zeitplan nachgeholt. Dateien ohne
+   Zeile entfernt er nach einer Stunde. Was SeaweedFS in keiner Liste nennt (Ordner `.uploads`
+   und `*.versions`, unvollendete mehrteilige Uploads), nimmt der Eingang vom Portal nicht an.
+3. **Interne Dateien getrennt.** `STAFF_PRIVATE`, `PERSONNEL` und DSGVO-Pakete liegen in
+   `staff-private`, das der Zugang des Portals nicht erreicht. Vorhandene Dateien zieht der
+   Worker-Job `interne-ablage-umzug` nach dem Update um; er ist wiederholbar. Der Weg zurück auf
+   eine Version ohne `staff-private` legt sie wieder nach `general`
+   (`interne-ablage-zurueck`, ruft `./taxtronik rollback` auf), merkt die Kopien zum Löschen vor
+   und setzt die Versionierung von `general` aus, weil ältere Stände ohne Angabe der Fassung
+   löschen. Prüfarchive bleiben
+   gesperrt in `gobd` unter `audit-archive/`; die Regel des Portals schließt diesen Bereich aus.
+4. **Überschreiben zerstört nichts.** `general` ist versioniert. Gelesen wird mit
+   Versionskennung und Vergleich der Prüfsumme.
+5. **Speicherorte in der Datenbank.** Jede Tabelle mit Speicherort nimmt nur die vier
+   Dokument-Buckets und Schlüssel der eigenen Kanzlei ohne `..` und doppelte Schrägstriche an.
+   Die Namen der Buckets sind fest (`S3_BUCKET_*` lässt nur sie zu).
+
+**Geprüft.** `s3-zugaenge.ts` versucht mit allen fünf Zugängen auch Überschreiben, `DeleteObject`,
+`DeleteObjectVersion`, `DeleteObjects`, Multipart und das Setzen von Sperren.
+
+**Verworfen.**
+
+- _Zusätzlicher Virenscan im Portal, damit ein Mandant den Befund sofort sieht:_ Dafür müsste es
+  ClamAV erreichen und könnte damit Uploads der Kanzlei verhindern
+  ([ADR 0019](0019-redis-zugaenge-ausgangsnetze-prozessgrenzen.md#nachtrag-2026-12-30-eigenes-redis-für-das-portal)).
+  Das Ergebnis steht nach wenigen Sekunden an der Datei.
+- _Alte Kopien in `general` länger aufheben, damit der Weg zurück ohne Zutun gelingt:_ So lange
+  könnte ein übernommenes Portal die internen Dateien lesen.
+- _Portal schreibt weiter direkt an den Zielort, nur ohne Löschrecht:_ In versionierten Buckets
+  legte es neue Fassungen fremder Dokumente an und setzte beim Schreiben eigene Sperren.
+- _Signierte Einmal-Adressen für Uploads:_ Die Kanzlei müsste sie ausstellen und wäre dafür vom
+  Portal aus erreichbar.

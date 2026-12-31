@@ -124,10 +124,11 @@ describe('„Erneut senden" am E-Mail-Hinweis', () => {
       await StaffInboxThreadPage({ params: Promise.resolve({ id: 'thread-1' }) }),
     );
 
-    expect(probe.retryable).toHaveBeenCalledWith(tx, 'tenant-1', [
-      'staff-retryable',
-      'staff-delivered',
-    ]);
+    expect(probe.retryable).toHaveBeenCalledWith(
+      tx,
+      { tenantId: 'tenant-1', clientId: 'client-1' },
+      ['staff-retryable', 'staff-delivered'],
+    );
     expect(html.match(/data-inbox-mail-retry=/g)).toHaveLength(1);
     expect(html).toContain('data-inbox-mail-retry="staff-retryable"');
     expect(html).toContain(INBOX_MAIL_NOT_DELIVERED);

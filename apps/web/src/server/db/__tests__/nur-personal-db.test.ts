@@ -12,6 +12,7 @@
 // (assertStaffInTenant), den Auswahllisten des Mandanten-Cockpits, der
 // Portal-Terminanfrage, des Tax-CMS und den Zuständigen interner
 // Wiedervorlagen aus; Personen der Kanzlei bleiben (Gegenprobe).
+import { imPortalprozess } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
@@ -32,7 +33,7 @@ import {
   filterStaffAccessClientsTx,
 } from '@taxtronik/db/staff-client-access';
 import { portalStaffOptionsTx } from '@/server/portal/staff';
-import { loadStaffOptionsTx } from '@/app/staff/(protected)/clients/[id]/_data';
+import { loadCockpitStaffTx } from '@/app/staff/(protected)/clients/[id]/_data';
 import { ActionError } from '@/server/actions/staff-action';
 import type { StaffSession } from '@/server/auth/staff';
 import { createReminderTx } from '@/server/reminders/service';
@@ -72,7 +73,8 @@ dbSuite('F6: Prüferkonten in keiner Personenliste', () => {
   }
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({
         data: { slug: `f6-nur-personal-${randomUUID()}`, name: 'F6 Personenlisten' },
@@ -117,10 +119,10 @@ dbSuite('F6: Prüferkonten in keiner Personenliste', () => {
     }
   }, 60_000);
 
-  function alsAnna<T>(run: (tx: TxClient) => Promise<T>): Promise<T> {
+  function alsAnna<T>(run: (tx: TxClient) => Promise<T>, person = staff.anna!): Promise<T> {
     return app.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${tenantId}, true),
-        set_config('app.current_actor_id', ${staff.anna!}, true),
+        set_config('app.current_actor_id', ${person}, true),
         set_config('app.current_actor_type', 'STAFF', true)`;
       return run(tx as TxClient);
     });
@@ -153,15 +155,18 @@ dbSuite('F6: Prüferkonten in keiner Personenliste', () => {
   });
 
   it('Sammelprüfung (Worker-Empfänger) entspricht der Einzelprüfung', async () => {
-    const je = await alsAnna((tx) =>
-      filterStaffAccessClientsTx(
-        tx,
-        tenantId,
-        new Map([
-          [mandant.offen!, alle()],
-          [mandant.vertraulich!, alle()],
-        ]),
-      ),
+    const je = await alsAnna(
+      (tx) =>
+        filterStaffAccessClientsTx(
+          tx,
+          tenantId,
+          new Map([
+            [mandant.offen!, alle()],
+            [mandant.vertraulich!, alle()],
+          ]),
+        ),
+      // Zum vertraulichen Mandanten erfährt nur etwas, wer ihn selbst öffnen darf.
+      staff.leitung!,
     );
     expect([...je.get(mandant.offen!)!].sort()).toEqual([staff.anna!, staff.leitung!].sort());
     expect([...je.get(mandant.vertraulich!)!]).toEqual([staff.leitung!]);
@@ -176,14 +181,18 @@ dbSuite('F6: Prüferkonten in keiner Personenliste', () => {
   });
 
   it('Auswahllisten: Mandanten-Cockpit, Portal-Terminanfrage, Tax-CMS', async () => {
-    const cockpit = await alsAnna((tx) => loadStaffOptionsTx(tx));
-    expect(cockpit.map((p) => p.id)).toEqual(expect.arrayContaining([staff.anna!, staff.leitung!]));
-    expect(cockpit.map((p) => p.id)).not.toContain(staff.pruefer!);
-    expect(cockpit.map((p) => p.id)).not.toContain(staff.inaktiv!);
+    const cockpit = await alsAnna((tx) => loadCockpitStaffTx(tx));
+    const auswahl = cockpit.staffList.map((p) => p.id);
+    expect(auswahl).toEqual(expect.arrayContaining([staff.anna!, staff.leitung!]));
+    expect(auswahl).not.toContain(staff.pruefer!);
+    expect(auswahl).not.toContain(staff.inaktiv!);
+    expect(cockpit.former(Object.values(staff)).map((p) => p.id)).toEqual([staff.inaktiv!]);
 
-    const portal = await withTenantContext(
-      { tenantId, actorId: kontakt, actorType: 'CLIENT_CONTACT' },
-      portalStaffOptionsTx,
+    const portal = await imPortalprozess(() =>
+      withTenantContext(
+        { tenantId, actorId: kontakt, actorType: 'CLIENT_CONTACT' },
+        portalStaffOptionsTx,
+      ),
     );
     expect(portal.map((p) => p.id).sort()).toEqual([staff.anna!, staff.leitung!].sort());
 

@@ -263,8 +263,8 @@ describeWithDatabase('Posteingangs-Kandidatensuche: Datenbank', () => {
   });
 
   it('entspricht in ihren Teilbedingungen der Staff-Policy des Posteingangs', async () => {
-    // Dass client_scope denselben Zugriff beschreibt wie die Funktionen je Mandant, prüft
-    // regelgleichstand-db.test.ts.
+    // Dass client_scope denselben Zugriff beschreibt wie die Funktionen je Mandant und
+    // own_client_id_set dieselben Mandanten nennt wie die Liste, prüft regelgleichstand-db.test.ts.
     const recht = await owner.$queryRaw<Array<{ body: string }>>`
       SELECT pg_get_functiondef('app.staff_has_permission(text)'::regprocedure) AS body
     `;
@@ -281,7 +281,7 @@ describeWithDatabase('Posteingangs-Kandidatensuche: Datenbank', () => {
         'CASE ( SELECT app.client_scope() AS client_scope)\n' +
         "    WHEN 'ALL'::text THEN true\n" +
         "    WHEN 'EXCEPT'::text THEN (client_id <> ALL (( SELECT app.client_scope_list() AS client_scope_list)::uuid[]))\n" +
-        "    WHEN 'ONLY'::text THEN (client_id = ANY (( SELECT app.client_scope_list() AS client_scope_list)::uuid[]))\n" +
+        "    WHEN 'ONLY'::text THEN (client_id IN ( SELECT app.own_client_id_set() AS own_client_id_set))\n" +
         '    ELSE false\nEND)',
     );
   });

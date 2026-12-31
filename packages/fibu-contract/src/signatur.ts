@@ -7,10 +7,11 @@
 // `signiereAkteur`, fibu prüft mit `pruefeAkteur`. Beide binden nur das Profil
 // von fibu (`AKTEUR_PROFIL` in akteur.ts) an das dienstunabhängige Modul des
 // Tax-CMS (vendort, `basis/akteur-jws.ts`). Dort stehen Prüfreihenfolge
-// (Größe → Struktur → kid → Signatur → Claims strikt → Zeitfenster → req),
-// Prüfgründe, Schlüssellisten und alle Hilfen; dieses Modul gibt sie
-// unverändert weiter. Die jti-Einmaligkeit und die einmalige Annahme von
-// `stp.gid` prüft der Dienst nach erfolgreicher Prüfung (F3b).
+// (Größe → Struktur → kid → Signatur → Claims strikt → Zeitfenster → req →
+// Aufrufer und Akteursart des Schlüssels), Prüfgründe, Schlüssellisten und
+// alle Hilfen; dieses Modul gibt sie unverändert weiter. Die jti-Einmaligkeit
+// und die einmalige Annahme von `stp.gid` prüft der Dienst nach erfolgreicher
+// Prüfung (F3b).
 // =============================================================================
 
 import type { KeyObject } from 'node:crypto';
@@ -40,9 +41,11 @@ export function signiereAkteur(
 }
 
 /**
- * Prüft eine Akteursbestätigung gegen Schlüssel, Uhr und Anfrage. Jeder Grund
- * einer Abweisung ist nur für das Server-Log bestimmt; der Aufrufer erhält
- * immer dieselbe Antwort (401 NICHT_AUTHENTIFIZIERT).
+ * Prüft eine Akteursbestätigung gegen Schlüssel, Aufrufer, Uhr und Anfrage.
+ * Jeder Grund einer Abweisung ist nur für das Server-Log bestimmt; der Aufrufer
+ * erhält bei jedem `PruefGrund` dieselbe Antwort (401 NICHT_AUTHENTIFIZIERT). Ist
+ * die Signatur gültig, der Schlüssel aber nicht für diesen Aufrufer oder diese
+ * Akteursart zugelassen (`ZugangGrund`), ist es 403 ZUGANG_NICHT_ZUGELASSEN.
  */
 export function pruefeAkteur(token: string, opts: PruefOptionen): PruefErgebnis {
   return pruefeMitProfil(AKTEUR_PROFIL, token, opts);

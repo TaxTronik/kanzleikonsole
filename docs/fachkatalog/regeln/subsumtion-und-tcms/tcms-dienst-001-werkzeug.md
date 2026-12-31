@@ -27,7 +27,13 @@ implementation:
     (ADR 0017, ungeprüfter Entwurf) – Der Dienst nennt seinen Vertragsstand;
     Verbindungsprüfung, doctor und tcms status sagen, welche Seite älter ist.
     Alle Versuche eines Aufrufs teilen sich eine Frist, eine Seite wartet
-    insgesamt höchstens 50, eine Aktion 45 Sekunden.
+    insgesamt höchstens 50, eine Aktion 45 Sekunden. Stand 29. Dezember 2026
+    (ungeprüfter Entwurf) – Der Dienst führt Token und Schlüssel je Aufrufer
+    (Kanzlei, Portal). Weist er einen Zugang deshalb ab, zeigt die Konsole
+    „derzeit nicht erreichbar“ und nennt Token und Schlüssel in der
+    Verbindungsprüfung; als fehlendes Recht der Person gilt das nie. Der Betrieb
+    legt für Kanzlei und Portal je einen eigenen Zugang an, erneuert sie getrennt
+    und stellt die Listen einer bestehenden Anlage beim Wechsel der Images um.
 sources:
   - kind: product_documentation
     citation: Leitfaden Tax-CMS-Oberflächen
@@ -57,7 +63,10 @@ code_refs:
   - apps/web/src/server/tcms/zeichen.ts
   - apps/web/src/server/tcms/audit.ts
   - apps/web/src/server/tcms/seite.ts
+  - apps/web/src/server/tcms/portal-seite.ts
+  - apps/web/src/server/tcms/seitenabruf.ts
   - apps/web/src/server/tcms/aktion.ts
+  - apps/web/src/server/tcms/portal-aktion.ts
   - apps/web/src/components/tcms/durchfuehrung/editor.tsx
   - apps/web/src/components/tcms/formular.ts
   - apps/web/src/server/tcms/bereich-b/laender-formular.ts
@@ -101,6 +110,8 @@ code_refs:
   - apps/web/src/server/tcms/anbindung.ts
   - apps/web/src/server/tcms/dienst.ts
   - apps/web/src/server/tcms/route.ts
+  - apps/web/src/server/tcms/portal-route.ts
+  - apps/web/src/server/tcms/routenabruf.ts
   - apps/worker/src/module-gate.ts
   - apps/web/src/server/health/checks.ts
   - packages/http-utils/src/dienst-client/index.ts
@@ -114,6 +125,9 @@ code_refs:
   - apps/web/src/server/dienstanbindung/route.ts
   - scripts/vendor/sync-kern.mjs
   - scripts/ops/tcms.sh
+  - scripts/ops/dienst.sh
+  - scripts/ops/compose.sh
+  - scripts/ops/betrieb.mts
   - scripts/ops/doctor.sh
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/ereignisse/actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/ereignisse/triage.tsx
@@ -148,6 +162,7 @@ test_refs:
   - apps/web/src/__tests__/dienstrouten-einstieg.test.ts
   - apps/web/src/server/health/__tests__/checks.test.ts
   - scripts/tests/check-tcms-contract-vendor.test.mjs
+  - scripts/tests/tcms-compose.test.mjs
   - apps/web/src/server/tcms/programm/__tests__/programm-live.test.tsx
   - apps/web/src/components/tcms/__tests__/formular.test.tsx
   - apps/web/src/server/tcms/__tests__/zustand.test.ts
@@ -155,6 +170,7 @@ test_refs:
   - apps/web/src/server/tcms/durchfuehrung/__tests__/formular.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/__tests__/objektwechsel.test.tsx
   - apps/web/src/server/tcms/__tests__/seite.test.ts
+  - apps/web/src/server/dienstanbindung/__tests__/portalseite-db.test.ts
   - apps/web/src/server/tcms/__tests__/aktion.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/__tests__/seiten.test.tsx
   - apps/web/src/app/staff/(protected)/tcms/__tests__/portfolio.test.tsx
@@ -243,15 +259,16 @@ kanzleikonsole. Nicht erfasst ist das Modul „Subsumtion / TCMS“ (Modul
 
 ## Entscheidungslogik
 
-| Wenn                                                             | Dann                                                                                                                              | Begründung                                                        |
-| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| der Dienst eine Feststellung maskiert liefert (`maskiert: true`) | Anzeige „<Nummer> · Vertrauliche Feststellung“, keine weiteren Felder                                                             | Vertraulichkeit entscheidet der Dienst; nichts erraten            |
-| der Dienst mit 403 antwortet                                     | feste Meldung je Schritt (z. B. Vier-Augen, Würdigung), nie der Text des Dienstes                                                 | keine Rohtexte, keine Personendaten in Meldungen                  |
-| der Dienst mit 409 antwortet                                     | „Wurde zwischenzeitlich geändert – bitte neu laden.“                                                                              | Konflikte löst der Dienst, nicht die Oberfläche                   |
-| der Dienst mit 404 antwortet                                     | Seite nicht gefunden bzw. „noch nicht angelegt“ (Cockpit)                                                                         | keine Existenz verraten                                           |
-| der Dienst nicht erreichbar ist                                  | Hinweis „derzeit nicht erreichbar“ mit Vorgangsnummer; bei Schreibzugriffen ohne verlässliche Antwort Hinweis auf offenen Ausgang | keine Ersatzentscheidung, keine Wiederholung schreibender Aufrufe |
-| Modul an, Dienst nicht konfiguriert                              | kein Menüpunkt; Seiten zeigen „nicht eingerichtet“                                                                                | Betrieb entscheidet über die Anbindung                            |
-| Kennzahlen, Phasen, Klassen, Fälligkeiten                        | Anzeige aus der Antwort; die Oberfläche filtert und sortiert nur                                                                  | keine zweite Berechnung neben dem Dienst                          |
+| Wenn                                                                                    | Dann                                                                                                                              | Begründung                                                        |
+| --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| der Dienst eine Feststellung maskiert liefert (`maskiert: true`)                        | Anzeige „<Nummer> · Vertrauliche Feststellung“, keine weiteren Felder                                                             | Vertraulichkeit entscheidet der Dienst; nichts erraten            |
+| der Dienst mit 403 und Grund antwortet                                                  | feste Meldung je Schritt (z. B. Vier-Augen, Würdigung), nie der Text des Dienstes                                                 | keine Rohtexte, keine Personendaten in Meldungen                  |
+| der Dienst Token oder Schlüssel des Prozesses nicht zulässt (`ZUGANG_NICHT_ZUGELASSEN`) | wie nicht erreichbar, nie „Kein Zugriff“; Warnung im Log; auch bei Schreibzugriffen ist sicher nichts geändert                    | Fehler der Einrichtung, kein Recht der Person                     |
+| der Dienst mit 409 antwortet                                                            | „Wurde zwischenzeitlich geändert – bitte neu laden.“                                                                              | Konflikte löst der Dienst, nicht die Oberfläche                   |
+| der Dienst mit 404 antwortet                                                            | Seite nicht gefunden bzw. „noch nicht angelegt“ (Cockpit)                                                                         | keine Existenz verraten                                           |
+| der Dienst nicht erreichbar ist                                                         | Hinweis „derzeit nicht erreichbar“ mit Vorgangsnummer; bei Schreibzugriffen ohne verlässliche Antwort Hinweis auf offenen Ausgang | keine Ersatzentscheidung, keine Wiederholung schreibender Aufrufe |
+| Modul an, Dienst nicht konfiguriert                                                     | kein Menüpunkt; Seiten zeigen „nicht eingerichtet“                                                                                | Betrieb entscheidet über die Anbindung                            |
+| Kennzahlen, Phasen, Klassen, Fälligkeiten                                               | Anzeige aus der Antwort; die Oberfläche filtert und sortiert nur                                                                  | keine zweite Berechnung neben dem Dienst                          |
 
 Schreibende Bestätigungen beziehen sich auf den angezeigten Inhalt, Antrag,
 Bewertungsstand oder die Entwurfsrevision. Eine zwischenzeitliche Änderung
@@ -275,6 +292,9 @@ alle, auch solche vor dem Wirksamkeitszeitraum. Die Liste der Durchführungen bl
 alle, die der Dienst liefert, der Freigabeverlauf klappt ältere Schritte auf. Beim
 Erfassen einer Feststellung ist jede Durchführung mit Handlungsbedarf als Quelle
 wählbar.
+
+Eine Portalseite liest vom Mandanten nur Kennung und Name; Nachweis mit der Portalrolle:
+`portalseite-db.test.ts`.
 
 Im Mandanten-Portal liefert der Dienst höchstens die 20 neuesten Meldungen und keine
 Gesamtzahl. Die Portalseiten nennen deshalb keine Gesamtzahl und weisen ab 20 Meldungen
@@ -316,8 +336,8 @@ erst nach ausbleibenden Antworten bei fünf verschiedenen Mandanten in Folge. Fe
 die der Dienst zu einem Mandanten meldet, sperren andere nicht.
 
 Ein Aufruf wartet samt Wiederholungen höchstens zehn Sekunden, eine Seite insgesamt
-höchstens 50 und eine Aktion höchstens 45, damit die feste Meldung vor dem Zeitlimit
-von nginx (60 Sekunden) ankommt (28. Dezember 2026, wie bei fibu;
+höchstens 50 und eine Aktion höchstens 45, damit die feste Meldung auch vor dem
+Standardwert von nginx (60 Sekunden) ankommt; die Vorlage der Konsole setzt 300 (28. Dezember 2026, wie bei fibu;
 `server/dienstanbindung`, ADR 0017).
 
 Rechte-
@@ -336,7 +356,7 @@ vertrauliche Feststellungen vollständig; der Dienst liefert ihr das Audit
 deshalb unmaskiert mit allen Hashes (TCMS s12). Liefert der Dienst dennoch
 maskierte Einträge, zeigt die Seite nur deren Felder, die Akteursart als festen
 Text und „vertraulich“, Hashes ab der ersten maskierten Position als „nicht
-angezeigt“ (TCMS s11, kk-tcms-s11). Gleiche Antwortfelder
+angezeigt“ (TCMS s11). Gleiche Antwortfelder
 zeigen Kanzlei und Portal mit denselben Bausteinen (Nachweisliste,
 Beschreibung, Formular-Baustein `useTcmsFormular`). Der erste Klick hält Felder und auslösenden Knopf fest. Bei einer Rückfrage
 bleibt dieser Stand auch dann verbindlich, wenn die Seite im Hintergrund
@@ -453,6 +473,27 @@ Einstellungen → Integrationen, `/api/health/detail`, `doctor` (`TCMS_VERTRAG`)
 (28. Dezember 2026, ungeprüfter Entwurf, von der Kanzlei noch zu bestätigen). Welche Aufrufe das zwischen zwei Ständen trifft, steht in
 `docs/development/tcms-anbindung.md`, Abschnitt 1.
 
+Zugang je Aufrufer (29. Dezember 2026, ungeprüfter Entwurf, von der Kanzlei noch zu bestätigen): Die
+Schlüssel der Kanzlei bestätigen `KANZLEI` und `SYSTEM`, die des Portals nur `MANDANT`. Token und
+Schlüssel verschiedener Aufrufer taugen nicht miteinander; das Token des Portals öffnet keinen
+Endpunkt ohne Akteur. Ein Prozess der Konsole hat je Dienst einen Zugang. Mit dem der Kanzlei weist
+der Dienst die Portalseiten ab; sie brauchen einen eigenen Prozess mit dem Zugang des Portals.
+
+Betrieb der beiden Zugänge (29. Dezember 2026, ungeprüfter Entwurf, von der Kanzlei noch zu bestätigen):
+
+- `tcms setup managed`, `deploy`, `update` und `doctor --fix` legen dem Portal einen eigenen Zugang an,
+  soweit er fehlt. app und worker bekommen ihn nicht, das Portal bekommt den der Kanzlei nicht. Ein
+  ungültiger Wert wird genannt und nie still ersetzt.
+- `rotate-token` und `rotate-key` erneuern den Zugang genau eines Aufrufers (`--aufrufer portal`, sonst die
+  Kanzlei) und starten nur dessen Dienste und `tcms-api` neu. Ein angehaltenes Portal bleibt dabei aus,
+  ebenso bei `setup` und `disable`; es liest den neuen Zugang beim nächsten Start.
+- Ältere Images kennen keine Aufrufer. Die CLI schreibt die Listen vor dem Start von `tcms-api` in der Form,
+  die dessen Vertragsstand liest, auch beim `rollback`; Token und Schlüssel der Kanzlei bleiben dabei gleich.
+  Das gilt für jeden Aufruf, der den Container neu erzeugt, auch von Hand über `./taxtronik compose`.
+  Der `rollback` auf einen solchen Stand ist gesperrt, solange eine Rotation des Portals offen ist.
+- Bei `external` nennt die CLI die Einträge beider Aufrufer für den fremden Betreiber, von Tokens nur den
+  Ablageort. Bis er den Zugang des Portals hinterlegt, zeigen nur die Portalseiten „derzeit nicht erreichbar“.
+
 ## Fachliche Prüffragen
 
 - Sind die festen Meldungen bei fehlender Berechtigung für Anwender
@@ -495,7 +536,14 @@ in `bereich-b-live.test.tsx`, `bereich-c-live.test.tsx`,
 `bereich-d-live.test.tsx` und `programm-live.test.tsx` verwenden den
 signierten Transport und die Antwort des echten Dienstes. Der CI-Job
 `tcms-vertrag` führt `vertrag.contract.test.ts` gegen den Dienst aus dem Commit
-des vendorten Vertrags aus.
+des vendorten Vertrags aus. Er prüft dort beide Zugänge samt Gegenproben: Kanzleiperson und
+Systemakteur mit dem Schlüssel des Portals, ein Kontakt mit dem der Kanzlei, vertauschte Token und
+Schlüssel, `/v1/health` mit dem Token des Portals. Dieselben Images startet `scripts/ci/dienst-listen.sh` im
+selben Job mit den Listen der Operator-CLI: neu eingerichtet, aus einem Bestand ohne Aufrufer umgestellt und
+während einer Rotation des Portals; ohne Umstellung und ohne Token des Portals müssen sie den Start abbrechen.
+`ops-tcms.test.sh` prüft Umstellung, Abbruch, Rückweg und Rotation je Aufrufer mit den Prüffunktionen des
+vendorten Vertrags, `tcms-compose.test.mjs`, dass die Kanzlei nur ihren Zugang bekommt. `client.test.ts`, `zustand.test.ts` und
+`checks.test.ts` belegen, dass die Konsole den Fall als Störung und nicht als fehlendes Recht zeigt.
 
 `feststellungen/__tests__/seiten.test.tsx` und `ereignisse-seite.test.tsx` belegen
 die Vertraulichkeit im Rückblick, die Folge ohne Neubewertung und den Hinweis auf

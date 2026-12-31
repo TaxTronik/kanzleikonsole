@@ -23,19 +23,47 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Hinzugefügt
 
+- Mandantengrenze prüfen: `./taxtronik werkzeug client-access` vergleicht nach einem Update je Person
+  und Tabelle, was die Datenbank zeigt, mit der Zugriffsregel, auf Wunsch auch mit einer Kopie von
+  vorher. An einem großen Testbestand dauert das 5 bis 8 Minuten, vollständig 24
+  (ACCESS-CLIENT-MODE-001; [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md)).
 - **[Scope]** Dokumente unter „Kanzlei-intern“ lassen sich als vertraulich kennzeichnen, beim
   Hochladen oder später in der Liste. Dann sehen, suchen, laden und quittieren sie nur noch Admin und
   Partner. Vorhandene Dokumente sind nicht gekennzeichnet
   (ACCESS-INTERNAL-DOCUMENT-001, ungeprüfter Entwurf; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
-- Tax-CMS (TCMS-DIENST-001): Der Arbeitskorb zeigt der zweiten Person Anträge, ein Ereignis zu
-  verwerfen, und führt direkt zum Ereignis. Der Rückblick auf Feststellungen nennt die heutige
-  Vertraulichkeit, wenn sie vom Stichtag abweicht. Die Triage kennzeichnet Folgen ohne dokumentierte
-  Neubewertung, die Kontrollmatrix Kontrollen ohne planmäßige Durchführung.
+- Überlastet das Mandantenportal die Datenbank, hält `./taxtronik compose stop portal` es an und
+  beendet seine Datenbanksitzungen. Lässt sich eine nicht beenden, folgt nach fünf Sekunden ein harter
+  Abbruch, bei dem sich auch die Kanzlei kurz neu verbindet. Solange die Kanzlei läuft, lassen
+  `backup-full` und die Befehle für Tax-CMS und fibu ein angehaltenes Portal aus; `deploy`, `update`
+  und `rollback` starten es wieder ([Anleitung](docs/operations/day-2-operations.md#das-portal-überlastet-die-datenbank)).
+- `./taxtronik doctor`, `deploy` und `update` prüfen Kanzlei und Portal einzeln: Adressen, Ports,
+  Schlüssel, Bereitschaft und die Zugänge des Portals zu fibu und Tax-CMS. `doctor` nennt außerdem
+  Dateien mit unerwartetem Speicherort (`SPEICHERORTE`)
+  ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md)).
+- `./taxtronik werkzeug verify-chain`, `verify-deploy`, `restore-selftest` und `secret-box-rewrap`
+  ersetzen auf dem Server die gleichnamigen pnpm-Aufrufe. Die Verwaltung nennt zur Prüfung der
+  Audit-Kette den neuen Befehl ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md)).
+- Tax-CMS und fibu nennen den Stand ihres Vertrags mit der Konsole. Weicht er ab, sagen Einstellungen
+  → Integrationen, `./taxtronik doctor` (`TCMS_VERTRAG`, `FIBU_VERTRAG`) und `tcms status` oder
+  `fibu status`, welche Seite zu aktualisieren ist (TCMS-DIENST-001, FIBU-DIENST-001, ungeprüfte
+  Entwürfe; [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md)).
+- Tax-CMS: Der Arbeitskorb zeigt der zweiten Person Anträge, ein Ereignis zu verwerfen, und führt
+  direkt zum Ereignis. Der Rückblick auf Feststellungen nennt die heutige Vertraulichkeit, wenn sie vom
+  Stichtag abweicht. Die Triage kennzeichnet Folgen ohne dokumentierte Neubewertung, die
+  Kontrollmatrix Kontrollen ohne planmäßige Durchführung (TCMS-DIENST-001;
+  [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-1.md)).
+- 16 SQL-Dateien nehmen die neuen Zugriffsregeln der Datenbank ohne Backup und ohne Rollback der
+  Anwendung zurück (`packages/db/prisma/rollback/`,
+  [Disaster Recovery 9.3](docs/operations/disaster-recovery.md#93-nur-die-policies-zurück)).
 - **[Scope]** Das Format der Prüfkette ist mit festen Testvektoren und einem unabhängigen
   Python-Skript festgeschrieben; Code und bestehende Hashes sind unverändert (AUDIT-HASH-CHAIN-001,
   AUDIT-ARCHIVE-001).
-- CI: Der Job `tcms-vertrag` prüft den Tax-CMS-Client gegen den Dienst aus dem Commit des vendorten
-  Vertrags. Renovate kann über `RENOVATE_WEITERE_REPOS` weitere Repositories mitführen.
+- CI: `pnpm guard:migrationen` hält an, wenn eine veröffentlichte Migration geändert oder gelöscht
+  wurde; sonst bräche das Update bestehender Installationen ab. Der Job `tcms-vertrag` prüft den
+  Tax-CMS-Client gegen den Dienst aus dem Commit des übernommenen Vertrags. Ein wöchentlicher Lauf
+  meldet, welche Kopien aus Tax-CMS, fibu, taxone und der Konsole hinter ihrer Quelle liegen; Merge und
+  Release hält er nicht auf. Renovate kann über `RENOVATE_WEITERE_REPOS` weitere Repositories
+  mitführen ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md)).
 - Benutzerverwaltung: Beim Deaktivieren eines Kontos stehen offene Wiedervorlagen,
   Workflow-Schritte, Telefonzettel, Termine, Markierungen und Mandatszuständigkeiten mit Link zum
   Umverteilen.
@@ -622,36 +650,188 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Geändert
 
-- Workflow-Abhängigkeiten nennen Mandant, Vorgang, Schritt und Ansprechpartner auch bei gesperrten
-  Mandanten: in der Meldung, wenn eine Verbindung einen Kreis schlösse, in der Bereitschaftsanzeige
-  und im Hinweis zu einer wieder geöffneten Vorleistung
-  (WORKFLOW-DEPENDENCY-001, ungeprüfter Entwurf; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
-- Stammdaten-Anträge: Das Feld für die Notiz heißt jetzt „Notiz an den Mandanten, im Portal sichtbar“.
-- Prompt-Vorlagen der Recherche löscht nur noch, wer sie angelegt hat, sonst Admin oder Partner.
-  Bisher konnten es alle, die eine Subsumtion bearbeiten dürfen (ACCESS-STAFF-PERMISSION-001;
-  [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
-- CI: Datenbanktests laufen gleichzeitig, jeder Testprozess auf einer eigenen Kopie der Datenbank.
-  Die Datenbankschritte des Jobs `db` brauchen lokal rund 7 statt 25 Minuten ([Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
-- Neue Tests vergleichen für jede Tabelle die Rechte je Person mit einer festen Liste, für
-  festgeschriebene Vorgänge die Spalten, die fest sein müssen, und für Regeln, die in TypeScript und SQL stehen,
-  beide Fassungen (ACCESS-TENANT-RLS-001, INV-LIFECYCLE-FREEZE-001; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
-- Tax-CMS: Vertrag und Domain auf Stand `2467b23`. **Konsole und Dienst müssen gemeinsam ausgerollt
-  werden**; bei gemischten Ständen melden Cockpit, Feststellungen, Durchführungen und Ereignisse
-  „derzeit nicht erreichbar“. Beim Speichern der Würdigungsangaben sendet die Konsole das Merkmal
-  des gelesenen Stands statt der bisherigen Werte (TCMS-DIENST-001;
-  [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-1.md)).
+- **Update:** Alles seit `v0.2.1` kommt in einem Schritt. Was vorher, währenddessen und danach zu tun
+  ist, steht im [Abschlussbericht](docs/reviews/2026-12-30-umbau-abschluss.md#vor-dem-ersten-update-nach-main-zu-wissen).
+  Kanzlei, Portal, Worker und n8n stehen während der Migrationen. `./taxtronik update` hält sie nach der
+  Sicherung selbst an und startet sie danach; ein abgebrochenes Update setzt derselbe Befehl fort.
+  Mehrere Migrationen brechen ab, etwa wenn versendete Rechnungen auf Belege ohne Datei zeigen, offene
+  GwG-Prüfungen einen Freigabevermerk tragen oder Zeilen keinen passenden Mandanten haben. Die Ausgabe
+  nennt Spalte, Anzahl und nächsten Schritt, das
+  [Betriebshandbuch](docs/operations/day-2-operations.md#abgebrochene-migration) das Vorgehen;
+  [Abfragen](docs/reviews/2026-12-29-umbau-etappe-3.md#abfragen-vor-dem-update) finden die meisten Fälle
+  vorher. Verweise, deren Ziel schon fehlte, bleiben stehen; `./taxtronik doctor` nennt sie.
+- **[Scope]** **Das Mandantenportal läuft als eigener Dienst und braucht eine eigene Adresse.** Vor dem
+  Update DNS und Zertifikat anlegen und `PORTAL_PUBLIC_URL` setzen, sonst bricht es vor Migration und
+  Containerwechsel ab. Ein eigener Reverse-Proxy leitet die Portaladresse an Port 3001. Mandantenkontakte
+  melden sich einmal neu an und abonnieren ihren Kalender neu
+  ([Umstieg](docs/operations/subdomain-trennung.md#umstieg-von-einem-webdienst),
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md#beim-ausrollen-beachten)).
+- **Konsole, Tax-CMS und fibu müssen gemeinsam ausgerollt werden** (Verträge auf Stand `2c7771fc2` und
+  `efd0a78a7`). Bei gemischten Ständen melden die Seiten des Tax-CMS „derzeit nicht erreichbar“, bei fibu
+  enden `deploy` und `update` am Health-Smoke. Beide Dienste unterscheiden Zugänge für Kanzlei und Portal;
+  wer sie extern betreibt, aktualisiert sie zuerst und hinterlegt dort den Portalzugang. Beim Speichern
+  der Würdigungsangaben sendet die Konsole das Merkmal des gelesenen Stands statt der bisherigen Werte
+  (TCMS-DIENST-001, FIBU-DIENST-001, ungeprüfte Entwürfe;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md#beim-ausrollen-beachten)).
+- **[Scope]** `SECRET_BOX_KEY` ist Pflicht, ohne ihn starten Web-App und Worker nicht mehr. Fehlt er,
+  ihn erst nach `backup-full` und
+  [zusammen mit dem Update setzen](docs/operations/secret-rotation.md#zusammen-mit-dem-update-setzen);
+  auf `v0.2.1` macht er sonst gespeicherte Zugangsdaten unlesbar
+  ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md)).
+- **[Scope]** Backup, Restore, Deploy-Prüfung, Erstanlage und Passwort-Reset laufen in einem
+  Einmal-Container aus dem Worker-Image. Der Server braucht Node.js und Docker Compose ab 2.24.4 (ältere
+  kennen `!override` nicht), aber kein pnpm und keine npm-Pakete mehr. Für das Update von `v0.2.1` und
+  den Rückweg dorthin bleibt pnpm 11.20.0 nötig ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md)).
+- **[Scope]** Die Container nutzen getrennte Netze mit neuen Namen statt des gemeinsamen Netzes
+  `taxtronik`. Ein eigener Reverse-Proxy als Container muss in die Netze `taxtronik-proxy` und
+  `taxtronik-portal-proxy`; Postgres, SeaweedFS und ClamAV haben in Produktion keinen Port auf dem Host
+  mehr. Mit ELSTER ist die eric-bridge nach dem Update einmal neu zu erstellen
+  ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md)).
+- **[Scope]** Das mitgelieferte Traefik nimmt nur noch IPv4 an, spricht nur noch HTTP/1.1 und darf 2 GB
+  Arbeitsspeicher belegen. AAAA-Einträge für Kanzlei, Portal und n8n entfernen; `doctor` warnt davor.
+  Beim Update holt es neue Zertifikate mit EC-Schlüssel; Port 80 muss dafür aus dem Internet
+  erreichbar sein, sonst gilt das Update als fehlgeschlagen
+  ([Umstieg](docs/operations/release.md#24-einmaliger-umstieg-von-v021)).
+- **[Scope]** Interne Dokumente, Personaldokumente und DSGVO-Pakete liegen im eigenen Bucket
+  `staff-private`. Vorhandene zieht der Worker nach dem Update um; eigene Sicherungen darum ergänzen.
+  Andere Namen in `S3_BUCKET_GOBD`, `_GWG`, `_GENERAL` und `_STAFF_PRIVATE` lehnt die Anwendung ab;
+  unter Compose waren sie schon bisher fest
+  ([Stand abfragen](docs/operations/day-2-operations.md#umzug-interner-dateien-interne-ablage-umzug)).
 - **[Scope]** `deploy` und `update` legen `backups/restore-drill` mit den Rechten des Workers an.
   Kann `backup-dir-init` die Rechte der Ablage nicht setzen (NFS mit `root_squash`), legt die CLI
   das Verzeichnis selbst an und setzt auf dem Sicherungsverzeichnis `o+x`, damit der Worker startet.
   Eine Zeile `BACKUP_LOCAL_DIR` in einer bestehenden `.env` kann entfallen
   (BACKUP-DRILL-INTEGRITY-001).
+- Erstinstallation: Die Anleitung nennt den Klon auf dem Stand des Release, den Mailserver mit STARTTLS,
+  was beim eigenen Proxy vor dem ersten `deploy` stehen muss, und die Schritte danach. `deploy` endet mit
+  den Adressen der Installation; passt der Checkout nicht zum Release, steht dabei, wie er dorthin kommt.
+  Der Neuaufbau nennt den Befehl für die n8n-Datenbank und die Herkunft des Hashes (Prüfberichte
+  [Traefik](docs/reviews/2026-12-31-erstinstallation-traefik.md) und
+  [nginx](docs/reviews/2026-12-31-erstinstallation-nginx.md)).
+- Betriebsdoku: Wer von `main` ohne eigenen Dienst `portal` kommt, braucht dieselbe Vorarbeit wie von
+  `v0.2.1`. Das Handbuch nennt drei weitere Migrationen, die abbrechen können, mit Erkennung und Abhilfe,
+  und warnt vor dem Weg zurück mit dem falschen Dump
+  ([Abgebrochene Migration](docs/operations/day-2-operations.md#abgebrochene-migration),
+  [Weg zurück](docs/operations/disaster-recovery.md#92-rollback-über-migrationen-hinweg-letzte-option)).
+- Betriebs-CLI: Steht ein Schlüssel mehrfach in der `.env`, gilt überall der letzte Eintrag. Jeder
+  Befehl, der die `.env` liest, braucht Node.js; `doctor` warnt, wenn cron es für die geplante
+  Sicherung von Tax-CMS oder fibu nicht findet ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md)).
+- Kanzlei und Portal prüfen vor dem Start ihre Umgebung und Datenbankrolle und beenden sich bei einem
+  Fehler. Fehlt nur die Datenbank, warten sie; bisher antwortete die Kanzlei danach dauerhaft mit 500
+  ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md)).
+- n8n: Der alte Rückruf `/api/n8n/research-result` ist entfernt. Das Update löscht gespeicherte
+  Verbindungstests ohne Kanzlei ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md)).
+- **[Scope]** Portal: Hochgeladene Dateien zeigen „Virenprüfung läuft“, bis der Worker sie geprüft und
+  abgelegt hat. Mandantenpost und Formulare gehen trotzdem sofort ab, Lohnabgaben erst danach.
+  Weist die Prüfung eine Datei ab, steht das im Portal und in der Kanzlei an Nachricht oder Antwort, und
+  die Kanzlei erhält einen Hinweis ohne Dateinamen. Er ist erledigt, sobald sie die Anforderung
+  schließt oder wieder öffnet (DOC-UPLOAD-JOURNAL-001,
+  PORTAL-INBOX-SUBMISSION-001, PAYROLL-INTAKE-001, ungeprüfte Entwürfe;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md)).
+- Portal: Anmeldelinks und Codes zur Unterschrift einer Vollmacht verschickt der Worker. Fällt er aus,
+  kommt kein Link an, und die Anmeldeseite sagt das nach spätestens zwei Minuten. Je Link zur
+  Unterschrift gibt es höchstens zehn Codes und 15 Eingaben; Codes, die beim Update offen sind, gelten
+  nicht mehr. Nach einem Restore bleiben wartende Links und Codes angehalten (POA-SIGNING-CONFIRMATION-001,
+  ACCESS-TENANT-RLS-001; [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md)).
+- Portal: Formulare zeigen immer den Stand, der beim Zuweisen eingefroren wurde. Fehlt er, ist das
+  Formular gesperrt, statt die aktuelle Vorlage zu zeigen (FORM-SCHEMA-SNAPSHOT-001).
+- **[Scope]** Vorgänge gesperrter Mandanten heißen durchgehend „nicht gefunden“ statt „Kein Zugriff“.
+  Enthält eine Sammelaktion für Steuertermine einen solchen Termin, wird sie ganz abgelehnt
+  (ACCESS-CLIENT-MODE-001, TAX-CONTROL-STATUS-001, ungeprüfte Entwürfe;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md)).
+- Workflow-Abhängigkeiten nennen Mandant, Vorgang, Schritt und Ansprechpartner auch bei gesperrten
+  Mandanten: in der Meldung, wenn eine Verbindung einen Kreis schlösse, in der Bereitschaftsanzeige
+  und im Hinweis zu einer wieder geöffneten Vorleistung. Ist der wartende Vorgang abgebrochen, steht
+  dort nur „Vorleistung“ (WORKFLOW-DEPENDENCY-001, ungeprüfter Entwurf;
+  [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
+- Ein anonymisierter Mandant lässt sich nicht mehr freigeben; die Datenbank hält das auch gegen
+  direkte Eingriffe fest. Mandanten, die trotz Anonymisierung noch zugelassen sind, entzieht das Update
+  die Zulassung ohne Meldung. Wen das trifft, zeigt vorher eine
+  [Abfrage](docs/operations/day-2-operations.md#bestand-vor-dem-update-prüfen)
+  (GWG-ACTIVATION-GATE-001, ungeprüfter Entwurf).
+- GwG-Prüfung: Verfällt eine Bestätigung, weil sich der Prüfstand geändert hat, sagt die Seite das; ein
+  schon eingegebener Ablehnungsgrund bleibt stehen. Ein Seitenstand, der vor dem eigenen Speichern
+  geladen wurde, ändert die Risikobewertung nicht mehr. Bei gleichzeitigen Änderungen nennt jede Maske,
+  was abweicht oder ersetzt wurde (GWG-RISK-REVIEW-001, GWG-IDENTIFICATION-EVIDENCE-001,
+  GWG-BENEFICIAL-OWNERS-001, GWG-REPRESENTATIVE-AUTHORITY-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-4.md)).
+- **[Scope]** Dokumente zu Risikoanalysen ohne Mandant sieht nur die Leitung, wie die Analyse selbst
+  (RISK-CONFIDENTIAL-ANALYSIS-001, ungeprüfter Entwurf;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md#nachtrag-vom-30-dezember-2026)).
+- Dokumente: Unterordner liegen immer im Bereich ihres übergeordneten Ordners. Abweichende Unterordner
+  rücken beim Update nach oben in ihren eigenen Bereich, bei gleichem Namen mit einem Zusatz
+  (ACCESS-TENANT-RLS-001).
+- Kleinere Grenzen je Anfrage: CSV-Import der BWA höchstens 1 Mio. Zeichen (bisher 2 Mio.),
+  n8n-Rückrufe höchstens 2 MB (bisher 10 MB), Formulare ohne JavaScript samt Dateien höchstens 10 MB
+  ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md#anfrageprüfung-gemessen)).
+- DATEV-Belegexport: Der Zeitraum ist in der Akte wählbar. Je Export sind es höchstens 40.000 Belege
+  (bisher rund 32.000) und 24 MiB Angaben; größere lehnt er mit einem Hinweis ab, statt zu scheitern
+  (DOC-VERSION-IMMUTABILITY-001;
+  [Prüfbericht](docs/reviews/2026-12-30-belegexport-und-anonymisierte-verbindungen.md)).
+- Portal: Zu einem Formularfeld gibt es höchstens 100 Fassungen einer Datei (ACCESS-TENANT-RLS-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md#schlussprüfung)).
+- Vertretung: Die Zahl offener Anforderungen sagt dazu, dass sie nur Mandanten mit eigenem Zugriff zählt
+  ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md#schlussprüfung)).
+- DATEV-Belegexport: `manifest.txt` nennt die Anzahl der Belege, die die Person nicht sehen darf, ohne
+  Titel und ohne Papierkorb (DOC-VERSION-IMMUTABILITY-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md)).
+- Das DSGVO-Auskunftspaket eines Kontakts nennt von den Dokumenten, die er hoch- oder heruntergeladen
+  hat, nur noch die mit bestehender Freigabe, nie Lohnunterlagen oder Dokumente aus Übergaben
+  (DSGVO-CONTACT-EXPORT-001, ungeprüfter Entwurf;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md)).
+- **[Scope]** GwG-Einträge aus dem Portal im Prüfprotokoll, etwa zu einer Einreichung, erhalten den
+  externen Zeitstempel bis zu rund 60 Sekunden später statt sofort. Einträge der Kanzlei zu
+  GwG und Rechnungen werden weiter sofort gestempelt (AUDIT-RFC3161-ANCHOR-001, ungeprüfter Entwurf;
+  [Entscheidung A21](docs/reviews/2026-12-30-umbau-entscheidungen.md#a-fachlich-oder-rechtlich-braucht-einen-berufsträger)).
+- Stammdaten-Anträge: Das Feld für die Notiz heißt jetzt „Notiz an den Mandanten, im Portal sichtbar“.
+- Prompt-Vorlagen der Recherche löscht nur noch, wer sie angelegt hat, sonst Admin oder Partner.
+  Bisher konnten es alle, die eine Subsumtion bearbeiten dürfen (ACCESS-STAFF-PERMISSION-001;
+  [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
+- Globale Suche, „Mein Tag“, „Meine Workflows“, die Workflows der Mandantenakte, die Auswahl der
+  Prüfungsbestände im Jahresabschluss und die n8n-Einstellungen sagen, wenn es mehr Einträge gibt,
+  als sie zeigen. „Meine Workflows“ zeigt 20 statt 15 Zeilen (FIBU-DIENST-001,
+  ACCESS-SEARCH-SCOPE-001; [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-4.md)).
+- Wiedervorlagen, Abwesenheiten, Pendelordner und Telefonnotizen melden Eingabefehler durchgehend auf
+  Deutsch. Das Dashboard zeigt jede Änderung an Wiedervorlagen und Telefonnotizen sofort
+  (REMINDER-TICKET-001, ABSENCE-CALENDAR-001; [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-4.md)).
+- BWA-Import: Mappen mit mehr als 10.000 Zeilen oder 100.000 Zellen werden abgelehnt. Ist der neue
+  Lesedienst gestört, gilt eine Datei als nicht gelesen, und die Oberfläche sagt das; der Postfachabruf
+  hält an und holt die Nachricht später nach. `doctor`, die Integrationsseite und die Alarm-Mail melden
+  den Ausfall (BWA-IMPORT-MAPPING-001, MAIL-INBOX-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md)).
+- Tax-CMS: Eine Seite wartet insgesamt höchstens 50 Sekunden auf den Dienst und zeigt dann „nicht
+  erreichbar“, eine Aktion wartet höchstens 45 (TCMS-DIENST-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md)).
+- fibu: Scheitert eine Aktion mit mehreren Schritten unterwegs, lädt die Seite neu und zeigt, was
+  schon gespeichert ist (FIBU-DIENST-001; [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md)).
+- Kanzleikalender, Fristenkontrollbuch und Arbeitskorb laden bei großen Beständen schneller. Angezeigt
+  wird dasselbe (APPT-BERLIN-WALLCLOCK-001, TAX-CONTROL-STATUS-001, REMINDER-TICKET-001, Regeln
+  unverändert; [Prüfbericht](docs/reviews/2026-12-31-tempo-kalender-fristen-arbeitskorb.md)).
+- Rechnungs- und Mandantenliste lesen für Leitung und offenen Zugriffsmodus nur noch die angezeigte
+  Seite. Die Mandantenakte kommt mit 42 statt 71 Datenbankanweisungen aus und bleibt damit trotz der
+  neuen Prüfung in der Datenbank etwa so schnell wie bisher. Das Dashboard liest den Einrichtungsstand
+  nicht mehr, wenn die Checkliste zur Inbetriebnahme ausgeblendet ist
+  ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md)).
 - **[Scope]** ZUGFeRD-PDFs mit vielen Positionen entstehen etwa doppelt so schnell, weil der
   Zeilenumbruch jedes Wort nur einmal misst. Umbruch und Inhalt sind unverändert
   (INV-ARCHIVE-EINVOICE-001).
-- Das Dashboard liest den Einrichtungsstand für Admins nicht mehr, wenn die Checkliste zur
-  Inbetriebnahme ausgeblendet ist.
-- Typecheck: Der Datenbank-Client hat einen einfachen, nicht generischen Typ. Die Typprüfung der
-  Pakete, die ihn nutzen, läuft dadurch deutlich schneller.
+- Fachkatalog: Jede Ausnahme ist eine eigene Datei unter `docs/fachkatalog/ausnahmen/`.
+  `fachkatalog-voll.json` ist nicht mehr eingecheckt, `pnpm fachkatalog:export <datei>` erzeugt sie
+  (ASSURANCE-PROFESSIONAL-REVIEW-001; [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md)).
+- Tests und CI: Eine Bestandsliste hält fest, welche Prüfung des Mandantenzugriffs jede
+  Server Action, Route und Hilfsfunktion aufruft; entfällt eine oder fehlt sie an einem neuen Einstieg,
+  wird die CI rot. Weitere Tests vergleichen für jede Tabelle die Rechte je Person mit einer festen
+  Liste, für festgeschriebene Vorgänge die festen Spalten und für Regeln, die in TypeScript und SQL
+  stehen, beide Fassungen. Die Datenbankschritte des Jobs `db` brauchen lokal rund 7 statt 25 Minuten
+  (INV-LIFECYCLE-FREEZE-001, ACCESS-CLIENT-MODE-001 und ACCESS-TENANT-RLS-001; Prüfberichte
+  [Etappe 1](docs/reviews/2026-12-28-umbau-etappe-1.md) und
+  [Etappe 2](docs/reviews/2026-12-28-umbau-etappe-2.md)).
+- **[Scope]** Entwicklung: Actions für Wiedervorlagen, Abwesenheiten, Pendelordner und Telefonnotizen
+  laufen über einen gemeinsamen Baustein; fehlt darin der Mandantenbezug oder das Protokoll, scheitert
+  die Typprüfung. Module unter `apps/web/src/server` dürfen nur noch in eine Richtung voneinander
+  abhängen, und ein Test meldet Listen, die ohne Hinweis abschneiden. Der Datenbank-Client hat einen
+  einfachen Typ, die Typprüfung läuft dadurch deutlich schneller (ACCESS-CLIENT-MODE-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-4.md)).
 - **[Scope]** Passwörter und Backup-Codes der Kanzleikonten werden nur noch im Hash-Pool berechnet.
   Die TOTP-Einrichtung blockiert den Web-Prozess nicht mehr.
 - Die Formularliste im Portal lädt nur angezeigte Angaben und blättert erledigte Formulare.
@@ -1571,7 +1751,7 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   neuen Spalte „Details“ aus (`DOC-UPLOAD-JOURNAL-001`,
   `FK-EXC-20261004-007`).
 - **[Scope]** Rolling-RFC-3161-Anker werden je Kanzlei höchstens einmal pro
-  Minute angefordert; offene Rechnungs- und GwG-Ereignisse weiterhin sofort.
+  Minute angefordert; offene Rechnungs- und GwG-Ereignisse der Kanzlei weiterhin sofort.
   Gewöhnliche Einträge sind damit bis zu etwa 60 s nach dem vorigen Anker
   extern verankert statt innerhalb eines Ticks. Überlappende Läufe und
   Worker-Replikate fragen dieselbe Kettenspitze nicht mehr mehrfach bei der
@@ -1825,19 +2005,143 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Behoben
 
+- Nach „Zurück“ oder Neuladen zeigen Formulare den gespeicherten Stand; ungespeicherte Eingaben sind
+  dann verworfen, auch beim Anlegen neuer Einträge. Bisher setzte Chromium frühere Eingaben in die neu
+  geladene Seite ein. In der GwG-Prüfung löschte ein altes „kein Registereintrag“ so eine inzwischen
+  erfasste Registernummer, am DSGVO-Antrag und bei Eigen- und Bewirtungsbelegen überschrieb eine alte
+  Angabe die neuere, und Bestätigungen standen an einem Prüfstand, Paket oder einer Fassung, die niemand
+  geprüft hatte (GWG-RISK-REVIEW-001, GWG-IDENTIFICATION-EVIDENCE-001, CLIENT-OFFBOARDING-001,
+  CLIENT-ASSISTANCE-001, DSGVO-REQUEST-EVIDENCE-001, DSGVO-CONSENT-SNAPSHOT-001;
+  [Prüfbericht](docs/reviews/2026-12-30-bedienproben-umbau.md)).
+- **[Scope]** Eine bestehende Freigabe von Dokument oder Steuererklärung behält Zeit und Person, wenn
+  jemand sie noch einmal freigibt, auch in einer Sammelfreigabe. Bisher ersetzte der zweite Aufruf
+  beides (DOC-PORTAL-SHARING-001; [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-4.md#nachtrag-vom-30-dezember-2026)).
+- Doppelklick oder zweiter Tab: Aus einer Telefonnotiz entsteht keine zweite Wiedervorlage und kein
+  zweiter Protokolleintrag. Bei Telefonnotizen, Pendelordnern, Kenntnisnahme und Abwesenheit bleiben
+  Zeit und Person des ersten Aufrufs (REMINDER-TICKET-001, ACCESS-INTERNAL-DOCUMENT-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-4.md)).
+- Urlaub: Entscheiden zwei Personen gleichzeitig verschieden über einen Antrag, erhält die zweite eine
+  Meldung statt eines Erfolgs (ABSENCE-CALENDAR-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-4.md#nachtrag-vom-30-dezember-2026)).
+- Pendelordner, Anlieferungen, Urlaub und Abwesenheit: Eine abgelehnte Angabe ist am Feld
+  gekennzeichnet. Ein Ende vor dem Beginn steht am Enddatum, eine Bezeichnung nur aus Leerzeichen
+  wird abgelehnt (ABSENCE-CALENDAR-001, TAX-CONTROL-STATUS-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-4.md)).
+- **[Scope]** Rechnungen: Versand, Freigabe und das Stornieren eines Entwurfs brechen mit Hinweis auf die
+  Leitung ab, wenn die Person den Beleg nicht sehen darf. Bisher galt er als freigegeben. Ein Beleg ohne
+  gespeicherte Fassung wird gemeldet statt still ersetzt (INV-PORTAL-SHARING-001, INV-ARCHIVE-EINVOICE-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md)).
+- **[Scope]** Die GwG-Vernichtung bleibt nicht mehr hängen, wenn ein Beleg vorher Nachweis in einem
+  anderen Vorgang war; ein hängender Beleg lässt sich durch erneutes Bestätigen abschließen. Für Belege,
+  die an fibu gebunden waren, hält sie vorsorglich zehn Jahre Steuerfrist ein; über die Anwendung
+  entsteht dieser Fall nicht
+  (GWG-RETENTION-DESTRUCTION-001, FIBU-NACHWEIS-001, ungeprüfte Entwürfe;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md#nachtrag-vom-30-dezember-2026)).
+- **[Scope]** Ausgaben des Belegassistenten bekommen die Aufbewahrungsklasse, die zu ihrem Vorgang
+  gehört (CLIENT-ASSISTANCE-001, DOC-RETENTION-CLASS-001, ungeprüfte Entwürfe;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md#nachtrag-vom-30-dezember-2026)).
+- **[Scope]** Ohne abgeschlossene GwG-Prüfung weist die Kanzlei einen Upload vor dem Speichern ab und nennt
+  die ausstehende Prüfung (409). Bisher endete er mit „später erneut versuchen“ (500), und die Datei lag
+  schon im Speicher. Ebenso Steuererklärung mit PDF, Fremdrechnung, Vollmacht mit PDF, Nachweis des Tax-CMS
+  und „Buchhaltung einrichten“ (GWG-ACTIVATION-GATE-001;
+  [Prüfbericht](docs/reviews/2026-12-31-erstinstallation-nacharbeit.md)).
+- **[Scope]** Solange die Datenschutzangaben der Kanzlei fehlen, geht keine Einladung zur GwG-Selbstauskunft
+  hinaus; GwG-Prüfung und Mandatsanlage verweisen auf Administration → Datenschutz. Bisher stand der Mandant
+  nach dem Öffnen des Links vor einem gesperrten Formular (GWG-SELF-ONBOARDING-001;
+  [Prüfbericht](docs/reviews/2026-12-31-erstinstallation-nacharbeit.md)).
+- Läuft die GwG-Prüfung eines Mandanten ab, während jemand für ihn ein Dokument, eine Rechnung oder
+  eine Anforderung anlegt, geht die Anlage nicht mehr daran vorbei: Sie ist vorher fertig oder wird
+  abgewiesen (GWG-ACTIVATION-GATE-001).
+- Eine abgewiesene GwG-Entscheidung meldet die Portalkontakte des Mandanten nicht mehr ab
+  (GWG-RISK-REVIEW-001). Der Widerruf einer GwG-Einladung, die es nicht gibt, wird gemeldet, statt ohne
+  Hinweis nichts zu tun (GWG-SELF-ONBOARDING-001).
 - **[Scope]** Geänderte Fälligkeiten und Bearbeiter von Workflow-Schritten sowie angelegte und
   gelöschte Prompt-Vorlagen stehen im Audit-Protokoll. Ein abgebrochener Workflow nennt dort seinen
   tatsächlichen vorherigen Status (AUDIT-HASH-CHAIN-001; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
-- Eine abgewiesene GwG-Entscheidung meldet die Portalkontakte des Mandanten nicht mehr ab
-  (GWG-RISK-REVIEW-001).
-- Der Widerruf einer GwG-Einladung, die es nicht gibt, wird gemeldet, statt ohne Hinweis nichts zu tun
-  (GWG-SELF-ONBOARDING-001).
-- Der Import einer DATEV-BWA hält den Webprozess nicht mehr sekundenlang an: Die XLSX wird in einem
-  eigenen Thread mit Zeit- und Speichergrenze gelesen. Werte und bisherige Meldungen bleiben gleich;
-  neu sind Meldungen für zu umfangreiche Dateien und für gleichzeitige Importe
+- Fristen: Speichert während des Tagesabschlusses jemand anderes etwas, meldet die Seite das, statt
+  „bereits dokumentiert“ zu behaupten. Tagesabschluss und Export gelingen auch bei mehr als 32.600
+  Fristen (TAX-CONTROL-STATUS-001; [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md)).
+- Ein Steuertermin blieb überfällig, wenn eine versehentliche Umstellung der Fristregel erst nach
+  mehr als 50 weiteren Änderungen zurückgenommen wurde (TAX-DEADLINE-AUTOREQUEST-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-4.md)).
+- Anforderungen: Öffnet die Kanzlei eine Anforderung wieder, meldet sich die neue Antwort des Mandanten
+  auch dann, wenn der Hinweis zur ersten noch ungelesen ist (REQ-LIFECYCLE-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md#schlussprüfung)).
+- Workflow-Schritte: Der Ausgang von Mail und n8n-Auftrag wird auch dann richtig vermerkt, wenn der
+  Zugriff auf den Mandanten währenddessen entfällt. Dasselbe gilt für Recherchen und Nachweise im
+  Tax-CMS und Ergebnisse von ELSTER (WORKFLOW-LIFECYCLE-001, RISK-EXTERNAL-ANONYMIZATION-001,
+  TCMS-NACHWEIS-001, FIBU-ELSTER-USTVA-001).
+- Workflow-Abhängigkeiten: Fehlende Schritte und nicht mehr bestehende Verbindungen haben eigene
+  Meldungen. Hält ein Schritt eines gesperrten Mandanten das Jahr eines Vorgangs fest, sagt die Meldung
+  das und verweist an Partner oder Admin. Bisher verlangte sie, Verbindungen zu entfernen, die die Seite
+  nicht zeigt (WORKFLOW-DEPENDENCY-001).
+- Mandatsstruktur: Fehlt der Zugriff auf einen verknüpften Mandanten, sagt die Meldung das, statt eine
+  falsche Prüfsumme zu melden (MANDATE-STRUCTURE-001).
+- **[Scope]** Dialoge, die höher sind als das Fenster, lassen sich rollen. „+n weitere“ in Kalender und
+  Steuerterminen ragte an vollen Tagen oben und unten hinaus, Einträge dort waren mit der Maus nicht
+  erreichbar.
+- Suche: Personen mit wenigen Mandanten finden bei häufigen Begriffen auch Treffer, die bisher hinter
+  den ersten 1.000 der Kanzlei lagen (ACCESS-SEARCH-SCOPE-001).
+- E-Mail-Eingang: Die Liste öffnet bei 20.000 Nachrichten in 0,2 statt 8 bis 11 Sekunden
+  (MAIL-INBOX-001; [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md)).
+- Kalender-Abo, ELSTER-Protokoll, Prüferkonten und die Kontakte im Tax-CMS endeten ohne Hinweis nach
+  einer festen Zahl von Einträgen. Kontakte darüber hinaus erschienen als „ohne Portalzugang“. Alle
+  vier sind jetzt vollständig (APPT-CLIENT-VISIBILITY-001, FIBU-ELSTER-USTVA-001, FIBU-AKTEUR-001,
+  TCMS-AKTEUR-001; [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-4.md)).
+- Rechnungsexport: Bei mehr als 10.000 Rechnungen ist die Auswahl jetzt eindeutig sortiert
+  ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md)).
+- Portal: Die Anmeldung über den Link gelingt auch, solange die Skripte der Seite noch laden oder
+  abgeschaltet sind; bisher endete sie mit 500 ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md)).
+- Portal, Nachrichten: Anlagen im gemeinsamen Verlauf laden alle aktiven Kontakte des Mandanten, nicht
+  nur die Person, die sie gesendet hat. Nach Entzug der Freigabe steht dort kein Link mehr, der ins
+  Leere führt (PORTAL-INBOX-SUBMISSION-001, DOC-PORTAL-SHARING-001).
+- Beim Löschen eines Dokuments werden auch Verweise aus nicht zugeordneten Rechercheergebnissen gelöst.
+- Das DSGVO-Auskunftspaket eines Kontakts entsteht auch, wenn ein Protokolleintrag keine gültige
+  Dokumentkennung nennt. Bisher scheiterte es dann dauerhaft (DSGVO-CONTACT-EXPORT-001, ungeprüfter
+  Entwurf; [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md#schlussprüfung)).
+- Der Import einer DATEV-BWA hält den Webprozess nicht mehr sekundenlang an. Werte und bisherige
+  Meldungen bleiben gleich; neu sind Meldungen für zu umfangreiche Dateien und für gleichzeitige Importe
   (BWA-IMPORT-MAPPING-001).
-- Tax-CMS: Entfernte frühere Durchführungen haben keinen Link mehr ins Leere, Abschnitte nur aus
-  unsichtbaren Zeichen gelten als leer, und Links mit Anker behalten den gewählten Stichtag.
+- Mandanten melden im Portal ein Ereignis an das Tax-CMS auch ohne Anlage. Bisher endete das mit
+  „Eine Datei ist leer.“, gesendet wurde nichts.
+- Tax-CMS: Viele abgelaufene Portal-Meldungen verdrängten offene aus der Liste. Entfernte frühere
+  Durchführungen haben keinen Link mehr ins Leere, Abschnitte nur aus unsichtbaren Zeichen gelten als
+  leer, und Links mit Anker behalten den gewählten Stichtag (TCMS-NACHWEIS-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-4.md)).
+- fibu nimmt Zeitstempel mit SHA-384 und SHA-512 an. Der Prüfer dort war eine veraltete Kopie (fibu
+  `FIBU-AUDIT-TRAIL-001`, ungeprüfter Entwurf; [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md)).
+- `./taxtronik doctor --fix` ändert die `.env` nicht mehr, während Deploy, Update, Rollback, Restore
+  oder eine Sicherung läuft, sondern bricht nach drei Sekunden mit einem Hinweis ab. Bisher konnte es
+  dabei die Version eines laufenden Rollbacks überschreiben.
+- **[Scope]** `./taxtronik backup-full` prüft `age`, Empfänger und ob beide Manifest-Schlüssel
+  zusammengehören, bevor es Dienste anhält. Bisher stand die Kanzlei für die ganze Sicherung, die am
+  fehlenden Schlüssel scheiterte ([Prüfbericht](docs/reviews/2026-12-31-erstinstallation-traefik.md)).
+- `doctor`, `deploy` und `backup-full` melden laufende Dienste nicht mehr als verwaist und raten nicht mehr
+  zu `--remove-orphans`.
+- `deploy` ohne `.env` und ohne Terminal verweist auf `./taxtronik config` statt auf einen Wechsel des Kanals,
+  und der Stand des fibu-Lesedienstes steht einmal je Lauf statt bei jedem Compose-Aufruf.
+- `./taxtronik backup-full` lässt nach Strg+C den Objektspeicher nicht mehr ausgeschaltet zurück, wenn
+  der Abbruch in dessen Anhalten fällt. Nach einem Abbruch, während Docker die Infrastruktur neu
+  erzeugt, laufen die nächsten Befehle wieder durch
+  ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md#schlussprüfung)).
+- DATEV-Belegexport: Stockt der Objektspeicher, stehen vorhandene Belege nicht mehr als `FEHLT` im
+  Archiv. Der Export wartet bis zu zwei Minuten und bricht dann ab; das Protokoll hält den Abbruch und
+  die Zahl der gelieferten Belege fest. `FEHLT` heißt nur noch, dass ein Beleg nicht da oder beschädigt
+  ist (DOC-VERSION-IMMUTABILITY-001, DOC-UPLOAD-JOURNAL-001, ungeprüfte Entwürfe;
+  [Prüfbericht](docs/reviews/2026-12-31-belegexport-bei-gestoertem-speicher.md)).
+- Workflow-Abhängigkeiten: Verbindungen zu anonymisierten Mandanten lassen sich entfernen, das Jahr des
+  anderen Vorgangs ist danach wieder änderbar. Vorgang, Schritt und Ansprechpartner zu ihnen erscheinen
+  nirgends mehr, auch nicht in Hinweisen (WORKFLOW-DEPENDENCY-001;
+  [Prüfbericht](docs/reviews/2026-12-30-belegexport-und-anonymisierte-verbindungen.md)).
+- Betriebs-CLI: Eine `.env` mit Windows-Zeilenenden wird überall gleich gelesen, und gleichzeitige
+  Aufrufe überschreiben sich keine Werte mehr
+  ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md)).
+- `./taxtronik rollback` auf `v0.2.1` scheitert nicht mehr an fehlenden Prüfdateien. Nötig bleiben die
+  Handgriffe aus [Disaster Recovery, Abschnitt 9.4](docs/operations/disaster-recovery.md#94-zurück-auf-v021)
+  und der Dump, den das Update vor seinen Migrationen angelegt hat, nicht der neueste
+  ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md)).
+- Verwaltetes Traefik läuft auch, wenn der Betreiber nicht als root arbeitet. Bisher konnte es seine
+  Routendatei dann nicht lesen ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md#umstieg-und-rückweg-an-installationen)).
 - taxone („Mein Betrieb“): Kern und Oberfläche sind auf dem Stand von taxone `c7e6848`, der Kern ist
   gleich mit dem in fibu (NP-23 bis NP-29,
   [Prüfbericht](docs/reviews/2026-12-27-taxone-uebernahme.md); FIBU-PORTAL-001, FIBU-AKTEUR-001).
@@ -2717,9 +3021,10 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   PEP-Prüfläufe, Gebührenkalkulationen, Telefonzettel, Vollmachten und Wissensdatenbank blättern mit
   Gesamtzahl. Bisher fehlten ältere Einträge ohne Hinweis. Die Vertretungssicht zeigt jede offene
   Anforderung (ABSENCE-CALENDAR-001).
-- Mandantenakte: Offene Wiedervorlagen, Telefonzettel, Terminanfragen und Pendelordner sind
-  vollständig, das Workflow-Archiv blättert. Bei gekürzten Listen führt ein Link zum Rest, bei
-  Telefonzetteln nur zu denen des Mandanten (REMINDER-TICKET-001).
+- Mandantenakte: Offene Wiedervorlagen, Telefonzettel und Pendelordner sind vollständig, von offenen
+  Terminanfragen erscheinen die neuesten 100 mit der Gesamtzahl, das Workflow-Archiv blättert. Bei
+  gekürzten Listen führt ein Link zum Rest, bei Telefonzetteln nur zu denen des Mandanten
+  (REMINDER-TICKET-001).
 - Kalender, Dashboard, Subsumtion, Ticketverlauf und Dokumentauswahlen lassen keine Einträge mehr
   ohne Hinweis weg.
 - Workflow-Abhängigkeiten: Die Bereitschaft berücksichtigt auch Schritte jenseits der 1.000
@@ -3827,44 +4132,161 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Sicherheit
 
+- n8n macht den ersten Aufrufer seiner Einrichtung zum Eigentümer. Der verwaltete Traefik und die
+  nginx-Vorlage nehmen dieses Konto nicht mehr über die öffentliche Adresse an; es entsteht über den Server
+  (`http://localhost:5678/setup`). **Bestehende Installationen prüfen sofort, ob das Eigentümerkonto das
+  eigene ist,** und legen es sonst an ([Abfrage](docs/operations/release.md#eigentümer-von-n8n-prüfen)).
+  `doctor` warnt, solange n8n keinen Eigentümer hat. Ein eigener Proxy und ein schon eingerichteter
+  n8n-VHost aus der nginx-Vorlage brauchen die Sperre von Hand (Prüfberichte
+  [Traefik](docs/reviews/2026-12-31-erstinstallation-traefik.md) und
+  [nginx](docs/reviews/2026-12-31-erstinstallation-nginx.md)).
+- Gehört n8n schon einem Fremden, entfernt der Reset von n8n ihn nicht: API-Key, Workflows und zweiter
+  Faktor bleiben. Die Betriebsdoku beschreibt den Weg über eine leere Datenbank und nennt die Zugänge,
+  die danach zu wechseln sind ([Anleitung](docs/operations/release.md#fremdes-konto-aus-n8n-entfernen)).
+- Die Images von Kanzlei, Portal, Worker und Lesedienst verlangen mindestens BusyBox `1.37.0-r35`. Das
+  schließt je Image neun als hoch eingestufte Meldungen aus dem Basis-Image (CVE-2026-140044,
+  CVE-2026-38754 und CVE-2026-124747 in drei Paketen).
+- **[Scope]** Die Datenbank trennt Mandanten derselben Kanzlei jetzt selbst: Mitarbeitende erreichen nur
+  Mandanten mit Zugriff, Portalkontakte nur den eigenen, auch wenn eine Abfrage der Anwendung den
+  Filter vergisst. Grenzen, die eigenes SQL voraussetzen, stehen im Prüfbericht
+  (ACCESS-CLIENT-MODE-001, ACCESS-TENANT-RLS-001, ungeprüfte Entwürfe;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md#angriff-auf-die-mandantengrenze)).
+- **[Scope]** Kanzlei und Portal haben keine Datenbankverbindung mehr, die die Trennung der Kanzleien und
+  Mandanten umgeht. Nur der Worker und die Betriebswerkzeuge nutzen sie noch (ACCESS-TENANT-RLS-001,
+  ungeprüfter Entwurf; [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md)).
+- **[Scope]** Das Portal hat eigene Zugänge zu Datenbank, Redis, Objektspeicher, fibu und Tax-CMS und
+  einen eigenen Sitzungsschlüssel. Für wen es handelt, bestimmt die Datenbank aus der Sitzung; es liest
+  nur über Sichten mit den eigenen Zeilen des Kontakts. Sitzungen enden nach 24 Stunden und sofort bei
+  Abmeldung, Sperre, Adresswechsel und Mandatsende. Seiten und Aktionen der Kanzlei sind unter der
+  Portaladresse nicht mehr erreichbar und umgekehrt; nur der Prüflink `/audit-verify` bleibt dort
+  (ACCESS-TENANT-RLS-001, FIBU-AKTEUR-001, TCMS-AKTEUR-001, ungeprüfte Entwürfe;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md)).
+- **[Scope]** Neue Schlüssel und Passwörter legen `./taxtronik update` und `deploy` selbst in `.env` an:
+  `TAXTRONIK_PORTAL_PASSWORD`, `PORTAL_AUTH_SECRET`, `S3_SECRET_KEY_WEB`, `_PORTAL`, `_WORKER` und
+  `_INIT`, `REDIS_PASSWORD` sowie dasselbe mit `_WEB`, `_WORKER`, `_PORTAL` und `_PORTAL_WORKER`. Wer
+  Compose direkt aufruft, führt vorher mit dem neuen Stand `./taxtronik doctor --fix` aus
+  ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md#beim-ausrollen-beachten)).
+- **[Scope]** Kanzlei, Portal, Worker, Bucket-Einrichtung und Betrieb haben getrennte Zugänge zum
+  Objektspeicher. Kanzlei und Portal erreichen die Datenbanksicherungen nicht mehr, und kein dauerhaft
+  laufender Dienst kann Sperrvorgaben ändern. Das Portal kann Dokumente weder überschreiben noch löschen
+  oder sperren und erreicht interne nach ihrem Umzug nicht mehr. Neue Dateien legt es im Bucket
+  `eingang` ab; Prüfung, Frist und Ablage übernimmt der Worker (BACKUP-DRILL-INTEGRITY-001,
+  DOC-OBJECT-LOCK-001, DOC-VERSION-IMMUTABILITY-001, DOC-RETENTION-CLASS-001, ungeprüfte Entwürfe;
+  Prüfberichte [Etappe 2](docs/reviews/2026-12-28-umbau-etappe-2.md) und
+  [Etappe 5](docs/reviews/2026-12-29-umbau-etappe-5.md)).
+- **[Scope]** Der Webdienst sieht die lokalen Sicherungen nicht mehr: Das Sicherungsverzeichnis,
+  `BACKUP_LOCAL_DIR` und der PostgreSQL-Client im Web-Image entfallen. Der Worker bindet nur noch das
+  Unterverzeichnis `restore-drill` ein (BACKUP-DRILL-INTEGRITY-001;
+  [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-1.md)).
+- **[Scope]** BWA-Tabellen, PDF, DOCX und eingehende Mails wertet der neue Dienst `lesedienst` aus, ohne
+  Zugangsdaten und ohne Internet, je Datei in einem eigenen Prozess. `deploy` und `update` starten ihn
+  mit; er braucht bis zu 2,5 GB Arbeitsspeicher (BWA-IMPORT-MAPPING-001, MAIL-INBOX-001,
+  CLIENT-ASSISTANCE-001, RISK-AI-SUGGESTION-001, GWG-IDENTIFICATION-EVIDENCE-001, ungeprüfte Entwürfe;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md)).
+- **[Scope]** Überlastschutz: Ein einzelner Absender kann Kanzlei, Portal und Traefik nicht mehr
+  beenden. Anfragen mit sehr vielen Feldern oder langen Feldnamen lehnen sie ab, ebenso Formulare, deren
+  Trennzeile kürzer als 30 Zeichen ist; Browser senden längere. Inhalt, der der Trennzeile ähnelt, hält
+  sie nicht mehr an. Traefik und die nginx-Vorlage begrenzen jeden Absender auf 30 Seiten und zwei
+  Uploads zugleich und auf 200 Anfragen je Sekunde. Antwortet der Objektspeicher nicht binnen
+  5 Sekunden, scheitern Uploads. Wer die nginx-Vorlage nutzt, übernimmt sie neu; eigene Proxys müssen die
+  [Anforderungen](docs/operations/subdomain-trennung.md#2-reverse-proxy) erfüllen. **Gegen eine Flut neuer
+  Verbindungen richtet der Betreiber zusätzlich eine Regel in der
+  [Firewall](docs/operations/initial-deploy.md#verbindungen-je-adresse-in-der-firewall-begrenzen) ein;** der
+  Assistent setzt sie nicht ([Prüfbericht](docs/reviews/2026-12-30-ueberlast-durch-einen-absender.md)).
+- **[Scope]** Sehr viele oder sehr lange Einträge aus dem Portal machen Seiten der Kanzlei und des
+  Portals nicht mehr unbenutzbar. Lange Listen zeigen die neuesten Einträge und nennen die Gesamtzahl;
+  BWA-Planungen der Kanzlei gehen dabei vor. Übergroße Angaben weist die Datenbank ab
+  (ACCESS-TENANT-RLS-001; [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md#schlussprüfung)).
+- **[Scope]** Redis verlangt eine Anmeldung. Kanzlei, Worker und Betrieb haben getrennte Zugänge, das
+  Portal hat ein eigenes Redis (`redis-portal`, 128 MB, nicht im Backup). Mit leerer oder beschädigter
+  Zugangsvorlage startet Redis nicht ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md)).
+- **[Scope]** Datenbank, Redis und Objektspeicher kommen nicht mehr ins Internet, und jeder Container
+  darf nur eine begrenzte Zahl von Prozessen starten. Das Portal erreicht Kanzlei, n8n, Virenscanner und
+  das Redis der Kanzlei nicht. Der Virenscanner lässt sich über das Netz nicht mehr beenden und startet
+  nach einem Absturz neu ([Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md)).
+- **[Scope]** Rollen, Einzelrechte, Konten, Mandatszuständigkeiten und Einstellungen wie der
+  Zugriffsmodus schreibt auch in der Datenbank nur die Leitung. Kontakte ändern ihre Anmeldeadresse
+  nicht selbst (ACCESS-STAFF-PERMISSION-001, ACCESS-TENANT-RLS-001).
+- **[Scope]** Prüferkonten gelten in der Datenbank nicht mehr als Mitarbeitende und lesen nur Belege, die
+  an fibu übergeben sind. Hinweise aus Rückmeldungen im Portal bekommen sie nicht mehr
+  (ACCESS-CLIENT-MODE-001, FIBU-AKTEUR-001, ACCESS-NOTIFICATION-RECIPIENT-001).
+- **[Scope]** An versendeten Rechnungen, freigegebenen GwG-Prüfungen, abgeschlossenen DSGVO-Anträgen,
+  abgegebenen Lohnangaben, Dokumentfassungen und Vollmachten sind in der Datenbank alle Spalten fest,
+  die nicht ausdrücklich offen sind (INV-LIFECYCLE-FREEZE-001, GWG-RISK-REVIEW-001,
+  DSGVO-REQUEST-EVIDENCE-001, PAYROLL-INTAKE-001, DOC-VERSION-IMMUTABILITY-001, POA-LIFECYCLE-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md)).
+- **[Scope]** Die Datenbankrolle der Anwendung kann vieles nicht mehr löschen, was kein Ablauf löscht:
+  Mandanten, DSGVO-Anträge, ausgefüllte Formulare, Lohnerfassungen und Lohnexporte, Vollmachten,
+  Steuerbescheide, Gespräche, Personenanker, Vorgänge und Ausgaben des Belegassistenten, den Posteingang
+  des Portals und Kampagnen zum Jahreswechsel. Über Löschen und Neuanlegen ließ sich eine
+  festgeschriebene Zeile ersetzen. Am Migrationsprotokoll hat sie keine Rechte mehr (ACCESS-TENANT-RLS-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md)).
+- **[Scope]** Die Datenbank ordnet einen Zeiteintrag nur noch einer Rechnung desselben Mandanten zu
+  und interner Zeit keine. Bisher prüfte das allein die Anwendung. Findet das Update eine falsche
+  Zuordnung, bricht es mit Anzahl und Verweis auf das
+  [Betriebshandbuch](docs/operations/day-2-operations.md#abgebrochene-migration) ab
+  (INV-TIME-ENTRY-CLAIM-001, ACCESS-TENANT-RLS-001).
+- **[Scope]** Fällige GwG-Unterlagen vernichtet auch in der Datenbank nur die Leitung
+  (GWG-RETENTION-DESTRUCTION-001, ungeprüfter Entwurf;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md#nachtrag-vom-30-dezember-2026)).
+- **[Scope]** Vorgänge verweisen nur noch auf Vorgänge, die die handelnde Person sieht. Mails tragen
+  keine Dokumente anderer Mandanten, Lohnunterlagen oder vertraulichen Dokumente als Anhang
+  (MAIL-OUTBOX-001, ACCESS-CLIENT-MODE-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md#nachtrag-vom-30-dezember-2026)).
+- Mailanhänge und Abrufe setzen überall eine abgeschlossene Virenprüfung ohne Fund voraus. Eine Mail
+  wartet darauf bis zu 24 Stunden, danach gilt sie als gescheitert und die Kanzlei bekommt einen Hinweis
+  (MAIL-OUTBOX-001, DOC-UPLOAD-JOURNAL-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md#nachtrag-vom-30-dezember-2026)).
+- **[Scope]** Einträge ins Prüfprotokoll verkettet die Datenbank selbst, mit eigener Uhrzeit, nur unter der
+  eigenen Kennung und am Ende der Kette; Größe und Verschachtelung sind begrenzt. Beim
+  Vier-Augen-Prinzip zählen nur Einträge von Personen der Kanzlei (AUDIT-HASH-CHAIN-001,
+  RISK-CATALOG-FOUR-EYES-001, TAX-DEADLINE-AUTOREQUEST-001, ungeprüfte Entwürfe;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md)).
+- **[Scope]** Portalkontakte ändern in der Datenbank nur eigene Angaben; Zeitpunkte, Urheber und Fristen
+  prüft die Datenbank (DOC-RETENTION-CLASS-001, ACCESS-TENANT-RLS-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md#nachtrag-vom-30-dezember-2026)).
+- **[Scope]** Einwilligungen: Angemeldete Kontakte können auch in der Datenbank nur widerrufen, nicht mit
+  eigenem Hinweistext erteilen. Die Selbstauskunft bei der Aufnahme ist nicht betroffen
+  (DSGVO-CONSENT-SNAPSHOT-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-6.md#schlussprüfung)).
+- **[Scope]** Vollmacht: Der gespeicherte Code lässt sich nicht mehr ausrechnen, auch nicht mit dem
+  Datenbankzugang der Kanzlei (POA-SIGNING-CONFIRMATION-001, ungeprüfter Entwurf;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-3.md#nachtrag-vom-30-dezember-2026)).
+- **[Scope]** Neue Passwörter und Backup-Codes der Kanzleikonten sind mit argon2id gehasht. Vorhandene
+  Passwörter gelten weiter und werden bei der nächsten Anmeldung umgestellt, bestehende Sitzungen
+  bleiben (ACCESS-TENANT-RLS-001, ungeprüfter Entwurf; [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md)).
+- **[Scope]** Kanzlei-Anmeldung: Eine Ablehnung erscheint nach 250 bis 500 ms, bei bekannten und
+  unbekannten Adressen nach derselben Zeit. Ein übergroßes Passwort kann den Webdienst nicht mehr
+  beenden; Eingaben über 4.096 Zeichen gelten als falsches Passwort (ACCESS-TENANT-RLS-001;
+  [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md)).
 - **[Scope]** Kanzleiweite Zahlen sehen nur noch Admin und Partner. Für alle übrigen zählen
-  „Auswertungen“, Workflow-Vorlagen und Formularvorlagen nur Mandanten mit Zugriff
-  (ACCESS-CLIENT-MODE-001; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
-- **[Scope]** Webdienst, Worker, Bucket-Einrichtung und Betrieb haben getrennte Zugänge zum
-  Objektspeicher. Der Webdienst erreicht die Datenbanksicherungen nicht mehr, und kein dauerhaft
-  laufender Dienst kann Sperrvorgaben ändern. `./taxtronik update` und
-  `deploy` legen die drei neuen Schlüssel `S3_SECRET_KEY_WEB`, `S3_SECRET_KEY_WORKER` und
-  `S3_SECRET_KEY_INIT` in `.env` selbst an. Wer Compose direkt aufruft, führt vorher mit dem neuen
-  Stand `./taxtronik doctor --fix` aus (BACKUP-DRILL-INTEGRITY-001, DOC-OBJECT-LOCK-001; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
+  „Auswertungen“, Workflow-Vorlagen und Formularvorlagen nur Mandanten mit Zugriff. Vorher konnte der
+  Engpass-Schritt der Workflow-Auswertung den Titel eines Schritts bei einem vertraulichen Mandanten
+  nennen (ACCESS-CLIENT-MODE-001; Prüfberichte [Etappe 1](docs/reviews/2026-12-28-umbau-etappe-1.md) und
+  [Etappe 2](docs/reviews/2026-12-28-umbau-etappe-2.md)).
 - **[Scope]** Drei fibu-Aktionen prüfen den Mandantenzugriff jetzt auch, wenn in der Anfrage die
   Mandanten-ID fehlt. Bisher konnte eine Person mit fibu-Recht, die die ID einer Belegübergabe
   kannte, den Beleg eines gesperrten Mandanten als erledigt vermerken oder erneut übergeben.
   Datenbankabfragen mit einer Bedingung ohne Wert werden nun überall abgewiesen; Prisma ließ eine
   solche Bedingung weg (ACCESS-CLIENT-MODE-001, FIBU-AKTEUR-001; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
-- **[Scope]** Actions prüfen den Mandantenzugriff, bevor sie Auskunft über den Stand eines Vorgangs
-  geben. Vorher verrieten einzelne Meldungen bei Terminen, Fristen, Telefonnotizen, Mails und
-  Analysen, dass ein Vorgang eines gesperrten Mandanten schon erledigt ist (ACCESS-CLIENT-MODE-001;
-  [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
-- **[Scope]** Die Datenbankrolle der Anwendung hat keine Rechte mehr am Migrationsprotokoll
-  (ACCESS-TENANT-RLS-001; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
-- **[Scope]** Der Webdienst sieht die lokalen Sicherungen nicht mehr: Das Sicherungsverzeichnis,
-  `BACKUP_LOCAL_DIR` und der PostgreSQL-Client im Web-Image entfallen. Der Worker bindet nur noch das
-  Unterverzeichnis `restore-drill` ein. `./taxtronik backup` und `restore` laufen unverändert auf dem
-  Host (BACKUP-DRILL-INTEGRITY-001; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-1.md)).
-- Ein Test hält fest, welche Server Action, Route und Hilfsfunktion welche Prüfung des
-  Mandantenzugriffs aufruft. Entfällt eine Prüfung oder fehlt sie an einem neuen Einstieg, wird die
-  CI rot. Bisher fiel das kaum auf (ACCESS-CLIENT-MODE-001;
-  [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-1.md)).
-- **[Scope]** Die Workflow-Auswertung zählt nur noch Vorgänge zugänglicher Mandanten. Vorher konnte
-  ihr Engpass-Schritt den Titel eines Schritts bei einem vertraulichen Mandanten nennen
-  (ACCESS-CLIENT-MODE-001; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-1.md)).
+- **[Scope]** Ob es einen verborgenen Vorgang gibt oder wie er steht, verraten weder die Meldungen der
+  Anwendung noch die Funktionen der Datenbank. Betroffen waren unter anderem Termine, Fristen,
+  Telefonnotizen, Mails und Analysen; die verbleibende Ausnahme nennt der Prüfbericht
+  (ACCESS-CLIENT-MODE-001, ACCESS-TENANT-RLS-001, RISK-CONFIDENTIAL-ANALYSIS-001, MAIL-INBOX-001;
+  Prüfberichte [Etappe 2](docs/reviews/2026-12-28-umbau-etappe-2.md) und
+  [Etappe 3](docs/reviews/2026-12-29-umbau-etappe-3.md#als-nicht-zuständige-person)).
 - **[Scope]** Mandantenportal: Eine Antwort auf eine Anforderung nimmt nur freigegebene, nicht
   gelöschte Dokumente an, und die Seite nennt den Titel nur, solange die Freigabe besteht
   (DOC-PORTAL-SHARING-001; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-1.md)).
+- Gespeicherte Links in Hinweisen und Lesezeichen führen nur in die Anwendung. Andere leert das Update
+  (ACCESS-NOTIFICATION-RECIPIENT-001).
 - Der ungenutzte Bildendpunkt `/_next/image` antwortet mit 404, und die Bildbibliothek sharp samt
   libvips ist nicht mehr im Web-Paket enthalten.
-- Threads, die hochgeladene PDF-, DOCX- und XLSX-Dateien lesen, bekommen keine Umgebungsvariablen
-  des Prozesses mehr.
+- Vorschauen von Dateien erhalten ihre eigene Inhaltsrichtlinie (CSP) jetzt auch im Browser; Texte
+  laufen darin ohne Zugriff auf die Anwendung. Bisher ersetzte der Proxy der Anwendung sie
+  (DOC-PORTAL-SHARING-001; [Prüfbericht](docs/reviews/2026-12-31-csp-der-datei-routen.md)).
+- js-yaml 4.3.3 schließt GHSA-2xrw-5p2q-h55j (hoher Verbrauch von Rechenzeit und Speicher durch
+  präparierte YAML-Dateien).
 - Verwaltetes Traefik von 3.7.19 auf 3.8.3 aktualisiert. Das schließt zehn Sicherheitsmeldungen des
   Herstellers; mit der ausgelieferten Konfiguration war keine davon erreichbar. HIGH-Paketbefunde im
   Image: 19 → 3. Wer einen eigenen Traefik betreibt, aktualisiert ihn selbst

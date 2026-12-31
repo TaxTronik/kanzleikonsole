@@ -49,6 +49,7 @@ import {
   type StorageIntent,
 } from '@/server/documents/storage-intent';
 import { lockInvoiceArchiveTx } from '@/server/invoicing/archive-lock';
+import { shareInvoiceDocumentTx } from '@/server/invoicing/document-share';
 import { discardNeverSentDraftArchiveTx } from '@/server/invoicing/draft-archive';
 
 /** Fehlende Pflichtangaben für die Erzeugung von XRechnung/ZUGFeRD. */
@@ -436,10 +437,7 @@ async function commitLazyXrechnungDocument(input: {
       const existing = fresh.xrechnungDocument;
       if (existing) {
         if (shareable && !existing.sharedWithClientAt) {
-          await tx.document.updateMany({
-            where: { id: existing.id, sharedWithClientAt: null },
-            data: { sharedWithClientAt: new Date(), sharedByStaff: input.actorId },
-          });
+          await shareInvoiceDocumentTx(tx, existing.id, input.actorId);
         }
         return 'existing';
       }
@@ -547,23 +545,13 @@ async function reuseExistingArchive(
   // und die Rechnung ist inzwischen versendet, gibt sie dieser Aufruf jetzt
   // frei. Idempotent über das sharedWithClientAt IS NULL.
   if (shareable && loaded.document && !loaded.document.sharedWithClientAt) {
-    await withTenantContext(ctx, (tx) =>
-      tx.document.updateMany({
-        where: { id: loaded.documentId!, sharedWithClientAt: null },
-        data: { sharedWithClientAt: new Date(), sharedByStaff: actorId },
-      }),
-    );
+    await withTenantContext(ctx, (tx) => shareInvoiceDocumentTx(tx, loaded.documentId!, actorId));
   }
 
   const existingXml = loaded.xrechnungDocument;
   if (existingXml?.versions[0]) {
     if (shareable && !existingXml.sharedWithClientAt) {
-      await withTenantContext(ctx, (tx) =>
-        tx.document.updateMany({
-          where: { id: existingXml.id, sharedWithClientAt: null },
-          data: { sharedWithClientAt: new Date(), sharedByStaff: actorId },
-        }),
-      );
+      await withTenantContext(ctx, (tx) => shareInvoiceDocumentTx(tx, existingXml.id, actorId));
     }
   } else {
     // Legacy-Reparatur: Fehlt zur vorhandenen Hybrid-PDF die separate XML,
@@ -696,10 +684,7 @@ async function ensureCanonicalXmlDocumentTx(
   const existingXmlDoc = fresh.xrechnungDocument;
   if (existingXmlDoc) {
     if (shareable && !existingXmlDoc.sharedWithClientAt) {
-      await tx.document.updateMany({
-        where: { id: existingXmlDoc.id, sharedWithClientAt: null },
-        data: { sharedWithClientAt: new Date(), sharedByStaff: input.actorId },
-      });
+      await shareInvoiceDocumentTx(tx, existingXmlDoc.id, input.actorId);
     }
     return { documentId: existingXmlDoc.id, usedStoredXml: false };
   }

@@ -107,7 +107,7 @@ run('Datenbankprüfungen der Mandatsübergabe', () => {
         documentId: fassungen[i]!.documentId,
         versionNo: 1,
         storageBucket: 'gobd',
-        storageKey: `tenants/${tenantId}/${i}`,
+        storageKey: `tenants/${tenantId}/none/${i}`,
         sha256: Buffer.from(HASH, 'hex'),
         sizeBytes: 8n,
         createdById: staffId,

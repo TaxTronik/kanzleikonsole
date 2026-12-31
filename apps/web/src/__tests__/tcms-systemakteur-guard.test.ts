@@ -1,6 +1,6 @@
 // =============================================================================
 // TCMS Stufe 4: Die Web-App bildet keinen Systemakteur (ADR 0001 §3.4 des
-// TCMS-Repos; Aufgabe kk-tcms-s4).
+// TCMS-Repos).
 //
 // Den Systemakteur – Dienstnutzer je Tenant, der den Postausgang abholt und
 // Zustellungen bestätigt – bildet und signiert allein der Zustell-Worker

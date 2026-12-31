@@ -3,7 +3,7 @@
 // aktiver Mandant mit Portal-Kontakt. Nur für die Wegwerf-Datenbank der Suiten:
 // Tenants mit Posteingangszeilen haben keine Löschkaskade und bleiben stehen.
 import { randomUUID } from 'node:crypto';
-import type { prismaOwner } from '@taxtronik/db';
+import type { prismaOwner } from '@taxtronik/db/owner-client';
 import type { PortalSession } from '@/server/auth/portal';
 import type { StaffSession } from '@/server/auth/staff';
 import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';

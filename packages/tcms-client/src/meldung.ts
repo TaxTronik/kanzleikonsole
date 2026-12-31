@@ -1,5 +1,5 @@
 // =============================================================================
-// Idempotenzfenster der Portal-Meldung (kk-tcms-s10nach, TCMS s10): Das
+// Idempotenzfenster der Portal-Meldung (TCMS s10): Das
 // Tax-CMS nimmt je Person, Mandant und Schlüssel innerhalb von 24 h (echte
 // Zeit ab der ersten Annahme) genau eine Meldung an; danach ist der Schlüssel
 // verbraucht und eine Wiederholung legte ein zweites Ereignis an. Web (Wieder-

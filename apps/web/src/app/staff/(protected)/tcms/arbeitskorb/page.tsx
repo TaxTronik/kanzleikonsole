@@ -8,7 +8,7 @@
 // Berufsträger aus der kanzleikonsole (portfolioMandanten), Personennamen
 // über tcmsNamenLesen. Rechte werden beim Ausführen im jeweiligen Bereich
 // erneut geprüft. Dazu ungeklärte Anlagen aus Portal-Meldungen der zugänglichen
-// Mandanten aus der kanzleikonsole (kk-tcms-s10nach, TCMS-NACHWEIS-001).
+// Mandanten aus der kanzleikonsole (TCMS-NACHWEIS-001).
 // =============================================================================
 
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
@@ -40,7 +40,7 @@ export default async function TcmsArbeitskorbPage() {
       ),
     ),
     // Ungeklärte Anlagen aus Portal-Meldungen der zugänglichen Mandanten
-    // (kk-tcms-s10nach): Daten der kanzleikonsole, je Mandant gezählt.
+    //: Daten der kanzleikonsole, je Mandant gezählt.
     tcmsTenantLesen(seite, (tx) =>
       ungeklaerteMeldungsAnlagenTx(tx, {
         tenantId: seite.session.user.tenantId,

@@ -19,7 +19,7 @@ vi.mock('@/server/http/ssrf-guard', () => ({
   urlTargetErrorMessage: () => null,
 }));
 
-import { prismaOwner as owner } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { encryptSecret, SECRET_SLOTS, secretSlotContext } from '@taxtronik/crypto';
 import { GET as verbindungstest } from '@/app/api/integrations/n8n/v1/route';
 import { managedCallbackCredentialName } from '@/server/n8n/callback-import-setup';

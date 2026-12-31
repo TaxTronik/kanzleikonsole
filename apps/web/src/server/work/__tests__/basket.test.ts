@@ -91,15 +91,18 @@ describe('PORTAL-INBOX-SUBMISSION-001: Arbeitskorb', () => {
           ),
         },
         clientReminder: {
-          findMany: vi.fn(async ({ take }: { take: number }) =>
-            [
-              {
-                id: 'today-reminder',
-                subject: 'Heute fällige Rückfrage',
-                dueDate: new Date('2026-09-01T00:00:00Z'),
-                client: null,
-              },
-            ].slice(0, take),
+          findMany: vi.fn(async ({ take, where }: { take: number; where: object }) =>
+            // Zugewiesen, also nicht unter den selbst angelegten ohne Zuweisung.
+            'createdByStaff' in where
+              ? []
+              : [
+                  {
+                    id: 'today-reminder',
+                    subject: 'Heute fällige Rückfrage',
+                    dueDate: new Date('2026-09-01T00:00:00Z'),
+                    client: null,
+                  },
+                ].slice(0, take),
           ),
         },
         appointment: {

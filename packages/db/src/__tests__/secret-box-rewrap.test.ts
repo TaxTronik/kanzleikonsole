@@ -8,13 +8,13 @@ import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const keys = vi.hoisted(() => ({
-  AUTH: 'rewrap-test-auth-secret-with-more-than-32-chars',
+  WURZEL: 'rewrap-test-root-key-with-more-than-32-chars',
   OLD: 'rewrap-test-old-data-key-with-more-than-32-chars',
   NEW: 'rewrap-test-new-data-key-with-more-than-32-chars',
 }));
 
 vi.mock('@taxtronik/config', () => ({
-  env: { AUTH_SECRET: keys.AUTH, SECRET_BOX_KEY: undefined, SECRET_BOX_KEYRING: [] },
+  env: { SECRET_BOX_KEY: keys.WURZEL, SECRET_BOX_KEYRING: [] },
 }));
 
 import { env } from '@taxtronik/config';
@@ -57,11 +57,11 @@ const ops: SecretBoxRewrapOps<SecretContext> = {
 function legacyBlob(version: 'v1' | 'v2', plain: string): string {
   const key =
     version === 'v1'
-      ? createHash('sha256').update(keys.AUTH).digest()
+      ? createHash('sha256').update(keys.WURZEL).digest()
       : Buffer.from(
           hkdfSync(
             'sha256',
-            keys.AUTH,
+            keys.WURZEL,
             Buffer.from('taxtronik-secret-box-v2-salt', 'utf8'),
             Buffer.from('taxtronik-secret-box-v2', 'utf8'),
             32,
@@ -83,9 +83,6 @@ const mailboxB = randomUUID();
 const clientA = randomUUID();
 const outbox1 = randomUUID();
 const OUTBOX_SECRET = '{"link":"https://portal.example.test/gwg-onboarding?token=t0k3n"}';
-const kontaktA = randomUUID();
-const meldung1 = randomUUID();
-const MELDUNG_INHALT = '{"typ":"T-01","titel":"Start auf Kaufland.de"}';
 
 /** Key-ID des aktuell aktiven Schlüssels (aus einem frisch verschlüsselten Wert). */
 function activeKeyId(): string | null {
@@ -166,11 +163,6 @@ async function storedFixtures(): Promise<
       blob: await column('mail_outbox', 'secret_vars_enc', outbox1),
       ctx: context('mailOutboxSecretVars', tenantA, outbox1),
       plain: OUTBOX_SECRET,
-    },
-    {
-      blob: await column('tcms_portal_report', 'payload_enc', meldung1),
-      ctx: context('tcmsPortalReportPayload', tenantA, meldung1),
-      plain: MELDUNG_INHALT,
     },
   ];
 }
@@ -270,25 +262,6 @@ async function insertFixtures(): Promise<void> {
       encryptSecret(OUTBOX_SECRET, context('mailOutboxSecretVars', tenantA, outbox1)),
     ],
   );
-  // kk-tcms-s10nach: Inhalt einer Portal-Meldung mit offenem Ausgang (nur v3,
-  // CHECK tcms_portal_report_payload_check); angelegt ungesendet, dann gesendet.
-  await owner.query(
-    `INSERT INTO public.client_contact (id, tenant_id, client_id, email, full_name, updated_at)
-     VALUES ($1, $2, $3, $4, 'Jana Beispiel', now())`,
-    [kontaktA, tenantA, clientA, `rewrap-${seed}@example.test`],
-  );
-  await owner.query(
-    `INSERT INTO public.tcms_portal_report (id, tenant_id, client_id, contact_id, idempotency_key)
-     VALUES ($1, $2, $3, $4, gen_random_uuid())`,
-    [meldung1, tenantA, clientA, kontaktA],
-  );
-  await owner.query(
-    'UPDATE public.tcms_portal_report SET payload_enc = $2, sent_at = now() WHERE id = $1',
-    [
-      meldung1,
-      encryptSecret(MELDUNG_INHALT, context('tcmsPortalReportPayload', tenantA, meldung1)),
-    ],
-  );
 }
 
 describeWithDatabase('S-08: pnpm secret-box:rewrap gegen PostgreSQL', () => {
@@ -298,7 +271,7 @@ describeWithDatabase('S-08: pnpm secret-box:rewrap gegen PostgreSQL', () => {
   });
 
   beforeEach(() => {
-    // Rotation: NEW ist aktiv, OLD (und die AUTH_SECRET-Wurzel) entschlüsseln.
+    // Rotation: NEW ist aktiv, OLD (und die Wurzel) entschlüsseln.
     mockEnv.SECRET_BOX_KEYRING = [keys.NEW, keys.OLD];
   });
 
@@ -323,7 +296,6 @@ describeWithDatabase('S-08: pnpm secret-box:rewrap gegen PostgreSQL', () => {
         'mailboxSecret',
         'mailboxOauthCache',
         'mailOutboxSecretVars',
-        'tcmsPortalReportPayload',
       ]),
     );
   });
@@ -332,8 +304,8 @@ describeWithDatabase('S-08: pnpm secret-box:rewrap gegen PostgreSQL', () => {
     const before = await storedFixtures();
     const report = await rewrapStoredSecrets(scopedExecutor(), SLOTS, ops, { dryRun: true });
     const total = report.reduce((sum, stats) => sum + stats.total, 0);
-    expect(total).toBe(12);
-    expect(report.reduce((sum, stats) => sum + stats.pending, 0)).toBe(12);
+    expect(total).toBe(11);
+    expect(report.reduce((sum, stats) => sum + stats.pending, 0)).toBe(11);
     expect(report.every((stats) => stats.rewrapped === 0 && stats.failed === 0)).toBe(true);
     expect(await storedFixtures()).toEqual(before);
   });
@@ -378,7 +350,7 @@ describeWithDatabase('S-08: pnpm secret-box:rewrap gegen PostgreSQL', () => {
     const before = await storedFixtures();
     const report = await rewrapStoredSecrets(scopedExecutor(), SLOTS, ops);
     expect(report.reduce((sum, stats) => sum + stats.rewrapped, 0)).toBe(0);
-    expect(report.reduce((sum, stats) => sum + stats.current, 0)).toBe(12);
+    expect(report.reduce((sum, stats) => sum + stats.current, 0)).toBe(11);
     expect(await storedFixtures()).toEqual(before);
   });
 

@@ -36,20 +36,18 @@ const ROUTING_CONNECTION_SELECT = {
 /**
  * Lädt die für das Routing wirksame Konfiguration eines Tenants. Der
  * Legacy-Eintrag wird nur gelesen, wenn noch keine normalisierte Connection
- * existiert; ohne Tenant gilt ausschließlich ENV.
+ * existiert.
  */
 export async function readN8nDeliveryConfig(
   db: N8nDeliveryConfigReader,
-  tenantId: string | null,
+  tenantId: string,
 ): Promise<N8nDeliveryConfig> {
-  const connection: N8nRoutingConnection | null = tenantId
-    ? await db.n8nConnection.findUnique({
-        where: { tenantId },
-        select: ROUTING_CONNECTION_SELECT,
-      })
-    : null;
+  const connection: N8nRoutingConnection | null = await db.n8nConnection.findUnique({
+    where: { tenantId },
+    select: ROUTING_CONNECTION_SELECT,
+  });
   let legacySetting: unknown = undefined;
-  if (tenantId && !connection) {
+  if (!connection) {
     const row = await db.tenantSetting.findUnique({
       where: { tenantId_key: { tenantId, key: LEGACY_N8N_SETTING_KEY } },
       select: { value: true },
@@ -131,7 +129,7 @@ export async function clearUnsentN8nDeliveriesTx(
  */
 export async function reopenUnsentN8nOutboxTx(
   tx: Prisma.TransactionClient,
-  input: { outboxId: string; tenantId: string | null },
+  input: { outboxId: string; tenantId: string },
 ): Promise<boolean> {
   const { outboxId, tenantId } = input;
   await tx.$queryRaw`SELECT "id" FROM "n8n_outbox" WHERE "id" = ${outboxId}::uuid FOR UPDATE`;

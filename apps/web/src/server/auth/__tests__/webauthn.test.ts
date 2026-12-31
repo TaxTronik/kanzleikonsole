@@ -22,8 +22,10 @@ const mocks = vi.hoisted(() => ({
   redisSet: vi.fn(),
   redisEval: vi.fn(),
   evidenceRecord: vi.fn(),
+  accountLookup: vi.fn(),
   credentialFindUnique: vi.fn(),
-  prismaTransaction: vi.fn(),
+  accountTransaction: vi.fn(),
+  contexts: [] as object[],
   prismaQueryRaw: vi.fn(),
   logWarn: vi.fn(),
   hardwareAaguids: ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'],
@@ -100,11 +102,21 @@ vi.mock('@/server/redis', () => ({
 vi.mock('@/server/container', () => ({
   evidenceService: { record: mocks.evidenceRecord },
 }));
-vi.mock('@/server/db/prisma-owner', () => ({
-  prismaOwner: {
-    staffWebAuthnCredential: { findUnique: mocks.credentialFindUnique },
-    $transaction: mocks.prismaTransaction,
-    $queryRaw: mocks.prismaQueryRaw,
+vi.mock('@taxtronik/db', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@taxtronik/db')>()),
+  prisma: { $queryRaw: mocks.prismaQueryRaw },
+}));
+// Suche nach der Schlüsselkennung ohne Kontext, Schlüssel und Commit im Kontext des
+// Kontos, abgewiesene Versuche im Systemkontext der Kanzlei.
+vi.mock('@taxtronik/db/tenant-context', () => ({
+  withEmptyContext: async (fn: (tx: object) => unknown) => fn({ $queryRaw: mocks.accountLookup }),
+  withTenantContext: async (ctx: object, fn: (tx: object) => unknown) => {
+    mocks.contexts.push(ctx);
+    return mocks.accountTransaction(fn);
+  },
+  withSystemContext: async (tenantId: string, fn: (tx: object) => unknown) => {
+    mocks.contexts.push({ tenantId, actorType: 'SYSTEM' });
+    return fn({});
   },
 }));
 vi.mock('@/server/logger', () => ({ log: { warn: mocks.logWarn } }));
@@ -277,36 +289,38 @@ const SNAPSHOT_SHA256 = 'f'.repeat(64);
 
 /** Snapshot-Einträge des Ankers (nur freigegebene AAGUIDs). */
 function isSnapshotEntriesQuery(sql: string): boolean {
-  return sql.includes('jsonb_array_elements(trust_state."snapshot_entries")');
+  return sql.includes('app.fido_mds_entries(');
 }
 
 /** Anker samt Prüfsumme des zur Serie passenden Snapshots. */
 function isTrustStateQuery(sql: string): boolean {
-  return sql.includes('AS trust_state') && !isSnapshotEntriesQuery(sql);
+  return sql.includes('app.fido_mds_state(');
 }
 
-/** Gespeicherter Vertrauensstand (Owner-Tabelle) als zustandsbehaftete Attrappe. */
+/** Bindet die Policy dieses Prozesses an den Anker. */
+function isPolicyClaim(sql: string): boolean {
+  return sql.includes('app.fido_mds_claim_policy(');
+}
+
+/** Vertrauensstand hinter den Datenbankfunktionen als zustandsbehaftete Attrappe. */
 function storedTrustStateQuery(strings: TemplateStringsArray, ...values: unknown[]) {
   const sql = strings.join(' ');
-  if (sql.includes('INSERT INTO public."fido_mds_trust_state"')) {
-    const revision = values.find((value): value is bigint => typeof value === 'bigint')!;
-    const hash = values.find(
-      (value): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value),
-    )!;
+  if (isPolicyClaim(sql)) {
+    const [revision, hash] = values as [bigint, string];
     if (
       mocks.trust.policyRevision < revision ||
       (mocks.trust.policyRevision === revision && mocks.trust.policyHash === hash)
     ) {
       mocks.trust.policyRevision = revision;
       mocks.trust.policyHash = hash;
-      return Promise.resolve([{ policy_revision: revision, policy_hash: hash }]);
+      return Promise.resolve([{ claimed: true }]);
     }
-    return Promise.resolve([]);
+    return Promise.resolve([{ claimed: false }]);
   }
   if (isSnapshotEntriesQuery(sql)) {
-    // Wie die SQL-Abfrage: nur Einträge der angefragten AAGUIDs (LEFT JOIN →
-    // eine Zeile ohne Eintrag, wenn keine AAGUID passt).
-    const [aaguids, serial] = values as [string[], bigint];
+    // Wie die Funktion: nur Einträge der angefragten AAGUIDs, ohne Treffer
+    // eine Zeile ohne Eintrag.
+    const [serial, aaguids] = values as [bigint, string[]];
     const snapshot = mocks.snapshots.get(serial);
     if (!snapshot) return Promise.resolve([]);
     const matching = (snapshot.entries as Array<{ aaguid?: unknown }>).filter(
@@ -354,8 +368,12 @@ beforeEach(() => {
   mocks.certificateError = null;
   vi.stubGlobal('fetch', mocks.fetch);
   mocks.redisSet.mockResolvedValue('OK');
-  mocks.prismaTransaction.mockImplementation(async (callback: (tx: object) => unknown) =>
-    callback({}),
+  mocks.contexts.length = 0;
+  mocks.accountLookup.mockResolvedValue([
+    { tenantId: '11111111-1111-4111-8111-111111111111', staffUserId: STAFF_ID },
+  ]);
+  mocks.accountTransaction.mockImplementation(async (callback: (tx: object) => unknown) =>
+    callback({ staffWebAuthnCredential: { findUnique: mocks.credentialFindUnique } }),
   );
   mocks.metadataInitialize.mockResolvedValue(undefined);
   setMetadataStatus(['FIDO_CERTIFIED_L2']);
@@ -487,7 +505,7 @@ describe('Policy für physische Sicherheitsschlüssel', () => {
     await expect(initializeHardwareAccessPolicy()).resolves.toBeUndefined();
 
     const updateCall = mocks.prismaQueryRaw.mock.calls.find(([strings]) =>
-      strings.join(' ').includes("TIMESTAMPTZ '1970-01-01 00:00:00+00'"),
+      isPolicyClaim(strings.join(' ')),
     );
     expect(updateCall?.slice(1)).toContain(2n);
     expect(updateCall?.slice(1)).toContain(currentPolicyHash());
@@ -503,22 +521,17 @@ describe('Policy für physische Sicherheitsschlüssel', () => {
     mocks.prismaQueryRaw.mockImplementation(
       (strings: TemplateStringsArray, ...values: unknown[]) => {
         const sql = strings.join(' ');
-        if (!sql.includes("TIMESTAMPTZ '1970-01-01 00:00:00+00'")) {
-          throw new Error(`unerwartete Testabfrage: ${sql}`);
-        }
-        const revision = values.find((value): value is bigint => typeof value === 'bigint')!;
-        const hash = values.find(
-          (value): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value),
-        )!;
+        if (!isPolicyClaim(sql)) throw new Error(`unerwartete Testabfrage: ${sql}`);
+        const [revision, hash] = values as [bigint, string];
         if (
           state.policyRevision < revision ||
           (state.policyRevision === revision && state.policyHash === hash)
         ) {
           state.policyRevision = revision;
           state.policyHash = hash;
-          return Promise.resolve([{ policy_revision: revision, policy_hash: hash }]);
+          return Promise.resolve([{ claimed: true }]);
         }
-        return Promise.resolve([]);
+        return Promise.resolve([{ claimed: false }]);
       },
     );
 
@@ -533,8 +546,6 @@ describe('Policy für physische Sicherheitsschlüssel', () => {
     mocks.hardwarePolicyRevision = 1;
     mocks.hardwareAaguids.splice(0, Infinity, HARDWARE_AAGUID);
     await expect(initializeHardwareAccessPolicy()).rejects.toThrow(/Policy.*nicht neuer/i);
-    const claimSql = mocks.prismaQueryRaw.mock.calls[0]?.[0].join(' ');
-    expect(claimSql).toContain('"policy_revision" < EXCLUDED."policy_revision"');
   });
 
   it('bindet den Commit an die exakt verifizierte MDS-Seriennummer', async () => {
@@ -1251,7 +1262,7 @@ describe('Policy für physische Sicherheitsschlüssel', () => {
     const snapshotQuery = mocks.prismaQueryRaw.mock.calls.find(([strings]) =>
       isSnapshotEntriesQuery((strings as TemplateStringsArray).join(' ')),
     );
-    expect(snapshotQuery?.slice(1)).toEqual([[HARDWARE_AAGUID], 7n]);
+    expect(snapshotQuery?.slice(1)).toEqual([7n, [HARDWARE_AAGUID]]);
     expect(mocks.metadataInitialize).toHaveBeenCalledWith({
       mdsServers: [],
       statements: [{ ...metadataEntry.metadataStatement, attestationRootCertificates: [] }],
@@ -1412,6 +1423,14 @@ describe('tenantgebundener Audit-Trail fuer Hardware-Login-Fehler', () => {
     };
   }
 
+  /** Erst liest eine Transaktion den Schlüssel, dann läuft der Commit auf `tx`. */
+  function commitOn(tx: object) {
+    const read = mocks.accountTransaction.getMockImplementation()!;
+    mocks.accountTransaction
+      .mockImplementationOnce(read)
+      .mockImplementationOnce(async (callback: (transaction: object) => unknown) => callback(tx));
+  }
+
   it('bindet einen erfolgreichen Hardware-Login im Commit an dessen MDS-Serie', async () => {
     mocks.redisEval.mockResolvedValueOnce(JSON.stringify(ceremony()));
     mocks.credentialFindUnique.mockResolvedValueOnce(storedCredential());
@@ -1420,9 +1439,7 @@ describe('tenantgebundener Audit-Trail fuer Hardware-Login-Fehler', () => {
       staffWebAuthnCredential: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       staffUser: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     };
-    mocks.prismaTransaction.mockImplementationOnce(
-      async (callback: (transaction: typeof tx) => unknown) => callback(tx),
-    );
+    commitOn(tx);
 
     await expect(
       authenticateStaffHardwareCredential({
@@ -1442,9 +1459,31 @@ describe('tenantgebundener Audit-Trail fuer Hardware-Login-Fehler', () => {
     expect(tx.staffWebAuthnCredential.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: { signCount: 7n, lastUsedAt: expect.any(Date) } }),
     );
+    // ACCESS-TENANT-RLS-001: Schlüssel und Commit laufen als das Konto selbst.
+    expect(mocks.contexts).toEqual(
+      Array(2).fill({ tenantId, actorId: STAFF_ID, actorType: 'STAFF' }),
+    );
   });
 
   it('erzeugt fuer unbekannte Credential-IDs kein tenantloses Ereignis', async () => {
+    mocks.redisEval.mockResolvedValueOnce(JSON.stringify(ceremony()));
+    mocks.accountLookup.mockResolvedValueOnce([]);
+
+    await expect(
+      authenticateStaffHardwareCredential({
+        ceremonyId: CEREMONY_ID,
+        responseJson: JSON.stringify(authenticationResponse()),
+        ip: '203.0.113.8',
+      }),
+    ).resolves.toBeNull();
+    expect(mocks.accountLookup.mock.calls[0]?.slice(1)).toEqual(['credential-id-long-enough']);
+    expect(mocks.evidenceRecord).not.toHaveBeenCalled();
+    expect(mocks.contexts).toEqual([]);
+  });
+
+  // Ein deaktiviertes Konto sieht unter RLS nicht einmal die eigene Zeile. Die Abweisung
+  // gehört trotzdem in das Prüfprotokoll der Kanzlei (AUDIT-HASH-CHAIN-001).
+  it('auditiert einen Schluessel, den der Kontokontext nicht mehr zeigt', async () => {
     mocks.redisEval.mockResolvedValueOnce(JSON.stringify(ceremony()));
     mocks.credentialFindUnique.mockResolvedValueOnce(null);
 
@@ -1455,8 +1494,12 @@ describe('tenantgebundener Audit-Trail fuer Hardware-Login-Fehler', () => {
         ip: '203.0.113.8',
       }),
     ).resolves.toBeNull();
-    expect(mocks.evidenceRecord).not.toHaveBeenCalled();
-    expect(mocks.prismaTransaction).not.toHaveBeenCalled();
+    expect(mocks.verifyAuthenticationResponse).not.toHaveBeenCalled();
+    expect(mocks.evidenceRecord).toHaveBeenCalledExactlyOnceWith(
+      {},
+      expect.objectContaining({ action: 'auth.login.failure', tenantId, actorId: STAFF_ID }),
+    );
+    expect(mocks.contexts.at(-1)).toEqual({ tenantId, actorType: 'SYSTEM' });
   });
 
   it('auditiert einen bekannten, nicht nutzbaren Schluessel ohne Credential- oder Kontodaten', async () => {
@@ -1549,9 +1592,7 @@ describe('tenantgebundener Audit-Trail fuer Hardware-Login-Fehler', () => {
       },
       staffUser: { updateMany: vi.fn().mockResolvedValue({ count: overrides.userUpdates ?? 1 }) },
     };
-    mocks.prismaTransaction.mockImplementationOnce(
-      async (callback: (transaction: typeof tx) => unknown) => callback(tx),
-    );
+    commitOn(tx);
     return tx;
   }
 

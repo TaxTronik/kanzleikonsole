@@ -57,6 +57,7 @@ FIBU_API_CONTAINER="taxtronik-fibu-api"
 FIBU_WORKER_CONTAINER="taxtronik-fibu-worker"
 FIBU_BACKEND_NETWORK="taxtronik-fibu-backend"
 FIBU_FRONTEND_NETWORK="taxtronik-fibu-frontend"
+FIBU_PORTAL_NETWORK="taxtronik-fibu-portal"
 FIBU_EGRESS_NETWORK="taxtronik-fibu-egress"
 # Material unter FIBU_SECRETS_DIR (Name -> Datei, siehe fibu_material_datei).
 FIBU_MATERIALIEN=(siegel-schluesselring billbee-zugaenge
@@ -80,11 +81,13 @@ FIBU_UID_WORKER=10002
 FIBU_UID_API=10003
 FIBU_UID_KONSOLE=1000
 # Geheimnisse der Ablage: Variable -> Datei unter FIBU_SECRETS_DIR (einzeilig,
-# ohne Zeilenumbruch). FIBU_ACTOR_KEY_ID(_NEXT) ist nicht geheim und bleibt in
-# der .env (Compose reicht ihn als Wert an app/worker).
+# ohne Zeilenumbruch). FIBU_ACTOR_KEY_ID(_NEXT) und FIBU_PORTAL_ACTOR_KEY_ID(_NEXT)
+# sind nicht geheim und bleiben in der .env (Compose reicht sie als Wert weiter).
 FIBU_GEHEIMNISSE=(FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD
   FIBU_SERVICE_TOKEN FIBU_SERVICE_TOKENS FIBU_SERVICE_TOKEN_NEXT
-  FIBU_ACTOR_PRIVATE_KEY FIBU_ACTOR_PRIVATE_KEY_NEXT FIBU_ACTOR_PUBLIC_KEYS)
+  FIBU_ACTOR_PRIVATE_KEY FIBU_ACTOR_PRIVATE_KEY_NEXT FIBU_ACTOR_PUBLIC_KEYS
+  FIBU_PORTAL_SERVICE_TOKEN FIBU_PORTAL_SERVICE_TOKEN_NEXT
+  FIBU_PORTAL_ACTOR_PRIVATE_KEY FIBU_PORTAL_ACTOR_PRIVATE_KEY_NEXT)
 # Siegel ohne RFC-3161-Zeitstempel: Die Konsole stempelt sie alle 15 Minuten
 # (Worker-Job fibu-zeitstempel, TSA aus den Einstellungen, E13); aelter als
 # 36 h heisst, dass die Konsole seit mehr als einem Tag nicht stempeln kann.
@@ -109,7 +112,7 @@ DIENST+=(
   [fibu.rueckfall_ungesund]="Auch die vorherigen fibu-Dienste konnten nicht wiederhergestellt werden."
   [fibu.startsperre]="fibu_assert_kein_offener_restore"
   [fibu.container]="$FIBU_WORKER_CONTAINER $FIBU_API_CONTAINER $FIBU_MIGRATE_CONTAINER $FIBU_DB_CONTAINER"
-  [fibu.netze]="$FIBU_FRONTEND_NETWORK $FIBU_BACKEND_NETWORK $FIBU_EGRESS_NETWORK" [fibu.stoppzeit]=60
+  [fibu.netze]="$FIBU_FRONTEND_NETWORK $FIBU_PORTAL_NETWORK $FIBU_BACKEND_NETWORK $FIBU_EGRESS_NETWORK" [fibu.stoppzeit]=60
   [fibu.url_form]="https://host[:port]" [fibu.url_regel]="https://host[:port] ohne Pfad und ohne Zugangsdaten"
   [fibu.zugang_neu]=" $FIBU_ZUGANG_NEU" [fibu.schluessel_fuer]=" fuer fibu"
   [fibu.rotation]="fibu-Rotation" [fibu.zeitplan]="45 1 * * *"
@@ -118,6 +121,8 @@ DIENST+=(
   [fibu.stempel]="fibu-Sicherungsstempel" [fibu.neubeginn]="Sicherungsstempel, Full-Backup-Beleg"
   [fibu.ohne_daten]="leer|fremd"
   [fibu.abhilfe_managed]="./taxtronik fibu setup" [fibu.abhilfe_external]="./taxtronik fibu setup"
+  [fibu.arten_kanzlei]="KANZLEI+PRUEFER+SYSTEM" [fibu.arten_portal]="MANDANT" [fibu.ablage]=".taxtronik/fibu-geheim"
+  [fibu.staende_ohne_aufrufer]="273de9ddbc9435393693ab0cf5493cd28ff6daae90ec3cbf7379d0b8d71830b5"
   [fibu.verschieden_von]="tcms" [fibu.ausgangsnetz]="$FIBU_EGRESS_NETWORK"
   [fibu.netz_verboten]="haengt im fibu-Backend- oder Ausgangsnetz"
 )
@@ -538,6 +543,10 @@ fibu_geheimnis_datei() {
     FIBU_ACTOR_PRIVATE_KEY) printf 'akteur-privat' ;;
     FIBU_ACTOR_PRIVATE_KEY_NEXT) printf 'akteur-privat-neu' ;;
     FIBU_ACTOR_PUBLIC_KEYS) printf 'akteur-oeffentlich' ;;
+    FIBU_PORTAL_SERVICE_TOKEN) printf 'portal-dienst-token' ;;
+    FIBU_PORTAL_SERVICE_TOKEN_NEXT) printf 'portal-dienst-token-neu' ;;
+    FIBU_PORTAL_ACTOR_PRIVATE_KEY) printf 'portal-akteur-privat' ;;
+    FIBU_PORTAL_ACTOR_PRIVATE_KEY_NEXT) printf 'portal-akteur-privat-neu' ;;
     *) return 1 ;;
   esac
 }
@@ -685,11 +694,14 @@ fibu_assert_db_passwords() {
 # Eine Zeile je Datei: <datei> <uid> <quelle> (UID = GID). Quelle:
 # geheimnis:<VARIABLE>, url:<superuser|owner|app> oder material:<name>. Die
 # Dateinamen stehen genauso in docker-compose.fibu.yml bzw.
-# docker-compose.fibu-anbindung.yml; external braucht nur app/worker.
+# docker-compose.fibu-anbindung.yml; external braucht nur die der Konsole:
+# konsole.* fuer app und worker, portal.* fuer das Mandantenportal.
 fibu_laufzeit_eintraege() {
   local mode="$1" name
   printf 'konsole.dienst-token %s geheimnis:FIBU_SERVICE_TOKEN\n' "$FIBU_UID_KONSOLE"
   printf 'konsole.akteur-schluessel %s geheimnis:FIBU_ACTOR_PRIVATE_KEY\n' "$FIBU_UID_KONSOLE"
+  printf 'portal.dienst-token %s geheimnis:FIBU_PORTAL_SERVICE_TOKEN\n' "$FIBU_UID_KONSOLE"
+  printf 'portal.akteur-schluessel %s geheimnis:FIBU_PORTAL_ACTOR_PRIVATE_KEY\n' "$FIBU_UID_KONSOLE"
   [[ "$mode" == "managed" ]] || return 0
   printf 'fibu-db.superuser-passwort %s geheimnis:FIBU_DB_SUPERUSER_PASSWORD\n' "$FIBU_UID_POSTGRES"
   printf 'fibu-migrate.superuser-url %s url:superuser\n' "$FIBU_UID_POSTGRES"
@@ -735,17 +747,24 @@ fibu_laufzeit_inhalt() {
 # Vor jeder Wirkung: Ohne diese Werte startete ein Dienst mit leerer oder
 # falscher Datei. Meldungen nennen nur Namen.
 fibu_laufzeit_pruefen() {
-  local mode="$1" name
+  local mode="$1" name art
   tcms_valid_token "${FIBU_SERVICE_TOKEN:-}" || \
     die "FIBU_SERVICE_TOKEN fehlt oder ist ungueltig ($FIBU_SECRETS_DIR) - ./taxtronik fibu setup $mode."
   tcms_valid_private_key "${FIBU_ACTOR_PRIVATE_KEY:-}" || \
     die "FIBU_ACTOR_PRIVATE_KEY fehlt oder ist ungueltig ($FIBU_SECRETS_DIR) - ./taxtronik fibu setup $mode."
+  # Der Zugang des Portals entsteht erst mit doctor --fix, deploy oder update;
+  # ohne ihn startet nur das Portal nicht (leere Datei).
+  [[ -z "${FIBU_PORTAL_SERVICE_TOKEN:-}" ]] || tcms_valid_token "$FIBU_PORTAL_SERVICE_TOKEN" || \
+    die "FIBU_PORTAL_SERVICE_TOKEN ist ungueltig ($FIBU_SECRETS_DIR) - ./taxtronik doctor."
+  [[ -z "${FIBU_PORTAL_ACTOR_PRIVATE_KEY:-}" ]] || tcms_valid_private_key "$FIBU_PORTAL_ACTOR_PRIVATE_KEY" || \
+    die "FIBU_PORTAL_ACTOR_PRIVATE_KEY ist ungueltig ($FIBU_SECRETS_DIR) - ./taxtronik doctor."
   [[ "$mode" == "managed" ]] || return 0
   fibu_assert_db_passwords
-  tcms_valid_token_list "${FIBU_SERVICE_TOKENS:-}" || \
-    die "FIBU_SERVICE_TOKENS fehlt oder ist ungueltig ($FIBU_SECRETS_DIR) - ./taxtronik fibu setup managed."
-  tcms_valid_public_key_list "${FIBU_ACTOR_PUBLIC_KEYS:-}" || \
-    die "FIBU_ACTOR_PUBLIC_KEYS fehlt oder ist ungueltig ($FIBU_SECRETS_DIR) - ./taxtronik fibu setup managed."
+  for art in token key; do
+    name="$(dienst_listenname fibu "$art")"
+    [[ "$(dienst_liste_form fibu "$art" "${!name:-}")" =~ ^(neu|alt)$ ]] || \
+      die "$name fehlt oder ist ungueltig ($FIBU_SECRETS_DIR) - ./taxtronik fibu setup managed."
+  done
   for name in "${FIBU_MATERIALIEN[@]}"; do
     fibu_material_pflicht "$name" || continue
     fibu_material_vorhanden "$name" || \
@@ -886,7 +905,7 @@ fibu_laufzeit_gescheitert() {
 }
 
 # Stellt die Laufzeitdateien fuer den Modus bereit (managed: alle Dienste,
-# external: nur app/worker). Eine Stand-Datei (Fingerabdruck aus Namen,
+# external: nur die Konsole). Eine Stand-Datei (Fingerabdruck aus Namen,
 # Eigentuemern und SHA-256 der Inhalte plus Kennung des Verzeichnisses, 0600)
 # erspart unveraenderte Laeufe; doctor prueft Eigentuemer, Modus und Inhalt
 # jeder Datei, ./taxtronik fibu setup erzwingt die Neubereitstellung. Inhalte entstehen in einem
@@ -991,17 +1010,22 @@ fibu_lesedienst_stand() {
   printf 'an'
 }
 
-# Setzt FIBU_LESEDIENST_STAND (an/aus) fuer Compose und meldet den Stand einmal.
+# Kennung dieses Aufrufs der CLI, gleich in allen seinen Subshells.
+_FIBU_LAUF="$$-${EPOCHREALTIME//[!0-9]/}"
+
+# Setzt FIBU_LESEDIENST_STAND (an/aus) fuer Compose und meldet den Stand einmal je Lauf.
+# Jeder Compose-Aufruf laeuft in einer Subshell; was schon gemeldet ist, steht deshalb in
+# einer Datei neben der Ablage. Laesst sie sich nicht schreiben, kommt die Meldung mehrfach.
 fibu_lesedienst_setzen() {
-  local stand
+  local stand gemeldet="$FIBU_SECRETS_DIR.lesedienst-gemeldet"
   stand="$(fibu_lesedienst_stand)"
   if [[ "$stand" == "an" ]]; then
     export FIBU_LESEDIENST_STAND=an
   else
     export FIBU_LESEDIENST_STAND=aus
   fi
-  [[ -z "${_FIBU_LESEDIENST_GEMELDET:-}" ]] || return 0
-  _FIBU_LESEDIENST_GEMELDET=1
+  [[ "$(cat -- "$gemeldet" 2>/dev/null || true)" != "$_FIBU_LAUF $stand" ]] || return 0
+  { printf '%s\n' "$_FIBU_LAUF $stand" >"$gemeldet"; } 2>/dev/null || true
   if [[ "$stand" == "an" ]]; then
     info "fibu-Lesedienst: an (AWS Bedrock, Region ${FIBU_BEDROCK_REGION:-eu-central-1}, Modell $FIBU_BEDROCK_MODELL)."
   elif [[ "${FIBU_LESEDIENST:-}" == "an" ]]; then
@@ -1085,8 +1109,9 @@ fibu_ensure_db_passwords() {
   dienst_ensure_db_passwords fibu
 }
 
-# Dienst-Token und Schluesselpaar fuer managed: erzeugen, wenn sie fehlen;
-# vorhandene muessen zueinander passen (keine stille Reparatur).
+# Dienst-Token und Schluesselpaar der Kanzlei fuer managed: erzeugen, wenn sie
+# fehlen; vorhandene muessen zueinander passen (keine stille Reparatur). Der
+# Zugang des Portals kommt danach in dieselben Listen.
 fibu_ensure_managed_credentials() {
   local private="${FIBU_ACTOR_PRIVATE_KEY:-}" kid="${FIBU_ACTOR_KEY_ID:-}" keys="${FIBU_ACTOR_PUBLIC_KEYS:-}" public
   dienst_ensure_token fibu
@@ -1100,12 +1125,14 @@ fibu_ensure_managed_credentials() {
   fi
   if [[ -z "$private" ]]; then
     dienst_keypair_anlegen fibu
-    fibu_set FIBU_ACTOR_PUBLIC_KEYS "${_TCMS_GEN_KID}=${_TCMS_GEN_PUBLIC}"
+    dienst_eintraege_setzen fibu key kanzlei "${_TCMS_GEN_KID}=${_TCMS_GEN_PUBLIC}"
   elif [[ -z "$keys" ]]; then
     tcms_valid_kid "$kid" || die "FIBU_ACTOR_KEY_ID ist ungueltig: korrigieren $FIBU_ZUGANG_NEU."
     public="$(tcms_public_key_for_private "$private")" || die "FIBU_ACTOR_PRIVATE_KEY ist kein PKCS#8-Ed25519-Schluessel: korrigieren $FIBU_ZUGANG_NEU."
-    fibu_set FIBU_ACTOR_PUBLIC_KEYS "${kid}=${public}"
+    dienst_eintraege_setzen fibu key kanzlei "${kid}=${public}"
   fi
+  dienst_portal_sichern fibu
+  dienst_listen_angleichen fibu
 }
 
 # Wo fibu-Daten liegen koennen, je Zeile ein Name: der Container fibu-db und die
@@ -1371,8 +1398,11 @@ fibu_remove_containers() {
 fibu_rotation_wait() { tcms_wait_until "$1"; }
 
 cmd_fibu_rotate() {
+  local kind="$1" _ROTIERT_FUER
+  shift
+  dienst_aufrufer_option "$@"
   fibu_load_env
-  dienst_rotieren fibu "$1" "Rotation verweigert."
+  dienst_rotieren fibu "$kind" "Rotation verweigert." "$_ROTIERT_FUER"
 }
 
 # ---------------------------------------------------------------------------
@@ -1644,7 +1674,7 @@ backup_fibu_with_upload() {
   return "$rc"
 }
 
-# Zeitplan wie beim Tax-CMS (kk-tcms-s11): Der Worker der Konsole erreicht
+# Zeitplan wie beim Tax-CMS: Der Worker der Konsole erreicht
 # die fibu-Datenbank absichtlich nicht; die CLI plant den taeglichen Lauf als
 # Host-Cron (01:45 Host-Zeit, nach Haupt- und TCMS-Dump). Abschalten nur
 # ausdruecklich: FIBU_BACKUP_SCHEDULE=off.
@@ -2301,7 +2331,7 @@ cmd_fibu_status() {
         printf 'Siegel-Ring      : FEHLT oder ungueltig\n'
       fi
       dienst_status_container "$FIBU_DB_CONTAINER $FIBU_MIGRATE_CONTAINER $FIBU_API_CONTAINER $FIBU_WORKER_CONTAINER" \
-        "$FIBU_BACKEND_NETWORK $FIBU_FRONTEND_NETWORK $FIBU_EGRESS_NETWORK"
+        "$FIBU_BACKEND_NETWORK $FIBU_FRONTEND_NETWORK $FIBU_PORTAL_NETWORK $FIBU_EGRESS_NETWORK"
       dienst_status_vertrag fibu dienst_stand_verwaltet "$FIBU_API_CONTAINER"
       if dienst_container_laeuft "$FIBU_DB_CONTAINER" && fibu_siegel_lage; then
         printf 'Siegel           : Schluessel-IDs %s; nicht im Ring: %s; ohne Zeitstempel > %s h: %s\n' \
@@ -2323,8 +2353,8 @@ cmd_fibu() {
   case "$sub" in
     setup) cmd_fibu_setup "$@" ;;
     status) cmd_fibu_status ;;
-    rotate-token) cmd_fibu_rotate token ;;
-    rotate-key) cmd_fibu_rotate key ;;
+    rotate-token) cmd_fibu_rotate token "$@" ;;
+    rotate-key) cmd_fibu_rotate key "$@" ;;
     rotate-siegel) cmd_fibu_rotate_siegel "$@" ;;
     material) cmd_fibu_material "$@" ;;
     disable) fibu_load_env; cmd_fibu_disable ;;
@@ -2337,6 +2367,7 @@ cmd_fibu() {
 ./taxtronik fibu status
 ./taxtronik fibu rotate-token     Dienst-Token mit Ueberlappung tauschen (managed)
 ./taxtronik fibu rotate-key       Akteursschluessel mit Ueberlappung tauschen (managed, >= 5 min)
+                                  beide: --aufrufer kanzlei (Standard) oder --aufrufer portal
 ./taxtronik fibu rotate-siegel    Neuen Siegel-Schluessel anhaengen und aktiv setzen (alte bleiben)
 ./taxtronik fibu rotate-siegel --neuer-ring --confirm ALTE_SIEGEL_NICHT_PRUEFBAR
                                   Neuer Ring nur nach Verlust (aeltere Siegel unpruefbar)

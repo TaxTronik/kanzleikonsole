@@ -35,7 +35,7 @@ export async function freigabeNeuadressierenAction(
     felder: { empfaengerId: 'empfaengerId' },
     parse: () => parseFormData(Formular, formData, { absentAsNull: true }),
     // Empfänger: Kontakt genau dieses Mandanten mit aktivem Portalzugang
-    // (kk-tcms-s11) – er bestätigt im Portal per Code.
+    // – er bestätigt im Portal per Code.
     vorbereiten: (tx, k, daten) =>
       freigabeEmpfaengerTx(tx, { tenantId: k.g.tenantId, mandantId }, daten.empfaengerId, {
         feld: 'empfaengerId',

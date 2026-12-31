@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF created_by, evidence_version_id, poa_id ON public.vdb_record FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('created_by', 'staff_user', 'evidence_version_id', 'document_version', 'poa_id', 'power_of_attorney');

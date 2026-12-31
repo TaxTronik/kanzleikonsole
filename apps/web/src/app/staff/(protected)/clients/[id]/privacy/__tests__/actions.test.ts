@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   withTenantContext: vi.fn(),
   assertClientAccessTx: vi.fn(),
   assertClientInTenant: vi.fn(),
-  lock: vi.fn(),
+  lock: vi.fn(async () => [{ id: 'mandant' }]),
   consentFindFirst: vi.fn(),
   consentCreate: vi.fn(),
   renderNotice: vi.fn(),
@@ -46,7 +46,7 @@ vi.mock('@/server/container', () => ({ evidenceService: { record: mocks.evidence
 import { revokeAllConsentAction } from '../actions';
 
 const tx = {
-  $executeRaw: mocks.lock,
+  $queryRaw: mocks.lock,
   clientConsent: {
     findFirst: mocks.consentFindFirst,
     create: mocks.consentCreate,

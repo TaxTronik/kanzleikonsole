@@ -22,7 +22,7 @@ vi.mock('@taxtronik/db/prisma-adapter', () => ({
   createPostgresAdapter: vi.fn(),
 }));
 
-vi.mock('@/server/db/prisma-owner', () => ({
+vi.mock('@taxtronik/db/owner-client', () => ({
   prismaOwner: {
     backupRecord: { findFirst: vi.fn() },
   },

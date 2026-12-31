@@ -1,23 +1,28 @@
 // Fachkatalog: AUDIT-VERIFY-ALERT-001
 // Schlüssel der HMAC-Prüfsumme für Prüf-Checkpoints der Audit-Kettenprüfung:
-// HKDF aus dem vorhandenen Worker-Geheimnis mit eigenem Info-Label.
+// HKDF aus SECRET_BOX_KEY mit eigenem Info-Label, ohne AUTH_SECRET.
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { hkdfSync } from 'node:crypto';
 
 const { TEST_SECRET } = vi.hoisted(() => ({
-  TEST_SECRET: 'unit-test-auth-secret-with-at-least-32-chars',
+  TEST_SECRET: 'unit-test-secret-box-key-with-at-least-32-chars',
 }));
 
 vi.mock('@taxtronik/config', () => ({
-  env: { AUTH_SECRET: TEST_SECRET, SECRET_BOX_KEY: undefined, SECRET_BOX_KEYRING: [] },
+  env: {
+    get AUTH_SECRET(): never {
+      throw new Error('Die Prüfsumme hängt nicht an AUTH_SECRET.');
+    },
+    SECRET_BOX_KEY: TEST_SECRET,
+    SECRET_BOX_KEYRING: [],
+  },
 }));
 
 import { deriveAuditCheckpointMacKey } from '../index';
 import { env } from '@taxtronik/config';
 
 type MockEnv = {
-  AUTH_SECRET: string;
-  SECRET_BOX_KEY: string | undefined;
+  SECRET_BOX_KEY: string;
   SECRET_BOX_KEYRING: string[];
 };
 const SALT = Buffer.from('taxtronik-secret-box-v2-salt', 'utf8');
@@ -27,8 +32,7 @@ function expected(ikm: string, info: string): Buffer {
 }
 
 afterEach(() => {
-  (env as MockEnv).AUTH_SECRET = TEST_SECRET;
-  (env as MockEnv).SECRET_BOX_KEY = undefined;
+  (env as MockEnv).SECRET_BOX_KEY = TEST_SECRET;
   (env as MockEnv).SECRET_BOX_KEYRING = [];
 });
 
@@ -43,11 +47,11 @@ describe('deriveAuditCheckpointMacKey', () => {
     expect(deriveAuditCheckpointMacKey().equals(key)).toBe(true);
   });
 
-  it('nutzt SECRET_BOX_KEY, wenn gesetzt, statt AUTH_SECRET', () => {
-    const fromAuthSecret = deriveAuditCheckpointMacKey();
+  it('wechselt mit SECRET_BOX_KEY', () => {
+    const vorher = deriveAuditCheckpointMacKey();
     (env as MockEnv).SECRET_BOX_KEY = 'dedicated-secret-box-key-with-32-chars!!';
     const key = deriveAuditCheckpointMacKey();
-    expect(key.equals(fromAuthSecret)).toBe(false);
+    expect(key.equals(vorher)).toBe(false);
     expect(
       key.equals(
         expected(

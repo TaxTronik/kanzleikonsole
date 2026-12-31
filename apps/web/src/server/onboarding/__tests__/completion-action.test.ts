@@ -24,8 +24,6 @@ vi.mock('@/server/container', () => ({ evidenceService: { record: mocks.evidence
 vi.mock('@/server/gwg-onboarding/manual-capture', () => ({
   startManualGwgCaptureTx: mocks.manualCapture,
 }));
-vi.mock('@/server/auth/magic-link', () => ({ sendMagicLinkToContact: vi.fn() }));
-vi.mock('@/server/mail/dispatch', () => ({ sendTemplateMail: vi.fn() }));
 vi.mock('@/server/util/fire-and-forget', () => ({ fireAndForget: vi.fn() }));
 vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: mocks.emitN8nEvent }));
 vi.mock('@/server/gwg-onboarding/service', () => ({

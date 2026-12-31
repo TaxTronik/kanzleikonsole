@@ -1,0 +1,14 @@
+id: FK-EXC-20261230-701
+date: '2026-12-30'
+paths:
+  - scripts/ops/backup.sh
+rule_ids:
+  - BACKUP-DRILL-INTEGRITY-001
+reason: >-
+  backup-full startet nach der Sicherung ein Mandantenportal nicht mehr, das neben der laufenden
+  Kanzlei angehalten war, und wartet nach Strg-C das Anhalten von SeaweedFS und Redis ab. Inhalt,
+  Verschlüsselung, Signatur und Prüfung der Sicherung bleiben unverändert. Den Ablauf prüft
+  scripts/tests/ops-lib.test.sh. Keine fachliche Freigabe.
+tests:
+  - scripts/tests/backup-rechte-compose.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

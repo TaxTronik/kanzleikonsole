@@ -16,7 +16,7 @@
 // benachrichtigt (Hauptbearbeitung), kommt aus der kanzleikonsole – Name aus
 // der Datenbank, nie aus dem Formular; er begründet kein Recht.
 //
-// Idempotenz (kk-tcms-s10nach, TCMS s10): Jedes Formular trägt einen neuen
+// Idempotenz (TCMS s10): Jedes Formular trägt einen neuen
 // Idempotenzschlüssel (UUID); erneutes Absenden desselben Formulars ist eine
 // Wiederholung mit demselben Schlüssel und dem gespeicherten Inhalt, ohne
 // neue Ablage (server/tcms/portal/meldevorgang.ts). Ein offener Ausgang ist
@@ -40,7 +40,7 @@ import { shownClientOf } from '@/lib/shown-client';
 import { formFlag, parseFormData } from '@/server/actions/form-data';
 import type { ActionFailure } from '@/server/actions/action-runner';
 import type { ActionResult } from '@/server/actions/types';
-import { tcmsPortalAktion } from '@/server/tcms/aktion';
+import { tcmsPortalAktion } from '@/server/tcms/portal-aktion';
 import { readInstanzNameTx } from '@/server/settings/instanz-name';
 import { readPortalInstanzName } from '@/server/settings/portal-instanz-name';
 import { zustaendigePersonenTx } from '@/server/tcms/kanzlei-personen';
@@ -59,7 +59,7 @@ const MeldungFormular = z.object({
   datum: PortalMeldungBodySchema.shape.datum,
   zusage: formFlag('1'),
   anlagen: portalDateienFeld({ pflicht: false }),
-  // Idempotenzschlüssel des Formulars (kk-tcms-s10nach); fehlt er, ist dies
+  // Idempotenzschlüssel des Formulars; fehlt er, ist dies
   // das erste Absenden einer neuen Meldung.
   idempotenzSchluessel: z.preprocess(
     (wert) => (wert === '' || wert === null ? undefined : wert),
@@ -154,7 +154,7 @@ export async function portalEreignisMeldenAction(
 }
 
 /**
- * Klärt offene Meldungen der angemeldeten Person (kk-tcms-s10nach): beim
+ * Klärt offene Meldungen der angemeldeten Person: beim
  * Öffnen der Meldeseite automatisch und über „Jetzt erneut übermitteln“.
  * Nur Vorgänge dieser Person bei diesem Mandanten (Sitzung), Wiederholung mit
  * demselben Schlüssel und dem gespeicherten Inhalt; nie eine Freigabe nach

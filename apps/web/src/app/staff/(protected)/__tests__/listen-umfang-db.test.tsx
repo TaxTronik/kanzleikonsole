@@ -511,8 +511,8 @@ dbSuite('Umfang der Listen im Personalbereich', () => {
       data: reihe(301).map((i) => ({
         documentId,
         versionNo: i + 1,
-        storageBucket: 'test',
-        storageKey: `meldebeleg/${i}`,
+        storageBucket: 'general',
+        storageKey: `tenants/${f.tenantId}/none/meldebeleg/${i}`,
         sha256: Buffer.alloc(32, 1),
         sizeBytes: 1n,
         scanStatus: 'CLEAN',

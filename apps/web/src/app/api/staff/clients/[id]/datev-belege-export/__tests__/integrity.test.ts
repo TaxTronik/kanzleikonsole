@@ -26,12 +26,14 @@ vi.mock('@/server/auth/staff', () => ({
 }));
 vi.mock('@/server/auth/rbac', () => ({ canAccessClientTx: async () => true }));
 vi.mock('@taxtronik/db', () => ({
+  withSystemContext: async () => [{ hidden: 0 }],
   withTenantContext: async (_ctx: unknown, run: (tx: unknown) => unknown) =>
     run({
       client: {
         findFirst: async () => ({ id: CLIENT_ID, name: 'Testmandant', datevNo: '12345' }),
       },
       document: { findMany: h.findMany },
+      $queryRaw: async () => [{ bytes: 0 }],
     }),
 }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: h.record } }));
@@ -41,7 +43,7 @@ vi.mock('@/server/rate-limit', () => ({
 }));
 vi.mock('@taxtronik/storage/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@taxtronik/storage/client')>()),
-  s3: { send: h.send },
+  getGeduldigerS3Client: () => ({ send: h.send }),
 }));
 
 import { GET } from '../route';

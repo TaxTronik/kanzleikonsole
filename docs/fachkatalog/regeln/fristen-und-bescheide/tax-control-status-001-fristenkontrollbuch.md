@@ -117,6 +117,8 @@ code_refs:
 test_refs:
   - apps/e2e/tests/client-operational-dates.spec.ts
   - apps/web/src/server/actions/__tests__/calendar-date-input.test.ts
+  - apps/web/src/server/actions/__tests__/doppelter-aufruf-db.test.ts
+  - apps/web/src/app/staff/(protected)/__tests__/form-field-errors.test.tsx
   - apps/e2e/tests/12-accessibility.spec.ts
   - packages/db/src/__tests__/tax-notice-evidence.test.ts
   - packages/db/src/__tests__/tax-notice-partial-relief-migration.test.ts
@@ -142,6 +144,9 @@ test_refs:
   - apps/web/src/app/staff/(protected)/reports/__tests__/ueberfaellige-anforderungen-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/bekanntgabewege-db.test.tsx
   - apps/worker/src/jobs/__tests__/reminders-daily-app-role-db.test.ts
+  - apps/web/src/__tests__/zugriffsfaelle/workflows-fristen-db.test.ts
+  - apps/web/src/app/staff/(protected)/fristen/__tests__/tagesabschluss-ueberholt-db.test.ts
+  - apps/web/src/server/fristen/__tests__/kontrollbuch-grosser-bestand-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/anwenderdoku/kalender-fristen-bescheide.md
@@ -323,6 +328,11 @@ Der fachliche Berlin-Kalendertag wird einmal aus der Datenbankuhr bestimmt und
 durch alle Reads gereicht. Wechselt der Tag vor dem Insert, verwirft der
 Datenbank-Trigger den Abschluss statt einen gemischten Stichtag zu speichern.
 
+Ungeprüfter Entwurf (29. Dezember 2026): Der Abschluss gilt nur dann als bereits dokumentiert, wenn
+für den Tag ein Abschluss besteht. Haben andere Vorgänge ihn dreimal überholt, meldet die Anwendung
+das und verlangt einen neuen Versuch (`AUDIT-HASH-CHAIN-001`). Abschluss und CSV-Export lesen jedes
+Fenster in Blöcken aus demselben Datenstand; eine Obergrenze für offene Fristen gibt es nicht.
+
 Diese Funktion dokumentiert die Kontrollsicht zu diesem Datenstand. Sie
 erzwingt weder einen bestimmten Arbeitsschluss-Zeitpunkt noch eine zweite
 prüfende Person, versendet keine Eskalation und prüft keinen Beleg der
@@ -365,6 +375,10 @@ unterscheidet solche Eingaben von einem gültigen Schalttag.
 Das geöffnete Pendelordnerformular bietet Rückgabetage ab dem aktuellen
 Berliner Kalendertag an. Das Feld darf leer bleiben. Die Untergrenze gilt für
 die Eingabe im Browser. Die Server-Action akzeptiert gültige historische Tage.
+Lehnt sie eine Angabe ab, steht die Meldung am betroffenen Feld.
+Ein Statuswechsel hält Ausgabe, Rückgabe oder Abschluss mit Zeit fest. Derselbe
+Wechsel ein zweites Mal, etwa durch einen Doppelklick, ändert weder die Zeit noch
+das Protokoll.
 Die Mandantenakte kennzeichnet einen Ordner als überfällig, wenn er beim
 Mandanten liegt (`WITH_CLIENT`) und sein erwarteter Rückgabetag vor dem
 heutigen Berliner Kalendertag liegt.
@@ -502,7 +516,9 @@ Enthält eine Auswahl mehrerer Termine einen, den die Person nicht (mehr) findet
 ganze Auswahl abgelehnt und nichts geändert, beim Erledigen wie beim Stoppen der
 automatischen Anforderung. Der Termin kann inzwischen entfallen sein oder zu einem
 gesperrten Mandanten gehören. Bis zum 28. Dezember 2026 übersprang die Aktion einen
-entfallenen Termin und meldete Erfolg (ungeprüfter Entwurf).
+entfallenen Termin und meldete Erfolg (ungeprüfter Entwurf). Die Meldung lautet in beiden
+Fällen gleich, auch bei einem einzelnen Termin: Ob er erledigt oder die Anforderung gestoppt
+ist, erfährt nur, wer den Mandanten bearbeiten darf (ungeprüfter Entwurf, 29. Dezember 2026).
 
 Wiedervorlagen und überfällige Pendelordner mit Mandantenbezug gehen an aktive,
 für den Mandanten berechtigte ADMIN- und PARTNER-Konten, wenn kein Zugewiesener
@@ -584,7 +600,8 @@ das leere Feld werden übergeben. Ein separater Anzeigetest prüft an diesem
 Berliner Tag ausgegebene Ordner mit Rückgabe am 19., 20. und 21. November
 oder ohne Datum sowie einen vorbereiteten und einen zurückerhaltenen Ordner
 mit früherem Rückgabetag. Allein der ausgegebene Ordner vom 19. erhält die
-Überfällig-Markierung.
+Überfällig-Markierung. `doppelter-aufruf-db.test.ts` ruft jeden Statuswechsel eines
+Pendelordners zweimal nacheinander und gleichzeitig auf.
 
 Die referenzierten Tests prüfen die Quell-Wahrheitstabellen mit Zeit und Person,
 den Berliner Kalendertag der Einlegung (Sommer und Winter, 22:30/23:30 Uhr und
@@ -618,7 +635,8 @@ Quelle genau einmal zählt und dabei den Teilindex liest. `actions-db.test.ts`
 belegt, dass beim Umschalten des Terminplans keine offene Frist verschwindet.
 `group-page.test.tsx` prüft die Fälligkeit je Mandant, `erledigen-db.test.ts` das
 Erledigen während einer gleichzeitigen Änderung und die Ablehnung einer Auswahl mit
-gesperrtem oder entfallenem Termin. `ueberfaellig.test.ts`,
+gesperrtem oder entfallenem Termin. `workflows-fristen-db.test.ts` prüft den Wortlaut
+bei einzelnen Terminen. `ueberfaellig.test.ts`,
 `operations-db.test.ts` und `ueberfaellige-anforderungen-db.test.ts` prüfen den
 Berliner Kalendertag für n8n und Auswertung um 23:30 Uhr UTC und an den
 Umstellungstagen.

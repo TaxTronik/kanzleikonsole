@@ -7,7 +7,7 @@ import { fireEvent, render as mount, screen, within } from '@testing-library/rea
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { berlinMonthBoundsUtc } from '@/lib/tax-calendar';
-import { clientAccessFilter, optionalClientAccessFilter } from '@/server/auth/client-access-filter';
+import { optionalClientAccessFilter } from '@/server/auth/client-access-filter';
 
 const ACCESS = { vertraulich: false };
 const STAFF_LIST = [{ id: 'staff-1', fullName: 'Erika Muster' }];
@@ -34,7 +34,7 @@ vi.mock('@/server/auth/staff-page', () => ({
   })),
 }));
 vi.mock('@/server/settings/module-page', () => ({
-  requireModulePage: vi.fn(async () => h.modules),
+  requireStaffModulePage: vi.fn(async () => h.modules),
 }));
 vi.mock('@/server/auth/rbac', () => ({ accessibleClientsWhereFor: vi.fn(async () => ACCESS) }));
 vi.mock('@/server/tax-deadlines/day-groups', () => ({
@@ -93,10 +93,14 @@ async function render(month = '2026-03'): Promise<string> {
   );
 }
 
+/** Bedingungen der Seite ohne den umschließenden Mandantenfilter. */
+const bedingungen = (where: Record<string, unknown>) =>
+  (where.AND as Array<Record<string, unknown>>)[0]!;
+
 function requestCall(status: unknown) {
   return h.tx.appointmentRequest.findMany.mock.calls
     .map(([args]) => args as { where: Record<string, unknown> })
-    .find((args) => JSON.stringify(args.where.status) === JSON.stringify(status));
+    .find(({ where }) => JSON.stringify(bedingungen(where).status) === JSON.stringify(status));
 }
 
 beforeAll(() => {
@@ -115,7 +119,7 @@ beforeEach(() => {
   h.loadMail.mockResolvedValue(new Map([['request-1', mail]]));
   h.tx.appointment.findMany.mockResolvedValue([appointment]);
   h.tx.appointmentRequest.findMany.mockImplementation(async ({ where }) =>
-    where.status === 'PENDING' ? [] : [decidedRequest],
+    bedingungen(where).status === 'PENDING' ? [] : [decidedRequest],
   );
   h.tx.staffUser.findMany.mockResolvedValue(STAFF_LIST);
   h.tx.$queryRaw.mockResolvedValue([]);
@@ -127,11 +131,15 @@ describe('Kalender-Steuertermine (P-20)', () => {
     await render();
     expect(h.loadDayGroups).toHaveBeenCalledOnce();
     expect(h.loadDayGroups).toHaveBeenCalledWith(h.tx, {
-      dueDate: {
-        gte: new Date(Date.UTC(2026, 2, 1)),
-        lte: new Date(Date.UTC(2026, 2, 31, 23, 59, 59, 999)),
-      },
-      ...clientAccessFilter(ACCESS),
+      AND: [
+        {
+          dueDate: {
+            gte: new Date(Date.UTC(2026, 2, 1)),
+            lte: new Date(Date.UTC(2026, 2, 31, 23, 59, 59, 999)),
+          },
+        },
+        { client: ACCESS },
+      ],
     });
   });
 });
@@ -161,7 +169,7 @@ describe('Kalender-Termine: Europe/Berlin-Monatsgrenzen', () => {
     'rendert den vierstelligen Monat %s mit seinen tatsächlichen Datenbankgrenzen',
     async (month, missingLink) => {
       const html = await render(month);
-      const bounds = h.loadDayGroups.mock.calls[0]![1].dueDate;
+      const bounds = h.loadDayGroups.mock.calls[0]![1].AND[0].dueDate;
       expect(bounds.gte.toISOString()).toBe(`${month}-01T00:00:00.000Z`);
       if (missingLink) expect(html).not.toContain(`aria-label="${missingLink}"`);
     },
@@ -237,13 +245,16 @@ describe('Entschiedene Terminanfragen (C4)', () => {
     await render();
     const decided = requestCall({ in: ['ACCEPTED', 'REJECTED'] });
     expect(decided?.where).toEqual({
-      status: { in: ['ACCEPTED', 'REJECTED'] },
-      decidedAt: { gte: new Date(NOW.getTime() - 14 * 86_400_000) },
-      ...clientAccessFilter(ACCESS),
+      AND: [
+        {
+          status: { in: ['ACCEPTED', 'REJECTED'] },
+          decidedAt: { gte: new Date(NOW.getTime() - 14 * 86_400_000) },
+        },
+        { client: ACCESS },
+      ],
     });
     expect(requestCall('PENDING')?.where).toEqual({
-      status: 'PENDING',
-      ...clientAccessFilter(ACCESS),
+      AND: [{ status: 'PENDING' }, { client: ACCESS }],
     });
   });
 

@@ -3,7 +3,7 @@
 // bis zur Deklaration, Einstiege und Modelle mit Mandantenbezug.
 //
 // Ohne TypeScript-Typprüfer: Ein Programm über apps/web braucht rund eine Minute.
-// Aufgelöst werden `./…`, `@/…` und die Pakete db, gwg und tax samt Re-Exporten;
+// Aufgelöst werden `./…`, `@/…` und die Pakete db, gwg, tax und crypto samt Re-Exporten;
 // Namensraum- und dynamische Importe nicht.
 // =============================================================================
 
@@ -17,7 +17,7 @@ export const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PAKETE_DIR = join(SRC_DIR, '..', '..', '..', 'packages');
 /** Exportnamen, die Next.js als Route-Handler aufruft (`*` kann jeden enthalten). */
 const HANDLER = /^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|\*)$/;
-const PAKET = /^@taxtronik\/(db|gwg|tax)(?:\/(.+))?$/;
+const PAKET = /^@taxtronik\/(db|gwg|tax|crypto)(?:\/(.+))?$/;
 
 export interface Datei {
   pfad: string;
@@ -219,6 +219,8 @@ export interface Ruf {
 
 interface Merkmale {
   rufe: Ruf[];
+  /** Aufrufe `x.assertClientTx(…)` am Zugang der Oberfläche (SurfaceSession). */
+  zugaenge: ts.CallExpression[];
   /** Alle Namen im Rumpf: Aufgerufenes und als Wert Weitergereichtes. */
   namen: Set<string>;
   /** Modelle mit Mandantenbezug aus `x.<modell>.<zugriff>(…)`. */
@@ -236,6 +238,8 @@ const {
   isPropertyAssignment,
   isTypeNode,
 } = ts;
+/** Prüft den Mandanten in Abläufen beider Oberflächen (server/actions/surface-access.ts). */
+export const ZUGANG = 'assertClientTx';
 const DATENZUGRIFF = /^(?:find|count|aggregate|groupBy|create|update|upsert|delete)/;
 
 /** Merkmale je Funktion und was sie über aufgelöste Namen erreicht. */
@@ -252,7 +256,7 @@ export class Auswertung {
   merkmale(f: Fundort): Merkmale {
     let m = this.speicher.get(f.id);
     if (!m) {
-      m = { rufe: [], namen: new Set(), modelle: new Set(), leitung: 0 };
+      m = { rufe: [], zugaenge: [], namen: new Set(), modelle: new Set(), leitung: 0 };
       this.speicher.set(f.id, m);
       this.lies(f, f.knoten, m);
     }
@@ -270,6 +274,9 @@ export class Auswertung {
       const { expression: davor } = n;
       if (DATENZUGRIFF.test(n.name.text) && isPropertyAccessExpression(davor)) {
         if (this.modelle.has(davor.name.text)) m.modelle.add(davor.name.text);
+      }
+      if (n.name.text === ZUGANG && isCallExpression(n.parent) && n.parent.expression === n) {
+        m.zugaenge.push(n.parent);
       }
       this.lies(f, davor, m);
     } else if (isPropertyAssignment(n)) {

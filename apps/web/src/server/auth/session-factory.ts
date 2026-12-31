@@ -6,18 +6,18 @@
 // (staff-session.ts) und `portalSessionFactory` (portal-session.ts). Auth.js
 // erhält Laufzeit, Cookie-Name/-Optionen und den JWT-Codec aus derselben
 // Instanz (`authJs`). Die Server-Gates staffAuth()/portalAuth(), die direkten
-// Ausstellungen (Portal-Magic-Link und -Profilwechsel, lokaler
-// Staff-Passwort-Formularpfad), die Logout-Routen und das geschützte
+// Ausstellungen (Portal-Magic-Link, lokaler Staff-Passwort-Formularpfad),
+// die Logout-Routen und das geschützte
 // Staff-Layout verwenden ausschließlich ihre Methoden. proxy.ts bleibt
 // dependency-frei und nutzt dieselbe Namensregel aus session-cookie.ts.
 //
 // Laufzeit: absolut 24 h ab der ursprünglichen Anmeldung (`sessionIssuedAt`,
 // der signierte Anmeldeanker, den auch der Widerruf nutzt). Seitenaufrufe
 // erneuern nichts — staffAuth()/portalAuth() und der Proxy lesen das Cookie
-// nur. Neu ausgestellt wird ein JWT nur bei der Anmeldung und beim Portal-
-// Profilwechsel (übernimmt den Anker); den Auth.js-Endpunkt
-// /api/auth/<surface>/session, der früher ebenfalls erneuerte, sperrt die
-// Route (B5, authjs-route.ts). Keine dieser Ausstellungen reicht über
+// nur. Neu ausgestellt wird ein JWT nur bei der Anmeldung; Auth.js hat keine
+// Route, über die es selbst erneuern könnte. Für das Portal gilt daneben das
+// Ende der Sitzung in der Datenbank (portal-session.ts). Keine Ausstellung
+// reicht über
 // Anmeldung + 24 h hinaus: der Codec setzt `exp` höchstens auf diese Grenze,
 // isLive() lehnt danach jedes Cookie ab, auch eines, dessen `exp` eine
 // frühere gleitende Erneuerung verlängert hat.
@@ -30,6 +30,7 @@
 
 import { cookies } from 'next/headers';
 import type { JWT } from 'next-auth/jwt';
+import { bedient, requireProzess, type Prozess } from '@/lib/prozess';
 import {
   acceptedSessionCookieNames,
   isSessionCookieName,
@@ -98,6 +99,8 @@ export interface SessionCookieWriter {
 }
 
 export interface SessionFactorySpec {
+  /** Nur dieser Prozess liest und stellt Sitzungen der Oberfläche aus. */
+  prozess: Prozess;
   /** Konfigurierter Cookie-Name (Production: `__Host-`/`__Secure-`-Präfix). */
   cookieName: string;
   /** Basisname aller Präfix-Varianten (für Dev-Lesen, Logout und Chunks). */
@@ -210,6 +213,7 @@ export function createSessionFactory(spec: SessionFactorySpec): SessionFactory {
     expiresAt,
 
     async read(jar) {
+      if (!bedient(spec.prozess)) return null;
       const raw = readSessionCookieValue(jar ?? (await cookies()), acceptedNames);
       if (!raw) return null;
       // Aktueller (stabiler) Salt zuerst; historische Salts nur als Fallback.
@@ -218,6 +222,7 @@ export function createSessionFactory(spec: SessionFactorySpec): SessionFactory {
     },
 
     async issue(token, target) {
+      requireProzess(spec.prozess);
       const maxAge = remainingLifetimeSeconds(token);
       const value = await codec.encode({ token, secret: spec.secret, salt: spec.jwtSalt, maxAge });
       const jar = target ? null : await cookies();

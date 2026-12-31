@@ -6,7 +6,7 @@
 // als App-Rolle (taxtronik_app, RLS). Der Owner legt nur Fixtures an.
 //
 // `guardOwnerClient` ersetzt in der Suite den Owner-Client (`prismaOwner` aus
-// @taxtronik/db, den auch ../prisma-owner re-exportiert): Freigegebene Aufrufe,
+// @taxtronik/db/owner-client, den auch ../prisma-owner re-exportiert): Freigegebene Aufrufe,
 // etwa die Tenant-Liste eines Fan-outs, gehen an die echte Owner-Verbindung;
 // jeder andere Zugriff wird in `ownerAccess.denied` protokolliert und wirft.
 // Eine Suite belegt damit, dass der Job Mandantendaten nur über die App-Rolle
@@ -14,7 +14,7 @@
 // =============================================================================
 
 import { randomUUID } from 'node:crypto';
-import type { prismaOwner as OwnerClient } from '@taxtronik/db';
+import type { prismaOwner as OwnerClient } from '@taxtronik/db/owner-client';
 
 export type Owner = typeof OwnerClient;
 
@@ -177,8 +177,8 @@ export async function createActiveClientFixture(
         data: {
           documentId: evidence.id,
           versionNo: 1,
-          storageBucket: 'gwg-test',
-          storageKey: `gwg-test/${evidence.id}/v1`,
+          storageBucket: 'gwg',
+          storageKey: `tenants/${tenantId}/gwg/${evidence.id}/v1`,
           sha256: Buffer.alloc(32, 0x7a),
           sizeBytes: 1n,
           immutable: false,

@@ -64,12 +64,7 @@ export function AbschnittEditor({
 
   let textNr = 0;
   return (
-    <form
-      {...formProps}
-      aria-label={`${titel} bearbeiten`}
-      className="space-y-3"
-      autoComplete="off"
-    >
+    <form {...formProps} aria-label={`${titel} bearbeiten`} className="space-y-3">
       <FormRevision name="bisher" revision={bisher} result={ergebnis} />
       <input type="hidden" name="versionId" value={versionId} />
       <input type="hidden" name="key" value={abschnitt.key} />

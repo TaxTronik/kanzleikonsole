@@ -326,7 +326,7 @@ export async function risikoakzeptanzAnfordernAction(
     felder: FELDER,
     parse: () => parseFormData(AkzeptanzFormular, formData),
     // Empfängerin: aktiver Kontakt genau dieses Mandanten mit aktivem
-    // Portalzugang (kk-tcms-s11); Name aus der kanzleikonsole (Meldung), nie
+    // Portalzugang; Name aus der kanzleikonsole (Meldung), nie
     // aus dem Formular.
     vorbereiten: (tx, k, d) =>
       freigabeEmpfaengerTx(tx, { tenantId: k.g.tenantId, mandantId }, d.empfaengerId, {

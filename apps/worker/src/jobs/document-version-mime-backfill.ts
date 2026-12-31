@@ -36,6 +36,7 @@ import {
   MAX_UPLOAD_BYTES,
   StoredObjectError,
 } from '@taxtronik/storage';
+import { isMissingObject } from '@taxtronik/storage/errors';
 import { createWorker } from '../worker-factory';
 import { connection } from '../queues';
 import { prismaOwner } from '../prisma-owner';
@@ -47,8 +48,6 @@ const JOB = 'document-version-mime-backfill';
 export const DOCUMENT_VERSION_MIME_BATCH_SIZE = 50;
 /** So viele Speicherfehler in Folge beenden den Lauf. */
 export const MAX_CONSECUTIVE_FAILURES = 3;
-/** Fehlerklassen des Objektspeichers für ein nicht (mehr) vorhandenes Objekt. */
-const MISSING_OBJECT_ERRORS = new Set(['NoSuchKey', 'NoSuchVersion', 'NotFound']);
 
 interface Candidate {
   versionId: string;
@@ -162,8 +161,10 @@ async function readCandidateBytes(
       versionId: candidate.versionId,
       err: errorMessage(error).slice(0, 500),
     };
-    const missing = error instanceof Error && MISSING_OBJECT_ERRORS.has(error.name);
-    if (missing || (error instanceof StoredObjectError && error.integrityViolation)) {
+    if (
+      isMissingObject(error) ||
+      (error instanceof StoredObjectError && error.integrityViolation)
+    ) {
       log.error(fields, `${JOB}: gespeichertes Objekt fehlt oder weicht von der Version ab`);
       return 'unavailable';
     }

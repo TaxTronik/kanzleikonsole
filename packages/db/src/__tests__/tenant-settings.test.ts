@@ -2,9 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   deleteTenantSettingValue,
+  loadTenantSettings,
   readTenantSettingValue,
   writeTenantSettingValue,
 } from '../tenant-settings';
+import { anwendungAbgewiesen } from '../testing/db-fehler';
 
 function settingDb() {
   return {
@@ -38,6 +40,31 @@ describe('tenant_setting persistence primitive', () => {
       readTenantSettingValue(db as never, 'tenant-1', 'missing'),
     ).resolves.toBeUndefined();
     await expect(readTenantSettingValue(db as never, 'tenant-1', 'json-null')).resolves.toBeNull();
+  });
+
+  it('beantwortet Einzelabfragen aus einer Abfrage und lehnt nicht geladene Schluessel ab', async () => {
+    const findMany = vi.fn().mockResolvedValue([
+      { key: 'legal', value: { privacyUrl: 'https://example.test' } },
+      { key: 'json-null', value: null },
+    ]);
+    const settings = await loadTenantSettings({ tenantSetting: { findMany } }, 'tenant-1', [
+      'legal',
+      'json-null',
+      'missing',
+    ]);
+
+    await expect(readTenantSettingValue(settings, 'tenant-1', 'legal')).resolves.toEqual({
+      privacyUrl: 'https://example.test',
+    });
+    await expect(readTenantSettingValue(settings, 'tenant-1', 'json-null')).resolves.toBeNull();
+    await expect(readTenantSettingValue(settings, 'tenant-1', 'missing')).resolves.toBeUndefined();
+    await anwendungAbgewiesen(() => readTenantSettingValue(settings, 'tenant-1', 'modules'), {
+      meldung: 'modules wurde nicht geladen',
+    });
+    await anwendungAbgewiesen(() => readTenantSettingValue(settings, 'tenant-2', 'legal'), {
+      meldung: 'legal wurde nicht geladen',
+    });
+    expect(findMany).toHaveBeenCalledTimes(1);
   });
 
   it('schreibt Create und Update mit identischem Wert und Bearbeiter', async () => {

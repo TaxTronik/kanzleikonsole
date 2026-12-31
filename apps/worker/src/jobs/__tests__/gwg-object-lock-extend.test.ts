@@ -1,5 +1,5 @@
 // Fachkatalog: TCMS-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001
-// RT3D-K-01 (kk-tcms-fix5): Ablauf des Jobs gwg-object-lock-extend ohne
+// RT3D-K-01: Ablauf des Jobs gwg-object-lock-extend ohne
 // Datenbank (Owner-Client und Object Store sind Attrappen). Auswahl und
 // Buchführung gegen PostgreSQL: gwg-object-lock-extend-db.test.ts.
 import { beforeEach, describe, expect, it, vi } from 'vitest';

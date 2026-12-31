@@ -56,8 +56,8 @@ vi.mock('@taxtronik/storage', () => ({
   },
 }));
 // Die Tenant-Listen des Jobs, begrenzt auf die Tenants dieser Suite.
-vi.mock('@taxtronik/db', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@taxtronik/db')>();
+vi.mock('@taxtronik/db/owner-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@taxtronik/db/owner-client')>();
   const { guardOwnerClient } = await import('../../__tests__/app-role-db');
   const real = actual.prismaOwner;
   return {
@@ -118,7 +118,11 @@ dbSuite('audit-rotate: gebrochene Kette einer Kanzlei', () => {
   }
 
   beforeAll(async () => {
-    owner = (await vi.importActual<typeof import('@taxtronik/db')>('@taxtronik/db')).prismaOwner;
+    owner = (
+      await vi.importActual<typeof import('@taxtronik/db/owner-client')>(
+        '@taxtronik/db/owner-client',
+      )
+    ).prismaOwner;
     broken = await createTenantFixture(owner, 'rotate-broken');
     intact = await createTenantFixture(owner, 'rotate-intact');
     // Die gebrochene Kette kommt zuerst.

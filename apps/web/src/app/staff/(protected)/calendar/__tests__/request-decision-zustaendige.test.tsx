@@ -32,7 +32,7 @@ function zeige(preferredStaffId: string | null) {
         clientName: 'Max Beispiel GmbH',
         contactName: null,
         preferredStaffId,
-        slots: [{ startsAt: '2027-01-11T09:00:00.000Z', endsAt: '2027-01-11T10:00:00.000Z' }],
+        slots: [{ startsAt: '2027-01-11T10:00', endsAt: '2027-01-11T11:00' }],
       }}
     />,
   );

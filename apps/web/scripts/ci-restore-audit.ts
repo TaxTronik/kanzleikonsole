@@ -1,7 +1,7 @@
 // BACKUP-DRILL-INTEGRITY-001 / AUDIT-HASH-CHAIN-001: only the disposable CI clone.
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
-import { prismaOwner } from '@taxtronik/db';
+import { prismaOwner } from '@taxtronik/db/owner-client';
 import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
 
 async function main() {

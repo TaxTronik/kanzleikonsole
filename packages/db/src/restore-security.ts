@@ -19,13 +19,12 @@ export interface CanonicalRoleSetting {
 }
 
 /**
- * Rollen der Dienste, deren datenbankbezogene Einstellungen (pg_db_role_setting
- * mit setdatabase = Ziel-DB) das Restore-Gate vollständig kennt: Für sie muss
- * die Ziel-Datenbank genau die kanonischen Einstellungen tragen, nicht mehr und
- * nicht weniger. Die Owner-Rolle hat bewusst keine (Wartungsjobs dürfen warten,
- * Migration 20261007140000).
+ * Rollen der Dienste, deren Einstellungen in der Ziel-Datenbank das Restore-Gate
+ * vollständig kennt: Dort gelten genau die kanonischen, nicht mehr und nicht
+ * weniger; für den ganzen Server hat keine Dienstrolle eigene. Die Owner-Rolle hat
+ * bewusst keine (Wartungsjobs dürfen warten, Migration 20261007140000).
  */
-export const ROLE_SETTING_ROLES = ['taxtronik_app', 'taxtronik_owner'] as const;
+export const ROLE_SETTING_ROLES = ['taxtronik_app', 'taxtronik_owner', 'taxtronik_portal'] as const;
 
 /**
  * Welle 15 (Hinweis aus Welle 14): einzige Quelle der kanonischen
@@ -45,6 +44,24 @@ export const CANONICAL_ROLE_SETTINGS: readonly CanonicalRoleSetting[] = [
     name: 'lock_timeout',
     value: '5s',
     migration: '20261007140000_app_role_lock_timeout',
+  },
+  {
+    role: 'taxtronik_portal',
+    name: 'lock_timeout',
+    value: '5s',
+    migration: '20261231100000_portalrolle',
+  },
+  {
+    role: 'taxtronik_portal',
+    name: 'idle_in_transaction_session_timeout',
+    value: '4s',
+    migration: '20261231100000_portalrolle',
+  },
+  {
+    role: 'taxtronik_portal',
+    name: 'transaction_timeout',
+    value: '20s',
+    migration: '20261231100000_portalrolle',
   },
 ];
 
@@ -77,16 +94,16 @@ export function alterRoleSettingStatement(setting: CanonicalRoleSetting): string
   );
 }
 
-/** Rolleneinstellungen der Dienstrollen in der verbundenen Datenbank, sortiert. */
+/** Rolleneinstellungen der Dienstrollen in der verbundenen Datenbank und serverweit, sortiert. */
 async function readServiceRoleSettings(probe: Pick<SecurityProbe, '$queryRaw'>): Promise<string[]> {
   const rows = await probe.$queryRaw<Array<{ role: string; setting: string }>>`
 SELECT r.rolname AS "role", cfg AS "setting"
   FROM pg_catalog.pg_db_role_setting s
   JOIN pg_catalog.pg_roles r ON r.oid = s.setrole
   CROSS JOIN LATERAL pg_catalog.unnest(s.setconfig) AS cfg
- WHERE s.setdatabase = (
+ WHERE s.setdatabase IN (0, (
    SELECT d.oid FROM pg_catalog.pg_database d WHERE d.datname = pg_catalog.current_database()
- );
+ ));
   `;
   if (!Array.isArray(rows)) {
     throw new Error('Rolleneinstellungen der Ziel-Datenbank nicht lesbar.');
@@ -115,35 +132,71 @@ function roleSettingsDeviation(actual: readonly string[]): string | null {
 const ROLE_SETTINGS_REMEDY =
   'Kanonisch (Migrationen): ' +
   CANONICAL_ROLE_SETTINGS.map(roleSettingEntry).join(', ') +
-  `; für ${ROLE_SETTING_ROLES.join(' und ')} keine weiteren datenbankbezogenen Einstellungen. ` +
-  'Zusätzliche Einstellungen als Superuser mit ' +
-  '`ALTER ROLE <rolle> IN DATABASE <db> RESET <parameter>` entfernen.';
+  `; für ${ROLE_SETTING_ROLES.join(', ')} keine weiteren Einstellungen.`;
+
+/**
+ * Jede Anmelderolle darf eigene Vorgaben setzen (`ALTER ROLE … SET`), auch die eines
+ * übernommenen Webprozesses. Entfernt alle Vorgaben der Dienstrollen in der Ziel-Datenbank
+ * und serverweit; die kanonischen folgen danach.
+ */
+export const RESET_ROLE_SETTINGS_STATEMENT = `DO $taxtronik_role_reset$
+DECLARE vorgabe record;
+BEGIN
+  FOR vorgabe IN
+    SELECT r.rolname, d.datname
+      FROM pg_catalog.pg_db_role_setting s
+      JOIN pg_catalog.pg_roles r ON r.oid = s.setrole
+      LEFT JOIN pg_catalog.pg_database d ON d.oid = s.setdatabase
+     WHERE r.rolname IN (${ROLE_SETTING_ROLES.map((role) => `'${role}'`).join(', ')})
+       AND (s.setdatabase = 0 OR d.datname = pg_catalog.current_database())
+  LOOP
+    EXECUTE pg_catalog.format('ALTER ROLE %I', vorgabe.rolname)
+      || COALESCE(' IN DATABASE ' || pg_catalog.quote_ident(vorgabe.datname), '') || ' RESET ALL';
+  END LOOP;
+END $taxtronik_role_reset$`;
+
+/**
+ * Auch dieses Recht hängt an der Datenbank und fehlt im Dump: PUBLIC legt in jeder neuen
+ * Datenbank temporäre Tabellen an (Migration 20261230234600_auskunft_nur_zugaengliches).
+ */
+export const REVOKE_TEMPORARY_STATEMENT =
+  'DO $taxtronik_temporary$ BEGIN EXECUTE pg_catalog.format(' +
+  "'REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', pg_catalog.current_database()); " +
+  'END $taxtronik_temporary$';
 
 /**
  * Welle 15: setzt vor pg_restore die kanonischen Rolleneinstellungen der
- * Ziel-Datenbank (nur fehlende oder abweichende) und verlangt danach genau den
- * kanonischen Satz. Läuft mit der Restore-Verbindung (Migrationsrolle bzw.
- * Superuser); eine Rolle ohne Recht auf ALTER ROLE scheitert hier, bevor
- * pg_restore die Ziel-DB verändert. Zusätzliche Einstellungen der Dienstrollen
- * entfernt die CLI nicht still, sondern bricht mit Anleitung ab.
- * Rückgabe: die neu gesetzten Einstellungen (leer, wenn schon kanonisch).
+ * Ziel-Datenbank und verlangt danach genau den kanonischen Satz. Läuft mit der
+ * Restore-Verbindung (Migrationsrolle bzw. Superuser); eine Rolle ohne Recht auf
+ * ALTER ROLE scheitert hier, bevor pg_restore die Ziel-DB verändert. Zusätzliche
+ * Einstellungen der Dienstrollen nennt sie `melde` und entfernt sie. Danach
+ * entzieht sie PUBLIC das Recht auf temporäre Tabellen.
+ * Rückgabe: die Einstellungen, die vorher fehlten (leer, wenn alle da waren).
  */
 export async function applyCanonicalRoleSettings(
   targetUrl: string,
   createWriter: (url: string) => RoleSettingsWriter,
+  melde: (text: string) => void = () => undefined,
 ): Promise<string[]> {
   const writer = createWriter(targetUrl);
   try {
     const before = await readServiceRoleSettings(writer);
-    const pending = CANONICAL_ROLE_SETTINGS.filter(
-      (setting) => !before.includes(roleSettingEntry(setting)),
-    );
-    for (const setting of pending) {
-      await writer.$executeRawUnsafe(alterRoleSettingStatement(setting));
+    const canonical = CANONICAL_ROLE_SETTINGS.map(roleSettingEntry);
+    const missing = canonical.filter((entry) => !before.includes(entry));
+    const extra = before.filter((entry) => !canonical.includes(entry));
+    if (extra.length > 0) {
+      melde(`Zusätzliche Rolleneinstellungen entfernt: ${extra.join(', ')}`);
+      await writer.$executeRawUnsafe(RESET_ROLE_SETTINGS_STATEMENT);
+    }
+    for (const setting of CANONICAL_ROLE_SETTINGS) {
+      if (extra.length > 0 || missing.includes(roleSettingEntry(setting))) {
+        await writer.$executeRawUnsafe(alterRoleSettingStatement(setting));
+      }
     }
     const deviation = roleSettingsDeviation(await readServiceRoleSettings(writer));
     if (deviation) throw new Error(deviation);
-    return pending.map(roleSettingEntry);
+    await writer.$executeRawUnsafe(REVOKE_TEMPORARY_STATEMENT);
+    return missing;
   } catch (error) {
     throw new Error(
       'Rolleneinstellungen der Ziel-Datenbank konnten nicht kanonisch gesetzt werden: ' +
@@ -154,6 +207,71 @@ export async function applyCanonicalRoleSettings(
         ROLE_SETTINGS_REMEDY,
       { cause: error },
     );
+  } finally {
+    await writer.$disconnect();
+  }
+}
+
+/** Eine Anweisung, damit sie auch bei einem Abbruch ganz oder gar nicht gilt. */
+export const PORTAL_VIEW_OWNER_STATEMENT = `DO $$
+DECLARE v name;
+BEGIN
+  FOR v IN SELECT c.relname FROM pg_catalog.pg_class c
+            WHERE c.relnamespace = pg_catalog.to_regnamespace('portal') AND c.relkind = 'v' LOOP
+    EXECUTE format('ALTER VIEW portal.%I OWNER TO taxtronik_app', v);
+  END LOOP;
+END $$`;
+
+/**
+ * Jede Rolle darf festlegen, welche Rechte ihre künftigen Objekte tragen, auch wenn sie keine
+ * anlegen darf. pg_dump sichert das mit, und die Abnahme lehnt es ab. Wortgleich
+ * `_default_privileges_sql` in scripts/ops/postgres.sh.
+ */
+export const RESET_DEFAULT_PRIVILEGES_STATEMENT = `DO $taxtronik_default_privileges$
+DECLARE eintrag record;
+BEGIN
+  FOR eintrag IN
+    SELECT format('ALTER DEFAULT PRIVILEGES FOR ROLE %I', pg_get_userbyid(a.defaclrole))
+             || coalesce(' IN SCHEMA ' || quote_ident(n.nspname), '') AS vorgabe,
+           CASE a.defaclobjtype WHEN 'r' THEN 'TABLES' WHEN 'S' THEN 'SEQUENCES'
+             WHEN 'f' THEN 'ROUTINES' WHEN 'T' THEN 'TYPES' WHEN 'n' THEN 'SCHEMAS'
+             WHEN 'L' THEN 'LARGE OBJECTS' END AS art,
+           a.defaclnamespace = 0 AS ueberall,
+           pg_get_userbyid(a.defaclrole) AS rolle,
+           ARRAY(SELECT DISTINCT CASE e.grantee WHEN 0 THEN 'PUBLIC'
+                                   ELSE quote_ident(pg_get_userbyid(e.grantee)) END
+                   FROM aclexplode(a.defaclacl) e) AS empfaenger
+      FROM pg_default_acl a
+      LEFT JOIN pg_namespace n ON n.oid = a.defaclnamespace
+     WHERE pg_get_userbyid(a.defaclrole) IN
+             ('taxtronik_app', 'taxtronik_portal', 'taxtronik_owner', 'taxtronik_drill', 'n8n')
+  LOOP
+    IF eintrag.empfaenger <> '{}' THEN
+      EXECUTE format('%s REVOKE ALL ON %s FROM %s', eintrag.vorgabe, eintrag.art,
+                     array_to_string(eintrag.empfaenger, ', '));
+    END IF;
+    -- Ein Eintrag ohne Schema verschwindet erst, wenn er dem Auslieferungszustand gleicht.
+    IF eintrag.ueberall THEN
+      EXECUTE format('%s GRANT ALL ON %s TO %I%s', eintrag.vorgabe, eintrag.art, eintrag.rolle,
+                     CASE WHEN eintrag.art IN ('ROUTINES', 'TYPES') THEN ', PUBLIC' ELSE '' END);
+    END IF;
+  END LOOP;
+END $taxtronik_default_privileges$`;
+
+/**
+ * Nach `pg_restore --no-owner`: Die Sichten des Portals gehören wieder der App-Rolle, eigene
+ * Default-Privilegien der Dienstrollen aus dem Dump entfallen (ACCESS-TENANT-RLS-001). Vorher
+ * gehören die Sichten dem Superuser und bleiben leer; mit ihm als Eigentümer gälte keine
+ * Policy. Ein Dump ohne beides bleibt unverändert.
+ */
+export async function settleRestoredRoles(
+  targetUrl: string,
+  createWriter: (url: string) => RoleSettingsWriter,
+): Promise<void> {
+  const writer = createWriter(targetUrl);
+  try {
+    await writer.$executeRawUnsafe(PORTAL_VIEW_OWNER_STATEMENT);
+    await writer.$executeRawUnsafe(RESET_DEFAULT_PRIVILEGES_STATEMENT);
   } finally {
     await writer.$disconnect();
   }
@@ -202,7 +320,9 @@ export const RESTORE_GATE_LATER_TABLES: ReadonlyArray<{
  * Operator-Wrapper synchronisiert sie aus der .env; direkte CLI-Aufrufe erhalten
  * hier einen klaren Fehler statt eines halben Restore-Versuchs. Die Owner-Rolle
  * muss die Attribute aus 20261006160000 tragen (NOSUPERUSER NOCREATEDB
- * NOCREATEROLE NOREPLICATION BYPASSRLS) und darf keiner Rolle angehören.
+ * NOCREATEROLE NOREPLICATION BYPASSRLS) und darf keiner Rolle angehören. Die
+ * Portalrolle muss auch für einen Dump von vor ihrer Migration bestehen: Das
+ * Update danach legt sonst eine Rolle ohne Passwort an.
  */
 export async function assertRestoreRolesPresent(
   targetUrl: string,
@@ -211,7 +331,14 @@ export async function assertRestoreRolesPresent(
   const probe = createProbe(targetUrl);
   try {
     const rows = await probe.$queryRaw<
-      Array<{ appPresent: boolean; appSafe: boolean; ownerPresent: boolean; ownerSafe: boolean }>
+      Array<{
+        appPresent: boolean;
+        appSafe: boolean;
+        ownerPresent: boolean;
+        ownerSafe: boolean;
+        portalPresent: boolean;
+        portalSafe: boolean;
+      }>
     >`
 SELECT
   EXISTS (
@@ -234,7 +361,19 @@ SELECT
        AND NOT EXISTS (
          SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member = r.oid
        )
-  ) AS "ownerSafe";
+  ) AS "ownerSafe",
+  EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'taxtronik_portal'
+  ) AS "portalPresent",
+  EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles r
+     WHERE r.rolname = 'taxtronik_portal'
+       AND NOT r.rolsuper AND NOT r.rolcreatedb AND NOT r.rolcreaterole
+       AND NOT r.rolreplication AND NOT r.rolbypassrls
+       AND NOT EXISTS (
+         SELECT 1 FROM pg_catalog.pg_auth_members m WHERE r.oid IN (m.member, m.roleid)
+       )
+  ) AS "portalSafe";
     `;
     const row = rows.length === 1 ? rows[0] : undefined;
     if (row?.appPresent !== true || row.appSafe !== true) {
@@ -254,6 +393,17 @@ SELECT
           'keine Mitgliedschaften). Zuerst ./taxtronik restore verwenden, das die Rolle ' +
           'aus TAXTRONIK_OWNER_PASSWORD der .env anlegt, oder die Rolle sicher bootstrapen. ' +
           PRE_OWNER_ROLE_DUMP_PROCEDURE,
+      );
+    }
+    if (row.portalPresent !== true || row.portalSafe !== true) {
+      throw new Error(
+        'Restore-Voraussetzung fehlt: PostgreSQL-Rolle taxtronik_portal ' +
+          (row.portalPresent === true
+            ? 'besitzt unzulässige Clusterrechte oder Rollenmitgliedschaften'
+            : 'existiert nicht') +
+          ' (erwartet: NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS, ' +
+          'keine Mitgliedschaften). Zuerst ./taxtronik restore verwenden, das die Rolle ' +
+          'aus TAXTRONIK_PORTAL_PASSWORD der .env anlegt, oder die Rolle sicher bootstrapen.',
       );
     }
   } finally {
@@ -309,11 +459,16 @@ export const RESTORE_APPLIED_IN_PLACE =
  * Required after pg_restore, including when the optional data smoke is disabled.
  * `consequence` nennt den Zustand der Ziel-DB nach einer gescheiterten Abnahme;
  * restore.ts prüft beim Ersetzen einer gefüllten DB noch vor dem Austausch.
+ *
+ * `drill`: Die Drill-Rolle darf weder Vorgaben anderer Rollen setzen noch Sichten
+ * übereignen. Beides holt erst der Restore nach (applyCanonicalRoleSettings,
+ * settleRestoredRoles); alles, was aus der Sicherung stammt, gilt auch hier.
  */
 export async function assertRestoreTargetSecurity(
   targetUrl: string,
   createProbe: (url: string) => SecurityProbe,
   consequence: string = RESTORE_APPLIED_IN_PLACE,
+  { drill = false }: { drill?: boolean } = {},
 ): Promise<void> {
   const probe = createProbe(targetUrl);
   try {
@@ -324,7 +479,7 @@ export async function assertRestoreTargetSecurity(
     // lock_timeout der App-Rolle (F-06), warten Requests wieder unbegrenzt auf
     // Sperren; deshalb fail-closed wie fehlende Grants. Vor den 41 Invarianten,
     // damit die Prüfung auch auf PostgreSQL 16 (ohne MAINTAIN) greift.
-    const deviation = roleSettingsDeviation(await readServiceRoleSettings(probe));
+    const deviation = drill ? null : roleSettingsDeviation(await readServiceRoleSettings(probe));
     if (deviation) {
       throw new Error(
         `Rolleneinstellungen der Ziel-Datenbank weichen ab (${deviation}). ` + ROLE_SETTINGS_REMEDY,
@@ -342,10 +497,10 @@ export async function assertRestoreTargetSecurity(
     // tax-cms delivery tables of the worker (tcms_systemakteur,
     // tcms_nachricht_zustellung; TCMS stage 4, MAIL-OUTBOX-001), one for
     // the encrypted portal report payloads (tcms_portal_report: no TRUNCATE,
-    // which would bypass RLS; kk-tcms-s10nach, TCMS-NACHWEIS-001) and one for
+    // which would bypass RLS, TCMS-NACHWEIS-001) and one for
     // the tax-cms document references, the anchor of the evidence locks and of
     // the tax retention of gwg evidence (tcms_document_reference: no DELETE and
-    // no TRUNCATE, which would bypass the row trigger; RT3D-K-01, kk-tcms-fix5)
+    // no TRUNCATE, which would bypass the row trigger; RT3D-K-01)
     // and one for the owner-only object lock state of that evidence
     // (gwg_object_lock_extension, worker job gwg-object-lock-extend).
     // fibu connection (F5, ADR 0016): two for the owner-only pickup tables of
@@ -455,6 +610,8 @@ SELECT concat_ws('|',
     }
     // Match verify-rls.ts's documented global exceptions. Include partitioned
     // tables so introducing a partitioned tenant root cannot bypass this gate.
+    // tax_news_item (public news, no tenant) has RLS only since migration
+    // 20261229200000; older backups must stay restorable.
     const rls = await probe.$queryRaw<Array<{ checked: number; violations: number }>>`
 SELECT count(*)::int AS "checked",
   count(*) FILTER (WHERE NOT c.relrowsecurity OR NOT c.relforcerowsecurity
@@ -472,6 +629,7 @@ WHERE c.relkind IN ('r', 'p') AND n.nspname = 'public'
     ) {
       throw new Error('ENABLE/FORCE-RLS oder Policies fehlen.');
     }
+    await assertPortalRoleRestored(probe, drill ? 'taxtronik_drill' : 'taxtronik_app');
   } catch (error) {
     throw new Error(
       'Restore-Sicherheitsabnahme fehlgeschlagen: ' +
@@ -561,6 +719,128 @@ FROM owner_role o;
     throw new Error(
       'Owner-Rolle taxtronik_owner besitzt unzulässige Rechte (Schreibsperren der ' +
         'Audit-Tabellen, Migrationsledger oder TRUNCATE/REFERENCES/TRIGGER/MAINTAIN).',
+    );
+  }
+}
+
+/** Migration, ab der die Portalrolle Rechte hat; davor darf sie keine Tabelle erreichen. */
+const PORTAL_GRANTS_MIGRATION = '20261231100300_portalrolle_rechte';
+
+/** Migration, ab der sie Inhalte nur noch über die Sichten im Schema portal liest. */
+const PORTAL_VIEWS_MIGRATION = '20261231330000_portal_liest_ueber_sichten';
+
+/** Tabellen mit Geheimnissen oder Aufträgen, die der Portalrolle ganz verschlossen sind. */
+const PORTAL_CLOSED_TABLES = [
+  '_prisma_migrations',
+  'mail_outbox',
+  'n8n_connection',
+  'portal_session',
+  'power_of_attorney',
+  'staff_user',
+  'storage_orphan',
+  'tenant_setting',
+];
+
+/**
+ * ACCESS-TENANT-RLS-001: Portalrolle nach pg_restore. Die Grants je Spalte stammen aus dem
+ * Dump; die vollständige Liste prüft portalrolle-rechte.test.ts. Hier zählt, was ein Ziel
+ * mit eigenen Default-Privilegien aufreißen könnte: ganze Tabellen statt Spalten, das
+ * Protokoll, die verschlossenen Tabellen und Funktionen für PUBLIC. Dazu der Eigentümer der
+ * Sichten: Nur mit taxtronik_app gelten ihre Policies.
+ */
+async function assertPortalRoleRestored(probe: SecurityProbe, viewOwner: string): Promise<void> {
+  const rows = await probe.$queryRaw<
+    Array<{ roleSafe: boolean; grantsPresent: boolean; locked: boolean }>
+  >`
+WITH portal AS (
+  SELECT r.oid, r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolreplication, r.rolbypassrls,
+         EXISTS (
+           SELECT 1 FROM public._prisma_migrations m
+            WHERE m.migration_name = ${PORTAL_GRANTS_MIGRATION}
+              AND m.finished_at IS NOT NULL AND m.rolled_back_at IS NULL
+         ) AS migrated,
+         EXISTS (
+           SELECT 1 FROM public._prisma_migrations m
+            WHERE m.migration_name = ${PORTAL_VIEWS_MIGRATION}
+              AND m.finished_at IS NOT NULL AND m.rolled_back_at IS NULL
+         ) AS with_views
+    FROM pg_catalog.pg_roles r
+   WHERE r.rolname = 'taxtronik_portal'
+), public_tables AS (
+  SELECT c.oid, c.relname
+    FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
+)
+SELECT
+  (NOT p.rolsuper AND NOT p.rolcreatedb AND NOT p.rolcreaterole
+    AND NOT p.rolreplication AND NOT p.rolbypassrls
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_auth_members m WHERE p.oid IN (m.member, m.roleid))
+    AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE c.relowner = p.oid)
+    AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_proc f WHERE f.proowner = p.oid)
+    AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace ns WHERE ns.nspowner = p.oid)
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_default_acl a
+      CROSS JOIN LATERAL pg_catalog.aclexplode(a.defaclacl) e WHERE e.grantee = p.oid)
+    AND NOT pg_catalog.has_database_privilege(p.oid, pg_catalog.current_database(), 'CREATE')
+    AND NOT pg_catalog.has_schema_privilege(p.oid, 'public', 'CREATE')
+    AND NOT pg_catalog.has_schema_privilege(p.oid, 'app', 'CREATE')) AS "roleSafe",
+  (NOT p.migrated OR (
+    pg_catalog.has_schema_privilege(p.oid, 'public', 'USAGE')
+    AND pg_catalog.has_schema_privilege(p.oid, 'app', 'USAGE')
+    AND pg_catalog.has_column_privilege(p.oid, 'public.document', 'title', 'INSERT')
+    AND pg_catalog.has_function_privilege(p.oid, 'app.current_actor_type()', 'EXECUTE')
+  )) AND (NOT p.with_views OR (
+    COALESCE(pg_catalog.has_schema_privilege(
+      p.oid, pg_catalog.to_regnamespace('portal'), 'USAGE'), false)
+    AND COALESCE(pg_catalog.has_table_privilege(
+      p.oid, pg_catalog.to_regclass('portal.tenant'), 'SELECT'), false)
+    AND NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_class v
+       WHERE v.relnamespace = pg_catalog.to_regnamespace('portal')
+         AND pg_catalog.pg_get_userbyid(v.relowner) <> ${viewOwner})
+  )) AS "grantsPresent",
+  (NOT EXISTS (
+      SELECT 1 FROM public_tables t
+       WHERE pg_catalog.has_table_privilege(p.oid, t.oid, 'TRUNCATE,REFERENCES,TRIGGER')
+          OR CASE WHEN pg_catalog.current_setting('server_version_num')::int >= 170000
+                  THEN pg_catalog.has_table_privilege(p.oid, t.oid, 'MAINTAIN')
+                  ELSE false END
+          OR ((NOT p.migrated OR t.relname = ANY (${PORTAL_CLOSED_TABLES}))
+              AND (pg_catalog.has_any_column_privilege(p.oid, t.oid, 'SELECT,INSERT,UPDATE')
+                OR pg_catalog.has_table_privilege(p.oid, t.oid, 'DELETE'))))
+    AND NOT pg_catalog.has_table_privilege(p.oid, 'public.tenant', 'SELECT')
+    AND NOT (p.with_views
+      AND pg_catalog.has_column_privilege(p.oid, 'public.tenant', 'name', 'SELECT'))
+    AND NOT pg_catalog.has_table_privilege(p.oid, 'public.audit_log', 'SELECT,DELETE')
+    AND NOT pg_catalog.has_any_column_privilege(p.oid, 'public.audit_log', 'INSERT,UPDATE')
+    AND NOT (p.migrated AND EXISTS (
+      SELECT 1 FROM pg_catalog.pg_proc f
+      CROSS JOIN LATERAL pg_catalog.aclexplode(
+        COALESCE(f.proacl, pg_catalog.acldefault('f', f.proowner))) e
+       WHERE f.pronamespace = 'app'::regnamespace AND e.grantee = 0
+    ))) AS "locked"
+FROM portal p;
+  `;
+  if (rows.length === 0) throw new Error('Portalrolle taxtronik_portal fehlt.');
+  const portal = rows.length === 1 ? rows[0] : undefined;
+  if (portal?.roleSafe !== true) {
+    throw new Error(
+      'Portalrolle taxtronik_portal besitzt Clusterrechte, Mitgliedschaften, eigene Objekte, ' +
+        'Default-Privilegien oder CREATE-Rechte.',
+    );
+  }
+  if (portal.grantsPresent !== true) {
+    throw new Error(
+      `Portalrolle taxtronik_portal ohne die Grants der Migration ${PORTAL_GRANTS_MIGRATION} ` +
+        `oder ohne die Sichten von taxtronik_app aus ${PORTAL_VIEWS_MIGRATION}.`,
+    );
+  }
+  if (portal.locked !== true) {
+    throw new Error(
+      'Portalrolle taxtronik_portal erreicht verschlossene Tabellen oder Spalten, oder ' +
+        'Funktionen im Schema app sind für PUBLIC ausführbar.',
     );
   }
 }

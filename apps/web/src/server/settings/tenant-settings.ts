@@ -9,7 +9,11 @@
 import type { TxClient } from '@taxtronik/db';
 import { withTenantContext } from '@taxtronik/db';
 import type { TenantContext } from '@taxtronik/db';
-import { readTenantSettingValue, writeTenantSettingValue } from '@taxtronik/db/tenant-settings';
+import {
+  readTenantSettingValue,
+  writeTenantSettingValue,
+  type TenantSettingReader,
+} from '@taxtronik/db/tenant-settings';
 
 export interface SellerInfo {
   name: string;
@@ -41,7 +45,8 @@ export const DEFAULT_SELLER_INFO: SellerInfo = {
   bankName: null,
 };
 
-const KEY_SELLER = 'invoicing.seller';
+export const SETTING_KEY_SELLER = 'invoicing.seller';
+const KEY_SELLER = SETTING_KEY_SELLER;
 
 /**
  * Liest die Verkäufer-Stammdaten der Kanzlei. Falls nicht gesetzt: Default.
@@ -52,8 +57,12 @@ export async function readSellerInfo(ctx: TenantContext): Promise<SellerInfo> {
 }
 
 /** Verwendet eine bereits geöffnete Tenant-Transaktion (kein zweiter Pool-Slot). */
-export async function readSellerInfoTx(tx: TxClient, tenantId: string): Promise<SellerInfo> {
-  const stored = await readTenantSettingValue(tx, tenantId, KEY_SELLER);
+export async function readSellerInfoTx(
+  tx: TxClient,
+  tenantId: string,
+  settings: TenantSettingReader = tx,
+): Promise<SellerInfo> {
+  const stored = await readTenantSettingValue(settings, tenantId, KEY_SELLER);
   const tenant = await tx.tenant.findUnique({
     where: { id: tenantId },
     select: { name: true },

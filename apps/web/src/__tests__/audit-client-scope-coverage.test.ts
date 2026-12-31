@@ -20,7 +20,11 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const QUELLEN = ['apps/web/src', 'apps/worker/src', 'packages/db/src', 'packages/evidence/src'];
 
 // Über Konstanten statt Literale vergeben (statisch nicht aufgelöst).
-const UEBER_KONSTANTE = ['elster_privacy_acknowledgement', 'elster_uebermittlung'];
+const UEBER_KONSTANTE = [
+  'elster_privacy_acknowledgement',
+  'elster_uebermittlung',
+  'payroll_attachment',
+];
 
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((entry) => {

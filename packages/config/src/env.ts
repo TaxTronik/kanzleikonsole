@@ -5,15 +5,15 @@
 // Crash beim Start mit klarer Fehlermeldung. Niemals stillschweigend
 // Defaults für Secrets verwenden.
 //
-// Validiert wird das Profil des Prozesses (./profile.ts): `web` (Next.js, alle
-// Teile — ohne Wahl), `worker` oder ein CLI-Profil. Schema-Teile, Profile und
-// Produktions-Prüfungen stehen in ./env-schema.ts. In einem anderen Profil als
-// `web` wirft der Zugriff auf ein Feld, das nur andere Prozesse brauchen.
+// Validiert wird das Profil des Prozesses (./profile.ts): `web` oder `portal`
+// (Next.js), `worker` oder ein CLI-Profil. Schema-Teile, Profile und
+// Produktions-Prüfungen stehen in ./env-schema.ts. Der Zugriff auf ein Feld, das
+// nur andere Prozesse brauchen, wirft.
 // =============================================================================
 
 import {
   envProfileHasPart,
-  envProfileKeys,
+  fremdeEnvFelder,
   n8nDeliveryModeOf,
   parseEnvProfileFrom,
   riskLayerConfigOf,
@@ -45,15 +45,12 @@ export function parseEnvFrom(source: NodeJS.ProcessEnv): Env {
   return parseEnvProfileFrom('web', source);
 }
 
-const WEB_KEYS = envProfileKeys('web');
-
-/** Außerhalb des Web-Profils: Zugriff auf profilfremde Felder wirft statt `undefined`. */
+/** Der Zugriff auf profilfremde Felder wirft, statt `undefined` zu liefern. */
 function guarded(data: Partial<Env>, profile: EnvProfileName): Env {
-  if (profile === 'web') return data as Env;
-  const allowed = envProfileKeys(profile);
+  const fremd = new Set(fremdeEnvFelder(profile));
   return new Proxy(data, {
     get(target, key, receiver) {
-      if (typeof key === 'string' && WEB_KEYS.has(key) && !allowed.has(key)) {
+      if (typeof key === 'string' && fremd.has(key)) {
         throw new Error(
           `[config] ${key} gehört nicht zum ENV-Profil „${profile}“ dieses Prozesses ` +
             '(packages/config/src/env-schema.ts).',
@@ -73,10 +70,10 @@ export const env: Env = guarded(data, profile);
 /**
  * Public-Basis-URL für alle an MANDANTEN versendeten Links (Magic-Link,
  * GwG-Onboarding, Portal-Formular). Zeigt auf die Mandanten-Subdomain,
- * damit Portal-Cookies auf der richtigen Domain landen. Fällt auf
- * NEXTAUTH_URL zurück, wenn keine getrennte Portal-Domain konfiguriert
- * ist (Single-Host-Deploy). Trailing-Slash wird entfernt. Leer in Profilen
- * ohne Portal-Links (CLI-Profile versenden keine Mandanten-Links).
+ * damit Portal-Cookies auf der richtigen Domain landen. Fällt außerhalb der
+ * Produktion auf NEXTAUTH_URL zurück, wenn keine Portal-Domain konfiguriert
+ * ist. Trailing-Slash wird entfernt. Leer in Profilen ohne Portal-Links
+ * (CLI-Profile versenden keine Mandanten-Links).
  */
 export const portalBaseUrl: string = envProfileHasPart(profile, 'portalLinks')
   ? (data.PORTAL_PUBLIC_URL ?? data.NEXTAUTH_URL ?? '').replace(/\/$/, '')

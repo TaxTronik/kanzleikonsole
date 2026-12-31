@@ -9,17 +9,19 @@ DECLARE
   check_client UUID;
   lifecycle_lock_key TEXT;
 BEGIN
-  SELECT gc."tenant_id", gc."client_id"
-    INTO check_tenant, check_client
-    FROM public."gwg_check" gc
-   WHERE gc."id" = p_check_id;
-  IF NOT FOUND THEN
+  -- Die Löschliste führt die Leitung (requireAdmin) oder das System. Allen anderen und zu
+  -- Vorgängen anderer Kanzleien antwortet die Funktion wie zu einem unbekannten Vorgang.
+  IF app.client_scope() IS DISTINCT FROM 'ALL' THEN
     RAISE EXCEPTION 'GwG-Pruefung nicht gefunden.' USING ERRCODE = 'no_data_found';
   END IF;
 
-  IF app.current_tenant_id() IS NULL OR check_tenant <> app.current_tenant_id() THEN
-    RAISE EXCEPTION 'GwG-Pruefung gehoert nicht zum aktuellen Tenant.'
-      USING ERRCODE = 'insufficient_privilege';
+  SELECT gc."tenant_id", gc."client_id"
+    INTO check_tenant, check_client
+    FROM public."gwg_check" gc
+   WHERE gc."id" = p_check_id
+     AND gc."tenant_id" = app.current_tenant_id();
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'GwG-Pruefung nicht gefunden.' USING ERRCODE = 'no_data_found';
   END IF;
 
   lifecycle_lock_key :=

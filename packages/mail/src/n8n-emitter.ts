@@ -16,7 +16,7 @@
 import type { N8nEventName } from '@taxtronik/n8n-shared';
 
 export interface MailN8nEmitOptions {
-  tenantId?: string;
+  tenantId: string;
   /**
    * F-08: stabiler Schlüssel je Versandauftrag (mail_outbox). Ein Retry des
    * Workers löst das n8n-Ereignis damit nicht ein zweites Mal aus.

@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requirePortalModulePage } from '@/server/settings/portal-module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { readPortalFeatures } from '@/server/settings/portal-features';
 import { BWA_PERIOD_ORDER } from '@/server/bwa/period';
@@ -15,7 +15,7 @@ import { CreatePlan } from './create-plan';
 async function NewPlanPage() {
   const session = await portalAuth();
   if (!session?.user) redirect(await loginPath('portal'));
-  await requireModulePage('portal', 'bwa');
+  await requirePortalModulePage('bwa');
   const { tenantId, contactId, clientId } = session.user;
   const features = await readPortalFeatures({
     tenantId,
@@ -30,7 +30,15 @@ async function NewPlanPage() {
       tx.bwaPeriod.findMany({
         where: { clientId },
         orderBy: BWA_PERIOD_ORDER,
-        include: { positions: { select: { number: true, amount: true } } },
+        select: {
+          id: true,
+          periodKey: true,
+          periodType: true,
+          source: true,
+          fromDate: true,
+          toDate: true,
+          positions: { select: { number: true, amount: true } },
+        },
       }),
   );
 

@@ -17,13 +17,14 @@
 import type { NextRequest } from 'next/server';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { isUuid } from '@/lib/uuid';
+import { mitDateiCsp } from '@/lib/datei-csp';
 import { lesbarerFehler } from '@/server/fibu/fehlerseite';
 import {
   fibuPortalRoute,
+  type FibuPortalRoute,
   fibuRouteAntwort,
   fibuRouteLesen,
-  type FibuPortalRoute,
-} from '@/server/fibu/route';
+} from '@/server/fibu/portal-route';
 import {
   eingangsdokument,
   konsoleDokument,
@@ -38,9 +39,11 @@ export async function GET(
 ) {
   const { mandantId, id, fileId } = await params;
   const route = await fibuPortalRoute(mandantId);
-  return lesbarerFehler(
-    request,
-    route.ok ? await eingangsdatei(request, route, id, fileId) : route.antwort,
+  return mitDateiCsp(
+    await lesbarerFehler(
+      request,
+      route.ok ? await eingangsdatei(request, route, id, fileId) : route.antwort,
+    ),
   );
 }
 

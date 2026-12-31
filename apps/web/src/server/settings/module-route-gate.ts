@@ -1,7 +1,7 @@
 // =============================================================================
 // Layout-Gate für tenantweit deaktivierte Module. Die Zuordnung Pfad → Modul
 // steht ausschließlich in der Modul-Registry (lib/module-registry.ts), aus der
-// auch Navigation und requireModulePage() lesen.
+// auch Navigation und die Seiten-Gates (module-page.ts, portal-module-page.ts) lesen.
 // =============================================================================
 
 import {

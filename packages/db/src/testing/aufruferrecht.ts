@@ -50,6 +50,8 @@ export const AUFRUFERRECHT: ReadonlyArray<{
       'app.guard_tcms_portal_report': 'client_contact',
       'app.mandate_expansion_scope':
         'client, document, document_version, mandate_offboarding, mandate_structure_node, mandate_structure_version, power_of_attorney',
+      'app.guard_sichtbare_verweise':
+        'appointment, appointment_request, bwa_period, client, client_contact, client_reminder, client_tax_registration, document, document_folder, document_version, dsgvo_request, elster_uebermittlung, form_submission, gwg_beneficial_owner, gwg_check, gwg_id_document, gwg_onboarding_invite, gwg_person_anchor, gwg_representative, inbound_message, invoice, mandate_offboarding, mandate_structure_version, n8n_connection, n8n_outbox, n8n_webhook_endpoint, payroll_attachment, phone_note, portal_inbox_message, portal_inbox_thread, portal_inbox_upload_batch, power_of_attorney, request, risk_analysis, risk_marking, screening_run, tax_deadline, tax_filing, tax_schedule_config, workflow_item',
       'app.payroll_guard_scope': 'client, client_contact, payroll_attachment, payroll_intake',
       'app.poa_protect_integrity': 'client, document_version',
       'app.protect_dsgvo_terminal_evidence': 'document',
@@ -60,6 +62,8 @@ export const AUFRUFERRECHT: ReadonlyArray<{
   {
     grund: 'Die gelesene Zeile öffnet nur eine Ausnahme; ohne sie bleibt es beim Verbot.',
     funktionen: {
+      'app.assistance_history_append_only': 'document_version',
+      'app.guard_mandate_immutable_history': 'document_version',
       'app.guard_risk_analysis_archive': 'client',
       'app.protect_immutable_document_version':
         'document, gwg_id_document, gwg_onboarding_invite, portal_inbox_attachment',
@@ -103,6 +107,10 @@ export const AUFRUFERRECHT: ReadonlyArray<{
     },
   },
   {
+    grund: 'Schreibt nur; die Zeile einer Person außerhalb der Leitung lehnt die Policy ab.',
+    funktionen: { 'app.project_risk_los_ziehung': 'risk_los_ziehung' },
+  },
+  {
     grund: 'Läuft nur in der kontrollierten Vernichtung mit Eigentümerrecht, sonst Abbruch.',
     funktionen: { 'app.purge_gwg_representatives_after_destruction': 'gwg_representative' },
   },
@@ -123,10 +131,23 @@ export interface Funktionstext {
   text: string;
 }
 
-/** Quelltext ohne Kommentare, Zeichenketten und Anführungszeichen um Namen. */
+/**
+ * SQL, das ein Trigger zusammensetzt, nur weil das Portal über die Sichten im Schema `portal`
+ * liest: `EXECUTE format('… %I.tabelle …', app.read_schema())`.
+ */
+const SICHTWEG =
+  /\bEXECUTE\s+format\(\s*(?:\$q\$([\s\S]*?)\$q\$|'((?:[^']|'')*)')\s*,\s*app\.read_schema\(\)\s*\)/g;
+
+/**
+ * Quelltext ohne Kommentare, Zeichenketten und Anführungszeichen um Namen; was über die Sichten
+ * liest, steht da wie ein Lesen aus `public`.
+ */
 export const nurBefehle = (text: string): string =>
   text
     .replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' ')
+    .replace(SICHTWEG, (_, lang?: string, kurz?: string) =>
+      (lang ?? kurz!).replace(/%(?:1\$)?I\./g, 'public.'),
+    )
     .replace(/'(?:[^']|'')*'/g, "''")
     .replaceAll('"', '');
 

@@ -1,0 +1,123 @@
+id: FK-EXC-20261229-010
+date: '2026-12-29'
+paths:
+  - apps/web/src/app/api/staff/documents/[id]/new-version/commit/__tests__/route-poa-lock.test.ts
+  - apps/web/src/app/api/staff/documents/commit/__tests__/route-toctou.test.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/actions-expiry.test.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/bound-draft-submit.test.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/draft-action.test.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/identity-source.test.ts
+  - apps/web/src/app/gwg-onboarding/actions.ts
+  - apps/web/src/app/poa/sign/document/__tests__/route-snapshot.test.ts
+  - apps/web/src/app/poa/sign/document/route.ts
+  - apps/web/src/app/portal/(protected)/forms/[id]/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-db.test.tsx
+  - apps/web/src/app/staff/(protected)/admin/gwg-retention/__tests__/actions-db.test.ts
+  - apps/web/src/app/staff/(protected)/admin/privacy/__tests__/consent-options-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/zwei-bearbeiter-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/bekanntgabewege-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/actions-journal.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/__tests__/actions-db.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions-db.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/folder-concurrency-db.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/folder-hidden-documents-db.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/retag-race.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/vertraulich-db.test.ts
+  - apps/web/src/app/staff/(protected)/poa/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/poa/__tests__/otp-concurrency.test.ts
+  - apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts
+  - apps/web/src/app/staff/(protected)/poa/sign-actions.ts
+  - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/erledigen-db.test.ts
+  - apps/web/src/server/documents/__tests__/journaled-upload.test.ts
+  - apps/web/src/server/documents/__tests__/retag-db.test.ts
+  - apps/web/src/server/documents/__tests__/storage-compensation.test.ts
+  - apps/web/src/server/documents/__tests__/storage-intent.test.ts
+  - apps/web/src/server/documents/__tests__/version-mime-db.test.ts
+  - apps/web/src/server/documents/storage-compensation.ts
+  - apps/web/src/server/documents/storage-intent.ts
+  - apps/web/src/server/dsgvo/__tests__/client-data-register-db.test.ts
+  - apps/web/src/server/fibu/taxone/__tests__/rueckfragen-db.test.ts
+  - apps/web/src/server/fristen/__tests__/anforderungen-berliner-tag-db.test.ts
+  - apps/web/src/server/fristen/__tests__/bescheid-vorab-db.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/service.test.ts
+  - apps/web/src/server/gwg-onboarding/migrate-invite-v2-audit.ts
+  - apps/web/src/server/gwg-onboarding/service.ts
+  - apps/web/src/server/gwg/__tests__/control-list-db.test.ts
+  - apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts
+  - apps/web/src/server/gwg/__tests__/screening-gate-db.test.ts
+  - apps/web/src/server/gwg/__tests__/services-db.test.ts
+  - apps/web/src/server/gwg/__tests__/vernichtete-pruefung-db.test.ts
+  - apps/web/src/server/invoicing/__tests__/archive.test.ts
+  - apps/web/src/server/invoicing/__tests__/rechnungsnummern-db.test.ts
+  - apps/web/src/server/poa/__tests__/poa-resend-db.test.ts
+  - apps/web/src/server/poa/__tests__/poa-services-db.test.ts
+  - apps/web/src/server/poa/__tests__/signatur-mail-db.test.ts
+  - apps/web/src/server/risk/__tests__/archive.test.ts
+  - apps/web/src/server/risk/__tests__/persistence.test.ts
+  - apps/web/src/server/risk/__tests__/research-payload.test.ts
+  - apps/web/src/server/risk/__tests__/research-shelf.test.ts
+  - apps/web/src/server/risk/__tests__/research-vertraulich.test.ts
+  - apps/web/src/server/risk/research.ts
+  - apps/worker/src/jobs/gwg-expiry-check.ts
+rule_ids:
+  - ACCESS-INTERNAL-DOCUMENT-001
+  - ACCESS-NOTIFICATION-RECIPIENT-001
+  - CLIENT-MANDATE-LIFECYCLE-001
+  - DOC-OBJECT-LOCK-001
+  - DOC-RETENTION-CLASS-001
+  - DOC-UPLOAD-JOURNAL-001
+  - DOC-VERSION-IMMUTABILITY-001
+  - DSGVO-CONSENT-SNAPSHOT-001
+  - DSGVO-MANDATE-ANONYMIZATION-001
+  - DSGVO-REQUEST-EVIDENCE-001
+  - FIBU-NACHWEIS-001
+  - FORM-PRESUBMIT-UPLOAD-001
+  - FORM-SCHEMA-SNAPSHOT-001
+  - GWG-ACTIVATION-GATE-001
+  - GWG-BENEFICIAL-OWNERS-001
+  - GWG-CONTROL-EXPORT-001
+  - GWG-IDENTIFICATION-EVIDENCE-001
+  - GWG-OCR-ASSIST-001
+  - GWG-REPRESENTATIVE-AUTHORITY-001
+  - GWG-RETENTION-DESTRUCTION-001
+  - GWG-REVERIFICATION-VALIDITY-001
+  - GWG-RISK-REVIEW-001
+  - GWG-SCREENING-001
+  - GWG-SELF-ONBOARDING-001
+  - INV-ARCHIVE-EINVOICE-001
+  - INV-LIFECYCLE-FREEZE-001
+  - INV-NUMBER-ALLOCATION-001
+  - INV-PORTAL-SHARING-001
+  - INV-STORNO-REFERENCE-001
+  - POA-LIFECYCLE-001
+  - POA-SIGNING-CONFIRMATION-001
+  - POA-SIGNING-SNAPSHOT-001
+  - REMINDER-TICKET-001
+  - REQ-LIFECYCLE-001
+  - RISK-ARCHIVE-SNAPSHOT-001
+  - RISK-CONFIDENTIAL-ANALYSIS-001
+  - RISK-EXTERNAL-ANONYMIZATION-001
+  - STBVV-CALCULATION-001
+  - TAX-CONTROL-STATUS-001
+  - TAX-DEADLINE-ANNUAL-001
+  - TAX-DEADLINE-AUTOREQUEST-001
+  - TAX-NOTICE-APPEAL-001
+  - TAX-NOTICE-DATARETRIEVAL-001
+  - TCMS-NACHWEIS-001
+  - TENANT-DISPLAY-NAME-001
+  - YEAR-END-CAMPAIGN-001
+reason: >-
+  Der Owner-Client kommt nur noch aus @taxtronik/db/owner-client statt aus dem
+  Paket-Index, der Widerruf von Sitzungen aus @taxtronik/crypto/session-revocation
+  (ACCESS-TENANT-RLS-001). Geändert sind in diesen Dateien Importzeilen, Attrappen und
+  der ENV-Vorspann der Host-Werkzeuge. Abfragen, Verbindung, Rechte, Zustände und
+  Texte sind unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/__tests__/prisma-client-guard.test.ts
+  - packages/crypto/src/__tests__/session-revocation.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

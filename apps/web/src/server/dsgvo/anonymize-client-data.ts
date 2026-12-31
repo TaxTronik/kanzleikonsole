@@ -55,7 +55,7 @@ const PLACEHOLDER = 'Anonymisiert';
 const ANONYMIZED_JSON = { anonymized: true };
 
 /** Exaktes Zielbild der PoA-Personendaten-Redaktion nach Fristablauf. */
-export const POA_RETENTION_REDACTION: PrismaTypes.PowerOfAttorneyUpdateManyMutationInput = {
+export const POA_RETENTION_REDACTION: PrismaTypes.PowerOfAttorneyUncheckedUpdateManyInput = {
   signerContactId: null,
   signerName: 'Anonymisiert',
   signerEmail: 'anonymisiert@taxtronik.local',

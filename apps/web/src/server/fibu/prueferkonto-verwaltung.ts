@@ -107,7 +107,7 @@ export async function prueferkontoAktivSetzen(
   return withTenantContext(ctx, async (tx) => {
     const vorher = await prueferkontoLadenTx(tx, ctx.tenantId, id);
     if (vorher.active === aktiv) return { geaendert: false };
-    if (!aktiv) await revokeAllSessions('staff', id);
+    if (!aktiv) await revokeAllSessions(id);
     const geaendert = await tx.staffUser.updateMany({
       where: { id, tenantId: ctx.tenantId, accountKind: 'FIBU_AUDITOR' },
       data: { active: aktiv },
@@ -147,7 +147,7 @@ export async function prueferkontoZugangNeu(
   const { erstpasswort, passwordHash } = await erstzugangErzeugen();
   await withTenantContext(ctx, async (tx) => {
     const vorher = await prueferkontoLadenTx(tx, ctx.tenantId, id);
-    await revokeAllSessions('staff', id);
+    await revokeAllSessions(id);
     const geaendert = await tx.staffUser.updateMany({
       where: {
         id,

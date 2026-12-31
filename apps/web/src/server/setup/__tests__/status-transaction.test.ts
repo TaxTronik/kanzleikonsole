@@ -13,7 +13,6 @@ const m = vi.hoisted(() => ({
 
 vi.mock('@taxtronik/db', () => ({ withTenantContext: m.withTenantContext }));
 vi.mock('@taxtronik/db/tenant-context', () => ({ withTenantContext: m.withTenantContext }));
-vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: {} }));
 
 import { getSetupStatus, getVisibleSetupStatus } from '../status';
 import { SETUP_DISMISSED_SETTING_KEY } from '../constants';
@@ -23,17 +22,16 @@ const CTX: TenantContext = { tenantId: 'tenant-a', actorId: 'staff-a', actorType
 
 const tx = {
   tenantSetting: {
-    findUnique: async ({
-      where,
-      select,
-    }: {
-      where: { tenantId_key: { key: string } };
-      select: { value?: true; tenantId?: true };
-    }) => {
+    findUnique: async ({ where }: { where: { tenantId_key: { key: string } } }) => {
       const key = where.tenantId_key.key;
       m.settingRead(key);
-      if (!m.settings.has(key)) return null;
-      return select.tenantId ? { tenantId: 'tenant-a' } : { value: m.settings.get(key) };
+      return m.settings.has(key) ? { value: m.settings.get(key) } : null;
+    },
+    findMany: async ({ where }: { where: { key: { in: string[] } } }) => {
+      m.settingRead(...where.key.in);
+      return where.key.in
+        .filter((key) => m.settings.has(key))
+        .map((key) => ({ key, value: m.settings.get(key) }));
     },
   },
   tenant: { findUnique: async () => ({ name: 'Kanzlei Beispiel' }) },
@@ -86,6 +84,12 @@ describe('getSetupStatus', () => {
     expect(status.allDone).toBe(true);
     expect(status.doneCount).toBe(status.totalCount);
     expect(status.dismissed).toBe(false);
+    // Ausgeblendet?, die übrigen Einstellungen zusammen, Branding (sonst aus dem Cache).
+    expect(m.settingRead.mock.calls).toEqual([
+      [SETUP_DISMISSED_SETTING_KEY],
+      ['invoicing.seller', 'tax_region', 'mail.smtp', 'privacy.notice', 'legal', 'modules'],
+      ['branding'],
+    ]);
   });
 
   it('meldet fehlende Punkte wie zuvor (Branding ohne Logo, ohne Modul-Entscheidung)', async () => {

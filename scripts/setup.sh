@@ -76,7 +76,7 @@ ensure_secret() {
 # Auth / HMAC / Verschlüsselung
 ensure_secret 'AUTH_SECRET'         32
 if [[ -z "$(get_env SECRET_BOX_KEY)" ]]; then
-  warn "SECRET_BOX_KEY fehlt in bestehender .env; vor dem Setzen Bestands-Secrets migrieren (docs/operations/secret-rotation.md)."
+  warn "SECRET_BOX_KEY fehlt in bestehender .env; ohne ihn startet die App nicht. Erstmals setzen nach docs/operations/secret-rotation.md."
 fi
 ensure_secret 'N8N_HMAC_SECRET'     32
 ensure_secret 'N8N_ENCRYPTION_KEY'  24
@@ -115,8 +115,11 @@ fi
 # Infrastruktur-Passwörter (nur generieren, wenn noch nicht aus URL übernommen)
 ensure_secret 'POSTGRES_PASSWORD'        24
 ensure_secret 'TAXTRONIK_APP_PASSWORD'   24
+# Nur für einen einzeln gestarteten Portalprozess (docs/development/entwicklungsverfahren.md).
+ensure_secret 'TAXTRONIK_PORTAL_PASSWORD' 24
 ensure_secret 'S3_SECRET_KEY'            32
 ensure_secret 'S3_SECRET_KEY_WEB'        32
+ensure_secret 'S3_SECRET_KEY_PORTAL'     32
 ensure_secret 'S3_SECRET_KEY_WORKER'     32
 ensure_secret 'S3_SECRET_KEY_INIT'       32
 ensure_secret 'N8N_DB_PASSWORD'          24
@@ -172,7 +175,7 @@ if [[ $SKIP_SEED -eq 0 ]]; then
   if [[ "$detected_env" == "production" ]]; then
     warn "Demo-Seed übersprungen: NODE_ENV=production in .env erkannt."
     warn "Production-Provisionierung (Tenant + Admin, KEINE Demodaten):"
-    warn "  TENANT_NAME=\"Kanzlei ...\" ADMIN_EMAIL=... pnpm --filter @taxtronik/db provision"
+    warn "  TENANT_NAME=\"Kanzlei ...\" ADMIN_EMAIL=... ./taxtronik deploy"
   else
     step "Demo-Seed einspielen"
     pnpm --filter '@taxtronik/db' run seed || warn "Seed übersprungen (Skript hat Fehler gemeldet)."

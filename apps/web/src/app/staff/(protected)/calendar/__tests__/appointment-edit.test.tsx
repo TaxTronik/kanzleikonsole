@@ -183,6 +183,23 @@ describe('Terminpillen im Kanzleikalender', () => {
     expect(overflow).not.toContain('data-appointment-edit=');
   });
 
+  it('gibt von einem abgesagten Termin nur an den Browser, was die Pille zeigt', () => {
+    const list = AppointmentPills({
+      appointments: [row({ status: 'CANCELLED', notes: 'Interne Notiz' })],
+      staffOptions: STAFF,
+    });
+    expect(list?.props.appointments).toEqual([
+      {
+        id: 'appointment-1',
+        title: 'Jahresgespräch',
+        status: 'CANCELLED',
+        client: { name: 'Beispiel GmbH' },
+        startsAt: '2026-10-20T10:00',
+        endsAt: '2026-10-20T11:30',
+      },
+    ]);
+  });
+
   it('übergibt dem Dialog die Berlin-Wanduhrzeit und die Herkunft aus einer Terminanfrage', () => {
     expect(
       editableAppointment(row({ fromRequestId: 'request-1', notes: 'Notiz' }), 'PLANNED'),

@@ -34,16 +34,16 @@ function owner(overrides: Partial<OnboardingSubmissionOwner> = {}): OnboardingSu
 }
 
 describe('onboarding submission preflight', () => {
-  it('accepts only invite-bound documents and returns linked dual roles', () => {
+  it('accepts invite-bound documents and linked dual roles', () => {
     const result = validateOnboardingSubmission({
       clientKind: 'JURPERS',
-      inviteDocumentIds: [
+      allowedDocumentIds: [
         '00000000-0000-4000-8000-000000000001',
         '00000000-0000-4000-8000-000000000002',
         '00000000-0000-4000-8000-000000000003',
         '00000000-0000-4000-8000-000000000004',
       ],
-      existingCheckDocumentIds: [],
+      pendingDocumentIds: [],
       owners: [owner()],
       representatives: [
         {
@@ -73,32 +73,40 @@ describe('onboarding submission preflight', () => {
       legalEntity: { noRegisterEntry: false },
     });
 
-    expect(result).toEqual({ ok: true, linkedOwnerLocalIds: ['owner-1'] });
+    expect(result).toEqual({ ok: true });
   });
 
-  it('fails closed for a document not uploaded through this invite', () => {
+  it.each([
+    [
+      'die Virenprüfung läuft noch',
+      ['00000000-0000-4000-8000-000000000002'],
+      'Die Virenprüfung Ihrer Dateien läuft noch. Bitte senden Sie die Angaben in einer Minute erneut ab.',
+    ],
+    [
+      'sie gehört nicht zur Einladung oder ist abgewiesen',
+      [],
+      'Eine Datei steht nicht zur Verfügung: Sie gehört nicht zu diesem Onboarding-Link oder hat die Virenprüfung nicht bestanden. Bitte laden Sie sie neu hoch.',
+    ],
+  ])('nimmt eine Datei nicht an: %s', (_fall, pendingDocumentIds, error) => {
     const result = validateOnboardingSubmission({
       clientKind: 'NATPERS',
-      inviteDocumentIds: ['00000000-0000-4000-8000-000000000001'],
-      existingCheckDocumentIds: [],
+      allowedDocumentIds: ['00000000-0000-4000-8000-000000000001'],
+      pendingDocumentIds,
       owners: [owner()],
       representatives: [],
       extraDocuments: [],
       legalEntity: null,
     });
 
-    expect(result).toEqual({
-      ok: false,
-      error: 'Referenziertes Dokument wurde nicht über diesen Onboarding-Link hochgeladen.',
-    });
+    expect(result).toEqual({ ok: false, error });
   });
 
   it('rejects a document assigned to more than one subject or purpose', () => {
     const duplicate = '00000000-0000-4000-8000-000000000001';
     const result = validateOnboardingSubmission({
       clientKind: 'NATPERS',
-      inviteDocumentIds: [duplicate],
-      existingCheckDocumentIds: [],
+      allowedDocumentIds: [duplicate],
+      pendingDocumentIds: [],
       owners: [owner({ idFrontDocumentId: duplicate, idBackDocumentId: duplicate })],
       representatives: [],
       extraDocuments: [],
@@ -121,8 +129,8 @@ describe('onboarding submission preflight', () => {
     });
     const input = {
       clientKind: 'NATPERS' as const,
-      inviteDocumentIds: [id],
-      existingCheckDocumentIds: [],
+      allowedDocumentIds: [id],
+      pendingDocumentIds: [],
       owners: [person],
       representatives: [],
       extraDocuments: [],

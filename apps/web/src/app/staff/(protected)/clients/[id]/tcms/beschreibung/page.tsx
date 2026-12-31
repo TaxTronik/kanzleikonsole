@@ -269,7 +269,7 @@ export default async function TcmsBeschreibungPage({
   const vertreter = kontaktPersonen(rollen, namen, ['GESETZLICHER_VERTRETER']).filter((p) =>
     b.gesetzlicheVertreter.some((x) => x.toLowerCase() === p.id),
   );
-  // kk-tcms-s11: Nur Kontakte mit aktivem Portalzugang sind wählbar.
+  // Nur Kontakte mit aktivem Portalzugang sind wählbar.
   const zugang = await tcmsTenantLesen(seite, (tx) =>
     kontakteMitPortalzugangTx(
       tx,

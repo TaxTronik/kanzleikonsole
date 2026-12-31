@@ -148,7 +148,13 @@ class FakeFibu {
       return;
     }
     const geprueft = pruefeAkteur(String(req.headers[AKTEUR_HEADER] ?? ''), {
-      schluessel: new Map([['kk-test', this.schluessel.publicKey]]),
+      schluessel: new Map([
+        [
+          'kk-test',
+          { aufrufer: 'kanzlei', arten: ['SYSTEM'], schluessel: this.schluessel.publicKey },
+        ],
+      ]),
+      aufrufer: 'kanzlei',
       jetzt: new Date(),
       anfrage: { methode: req.method ?? '', pfad: req.url ?? '', bodySha256: bodySha256(body) },
     });

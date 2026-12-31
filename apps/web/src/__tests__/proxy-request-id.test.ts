@@ -12,6 +12,7 @@ async function loadProxy() {
   process.env = {
     ...ORIGINAL_ENV,
     NODE_ENV: 'production',
+    TAXTRONIK_PROZESS: 'kanzlei',
     NEXTAUTH_URL: 'https://staff.example.test',
     PORTAL_PUBLIC_URL: undefined,
     N8N_LEGACY_CALLBACKS_ENABLED: undefined,

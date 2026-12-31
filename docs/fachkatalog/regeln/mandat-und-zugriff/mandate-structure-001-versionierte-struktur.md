@@ -43,6 +43,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/mandate-expansion/structure/page.tsx
   - apps/web/src/app/staff/(protected)/mandate-expansion/structure/editor.tsx
   - packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql
+  - packages/db/prisma/migrations/20261230200000_mandatsstruktur_zugriff/migration.sql
 test_refs:
   - apps/web/src/components/mandate-expansion/__tests__/gwg-structure-panel.test.tsx
   - apps/web/src/server/mandate-expansion/__tests__/service.test.ts
@@ -54,6 +55,9 @@ test_refs:
   - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx
   - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/erfolgsmeldung-db.test.tsx
   - apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
+  - packages/db/src/__tests__/mandatsstruktur-zugriff.test.ts
+  - apps/web/src/__tests__/zugriffsfaelle/uebergreifend-mandatserweiterung-db.test.ts
 feature_refs:
   - docs/development/module/mandate-expansion.md
 related_rules:
@@ -65,7 +69,6 @@ tags:
   - mandatsorganisation
   - arbeitsstand
   - menschliche-pruefung
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # MANDATE-STRUCTURE-001 — Explizite Mandanten- und Beteiligungsstrukturen getrennt von GwG-Entscheidungen versionieren
@@ -84,7 +87,7 @@ Ausgangsmandant, ausdrückliche Mandantenreferenzen, manuelle Namen externer Kno
 
 ## Entscheidungslogik
 
-- Der Mitarbeiter benötigt Zugriff auf den Ausgangsmandanten und alle tatsächlich referenzierten Mandanten. Fehlt ein Zugriff, wird die vollständige Struktur nicht ausgegeben oder verändert; auch PDF und Tabellen verbergen keine Namen nur optisch.
+- Der Mitarbeiter benötigt Zugriff auf den Ausgangsmandanten und alle tatsächlich referenzierten Mandanten. Fehlt ein Zugriff, wird die vollständige Struktur nicht ausgegeben oder verändert; auch PDF und Tabellen verbergen keine Namen nur optisch. Die Meldung nennt den fehlenden Zugriff, aber weder Zahl noch Namen der gesperrten Mandanten.
 - Ist ein verknüpfter Mandant anonymisiert, erscheint er als neutraler Knoten „Anonymisierter Mandant“ ohne Aktenbezug. Vermerke seiner Verbindungen sind ausgeblendet, wörtliche Nennungen seines früheren Namens in freien Texten der Struktur ersetzt. Die Zugriffsprüfung auf alle verknüpften Akten bleibt bestehen. Eine neue Version übernimmt den neutralen Knoten oder lässt ihn weg; erst aus ihr entstehen wieder PDF und GwG-Bindung. Bereits abgelegte PDF mit dem früheren Namen bleiben gesperrt, frühere GwG-Bindungen mit neutralem Knoten lesbar.
 - Mandantenknoten erhalten den tatsächlichen Namen aus der zugänglichen Akte; Gleichnamigkeit erzeugt keine Personenidentität.
 - Fremde Kantenenden, Selbstkanten, doppelte gleichartige Kanten, Prozentwerte außerhalb 0 bis 100 und doppelte Mandantenreferenzen werden zurückgewiesen.
@@ -119,6 +122,11 @@ nicht einsehbar, sagt die Seite das ohne Inhalt, auch nach dem Abschluss der Pr�
 nach ihrer Vernichtung; in einer offenen Prüfung löst eine neue Übernahme sie ab. Die laufende
 Nummer der Übernahme zählt deshalb auch verborgene mit (`app.gwg_structure_binding_revision`).
 
+Knoten zu gesperrten Mandanten liefert die Datenbank nicht mehr aus. Vor dem Lesen fragt die
+Anwendung deshalb `app.mandate_structure_accessible`, ob die Person den Ausgangsmandanten und
+alle verknüpften bearbeiten darf. Bis zum 29. Dezember 2026 prüfte sie stattdessen den Rest
+gegen den Quellenhash und meldete eine Verfälschung, wo nur der Zugriff fehlte.
+
 ## Bekannte Abweichungen und Grenzen
 
 Es gibt keinen Registerabgleich, keine Summen-/Kontroll-/Schwelleninterpretation, keine automatische Organschaft und keinen GwG-Dossierexport. Die Grafik kann bei frei gewählter überlappender Positionierung unübersichtlich sein; die vollständige Tabelle bleibt maßgeblich. Aufbewahrung und Bereinigung der zusätzlichen Arbeitssnapshots benötigen eine eigenständige fachliche Einordnung; vorhandene Anonymisierung wird nicht als automatische Löschung dieser Versionshistorie zugesagt. Der frühere Name eines anonymisierten Mandanten bleibt in gespeicherten Versionen erhalten und wird nur in der Ausgabe ersetzt; abgewandelte Schreibweisen in freien Texten erkennt die Anwendung nicht.
@@ -129,4 +137,4 @@ Welche Quelle belegt jede Beziehung? Welcher Stand ist fachlich freigegeben und 
 
 ## Technische Nachweise
 
-Tests prüfen Strukturgrenzen, Hashstabilität, veraltete Revisionen, fehlenden Zugriff auf einen verbundenen Mandanten und mehrseitige PDF-Ausgabe. `mandatsorganisation-db.test.tsx` prüft gegen PostgreSQL Anzeige, neue Version, gesperrtes altes PDF und GwG-Verlauf nach der Anonymisierung eines verknüpften Mandanten sowie die Anzeige einer abgebrochenen Ablage als „Ablage noch unvollständig“. Der Test bindet außerdem von Seiten mit früherer Mandantenart, einer anderen als der neuesten Prüfung und veraltetem Bindungsstand und erwartet jeweils die Abweisung ohne Speichern. Er übernimmt eine Version auch neben einer für die Person verborgenen Übernahme; `gwg-structure-panel.test.tsx` prüft, was danach im Formular stehen bleibt. Sie beweisen keine materielle Richtigkeit einer Beteiligung.
+Tests prüfen Strukturgrenzen, Hashstabilität, veraltete Revisionen, fehlenden Zugriff auf einen verbundenen Mandanten und mehrseitige PDF-Ausgabe. `mandatsorganisation-db.test.tsx` prüft gegen PostgreSQL Anzeige, neue Version, gesperrtes altes PDF und GwG-Verlauf nach der Anonymisierung eines verknüpften Mandanten sowie die Anzeige einer abgebrochenen Ablage als „Ablage noch unvollständig“. Der Test bindet außerdem von Seiten mit früherer Mandantenart, einer anderen als der neuesten Prüfung und veraltetem Bindungsstand und erwartet jeweils die Abweisung ohne Speichern. Er übernimmt eine Version auch neben einer für die Person verborgenen Übernahme; `gwg-structure-panel.test.tsx` prüft, was danach im Formular stehen bleibt. `mandatsstruktur-zugriff.test.ts` prüft die Auskunft der Datenbank für Leitung, zuständige Personen, Systemprozesse, Portal und andere Kanzleien. Sie beweisen keine materielle Richtigkeit einer Beteiligung.

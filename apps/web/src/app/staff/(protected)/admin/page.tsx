@@ -487,7 +487,7 @@ function AuditStatusCard({ verifyResult }: { verifyResult: PersistedVerifyResult
         </div>
       </div>
       <p className="text-xs text-disabled">
-        CLI: <code className="text-secondary">pnpm verify:chain</code>
+        Auf dem Server: <code className="text-secondary">./taxtronik werkzeug verify-chain</code>
       </p>
     </div>
   );

@@ -65,8 +65,7 @@ export function useTcmsFormular<E extends TcmsAktionsErgebnis = TcmsAktionsErgeb
   return {
     ergebnis: state,
     laeuft: pending,
-    onSubmit: formProps.onSubmit,
-    /** Props für `<form>`: action (ohne JavaScript), onSubmit, aria-busy. */
+    /** Props für `<form>`: action (ohne JavaScript), onSubmit, aria-busy, autoComplete. */
     formular: formProps,
   };
 }

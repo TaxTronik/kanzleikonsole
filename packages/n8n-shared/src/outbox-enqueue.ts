@@ -8,8 +8,8 @@
 //
 // Vormals komplett in apps/web/src/server/n8n/outbox.ts. Prozess-spezifische
 // Infrastruktur kommt per Dependency-Injection (Muster packages/tax):
-//   - db:              Owner-Client mit $transaction (Web + Worker teilen den
-//                      prismaOwner aus @taxtronik/db)
+//   - transaction:     Transaktion im SYSTEM-Kontext der Kanzlei des Ereignisses
+//                      (App-Rolle, RLS)
 //   - enqueueDelivery: BullMQ-Add — Web deckelt mit withTimeout(2s), der
 //                      Worker besitzt die n8n-deliver-Queue direkt.
 //   - log:             pino des jeweiligen Prozesses.
@@ -45,8 +45,11 @@ export interface OutboxLogger {
 }
 
 export interface OutboxEnqueueDeps {
-  /** Owner-Client (BYPASSRLS) — die Zielauflösung läuft in EINER Transaktion. */
-  db: { $transaction<T>(fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> };
+  /** Transaktion im SYSTEM-Kontext dieser Kanzlei — die Zielauflösung läuft in EINER. */
+  transaction: <T>(
+    tenantId: string,
+    fn: (tx: Prisma.TransactionClient) => Promise<T>,
+  ) => Promise<T>;
   /**
    * Reiht den BullMQ-Job für eine Delivery ein (`n8nDeliveryJob(id)`: jobId
    * `delivery-<id>` + DELIVERY_JOB_OPTIONS setzt der Adapter). Wirft bei
@@ -70,8 +73,8 @@ export interface N8nEnqueueResult {
 }
 
 export interface N8nEnqueueOptions {
-  tenantId?: string;
-  /** Stabiler fachlicher Schlüssel; verhindert doppelte Outbox-Events bei Retry. */
+  tenantId: string;
+  /** Stabiler fachlicher Schlüssel je Kanzlei; verhindert doppelte Outbox-Events bei Retry. */
   dedupeKey?: string;
   /**
    * Eine Person stößt ausdrücklich erneut an: Endete das Ereignis dieses
@@ -93,12 +96,13 @@ interface RoutingPlan {
 
 async function readExistingDedupeResult(
   deps: OutboxEnqueueDeps,
+  tenantId: string,
   dedupeKey: string | null,
 ): Promise<N8nEnqueueResult | null> {
   if (!dedupeKey) return null;
-  const existing = await deps.db.$transaction((tx) =>
+  const existing = await deps.transaction(tenantId, (tx) =>
     tx.n8nOutbox.findUnique({
-      where: { dedupeKey },
+      where: { tenantId_dedupeKey: { tenantId, dedupeKey } },
       select: {
         id: true,
         status: true,
@@ -202,7 +206,7 @@ async function planExplicitDeliveriesTx(
  */
 async function planDeliveriesTx(
   tx: Prisma.TransactionClient,
-  input: { outboxId: string; tenantId: string | null; event: N8nEventName },
+  input: { outboxId: string; tenantId: string; event: N8nEventName },
 ): Promise<RoutingPlan> {
   const { outboxId, tenantId, event } = input;
   // Legacy-Konfiguration wird nur gelesen, wenn noch keine normalisierte
@@ -249,16 +253,9 @@ async function planDeliveriesTx(
   }
 
   if (connection?.routingMode === 'EXPLICIT') {
-    // Eine Connection kann nur bei vorhandenem Tenant geladen werden.
     return planExplicitDeliveriesTx(
       tx,
-      {
-        tenantId: tenantId as string,
-        event,
-        connection,
-        signingSecretAvailable,
-        outboxId,
-      },
+      { tenantId, event, connection, signingSecretAvailable, outboxId },
       markWithoutDelivery,
     );
   }
@@ -288,6 +285,48 @@ async function planDeliveriesTx(
   } satisfies RoutingPlan;
 }
 
+/**
+ * Plant ein gespeichertes Ereignis, das noch keine Zustellungen hat, mit der heutigen
+ * Konfiguration und liefert die offenen Zustellungen zum Einreihen. Die Sperre auf das Ereignis
+ * reiht gleichzeitige Jobs; ein wiederholter Job plant nicht neu, sondern liefert, was noch
+ * offen ist.
+ */
+export async function planStoredN8nOutboxTx(
+  tx: Prisma.TransactionClient,
+  outboxId: string,
+): Promise<string[]> {
+  await tx.$queryRaw`SELECT "id" FROM "n8n_outbox" WHERE "id" = ${outboxId}::uuid FOR UPDATE`;
+  const outbox = await tx.n8nOutbox.findUnique({
+    where: { id: outboxId },
+    select: {
+      tenantId: true,
+      event: true,
+      status: true,
+      deliveries: { select: { id: true, status: true } },
+    },
+  });
+  if (!outbox) return [];
+  const { tenantId, event, deliveries } = outbox;
+  if (deliveries.length > 0) {
+    return deliveries.filter(({ status }) => status === 'PENDING').map(({ id }) => id);
+  }
+  // UNROUTED wartet auf eine Person, die übrigen Zustände sind beendet.
+  if (outbox.status !== 'PENDING') return [];
+  if (!isAllowedN8nEvent(event)) {
+    await tx.n8nOutbox.update({
+      where: { id: outboxId },
+      data: { status: 'FAILED', lastError: `Event '${event}' nicht in Whitelist.` },
+    });
+    return [];
+  }
+  const { deliveryIds } = await planDeliveriesTx(tx, {
+    outboxId,
+    tenantId,
+    event: event as N8nEventName,
+  });
+  return deliveryIds;
+}
+
 /** Fertiges Ergebnis eines vorhandenen Schlüssels oder ein Plan zum Einreihen. */
 type EventPlan = { result: N8nEnqueueResult } | { planned: RoutingPlan };
 
@@ -298,14 +337,14 @@ async function planExistingEvent(
   dedupeKey: string | null,
   opts: N8nEnqueueOptions,
 ): Promise<EventPlan | null> {
-  const existing = await readExistingDedupeResult(deps, dedupeKey);
+  const { tenantId } = opts;
+  const existing = await readExistingDedupeResult(deps, tenantId, dedupeKey);
   if (!existing) return null;
   const outboxId = existing.eventId;
   if (!opts.replanUnsent || existing.status === 'DUPLICATE' || !outboxId) {
     return { result: existing };
   }
-  const tenantId = opts.tenantId ?? null;
-  const planned = await deps.db.$transaction(async (tx) =>
+  const planned = await deps.transaction(tenantId, async (tx) =>
     (await reopenUnsentN8nOutboxTx(tx, { outboxId, tenantId }))
       ? planDeliveriesTx(tx, { outboxId, tenantId, event })
       : null,
@@ -313,7 +352,7 @@ async function planExistingEvent(
   // Nicht freigegeben: schon versucht oder inzwischen von anderer Seite geplant.
   return planned
     ? { planned }
-    : { result: (await readExistingDedupeResult(deps, dedupeKey)) ?? existing };
+    : { result: (await readExistingDedupeResult(deps, tenantId, dedupeKey)) ?? existing };
 }
 
 async function planEvent(
@@ -325,10 +364,10 @@ async function planEvent(
 ): Promise<EventPlan> {
   const existing = await planExistingEvent(deps, event, dedupeKey, opts);
   if (existing) return existing;
-  const tenantId = opts.tenantId ?? null;
+  const { tenantId } = opts;
   try {
     return {
-      planned: await deps.db.$transaction(async (tx) => {
+      planned: await deps.transaction(tenantId, async (tx) => {
         const outbox = await tx.n8nOutbox.create({
           data: { tenantId, event, payload: payload as object, dedupeKey },
           select: { id: true },
@@ -354,7 +393,7 @@ export async function enqueueN8nEventCore(
   deps: OutboxEnqueueDeps,
   event: N8nEventName,
   payload: Record<string, unknown>,
-  opts: N8nEnqueueOptions = {},
+  opts: N8nEnqueueOptions,
 ): Promise<N8nEnqueueResult> {
   const { log } = deps;
   if (!isAllowedN8nEvent(event)) {

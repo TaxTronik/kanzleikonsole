@@ -18,12 +18,8 @@ function walk(dir: string): string[] {
 }
 
 const ALTERNATIVE_MUTATION_GUARDS: Record<string, string[]> = {
-  // Auth.js-Endpunkte sind Framework-Routen mit eigener CSRF-/Callback-Logik.
-  'api/auth/portal/[...nextauth]/route.ts': ['handlers'],
-  'api/auth/staff/[...nextauth]/route.ts': ['handlers'],
   // Externe n8n-Webhooks sind nicht cookie-authentifiziert, sondern HMAC + Replay-Schutz.
   'api/n8n/request-inbound/route.ts': ['verifyN8nSignature'],
-  'api/n8n/research-result/route.ts': ['verifyN8nSignature'],
   // Versionierte n8n-Callbacks sind ebenfalls nicht cookie-authentifiziert:
   // verbindungsgebundene Key-ID + Bearer-Token/Scope ersetzen CSRF, die
   // reservierte Request-ID verhindert Replay-Ausfuehrungen.

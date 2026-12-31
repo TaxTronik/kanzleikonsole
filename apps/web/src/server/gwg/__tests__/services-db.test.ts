@@ -19,7 +19,6 @@ import type { StaffSession } from '@/server/auth/staff';
 
 const audit = vi.hoisted(() => ({ record: vi.fn() }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
-vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: {} }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: audit.record } }));
 
 import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
@@ -144,8 +143,8 @@ dbSuite('GwG-Services gegen PostgreSQL (K-03)', () => {
         data: {
           documentId: document.id,
           versionNo: 1,
-          storageBucket: 'gwg-test',
-          storageKey: `gwg-test/${document.id}/v1`,
+          storageBucket: 'gwg',
+          storageKey: `tenants/${tenantId}/gwg/${document.id}/v1`,
           sha256: Buffer.alloc(32, 0x7a),
           sizeBytes: 1n,
           immutable: false,
@@ -2036,6 +2035,15 @@ dbSuite('GwG-Services gegen PostgreSQL (K-03)', () => {
     );
 
     const hash = await reviewSnapshotHash(checkId);
+    // Ablehnung: Ein anonymisierter Mandant wird nicht mehr zugelassen.
+    await anwendungAbgewiesen(
+      inTx(async (tx) => {
+        await tx.client.update({ where: { id: clientId }, data: { anonymizedAt: new Date() } });
+        return verifyCheckTx(tx, { checkId, clientId, reviewSnapshotHash: hash }, actor());
+      }),
+      'Der Mandant ist anonymisiert',
+    );
+
     audit.record.mockClear();
     const startedAt = Date.now();
     const verified = await inTx((tx) =>

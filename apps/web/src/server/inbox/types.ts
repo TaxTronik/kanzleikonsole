@@ -52,5 +52,7 @@ export interface InboxThreadListItem {
 export interface InboxThreadDetail extends InboxThreadListItem {
   createdByContactName: string;
   resolvedAt: Date | null;
+  messageCount: number;
+  /** Die neuesten Nachrichten, älteste zuerst. */
   messages: InboxMessageView[];
 }

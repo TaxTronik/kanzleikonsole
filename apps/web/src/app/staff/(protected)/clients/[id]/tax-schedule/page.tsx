@@ -9,7 +9,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { formRevision } from '@/server/actions/form-revision';
 import { taxScheduleState } from '@/server/actions/record-states';
@@ -22,7 +22,7 @@ export default async function ClientTaxSchedulePage({
 }) {
   const { id: clientId } = await params;
   const session = await requireClientPageAccess(clientId);
-  await requireModulePage('staff', 'taxNotices');
+  await requireStaffModulePage('taxNotices');
   const { tenantId, staffId } = session.user;
 
   const data = await withTenantContext(

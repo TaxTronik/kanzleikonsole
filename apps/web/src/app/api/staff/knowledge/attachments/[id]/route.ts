@@ -5,6 +5,7 @@ import { streamVerifiedObject } from '@taxtronik/storage';
 import { staffActionGuard } from '@/server/actions/staff-action';
 import { evidenceService } from '@/server/container';
 import { isUuid } from '@/lib/uuid';
+import { mitDateiCsp } from '@/lib/datei-csp';
 import { isDocumentVersionReady } from '@/server/documents/delivery-readiness';
 import { storageFailureResponse } from '@/server/storage/storage-failure';
 import {
@@ -16,7 +17,13 @@ import {
   previewSecurityHeaders,
 } from '@/server/storage/preview-mime';
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+type RouteContext = { params: Promise<{ id: string }> };
+
+export async function GET(req: NextRequest, context: RouteContext) {
+  return mitDateiCsp(await anlage(req, context));
+}
+
+async function anlage(req: NextRequest, { params }: RouteContext): Promise<Response> {
   const guard = await staffActionGuard({ module: 'knowledge' });
   if (!guard.ok) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });

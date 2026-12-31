@@ -10,6 +10,7 @@
 //
 // Nicht betroffen sind begonnene Versuche (SENDING bzw. UNKNOWN ohne
 // Eskalation): Die eskaliert der Worker selbst und wiederholt sie nie blind.
+// Ausnahme sind Anmeldelinks: Dort sendet er nach fünf Minuten erneut.
 // Audit-Einträge entstehen hier nicht: Der Kopf der Kette muss nach dem Restore
 // dem unabhängig verwahrten Hash entsprechen.
 //
@@ -36,6 +37,8 @@ type Db = Pick<
   | 'n8nDelivery'
   | 'n8nOutbox'
   | 'workflowN8nDispatch'
+  | 'loginLinkRequest'
+  | 'poaSigningCode'
 >;
 type Scope = { tenantId?: string };
 
@@ -45,6 +48,8 @@ const REASON =
 
 export interface HeldDispatches {
   mails: number;
+  loginLinks: number;
+  signingCodes: number;
   autoRequests: number;
   n8nDeliveries: number;
   /** Ereignisse ohne Zustellung, auch noch nicht übergebene aus Workflow-Schritten. */
@@ -92,6 +97,14 @@ async function assertAllTenantsVisible(db: Db): Promise<void> {
         'Erforderlich ist die Migrationsrolle.',
     );
   }
+}
+
+/** Ein Dump eines älteren Stands kennt neuere Aufträge nicht. */
+async function exists(db: Db, table: string): Promise<boolean> {
+  const rows = await db.$queryRaw<{ exists: boolean }[]>`
+    SELECT to_regclass('public.' || ${table}) IS NOT NULL AS "exists"
+  `;
+  return rows[0]?.exists === true;
 }
 
 async function holdMails(db: Db, scope: Scope, now: Date): Promise<number> {
@@ -190,6 +203,64 @@ async function holdAutoRequests(db: Db, scope: Scope, now: Date): Promise<number
 }
 
 /**
+ * Bestellte Anmeldelinks enden als FAILED, Kanzlei und Kontakt können neue bestellen. Einen
+ * Hinweis gibt es zu den Aufträgen der Kanzlei: Aus dem Portal angeforderte bestellt die Person
+ * selbst neu, und ob es zu ihrer Adresse einen Zugang gibt, prüft erst der Worker.
+ */
+async function holdLoginLinks(db: Db, scope: Scope, now: Date): Promise<number> {
+  const offen = {
+    status: { in: ['QUEUED', 'SENDING'] },
+  } satisfies Prisma.LoginLinkRequestWhereInput;
+  const waiting = await db.loginLinkRequest.findMany({
+    where: { ...scope, ...offen },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    select: {
+      id: true,
+      tenantId: true,
+      startedAt: true,
+      contact: { select: { id: true, clientId: true, fullName: true } },
+    },
+  });
+
+  let held = 0;
+  for (const { id, tenantId, startedAt, contact } of waiting) {
+    held += await db.$transaction(async (tx) => {
+      const { count } = await tx.loginLinkRequest.updateMany({
+        where: { id, ...offen },
+        data: { status: 'FAILED', startedAt: startedAt ?? now },
+      });
+      if (count === 1 && contact) {
+        await upsertNotificationTx(tx, {
+          tenantId,
+          clientId: contact.clientId,
+          staffId: null,
+          kind: 'SYSTEM_MAIL_FAILED',
+          title: 'Versand eines Login-Links unklar',
+          body:
+            `Der Login-Link für ${contact.fullName} wartete, als die wiederhergestellte Sicherung ` +
+            'entstand. Ob er danach hinausging, ist unklar. TaxTronik sendet nicht automatisch ' +
+            'erneut; bitte den Link bei Bedarf neu senden.',
+          href: `/staff/clients/${contact.clientId}`,
+          resourceType: 'client_contact',
+          resourceId: contact.id,
+        });
+      }
+      return count;
+    });
+  }
+  return held;
+}
+
+/** Die Unterschriftsseite meldet den Fehlschlag und bietet einen neuen Code an. */
+async function holdSigningCodes(db: Db, scope: Scope, now: Date): Promise<number> {
+  const { count } = await db.poaSigningCode.updateMany({
+    where: { ...scope, status: 'REQUESTED' },
+    data: { status: 'FAILED', issuedAt: now, finishedAt: now },
+  });
+  return count;
+}
+
+/**
  * Zustellungen enden als FAILED; eine Person mit Adminrechten wiederholt oder
  * quittiert sie unter Einstellungen → n8n. Ereignisse ohne Zustellung enden als
  * UNROUTED und lassen sich dort neu zuordnen oder ohne Versand abschließen.
@@ -244,9 +315,8 @@ async function holdWorkflowEvents(db: Db, scope: Scope): Promise<number> {
   for (const row of open) {
     const dedupeKey = `workflow-dispatch:${row.id}`;
     const changed = await db.$transaction(async (tx) => {
-      if (await tx.n8nOutbox.findUnique({ where: { dedupeKey }, select: { id: true } })) {
-        return false;
-      }
+      const where = { tenantId_dedupeKey: { tenantId: row.tenantId, dedupeKey } };
+      if (await tx.n8nOutbox.findUnique({ where, select: { id: true } })) return false;
       const outbox = await tx.n8nOutbox.create({
         data: {
           tenantId: row.tenantId,
@@ -285,14 +355,22 @@ export async function holdWaitingDispatches(db: Db, scope: Scope = {}): Promise<
   await assertAllTenantsVisible(db);
   const now = new Date();
   const mails = await holdMails(db, scope, now);
+  const loginLinks = (await exists(db, 'login_link_request'))
+    ? await holdLoginLinks(db, scope, now)
+    : 0;
+  const signingCodes = (await exists(db, 'poa_signing_code'))
+    ? await holdSigningCodes(db, scope, now)
+    : 0;
   const autoRequests = await holdAutoRequests(db, scope, now);
-  return { mails, autoRequests, ...(await holdN8n(db, scope)) };
+  return { mails, loginLinks, signingCodes, autoRequests, ...(await holdN8n(db, scope)) };
 }
 
 /** Meldung für die Ausgabe des Restores. */
 export function heldDispatchesReport(held: HeldDispatches): string {
   const parts = [
     held.mails > 0 ? `Mandanten-E-Mails: ${held.mails}` : '',
+    held.loginLinks > 0 ? `Anmeldelinks: ${held.loginLinks}` : '',
+    held.signingCodes > 0 ? `Bestätigungscodes: ${held.signingCodes}` : '',
     held.autoRequests > 0 ? `Mails zu automatischen Anforderungen: ${held.autoRequests}` : '',
     held.n8nDeliveries > 0 ? `n8n-Zustellungen: ${held.n8nDeliveries}` : '',
     held.n8nEvents > 0 ? `n8n-Ereignisse: ${held.n8nEvents}` : '',

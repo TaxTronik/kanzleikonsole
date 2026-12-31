@@ -14,7 +14,7 @@ BEGIN
   -- GwG-Pflichtvernichtung. Die Umklassifizierung der Ablage prüft vorher
   -- selbst und nennt den Grund; dieser Trigger ist die Rückfallebene für
   -- jeden Pfad (WHEN des Triggers: nur Wechsel in einen solchen Rahmen).
-  -- kk-tcms-s10nach: Ebenso bleibt ein gebundenes Dokument bei seinem
+  -- Ebenso bleibt ein gebundenes Dokument bei seinem
   -- Mandanten und Tenant. Ein Wechsel von client_id (auf einen anderen
   -- Mandanten oder NULL) oder tenant_id ließe den Verweis des Tax-CMS auf ein
   -- Dokument eines anderen Mandanten zeigen; die Auslieferung prüft den

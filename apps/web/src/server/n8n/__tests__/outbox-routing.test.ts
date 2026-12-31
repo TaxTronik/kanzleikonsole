@@ -1,3 +1,4 @@
+// Fachkatalog: ACCESS-TENANT-RLS-001
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => {
@@ -14,15 +15,13 @@ const h = vi.hoisted(() => {
     queueAdd: vi.fn(),
     isAllowedN8nEvent: vi.fn(),
     log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-    prismaOwner: {
-      $transaction: vi.fn(async (fn: (client: typeof tx) => unknown) => fn(tx)),
-    },
+    withSystemContext: vi.fn(),
   };
 });
 
 vi.mock('@taxtronik/config', () => ({ env: h.env, n8nDeliveryMode: 'production' }));
 vi.mock('@taxtronik/n8n-shared', () => ({ isAllowedN8nEvent: h.isAllowedN8nEvent }));
-vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: h.prismaOwner }));
+vi.mock('@taxtronik/db/tenant-context', () => ({ withSystemContext: h.withSystemContext }));
 vi.mock('@/server/logger', () => ({ log: h.log }));
 vi.mock('../queue', () => ({ getN8nDeliverQueue: () => ({ add: h.queueAdd }) }));
 
@@ -42,8 +41,8 @@ beforeEach(() => {
   h.env.N8N_WEBHOOK_BASE_URL = '';
   h.env.N8N_HMAC_SECRET = '';
   h.isAllowedN8nEvent.mockReturnValue(true);
-  h.prismaOwner.$transaction.mockImplementation(async (fn: (client: typeof h.tx) => unknown) =>
-    fn(h.tx),
+  h.withSystemContext.mockImplementation(
+    async (_tenantId: string, fn: (client: typeof h.tx) => unknown) => fn(h.tx),
   );
   h.tx.n8nOutbox.findUnique.mockResolvedValue(null);
   h.tx.n8nOutbox.create.mockResolvedValue({ id: 'outbox-1' });
@@ -340,11 +339,11 @@ describe('enqueueN8nEvent routing', () => {
       deliveryCount: 0,
       error: "Event 'workflow.step.invalid suffix' ist nicht freigegeben",
     });
-    expect(h.prismaOwner.$transaction).not.toHaveBeenCalled();
+    expect(h.withSystemContext).not.toHaveBeenCalled();
   });
 
   it('liefert bei einem Outbox-Schreibfehler WRITE_FAILED statt void', async () => {
-    h.prismaOwner.$transaction.mockRejectedValueOnce(new Error('database unavailable'));
+    h.withSystemContext.mockRejectedValueOnce(new Error('database unavailable'));
 
     const result = await enqueueN8nEvent(
       'request.opened',
@@ -377,6 +376,15 @@ describe('enqueueN8nEvent routing', () => {
       status: 'DUPLICATE',
       deliveryCount: 2,
     });
+    // ACCESS-TENANT-RLS-001: Der Schlüssel gilt je Kanzlei, gesucht wird in ihrem Kontext.
+    expect(h.withSystemContext.mock.calls.map(([tenantId]) => tenantId)).toEqual(['tenant-1']);
+    expect(h.tx.n8nOutbox.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          tenantId_dedupeKey: { tenantId: 'tenant-1', dedupeKey: 'workflow-dispatch:dispatch-1' },
+        },
+      }),
+    );
     expect(h.tx.n8nOutbox.create).not.toHaveBeenCalled();
     expect(h.tx.n8nDelivery.create).not.toHaveBeenCalled();
     expect(h.queueAdd).not.toHaveBeenCalled();

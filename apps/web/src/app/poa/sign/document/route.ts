@@ -4,11 +4,10 @@
 // Dokument-Snapshot.
 //
 // Zugriffsmodell = identisch zur Sign-Seite (loadPoaForSigning): nur der
-// Signatur-Token (256-Bit-Secret in der Magic-Link-URL) autorisiert. Es wird
-// AUSSCHLIESSLICH das eine, mit dieser Vollmacht verknüpfte Dokument
-// ausgeliefert (scoped auf poa.tenantId + exakte documentId) — keine
-// Enumeration, keine Cross-Tenant-Reads. Alle Fehlerfälle → generische 404
-// (kein Token-Lebenszyklus-Leak).
+// Signatur-Token (256-Bit-Secret in der Magic-Link-URL) autorisiert. Den
+// Speicherort der versendeten Fassung nennt app.poa_signing_document allein zu
+// diesem Token; eine Dokumentkennung nimmt die Route nicht entgegen. Alle
+// Fehlerfälle → generische 404 (kein Token-Lebenszyklus-Leak).
 //
 // SICHERHEIT: Dieser Endpunkt liefert ein Dokument an einen NICHT
 // eingeloggten Token-Inhaber aus. Vor Produktiv fachlich/security gegenlesen.
@@ -16,10 +15,8 @@
 
 import { NextResponse, type NextRequest } from 'next/server';
 import { getClientIp, checkIpOrGlobalLimit } from '@/server/rate-limit';
-import { prismaOwner } from '@/server/db/prisma-owner';
 import { documentVersionMime } from '@taxtronik/db/document-version-mime';
 import { streamVerifiedObject } from '@taxtronik/storage';
-import { isDocumentVersionReady } from '@/server/documents/delivery-readiness';
 import { storageFailureResponse } from '@/server/storage/storage-failure';
 import {
   effectiveDocumentMime,
@@ -27,18 +24,18 @@ import {
   previewDisposition,
   previewSecurityHeaders,
 } from '@/server/storage/preview-mime';
-import {
-  isPoaExpired,
-  readPoaSigningSnapshot,
-  snapshotDocumentMatches,
-} from '@/server/poa/signing-snapshot';
-import { hashToken } from '@/server/auth/token-hash';
+import { signingLinkDocument } from '@/server/poa/signing-link';
+import { mitDateiCsp } from '@/lib/datei-csp';
 
 // Frische Response je Aufruf — eine NextResponse-Instanz ist nur EINMAL
 // konsumierbar und darf nicht über Requests wiederverwendet werden.
 const notFound = () => NextResponse.json({ error: 'not_found' }, { status: 404 });
 
 export async function GET(req: NextRequest) {
+  return mitDateiCsp(await dokument(req));
+}
+
+async function dokument(req: NextRequest): Promise<Response> {
   const token = req.nextUrl.searchParams.get('token') ?? '';
   if (!token) return notFound();
 
@@ -49,53 +46,22 @@ export async function GET(req: NextRequest) {
   });
   if (!rl.ok) return NextResponse.json({ error: 'rate_limited' }, { status: 429 });
 
-  const owner = prismaOwner;
-  const poa = await owner.powerOfAttorney.findFirst({
-    where: { signingTokenHash: hashToken(token) },
-  });
-  // Generische 404 für ALLE Fälle (nicht gefunden / abgelaufen / falscher Status /
-  // kein verknüpftes Dokument) — kein Information-Disclosure.
-  if (!poa || !poa.documentId) return notFound();
-  if (!poa.signingTokenExpiresAt || poa.signingTokenExpiresAt < new Date()) return notFound();
-  if (poa.status !== 'SENT') return notFound();
-  const snapshot = readPoaSigningSnapshot(poa.signingContentSnapshot, poa.signingContentSha256);
-  if (!snapshot?.document || isPoaExpired(snapshot.validUntil)) return notFound();
-  if (
-    snapshot.document.documentId !== poa.documentId ||
-    snapshot.document.versionId !== poa.signingDocumentVersionId
-  ) {
-    return notFound();
-  }
-
-  const version = await owner.documentVersion.findFirst({
-    where: {
-      id: snapshot.document.versionId,
-      documentId: snapshot.document.documentId,
-      document: { tenantId: poa.tenantId, deletedAt: null },
-    },
-    include: { document: true },
-  });
-  if (
-    !version ||
-    !isDocumentVersionReady(version) ||
-    !snapshotDocumentMatches(snapshot, {
-      id: version.id,
-      documentId: version.documentId,
-      sha256: version.sha256,
-    })
-  ) {
-    return notFound();
-  }
-  const doc = version.document;
+  // Eine Antwort für jeden Fall ohne Dokument (Link unbekannt, abgelaufen, widerrufen, Dokument
+  // nicht freigegeben).
+  const document = await signingLinkDocument(token);
+  if (!document) return notFound();
 
   // Sichere Inline-Auslieferung: effectiveDocumentMime liefert für ein
   // PoA-Dokument ohne gespeicherten Typ application/pdf; previewDisposition und
   // previewContentType erzwingen die Inline-Whitelist (Nicht-PDF würde als
   // attachment heruntergeladen statt gerendert — kein Stored-XSS).
   const mime = effectiveDocumentMime({
-    mimeType: documentVersionMime(doc, version),
-    title: doc.title,
-    classification: doc.classification,
+    mimeType: documentVersionMime(
+      { mimeType: document.documentMimeType },
+      { mimeType: document.versionMimeType },
+    ),
+    title: document.title,
+    classification: document.classification,
     isPoaDocument: true,
   });
   // R-05: Ausgeliefert werden nur Bytes, die Größe und SHA-256 der im
@@ -105,22 +71,22 @@ export async function GET(req: NextRequest) {
   try {
     obj = await streamVerifiedObject(
       {
-        bucket: version.storageBucket,
-        key: version.storageKey,
-        versionId: version.storageVersionId,
+        bucket: document.storageBucket,
+        key: document.storageKey,
+        versionId: document.storageVersionId,
       },
-      { sizeBytes: version.sizeBytes, sha256: version.sha256 },
+      { sizeBytes: document.sizeBytes, sha256: document.sha256 },
     );
   } catch (error) {
     // Token und Snapshot sind hier bereits bestätigt; die Meldung verrät nichts darüber hinaus.
-    return storageFailureResponse(error, { component: 'poa-sign-document', poaId: poa.id });
+    return storageFailureResponse(error, { component: 'poa-sign-document', poaId: document.poaId });
   }
   const headers: Record<string, string> = {
-    'content-type': previewContentType(mime, doc.title),
-    'content-disposition': previewDisposition(mime, doc.title),
+    'content-type': previewContentType(mime, document.title),
+    'content-disposition': previewDisposition(mime, document.title),
     'cache-control': 'private, no-store',
     'x-content-type-options': 'nosniff',
-    ...previewSecurityHeaders(mime, doc.title),
+    ...previewSecurityHeaders(mime, document.title),
   };
   if (obj.contentLength !== null) headers['content-length'] = String(obj.contentLength);
   return new NextResponse(obj.body, { status: 200, headers });

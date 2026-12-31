@@ -36,7 +36,12 @@ import { personIdsAus } from '@/server/tcms/namen';
 import { zustaendigePersonenTx } from '@/server/tcms/kanzlei-personen';
 import { PORTAL_ANLAGEN_GESAMT_BYTES } from '@/server/tcms/portal/anlagen';
 import { neuerMeldeSchluessel, offeneMeldevorgaengeTx } from '@/server/tcms/portal/meldevorgang';
-import { tcmsLesen, tcmsNamenLesen, tcmsPortalSeite, tcmsTenantLesen } from '@/server/tcms/seite';
+import {
+  tcmsLesen,
+  tcmsNamenLesen,
+  tcmsTenantLesen,
+  tcmsPortalSeite,
+} from '@/server/tcms/portal-seite';
 import { readInstanzNameTx } from '@/server/settings/instanz-name';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
 import { portalPage } from '@/components/portal-page';
@@ -138,7 +143,7 @@ async function PortalEreignisPage({
       const [personen, funktionen, offen, instanzName] = await Promise.all([
         zustaendigePersonenTx(tx, bezug),
         readPortalFeaturesTx(tx, bezug.tenantId),
-        // Eigene Meldungen mit offenem Ausgang (kk-tcms-s10nach), ohne Inhalt.
+        // Eigene Meldungen mit offenem Ausgang, ohne Inhalt.
         offeneMeldevorgaengeTx(tx, { ...bezug, kontaktId: seite.session.user.contactId }),
         readInstanzNameTx(tx, bezug.tenantId),
       ]);
@@ -240,7 +245,7 @@ async function PortalEreignisPage({
                 ) : null}
                 <Meldebereich
                   // Nach einer angenommenen Meldung (neue Vorgangsnummer) ein neues
-                  // Formular mit neuem Idempotenzschlüssel (kk-tcms-s10nach).
+                  // Formular mit neuem Idempotenzschlüssel.
                   key={`meldung-${gemeldet ?? ''}`}
                   offene={kanzlei.offen}
                   klaeren={portalMeldungenKlaerenAction}

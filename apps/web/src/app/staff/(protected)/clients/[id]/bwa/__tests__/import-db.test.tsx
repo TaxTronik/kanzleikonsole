@@ -1,9 +1,10 @@
 // Fachkatalog: BWA-IMPORT-MAPPING-001, BWA-PROJECTION-001
 //
-// BWA-Import und seine Seiten gegen PostgreSQL mit der App-Rolle: Addison und
+// BWA-Import und seine Seiten gegen PostgreSQL mit der App- und Portalrolle: Addison und
 // DATEV speichern über denselben Weg, die Reihenfolge der Importe ändert die
 // aktuelle Periode nicht, und nur volle Jahre werden Planbasis. Ersetzt sind
 // Anmeldung, next/cache und der Router; DATEV-Dateien liest der echte Lesedienst.
+import { portalmodul } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
 import { strToU8, zipSync } from 'fflate';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -14,6 +15,8 @@ import { openPortalFixture } from '@taxtronik/db/testing/gwg-fixture';
 import { mitLesedienst } from '@taxtronik/lesedienst/testing';
 
 const m = vi.hoisted(() => ({ staff: null as unknown, portal: null as unknown }));
+vi.mock('@/app/portal/(protected)/bwa/page', (laden) => portalmodul(laden));
+vi.mock('@/app/portal/(protected)/bwa/plan/new/page', (laden) => portalmodul(laden));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/navigation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('next/navigation')>()),
@@ -89,7 +92,8 @@ dbSuite('BWA-Import und Auswertung (PostgreSQL)', () => {
   let clientId = '';
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     const suffix = randomUUID();
     tenantId = (
       await owner.tenant.create({ data: { slug: `bwa-${suffix}`, name: 'Kanzlei Beispiel' } })

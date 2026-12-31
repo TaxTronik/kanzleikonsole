@@ -1,13 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+import type { Prozess } from '../lib/prozess';
 
 const ORIGINAL_ENV = { ...process.env };
 
-async function loadProxy(env: NodeJS.ProcessEnv) {
-  process.env = { ...ORIGINAL_ENV, ...env };
+async function loadProxy(env: NodeJS.ProcessEnv, prozess: Prozess = 'kanzlei') {
+  process.env = { ...ORIGINAL_ENV, TAXTRONIK_PROZESS: prozess, ...env };
   vi.resetModules();
   return import('../proxy');
 }
+
+/** Prozess, der den Weg bedient: der andere antwortet mit 404 (proxy-prozess.test.ts). */
+const prozessZu = (pfad: string): Prozess => (pfad.startsWith('/portal') ? 'portal' : 'kanzlei');
 
 function request(url: string, cookie: string): NextRequest {
   return new NextRequest(url, { headers: { cookie } });
@@ -107,7 +111,7 @@ describe('proxy login redirect target', () => {
   };
 
   async function loginRedirect(pathAndQuery: string): Promise<URL> {
-    const { proxy } = await loadProxy(env);
+    const { proxy } = await loadProxy(env, prozessZu(pathAndQuery));
     const response = proxy(request(`https://staff.example.test${pathAndQuery}`, ''));
     expect(response.status).toBe(307);
     return new URL(response.headers.get('location')!);
@@ -153,7 +157,10 @@ describe('Rücksprungziel bei vorhandenem Cookie', () => {
   const HEADER = 'x-taxtronik-return-to';
 
   async function weitergereicht(pfad: string, cookie = '__taxtronik_staff_session=token') {
-    const { proxy } = await loadProxy({ NODE_ENV: 'development', NEXTAUTH_URL: undefined });
+    const { proxy } = await loadProxy(
+      { NODE_ENV: 'development', NEXTAUTH_URL: undefined },
+      prozessZu(pfad),
+    );
     const response = proxy(
       new NextRequest(`http://localhost:3000${pfad}`, {
         headers: { cookie, [HEADER]: '/staff/vom-client' },
@@ -209,7 +216,7 @@ describe('proxy session cookie chunks (S-05)', () => {
   });
 
   it('rejects chunks of a non-configured variant on production HTTPS requests', async () => {
-    const { proxy } = await loadProxy(productionEnv);
+    const { proxy } = await loadProxy(productionEnv, 'portal');
 
     const response = proxy(
       request('https://staff.example.test/portal/dashboard', '__taxtronik_portal_session.0=first'),

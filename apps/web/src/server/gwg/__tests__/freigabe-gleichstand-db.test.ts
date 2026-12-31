@@ -18,13 +18,8 @@ const audit = vi.hoisted(() => ({ record: vi.fn() }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: audit.record } }));
 
-import {
-  prisma,
-  prismaOwner as owner,
-  withTenantContext,
-  type TenantContext,
-  type TxClient,
-} from '@taxtronik/db';
+import { prisma, withTenantContext, type TenantContext, type TxClient } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { anwendungAbgewiesen, dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { berlinCalendarDate } from '@taxtronik/tax';
 import { saveRiskAnswersTx, startGwgCheckCycleTx } from '../check-cycle';
@@ -139,8 +134,8 @@ dbSuite('GwG-Freigabe: Anwendung und Datenbank gleich', () => {
         data: {
           documentId: id,
           versionNo: 1,
-          storageBucket: 'gwg-test',
-          storageKey: `gwg-test/${id}/v1`,
+          storageBucket: 'gwg',
+          storageKey: `tenants/${tenantId}/gwg/${id}/v1`,
           sha256: Buffer.alloc(32, 0x7a),
           sizeBytes: 1n,
           immutable: false,

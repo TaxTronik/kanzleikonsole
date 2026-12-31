@@ -1,0 +1,48 @@
+id: FK-EXC-20261229-251
+date: '2026-12-29'
+paths:
+  - apps/web/src/app/api/portal/interactions/[id]/document/route.ts
+  - apps/web/src/app/portal/(protected)/appointments/actions.ts
+  - apps/web/src/app/portal/(protected)/appointments/page.tsx
+  - apps/web/src/app/portal/(protected)/bwa/page.tsx
+  - apps/web/src/app/portal/(protected)/bwa/plan/new/page.tsx
+  - apps/web/src/app/portal/(protected)/documents/page.tsx
+  - apps/web/src/app/portal/(protected)/forms/[id]/page.tsx
+  - apps/web/src/app/portal/(protected)/interactions/actions.ts
+  - apps/web/src/app/portal/(protected)/invoices/page.tsx
+  - apps/web/src/app/portal/(protected)/requests/page.tsx
+  - apps/web/src/app/portal/(protected)/settings/actions.ts
+  - apps/web/src/app/portal/(protected)/stammdaten/actions.ts
+  - apps/web/src/app/portal/(protected)/stammdaten/tax-actions.ts
+  - apps/web/src/app/portal/(protected)/steuer/page.tsx
+  - apps/web/src/server/client-assistance/outputs.ts
+  - apps/web/src/server/forms/revision-download.ts
+  - apps/web/src/server/fibu/taxone/eingang.ts
+rule_ids:
+  - TAX-NOTICE-DECISION-001
+  - APPT-CLIENT-VISIBILITY-001
+  - APPT-BERLIN-WALLCLOCK-001
+  - BWA-PROJECTION-001
+  - BWA-IMPORT-MAPPING-001
+  - DOC-PORTAL-SHARING-001
+  - FORM-SCHEMA-SNAPSHOT-001
+  - CLIENT-FEEDBACK-001
+  - INV-PORTAL-SHARING-001
+  - REQ-LIFECYCLE-001
+  - DSGVO-CONSENT-SNAPSHOT-001
+  - TAX-MASTER-DATA-001
+  - CLIENT-ASSISTANCE-001
+  - DOC-VERSION-IMMUTABILITY-001
+  - FIBU-NACHWEIS-001
+reason: >-
+  Seiten und Actions des Portals fragen nur noch die Spalten ab, die sie zeigen oder
+  weiterverarbeiten, statt der ganzen Zeile; Vermerke der Kanzlei sind für die Portalrolle
+  geschlossen (ACCESS-TENANT-RLS-001). Der Beleg-Upload schreibt die Zuständigkeit nicht mehr
+  ausdrücklich als leer; die Spalte ist ohne Angabe ebenso leer. Bedingungen, Berechnungen,
+  Statuswechsel und Anzeige sind unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/portal/(protected)/appointments/__tests__/actions-access.test.ts
+  - apps/web/src/app/portal/(protected)/appointments/__tests__/page.test.tsx
+  - apps/web/src/app/portal/(protected)/settings/__tests__/actions.test.ts
+  - apps/web/src/server/portal/__tests__/portal-uploads-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

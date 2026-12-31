@@ -1,0 +1,22 @@
+id: FK-EXC-20261231-952
+date: '2026-12-31'
+paths:
+  - scripts/ops/doctor.sh
+  - scripts/ops/fibu.sh
+  - scripts/ops/werkzeug.sh
+  - packages/db/seeds/lib.ts
+  - apps/web/scripts/reset-admin-password.ts
+rule_ids:
+  - FIBU-DIENST-001
+  - TCMS-DIENST-001
+  - ACCESS-TENANT-RLS-001
+  - DOC-OBJECT-LOCK-001
+reason: >-
+  Nur Meldungen: doctor nennt AUTH_SECRET einmal statt zweimal, der Stand des fibu-Lesedienstes steht
+  einmal je Lauf, und Einrichtung sowie Passwort-Reset nennen den endgültigen Ort der Zugangsdaten
+  statt der Ablage, aus der die CLI sie verschiebt. Prüfungen, Rechte und Ablageort bleiben
+  unverändert. Weitere Fälle stehen in ops-lib.test.sh und ops-fibu.test.sh. Keine fachliche Freigabe.
+tests:
+  - packages/db/src/__tests__/zugangsdaten-ablage.test.ts
+  - scripts/tests/fibu-compose.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

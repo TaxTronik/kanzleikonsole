@@ -9,7 +9,8 @@ import {
 import { DEMO } from '@/__tests__/tcms-fixtures';
 import { ShownClientProvider } from '@/components/shown-client';
 import { tcmsClient } from '../dienst';
-import { tcmsMandantSeite, tcmsPortalSeite } from '../seite';
+import { tcmsMandantSeite } from '../seite';
+import { tcmsPortalSeite } from '../portal-seite';
 import { TCMS_AKTION_TEXTE } from '../zustand';
 
 type Person = 'leon' | 'anna' | 'murat';

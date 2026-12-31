@@ -14,7 +14,7 @@ const m = vi.hoisted(() => ({ session: null as unknown }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => m.session }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: async () => m.session }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn() }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: vi.fn() }));
 
 import FormsListPage from '../../forms/page';
 import WorkflowTemplatesPage from '../../workflows/templates/page';

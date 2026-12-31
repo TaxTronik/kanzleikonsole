@@ -91,6 +91,8 @@ vi.mock('../akteur', async (original) => ({
     m.reihenfolge.push('portalAkteurTx');
     return m.portalAkteurTx(...args);
   },
+}));
+vi.mock('../erneute-anmeldung', () => ({
   erneuteAnmeldungTx: async (...args: unknown[]) => {
     m.reihenfolge.push('erneuteAnmeldungTx');
     return m.erneuteAnmeldungTx(...args);
@@ -110,7 +112,8 @@ import { UNEXPECTED_ACTION_ERROR } from '@/server/actions/to-action-error';
 import { StepUpRequiredError } from '@/server/auth/step-up-grant';
 import { AKTION_WARTEZEIT_MS } from '@/server/dienstanbindung/aktion';
 import { FibuAkteurVerweigert } from '../akteur';
-import { fibuKanzleiAktion, fibuPortalAktion, type FibuDienst } from '../aktion';
+import { fibuKanzleiAktion, type FibuDienst } from '../aktion';
+import { fibuPortalAktion } from '../portal-aktion';
 import { FIBU_AKTION_TEXTE, FIBU_KEIN_RECHT, FIBU_KONFLIKT_TEXTE } from '../zustand';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
@@ -482,9 +485,12 @@ describe('fibuPortalAktion', () => {
       'utf8',
     );
     const seiten = [...vorlage.matchAll(/^ {4}location \/ \{[^}]*?proxy_read_timeout (\d+)s;/gm)];
-    expect(seiten).toHaveLength(1);
+    // Kanzlei und Portal haben je einen eigenen Server-Block.
+    expect(seiten).toHaveLength(2);
     // Danach darf noch ein Aufruf mit der Vorgabe des Clients folgen (Stand nachlesen).
-    expect(AKTION_WARTEZEIT_MS + STANDARD_ZEITLIMIT_MS).toBeLessThan(Number(seiten[0]![1]) * 1000);
+    for (const [, sekunden] of seiten) {
+      expect(AKTION_WARTEZEIT_MS + STANDARD_ZEITLIMIT_MS).toBeLessThan(Number(sekunden) * 1000);
+    }
   });
 
   it('FP-A4-02: mehrere Aufrufe einer Aktion teilen sich die Wartezeit', async () => {

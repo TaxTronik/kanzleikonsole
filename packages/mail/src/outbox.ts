@@ -9,13 +9,14 @@
 // zu — Inhalt, Empfängerauflösung und Opt-out-Prüfung bleiben damit identisch.
 //
 // Dieses Modul ist der gemeinsame Vertrag beider Seiten: Payload-Form,
-// JSON-Prüfung, Secret-Box-Bindung geheimer Variablen und die Rückübersetzung
-// in Versandoptionen. Zustellung, Retry und Eskalation leben im Worker.
+// JSON-Prüfung und die Rückübersetzung in Versandoptionen. Geheime Variablen
+// versiegelt und öffnet nur ./outbox-secrets.ts; wer gewöhnliche Mails einreiht,
+// lädt deshalb keine Secret-Box. Zustellung, Retry und Eskalation leben im Worker.
 // =============================================================================
 
 import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
-import { decryptSecret, encryptSecret, SECRET_SLOTS, secretSlotContext } from '@taxtronik/crypto';
+import { istInterneAdresse } from '@taxtronik/db/interne-adresse';
 import { isUuid } from '@taxtronik/db/uuid';
 import { isAllowedN8nEvent, type N8nEventName } from '@taxtronik/n8n-shared';
 import type { ContactDispatchOptions, DispatchOptions, TemplateFallback } from './dispatch';
@@ -95,12 +96,6 @@ export interface OutboxDirectMail extends OutboxMailBase {
   to: string;
   replyTo?: string;
   attachments?: OutboxAttachmentRef[];
-  /**
-   * Variablen, die nur Secret-Box-verschlüsselt gespeichert werden dürfen
-   * (z. B. Einladungslink mit Token). Sie werden beim Versand in `vars`
-   * eingesetzt und mit dem Terminalstatus gelöscht.
-   */
-  secretVars?: Record<string, string>;
 }
 
 /** Template-Mail an die bestätigten Kontakte (Semantik von notifyClientContacts). */
@@ -137,7 +132,7 @@ export class MailOutboxPayloadError extends Error {
 
 export type MailOutboxWriter = Pick<Prisma.TransactionClient, 'mailOutbox'>;
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
@@ -181,7 +176,7 @@ function assertTarget(target: MailOutboxTarget): void {
   if (!isUuid(target.resource.id)) {
     throw new TypeError('Mail-Outbox: Vorgangs-ID ist keine UUID.');
   }
-  if (!target.staffHref.startsWith('/staff/')) {
+  if (!istInterneAdresse('staff', target.staffHref)) {
     throw new TypeError('Mail-Outbox: Kanzlei-Link muss auf /staff/ zeigen.');
   }
 }
@@ -205,24 +200,6 @@ function basePayload(mail: OutboxMailBase): MailOutboxPayload {
   });
 }
 
-function secretContext(tenantId: string, outboxId: string) {
-  return secretSlotContext(SECRET_SLOTS.mailOutboxSecretVars, { tenantId, rowId: outboxId });
-}
-
-function sealSecretVars(
-  tenantId: string,
-  outboxId: string,
-  vars: Record<string, unknown>,
-  secretVars: Record<string, string> | undefined,
-): string | null {
-  if (!secretVars || Object.keys(secretVars).length === 0) return null;
-  for (const [key, value] of Object.entries(secretVars)) {
-    if (typeof value !== 'string') throw new TypeError(`secretVars.${key}: kein Text.`);
-    if (key in vars) throw new TypeError(`secretVars.${key}: kollidiert mit vars.${key}.`);
-  }
-  return encryptSecret(JSON.stringify(secretVars), secretContext(tenantId, outboxId));
-}
-
 /** Stabiler n8n-Dedupe-Schlüssel eines Versandauftrags. */
 export function mailOutboxN8nDedupeKey(outboxId: string): string {
   return `mail-outbox:${outboxId}`;
@@ -237,8 +214,19 @@ export async function enqueueDirectMailTx(
   target: MailOutboxTarget,
   mail: OutboxDirectMail,
 ): Promise<string> {
-  assertTarget(target);
   const id = randomUUID();
+  await createDirectMailTx(tx, target, mail, { id, secretVarsEnc: null });
+  return id;
+}
+
+/** Zeile einer Einzelmail; `secretVarsEnc` ist an `id` gebunden (./outbox-secrets.ts). */
+export async function createDirectMailTx(
+  tx: MailOutboxWriter,
+  target: MailOutboxTarget,
+  mail: OutboxDirectMail,
+  row: { id: string; secretVarsEnc: string | null },
+): Promise<void> {
+  assertTarget(target);
   const payload: MailOutboxPayload = definedOnly({
     ...basePayload(mail),
     to: mail.to,
@@ -253,7 +241,7 @@ export async function enqueueDirectMailTx(
   });
   await tx.mailOutbox.create({
     data: {
-      id,
+      id: row.id,
       tenantId: target.tenantId,
       clientId: target.clientId,
       kind: 'DIRECT',
@@ -262,11 +250,10 @@ export async function enqueueDirectMailTx(
       resourceId: target.resource.id,
       staffHref: target.staffHref,
       payload: payload as unknown as Prisma.InputJsonObject,
-      secretVarsEnc: sealSecretVars(target.tenantId, id, mail.vars, mail.secretVars),
+      secretVarsEnc: row.secretVarsEnc,
       ...(target.createdAt ? { createdAt: target.createdAt } : {}),
     },
   });
-  return id;
 }
 
 /**
@@ -372,25 +359,6 @@ export function parseMailOutboxPayload(value: unknown): MailOutboxPayload {
   });
 }
 
-/** Entschlüsselt die geheimen Variablen eines Auftrags (an Tenant und Zeile gebunden). */
-export function openMailOutboxSecretVars(row: {
-  id: string;
-  tenantId: string;
-  secretVarsEnc: string | null;
-}): Record<string, string> {
-  if (!row.secretVarsEnc) return {};
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(decryptSecret(row.secretVarsEnc, secretContext(row.tenantId, row.id)));
-  } catch {
-    throw new MailOutboxPayloadError('Geheime Variablen des Versandauftrags nicht lesbar.');
-  }
-  if (!isPlainObject(parsed) || Object.values(parsed).some((value) => typeof value !== 'string')) {
-    throw new MailOutboxPayloadError('Geheime Variablen des Versandauftrags sind ungültig.');
-  }
-  return parsed as Record<string, string>;
-}
-
 export type MailOutboxDispatch =
   | { kind: 'DIRECT'; options: DispatchOptions }
   | { kind: 'CLIENT_CONTACTS'; options: ContactDispatchOptions };
@@ -401,7 +369,7 @@ export type MailOutboxDispatch =
  * um den n8n-Dedupe-Schlüssel des Auftrags.
  */
 export function mailOutboxDispatch(
-  row: { id: string; tenantId: string; clientId: string; kind: 'DIRECT' | 'CLIENT_CONTACTS' },
+  row: { id: string; tenantId: string; clientId: string; kind: MailOutboxDispatch['kind'] },
   payload: MailOutboxPayload,
   secretVars: Record<string, string>,
   attachments: MailAttachment[],

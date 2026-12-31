@@ -1,11 +1,6 @@
 // Fachkatalog: GWG-SELF-ONBOARDING-001, GWG-BENEFICIAL-OWNERS-001
 import { describe, expect, it } from 'vitest';
-import {
-  ownershipShareNote,
-  ownershipShareText,
-  parseOwnershipShare,
-  withOwnershipShareNote,
-} from '../ownership-share';
+import { ownershipShareNote, ownershipShareText, parseOwnershipShare } from '../ownership-share';
 
 describe('Anteilsangabe im öffentlichen Formular', () => {
   it.each([
@@ -16,7 +11,7 @@ describe('Anteilsangabe im öffentlichen Formular', () => {
     [' 100 % ', 100],
     ['0', 0],
   ])('liest „%s“ als %d Prozent', (value, ownershipPct) => {
-    expect(parseOwnershipShare(value)).toEqual({ ownershipPct, notes: null });
+    expect(parseOwnershipShare(value)).toEqual({ ownershipPct, shareNote: null });
   });
 
   it.each([
@@ -34,33 +29,24 @@ describe('Anteilsangabe im öffentlichen Formular', () => {
     '-5 %',
     'Alleingesellschafter',
   ])('behält „%s“ wörtlich', (value) => {
-    expect(parseOwnershipShare(value)).toEqual({ ownershipPct: null, notes: `Anteil: ${value}` });
+    expect(parseOwnershipShare(value)).toEqual({
+      ownershipPct: null,
+      shareNote: `Anteil: ${value}`,
+    });
   });
 
-  it('belegt das Feld bei der nächsten Einladung mit derselben Angabe vor', () => {
-    for (const value of ['1/3', '25,5', 'Alleingesellschafter']) {
-      expect(ownershipShareText(parseOwnershipShare(value))).toBe(value);
-    }
-    expect(ownershipShareText({ ownershipPct: { toString: () => '33.30' }, notes: null })).toBe(
-      '33,3',
-    );
+  // Wie die Einreichung speichert und das Formular wieder lädt, prüfen die Datenbank-Suiten.
+  it('belegt das Feld mit Prozentwert oder Wortlaut vor', () => {
+    expect(ownershipShareText({ ownershipPct: '33.30', shareNote: null })).toBe('33,3');
+    expect(ownershipShareText({ ownershipPct: '25', shareNote: '1/3' })).toBe('25');
+    expect(ownershipShareText({ ownershipPct: null, shareNote: ' 1/3 ' })).toBe('1/3');
+    expect(ownershipShareText({ ownershipPct: null, shareNote: null })).toBe('');
   });
 
   it('zeigt Notizen der Kanzlei nicht als Anteil', () => {
     const notes = 'Treuhand geprüft';
     expect(ownershipShareNote(notes)).toBeNull();
-    expect(ownershipShareText({ ownershipPct: null, notes })).toBe('');
-    expect(ownershipShareText({ ownershipPct: null, notes: `${notes}\nAnteil: 1/3` })).toBe('1/3');
-  });
-
-  it('ersetzt nur die Anteilsangabe und behält die übrigen Notizen', () => {
-    expect(withOwnershipShareNote(null, null)).toBeNull();
-    expect(withOwnershipShareNote('Treuhand geprüft', 'Anteil: 1/3')).toBe(
-      'Treuhand geprüft\nAnteil: 1/3',
-    );
-    expect(withOwnershipShareNote('Treuhand geprüft\nAnteil: 1/3', 'Anteil: 1/2')).toBe(
-      'Treuhand geprüft\nAnteil: 1/2',
-    );
-    expect(withOwnershipShareNote('Anteil: 1/3', null)).toBeNull();
+    expect(ownershipShareNote(null)).toBeNull();
+    expect(ownershipShareNote(`${notes}\nAnteil: 1/3`)).toBe('1/3');
   });
 });

@@ -1,5 +1,5 @@
 // =============================================================================
-// kk-tcms-s11 Punkt 4 (TCMS-AKTEUR-001, MAIL-OUTBOX-001): eine Regel für den
+// TCMS-AKTEUR-001, MAIL-OUTBOX-001: eine Regel für den
 // aktiven Portalzugang eines Mandantenkontakts – die Web-App adressiert
 // Freigaben nur danach, der Zustell-Worker stellt nur danach zu. Reine
 // Funktion; die Anwendung gegen PostgreSQL belegen namen-personen-db.test.ts

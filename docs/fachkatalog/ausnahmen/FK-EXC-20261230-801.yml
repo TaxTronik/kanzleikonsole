@@ -1,0 +1,46 @@
+id: FK-EXC-20261230-801
+date: '2026-12-30'
+paths:
+  - apps/web/src/app/portal/(protected)/inbox/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/calendar/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/_data.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/bwa/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/bwa/plans/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/cockpit-blocks.tsx
+  - apps/web/src/app/staff/(protected)/forms/submissions/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/inbox/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/invoices/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/payroll/page.tsx
+  - apps/web/src/app/staff/(protected)/requests/[id]/page.tsx
+  - apps/web/src/components/client-assistance/assistance-page.tsx
+  - apps/web/src/server/client-assistance/snapshot.ts
+  - apps/web/src/server/fibu/taxone/__tests__/fragen-ohne-verlauf.test.tsx
+  - apps/web/src/server/fibu/taxone/__tests__/fragen.test.ts
+  - apps/web/src/server/fibu/taxone/__tests__/rueckfragen-db.test.ts
+  - apps/web/src/server/fibu/taxone/fragen.ts
+  - apps/web/src/server/inbox/queries.ts
+rule_ids:
+  - ABSENCE-CALENDAR-001
+  - ACCESS-CLIENT-MODE-001
+  - ACCESS-TENANT-RLS-001
+  - BWA-PROJECTION-001
+  - CLIENT-ASSISTANCE-001
+  - FIBU-AKTEUR-001
+  - FIBU-DIENST-001
+  - FIBU-NACHWEIS-001
+  - FORM-SCHEMA-SNAPSHOT-001
+  - INV-ARCHIVE-EINVOICE-001
+  - PAYROLL-INTAKE-001
+  - PORTAL-INBOX-SUBMISSION-001
+  - REMINDER-TICKET-001
+  - REQ-INTERNAL-COMMENT-001
+reason: >-
+  Listen mit Einträgen aus dem Portal laden höchstens die neuesten Zeilen und nennen die Gesamtzahl
+  (ACCESS-TENANT-RLS-001). Statuswechsel, Berechtigungen, Berechnungen und gespeicherte Nachweise
+  bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/__tests__/portalmengen-db.test.tsx
+  - apps/web/src/server/fibu/taxone/__tests__/rueckfragen-db.test.ts
+  - apps/web/src/server/client-assistance/__tests__/snapshot.test.ts
+  - apps/web/src/server/inbox/__tests__/queries.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

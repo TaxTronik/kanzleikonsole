@@ -31,15 +31,21 @@ einschließlich `-d`; Ausgaben werden angezeigt, während der Rückgabewert alle
 der Exitcode ist. Image-Referenzen werden als Argument übergeben, ohne sie durch
 eine zusätzliche Shell auszuwerten.
 
-Seit S-01 verbinden app und worker als `taxtronik_owner`, der Restore-Drill des
-Workers als `taxtronik_drill`. Der Launcher erzeugt dafür
-`TAXTRONIK_OWNER_PASSWORD` und `TAXTRONIK_DRILL_PASSWORD`, startet Postgres
+Kanzlei und Mandantenportal starten als zwei Container (`app` auf Port 3000, `portal`
+auf Port 3001). Fehlt `PORTAL_PUBLIC_URL`, setzt der Launcher
+`https://127.0.0.1:3001`: `localhost` und `127.0.0.1` sind für Browser verschiedene
+Hosts, die Cookies bleiben damit getrennt.
+
+Die Kanzlei verbindet als `taxtronik_app`, das Portal als `taxtronik_portal`, der
+Worker zusätzlich als `taxtronik_owner` und sein Restore-Drill als `taxtronik_drill`.
+Der Launcher erzeugt dafür `TAXTRONIK_PORTAL_PASSWORD`, `TAXTRONIK_OWNER_PASSWORD`
+und `TAXTRONIK_DRILL_PASSWORD`, startet Postgres
 vorab und führt das idempotente Init-Skript (`infra/scripts/postgres-init.sh`)
-im Container erneut aus, damit auch ein bestehendes Volume beide Rollen
+im Container erneut aus, damit auch ein bestehendes Volume alle Rollen
 erhält. Die Grants vergibt danach der `migrate`-Service. Manuelle Abnahme auf
 Windows: zweiter Start mit vorhandenem Volume, danach meldet
-`docker exec taxtronik-postgres psql -U taxtronik -d taxtronik -c "\du"` beide
-Rollen ohne Superuser-Attribut, und der Login funktioniert.
+`docker exec taxtronik-postgres psql -U taxtronik -d taxtronik -c "\du"` diese
+Rollen ohne Superuser-Attribut, und die Anmeldung an beiden Adressen funktioniert.
 
 Die Regressionstests laufen ohne Docker-Zugriff mit simulierten Befehlen. Der
 Reset-Test kopiert das Setup in ein eigenes temporäres Verzeichnis und prüft

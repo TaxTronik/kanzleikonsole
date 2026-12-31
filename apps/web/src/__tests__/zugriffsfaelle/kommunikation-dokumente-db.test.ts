@@ -55,7 +55,7 @@ const zielOrdner = async (k: Kanzlei) => {
   };
 };
 
-/** Sammelaktion: Der einzige Eintrag der Auswahl ist wegen des Mandanten abgelehnt. */
+/** Sammelaktion: Der einzige Eintrag der Auswahl ist abgelehnt, ohne den Mandanten zu nennen. */
 const abgelehntMit =
   (meldung: RegExp) =>
   (antwort: unknown): void =>
@@ -64,7 +64,9 @@ const abgelehntMit =
       done: 0,
       rejected: [{ id: expect.any(String), error: expect.stringMatching(meldung) }],
     });
-const abgelehnt = abgelehntMit(/^Kein Zugriff auf diesen Mandanten\.$/);
+const abgelehnt = abgelehntMit(
+  /^Dokument (?:oder Version )?nicht gefunden(?: oder .*gelöscht)?\.$/,
+);
 
 pruefeZugriff('Dokumente und Ordner', [
   fall(softDeleteDocumentsAction)({
@@ -135,7 +137,7 @@ pruefeZugriff('Dokumente und Ordner', [
     variante: 'fremder Zielordner',
     vorbereiten: zielOrdner,
     fremderMandant: true,
-    abweisung: /Kein Zugriff auf diesen Mandanten|Ordner gehört zu einem anderen Mandanten/,
+    abweisung: /^(?:Dokument|Ordner) nicht gefunden\.$/,
     angaben: (_k, { quelle, ziel }, clientId) => [
       { documentId: quelle[clientId]!.documentId, folderId: ziel },
     ],
@@ -144,9 +146,7 @@ pruefeZugriff('Dokumente und Ordner', [
     variante: 'Dokument',
     vorbereiten: zielOrdner,
     fremderMandant: true,
-    abweisung: abgelehntMit(
-      /Kein Zugriff auf diesen Mandanten|Ordner gehört zu einem anderen Mandanten/,
-    ),
+    abweisung: abgelehntMit(/^(?:Dokument|Ordner) nicht gefunden\.$/),
     angaben: (_k, { quelle, ziel }, clientId) => [
       { documentIds: [quelle[clientId]!.documentId], folderIds: [], targetFolderId: ziel },
     ],
@@ -155,9 +155,7 @@ pruefeZugriff('Dokumente und Ordner', [
     variante: 'Ordner',
     vorbereiten: zielOrdner,
     fremderMandant: true,
-    abweisung: abgelehntMit(
-      /Kein Zugriff auf diesen Mandanten|Verschieben über Mandanten-\/Bereichsgrenzen nicht erlaubt/,
-    ),
+    abweisung: abgelehntMit(/^(?:Ordner|Zielordner) nicht gefunden\.$/),
     angaben: (_k, { quelle, ziel }, clientId) => [
       { documentIds: [], folderIds: [quelle[clientId]!.folderId], targetFolderId: ziel },
     ],

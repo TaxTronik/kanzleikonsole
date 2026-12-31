@@ -8,7 +8,7 @@
 // workerId` mit Startzeitpunkt und Zeitpunkt der Meldung; der Schlüssel läuft
 // nach sieben Tagen ab. /staff/admin/jobs liest daraus den Stand
 // (server/health/worker-lebenszeichen.ts). Im Wert stehen nur Zeitpunkte, in der
-// Kennung nur Host und Prozessnummer.
+// Kennung nur Host und Prozessnummer. `WORKER_LEBENSZEICHEN.aktiv` schreibt anstoesse.ts.
 // =============================================================================
 
 import { hostname } from 'node:os';

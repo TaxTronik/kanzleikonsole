@@ -1,20 +1,20 @@
-// Fachkatalog: ACCESS-TENANT-RLS-001, ACCESS-CLIENT-MODE-001, POA-SIGNING-CONFIRMATION-001,
+// Fachkatalog: ACCESS-TENANT-RLS-001, ACCESS-CLIENT-MODE-001,
 // ACCESS-NOTIFICATION-RECIPIENT-001, PORTAL-INBOX-SUBMISSION-001, DOC-PORTAL-SHARING-001,
 // TCMS-AKTEUR-001, TCMS-NACHWEIS-001, FIBU-NACHWEIS-001
 //
 // Was ein Kontakt von Personen, Einstellungen und Dokumenten der Kanzlei erfährt und welche
-// Zeilen er sperrt, gegen PostgreSQL mit der App-Rolle. Die Probe nimmt ihm alle Rechte,
-// die kein Portalweg braucht; übrig bleiben die Funktionen.
+// Zeilen er sperrt, gegen PostgreSQL mit der Portalrolle. Was ihr
+// verschlossen ist, erfährt er nur über die Funktionen.
+import { mitGesetztemAkteur } from '@taxtronik/db/testing/portalprozess';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { openPortalFixture } from '@taxtronik/db/testing/gwg-fixture';
-import { portalprobeAn, portalprobeAus } from '@taxtronik/db/testing/portalrechte';
-import { prisma, prismaOwner as owner, withTenantContext, type TxClient } from '@taxtronik/db';
+import { prisma, withTenantContext, type TxClient } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { isModeTenantModuleEnabled } from '@taxtronik/db/tenant-modules';
 import { readTenantSettingValue } from '@taxtronik/db/tenant-settings';
-import { buildPoaSigningSnapshot } from '@/server/poa/signing-snapshot';
 import { portalResponsibleStaffTx, portalStaffNamesTx, portalStaffOptionsTx } from '../staff';
 
 type Person = 'admin' | 'betreuung' | 'steuer' | 'fachlich' | 'ehemals' | 'pruefer';
@@ -26,19 +26,16 @@ dbSuite('Enge Funktionen für das Portal', () => {
   let tenantId = '';
   let clientId = '';
   let contactId = '';
-  let kollegin = '';
-  let fremderKontakt = '';
   let fremdePerson = '';
-  let poaId = '';
 
-  const alsKontakt = <T>(work: (tx: TxClient) => Promise<T>, actorId = contactId) =>
-    withTenantContext({ tenantId, actorId, actorType: 'CLIENT_CONTACT' }, work);
-  const rufe = (sql: string, actorId = contactId) =>
-    alsKontakt((tx) => tx.$queryRawUnsafe<Array<Record<string, unknown>>>(sql), actorId);
+  const alsKontakt = <T>(work: (tx: TxClient) => Promise<T>) =>
+    withTenantContext({ tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' }, work);
+  const rufe = (sql: string) =>
+    alsKontakt((tx) => tx.$queryRawUnsafe<Array<Record<string, unknown>>>(sql));
 
   beforeAll(async () => {
     const [rolle] = await prisma.$queryRaw<Array<{ name: string }>>`SELECT current_user AS name`;
-    expect(rolle?.name).toBe('taxtronik_app');
+    expect(rolle?.name).toBe('taxtronik_portal');
     const kanzlei = async (name: string) =>
       (await owner.tenant.create({ data: { slug: `eng-${randomUUID()}`, name } })).id;
     const mitarbeiter = async (tenant: string, fullName: string, daten: object = {}) =>
@@ -86,7 +83,6 @@ dbSuite('Enge Funktionen für das Portal', () => {
     });
     clientId = await mandant(tenantId, person.admin);
     contactId = await kontakt(tenantId, clientId);
-    kollegin = await kontakt(tenantId, clientId);
     for (const [staffId, role] of [
       [person.betreuung, 'HAUPTBEARBEITER'],
       [person.steuer, 'BERUFSTRAEGER'],
@@ -114,8 +110,8 @@ dbSuite('Enge Funktionen für das Portal', () => {
           versions: {
             create: {
               versionNo: 1,
-              storageKey: `probe/${randomUUID()}`,
-              storageBucket: 'quarantine',
+              storageKey: `tenants/${tenantId}/none/${randomUUID()}`,
+              storageBucket: 'general',
               sha256: Buffer.alloc(32, 7),
               sizeBytes: 10n,
               createdById: person.admin,
@@ -126,51 +122,26 @@ dbSuite('Enge Funktionen für das Portal', () => {
       });
     dokument.freigegeben = (await neuesDokument('Freigegeben', new Date())).id;
     dokument.intern = (await neuesDokument('Intern', null)).id;
-    const vollmacht = await neuesDokument('Vollmacht', null);
-    dokument.vollmacht = vollmacht.id;
-    const inhalt = {
-      subject: 'Vollmacht',
-      scope: '',
-      signerName: 'Max Beispiel',
-      signerEmail: 'max.beispiel@example.test',
-      validFrom: new Date('2026-01-01T00:00:00Z'),
-      validUntil: null,
-    };
-    const { id: versionId, sha256 } = vollmacht.versions[0]!;
-    poaId = (
-      await owner.powerOfAttorney.create({
-        data: {
-          ...inhalt,
-          tenantId,
-          clientId,
-          signerContactId: contactId,
-          documentId: vollmacht.id,
-          createdByStaff: person.admin,
-        },
-      })
-    ).id;
-    const versand = buildPoaSigningSnapshot({
-      ...inhalt,
-      document: { documentId: vollmacht.id, versionId, sha256 },
-    });
-    await owner.powerOfAttorney.update({
-      where: { id: poaId },
+    dokument.vollmacht = (await neuesDokument('Vollmacht', null)).id;
+    await owner.powerOfAttorney.create({
       data: {
-        status: 'SENT',
-        signingContentSnapshot: versand.serialized,
-        signingContentSha256: Uint8Array.from(versand.sha256),
-        signingDocumentVersionId: versionId,
+        subject: 'Vollmacht',
+        scope: '',
+        signerName: 'Max Beispiel',
+        signerEmail: 'max.beispiel@example.test',
+        validFrom: new Date('2026-01-01T00:00:00Z'),
+        tenantId,
+        clientId,
+        documentId: dokument.vollmacht,
+        createdByStaff: person.admin,
       },
     });
 
     const fremd = await kanzlei('Kanzlei Fremd');
     fremdePerson = await mitarbeiter(fremd, 'Gerda Probe', leitung);
-    fremderKontakt = await kontakt(fremd, await mandant(fremd, fremdePerson));
-    await portalprobeAn();
   });
 
   afterAll(async () => {
-    await portalprobeAus();
     await Promise.all([owner.$disconnect(), prisma.$disconnect()]);
   });
 
@@ -189,7 +160,10 @@ dbSuite('Enge Funktionen für das Portal', () => {
       'form_template',
       'form_field',
     ])
-      expect(await rufe(`SELECT count(*)::int AS n FROM ${tabelle}`), tabelle).toEqual([{ n: 0 }]);
+      await dbAbgewiesen(rufe(`SELECT count(*)::int AS n FROM ${tabelle}`), {
+        sqlState: '42501',
+        meldung: `permission denied for table ${tabelle}`,
+      });
   });
 
   it('nennt zu Kennungen nur Anzeigenamen der eigenen Kanzlei', async () => {
@@ -246,25 +220,22 @@ dbSuite('Enge Funktionen für das Portal', () => {
     await dbAbgewiesen(lies('smtp'), { sqlState: '42501' });
   });
 
-  it('nennt die Fassung zur Unterschrift nur dem Unterzeichner', async () => {
-    const fassung = `SELECT document_id, encode(sha256, 'hex') AS hash
-      FROM app.poa_signing_version('${poaId}'::uuid)`;
-    expect(await rufe(fassung)).toEqual([
-      { document_id: dokument.vollmacht, hash: '07'.repeat(32) },
-    ]);
-    expect(await rufe(fassung, kollegin)).toEqual([]);
-    expect(await rufe(fassung, fremderKontakt)).toEqual([]);
-    // Das Dokument selbst bleibt dem Unterzeichner verborgen.
-    expect(await alsKontakt((tx) => tx.document.count({ where: { id: dokument.vollmacht } }))).toBe(
-      0,
-    );
-  });
-
-  it('sagt zu eigenen Dokumenten, ob sie eine Vollmacht sind', async () => {
+  it('sagt zu freigegebenen eigenen Dokumenten, ob sie eine Vollmacht sind', async () => {
     const istVollmacht = async (id: string) =>
       (await rufe(`SELECT app.portal_document_is_poa('${id}'::uuid) AS ja`))[0]!.ja;
+    expect(await istVollmacht(dokument.vollmacht)).toBe(false);
+    await owner.document.update({
+      where: { id: dokument.vollmacht },
+      data: { sharedWithClientAt: new Date() },
+    });
     expect(await istVollmacht(dokument.vollmacht)).toBe(true);
     expect(await istVollmacht(dokument.freigegeben)).toBe(false);
+    // Übergabeakten öffnet kein Kontakt, auch nicht nach einer Freigabe.
+    await owner.document.update({
+      where: { id: dokument.vollmacht },
+      data: { hasMandateArtifact: true },
+    });
+    expect(await istVollmacht(dokument.vollmacht)).toBe(false);
   });
 
   /** Ob eine zweite Verbindung die Zeile ohne Warten ändern könnte, während `sperre` gilt. */
@@ -288,7 +259,9 @@ dbSuite('Enge Funktionen für das Portal', () => {
     expect(await gesperrt(sperre(dokument.freigegeben), 'document', dokument.intern)).toBe(false);
     // Ohne Änderungsrecht liefert die Zeilensperre des Kontakts still keine Zeile.
     expect(
-      await rufe(`SELECT id FROM document WHERE id = '${dokument.freigegeben}'::uuid FOR SHARE`),
+      await rufe(
+        `SELECT id FROM public.document WHERE id = '${dokument.freigegeben}'::uuid FOR SHARE`,
+      ),
     ).toEqual([]);
   });
 
@@ -316,11 +289,6 @@ dbSuite('Enge Funktionen für das Portal', () => {
       await owner.client.update({ where: { id: clientId }, data: { mandateEndedAt: null } });
       await owner.clientContact.update({ where: { id: contactId }, data: { active: false } });
       await abgewiesen();
-      // Der Signaturlink bleibt gültig und braucht Modulschalter und Fassung.
-      expect(await alsKontakt((tx) => isModeTenantModuleEnabled(tx, tenantId, 'poa'))).toBe(false);
-      expect(await rufe(`SELECT id FROM app.poa_signing_version('${poaId}'::uuid)`)).toHaveLength(
-        1,
-      );
     } finally {
       await owner.client.update({ where: { id: clientId }, data: { mandateEndedAt: null } });
       await owner.clientContact.update({ where: { id: contactId }, data: { active: true } });
@@ -339,7 +307,7 @@ dbSuite('Enge Funktionen für das Portal', () => {
       meldung: 'Empfänger nur zum eigenen Mandanten',
     });
     await dbAbgewiesen(
-      withTenantContext({ tenantId, actorId: person.admin, actorType: 'STAFF' }, (tx) =>
+      mitGesetztemAkteur({ tenantId, actorId: person.admin, actorType: 'STAFF' }, (tx) =>
         tx.$queryRawUnsafe(empfaenger(clientId)),
       ),
       { sqlState: '42501', meldung: 'Kein aktiver Portalkontakt im Kontext' },
@@ -347,7 +315,7 @@ dbSuite('Enge Funktionen für das Portal', () => {
   });
 
   // Die Owner-Rolle ruft auf, was die App-Rolle aufruft (owner-role-privileges.test.ts).
-  it('lässt die Funktionen nur App- und Owner-Rolle aufrufen, Hilfsfunktionen niemanden', async () => {
+  it('lässt die Funktionen nur die drei Anmelderollen aufrufen, Hilfsfunktionen niemanden', async () => {
     const rechte = await owner.$queryRaw<Array<{ name: string; rollen: string }>>`
       SELECT p.proname::text AS name,
              COALESCE(string_agg(CASE WHEN recht.grantee = 0 THEN 'PUBLIC'
@@ -359,7 +327,7 @@ dbSuite('Enge Funktionen für das Portal', () => {
        WHERE p.pronamespace = 'app'::regnamespace
          AND (p.proname ~ '^portal_(eigener|profile|inbox_recipients|staff|responsible|settings|lock|document_is)'
               OR p.proname IN ('client_event_recipients', 'client_management_recipients',
-                               'poa_signing_version', 'audit_chain_head'))
+                               'audit_record'))
        GROUP BY p.oid, p.proname
        ORDER BY p.proname`;
     expect(rechte.filter((r) => r.rollen === '').map((r) => r.name)).toEqual([
@@ -367,8 +335,8 @@ dbSuite('Enge Funktionen für das Portal', () => {
       'portal_eigener_mandant',
     ]);
     expect(new Set(rechte.map((r) => r.rollen))).toEqual(
-      new Set(['', 'taxtronik_app taxtronik_owner']),
+      new Set(['', 'taxtronik_app taxtronik_owner taxtronik_portal']),
     );
-    expect(rechte).toHaveLength(16);
+    expect(rechte).toHaveLength(15);
   });
 });

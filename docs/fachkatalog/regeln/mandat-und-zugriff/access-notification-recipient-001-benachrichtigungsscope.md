@@ -87,6 +87,7 @@ code_refs:
   - packages/db/prisma/migrations/20261222102003_notification_read_path/migration.sql
   - packages/db/prisma/migrations/20261222114001_form_submission_portal_notification/migration.sql
   - packages/db/prisma/migrations/20261222114003_poa_signed_recipient_fallback/migration.sql
+  - packages/db/prisma/migrations/20261231220200_vollmacht_unterschrift_im_portal/migration.sql
   - packages/db/prisma/migrations/20261222127000_notification_read_per_person/migration.sql
   - packages/db/prisma/migrations/20261228120000_workflow_vorleistung_benennen/migration.sql
   - packages/db/prisma/migrations/20261228180000_pruefkonten_und_suchpfad/migration.sql
@@ -99,18 +100,17 @@ code_refs:
   - apps/web/src/server/notifications/client-recipients.ts
   - apps/web/src/server/requests/client-response.ts
   - apps/web/src/server/requests/response-hints.ts
-  - apps/web/src/app/staff/(protected)/poa/sign-actions.ts
   - apps/web/src/app/portal/(protected)/appointments/actions.ts
   - apps/web/src/app/portal/(protected)/forms/[id]/actions.ts
   - apps/web/src/app/portal/(protected)/stammdaten/actions.ts
   - apps/web/src/app/portal/(protected)/stammdaten/tax-actions.ts
-  - apps/web/src/server/gwg-onboarding/submission-transaction.ts
   - apps/worker/src/portal-inbox-mail-claims.ts
   - apps/worker/src/notify.ts
   - apps/worker/src/jobs/invoice-overdue-check.ts
-  - apps/web/src/server/auth/magic-link.ts
+  - apps/worker/src/jobs/login-link.ts
   - apps/web/src/server/reminders/service.ts
-  - apps/web/src/server/fibu/taxone/benachrichtigung.ts
+  - apps/worker/src/jobs/taxone-rueckfrage.ts
+  - packages/db/src/inbox-staff.ts
   - packages/mail/src/outbox-relevance.ts
   - packages/mail/src/outbox-hint.ts
   - packages/db/prisma/migrations/20261228160800_zugriff_weiterer_personen/migration.sql
@@ -121,6 +121,14 @@ code_refs:
   - packages/db/prisma/sql/functions/app.interaction_notification_recipients(uuid).sql
   - apps/web/src/server/inbox/portal-mutations.ts
   - apps/web/src/app/portal/(protected)/interactions/actions.ts
+  - packages/db/prisma/migrations/20261231210400_gwg_gast_einreichung/migration.sql
+  - packages/db/prisma/sql/functions/app.gwg_guest_notify_submission(public.gwg_onboarding_invite,text).sql
+  - packages/db/prisma/migrations/20261230234600_auskunft_nur_zugaengliches/migration.sql
+  - apps/web/src/lib/notification-feed.ts
+  - packages/db/prisma/migrations/20261231310000_gespeicherte_adressen/migration.sql
+  - apps/worker/src/jobs/upload-abschluss.ts
+  - packages/db/prisma/migrations/20261231380000_hinweis_abgewiesene_datei/migration.sql
+  - apps/web/src/lib/domain-labels.ts
 test_refs:
   - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/abhaengigkeit-gesperrt-db.test.tsx
   - apps/web/src/server/n8n/__tests__/research-result-db.test.ts
@@ -137,10 +145,10 @@ test_refs:
   - apps/e2e/tests/12-accessibility.spec.ts
   - packages/db/src/__tests__/notification-client-scope-migration.test.ts
   - packages/db/src/__tests__/notification-client-scope-rls.test.ts
+  - packages/db/src/__tests__/interne-adresse.test.ts
   - packages/db/src/__tests__/notification-write-only-forward.test.ts
   - packages/db/src/__tests__/notification-staff-write-path.test.ts
   - packages/db/src/__tests__/pruefkonten-zugriff.test.ts
-  - packages/db/src/__tests__/policies-je-anweisung.test.ts
   - packages/db/src/__tests__/rls-resource-uuid-lookup.test.ts
   - apps/web/src/server/notifications/__tests__/staff-producers-db.test.ts
   - apps/web/src/server/notifications/__tests__/portal-producers-db.test.ts
@@ -150,6 +158,7 @@ test_refs:
   - apps/web/src/server/notifications/__tests__/broadcast-read-db.test.ts
   - apps/web/src/server/gwg/__tests__/services-db.test.ts
   - apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts
+  - apps/web/src/server/poa/__tests__/signing-link-db.test.ts
   - packages/db/src/__tests__/workflow-dependencies.test.ts
   - packages/db/src/__tests__/portal-inbox-rls.test.ts
   - apps/web/src/server/inbox/__tests__/client-notification.test.ts
@@ -159,13 +168,23 @@ test_refs:
   - apps/worker/src/jobs/__tests__/invoice-overdue-check.test.ts
   - apps/web/src/__tests__/personenlisten-nur-personal.test.ts
   - apps/web/src/server/db/__tests__/nur-personal-db.test.ts
-  - apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts
+  - apps/worker/src/jobs/__tests__/taxone-rueckfrage.test.ts
+  - apps/worker/src/jobs/__tests__/taxone-rueckfrage-db.test.ts
+  - apps/worker/src/jobs/__tests__/login-link-db.test.ts
   - apps/web/src/server/fibu/taxone/__tests__/rueckfragen-db.test.ts
   - packages/mail/src/__tests__/outbox-relevance.test.ts
   - packages/mail/src/__tests__/outbox-hint-db.test.ts
   - apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts
   - apps/web/src/server/inbox/__tests__/portal-flow-db.test.ts
   - apps/web/src/__tests__/regelgleichstand-db.test.ts
+  - packages/db/src/__tests__/gwg-gasteinreichung.test.ts
+  - packages/db/src/__tests__/angriff-personal-funktionen.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-funktionen.test.ts
+  - apps/web/src/lib/__tests__/notification-feed.test.ts
+  - apps/web/src/__tests__/zugriffsfaelle/angriff-personal-db.test.ts
+  - packages/db/src/__tests__/adressen-zufall.test.ts
+  - packages/db/src/__tests__/auskunft-gegen-policy.test.ts
+  - apps/worker/src/jobs/__tests__/upload-abschluss-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/development/module/zugriffsschutz.md
@@ -229,6 +248,7 @@ Kommunikationskanäle außerhalb des Notification-Modells.
 | Gewünschte oder anlegende Person fällt aus     | Zuständige, sonst ADMIN/PARTNER, sonst alle Berechtigten benachrichtigen  | kein Ereignis ohne Empfänger         |
 | Portal-Inbox-Aktivität wird gemeldet           | Titel, Link, Ressource und Empfänger serverseitig ableiten                | keine Portal-Freitexte einschleusen  |
 | Ein Kontakt löst einen Hinweis aus             | Empfänger bestimmt die Datenbank; er erfährt nur deren Kennungen          | kein Leserecht auf Personen, Rollen  |
+| Worker weist eine Datei aus dem Portal ab      | dieselben Empfänger wie bei der Einreichung, ohne Dateinamen              | keine Portal-Freitexte einschleusen  |
 | Reminder wird erzeugt                          | Fachzeile sperren und Status, Empfängeraktivität sowie Zugriff neu prüfen | Race- und Zuständigkeitskontrolle    |
 | Kandidat ist ein Prüferkonto (F6)              | nie Empfänger, auch bei internen Wiedervorlagen ohne Mandant              | Prüfer sind keine Kanzleipersonen    |
 
@@ -351,6 +371,17 @@ Portalpfad nicht wieder öffnen. Die neue Migration ändert ausschließlich dies
 INSERT-Policy. Historische Migrationsdateien, die validierende Portal-Funktion,
 ihre Ereignisliste sowie SELECT-, UPDATE- und DELETE-Rechte bleiben unverändert.
 
+Weist der Worker eine Datei aus dem Portal ab, meldet er `UPLOAD_REJECTED` (ungeprüfter Entwurf, 30. Dezember 2026). Zuerst geht der Hinweis an die Person, die den Vorgang führt: wer die
+Anforderung gestellt oder den Lohnvorgang angelegt hat oder dem Verlauf der Mandantenpost
+zugewiesen ist. Fällt sie aus oder ist die Anforderung automatisch entstanden, folgen die
+Zuständigen, ADMIN/PARTNER und zuletzt alle Berechtigten. Diese Reihenfolge steht für App und
+Worker in `packages/db/src/client-notification-recipients.ts`. Der Hinweis führt zu dem Vorgang
+und nennt den Mandanten, aber keinen Dateinamen, denn den bestimmt der Mandant. Gehört die
+Datei zu einer Nachricht auf eine Anforderung, hängt er an ihr, gehört sie zu einem Formular, an
+diesem, wie der Hinweis auf die Antwort selbst. Er ist erledigt, sobald die Kanzlei die Anforderung
+schließt oder wieder öffnet oder das Formular prüft. Mehrere abgewiesene Dateien desselben Formulars
+ergeben einen Hinweis.
+
 Der Erinnerungslauf richtet mandantenbezogene Wiedervorlagen und überfällige
 Pendelordner an aktive, für den Mandanten berechtigte ADMIN- und
 PARTNER-Konten, wenn kein Zugewiesener oder Ersteller mehr berechtigt ist.
@@ -364,7 +395,7 @@ kein Clientfilter greift, nehmen der Erinnerungslauf (`reminders-daily.ts`) und
 der persönliche Benachrichtigungsmodus der Wiedervorlagen
 (`server/reminders/service.ts`) die Bedingung `NUR_PERSONAL` selbst auf. Ebenso
 wählt der Hinweis zu einem nicht zugestellten Login-Link
-(`server/auth/magic-link.ts`) seine Empfänger nur unter Personen der Kanzlei.
+(`apps/worker/src/jobs/login-link.ts`) seine Empfänger nur unter Personen der Kanzlei.
 Seit dem 28. Dezember 2026 verlangen auch die Datenbankfunktionen die Kontoart `STAFF`,
 die Empfänger der Mandantenpost, der Rückmeldungen und wieder geöffneter Vorleistungen
 bestimmen oder über das Lesen eines Hinweises entscheiden (Befund SP-01).
@@ -450,18 +481,61 @@ zugewiesene Person, sonst an die Hauptbearbeiter, jeweils mit dem Recht für Man
 an ADMIN/PARTNER. Zuvor blieb ein Ereignis ohne Empfänger, wenn der Mandant keine
 Zuständigen hatte, und Hinweise gingen an ausgeschiedene Personen.
 
+Ungeprüfter Entwurf (29. Dezember 2026): Zur Selbstauskunft wählt
+`app.gwg_guest_notify_submission` die Empfänger, weil der Gast mit Einladungslink kein Kontakt
+ist. Sie gehen an die berechtigten Zuständigen, sonst an ADMIN/PARTNER, sonst an alle
+Berechtigten. Reihenfolge und Text sind unverändert; der Gast erfährt nicht, wer benachrichtigt
+wurde.
+
 Ein abgegebenes Formular hängt als Ressource `form_submission` am Mandanten und
 steht mit `REQUEST_RESPONDED` in der Positivliste. Der Hinweis nennt nur den Titel
 des Formulars oder der verknüpften Anforderung. Eine noch ungelesene Rückfrage zur
 selben Anforderung verdrängt ihn nicht. Erledigt wird er mit der Prüfung, mit der
-Rückgabe zur Ergänzung oder wenn die Kanzlei die Anforderung schließt.
+Rückgabe zur Ergänzung oder wenn die Kanzlei die Anforderung schließt oder wieder öffnet.
+
+### Was ein Hinweis verrät und wohin er führt (Nachtrag 29. Dezember 2026)
+
+Ungeprüfter Entwurf. `app.notification_resource_scope` und `app.upsert_staff_notification`
+unterscheiden für die auslösende Person nicht mehr, ob es den Vorgang nicht gibt oder ob er zu
+einem gesperrten Mandanten, einer Lohnunterlage oder einer Übergabeakte ohne Zugriff gehört.
+Seit dem 30. Dezember 2026 gilt das auch für Dokumente vertraulicher Analysen, interne
+Wiedervorlagen, Analysen ohne Mandant, Abwesenheiten, Urlaubsanträge und Nachrichtenverläufe: Die
+Funktion fragt je Art, was die Policy der Tabelle fragt. Ein Kontakt kennt dort nur
+Terminanfrage, Anforderung, Formular und Stammdatenänderung des eigenen Mandanten.
+
+`app.risk_research_notification_visible` antwortet einer Person der Kanzlei nur zu ihr selbst
+und nur, wenn sie den Mandanten der Analyse öffnen darf; ohne Mandant ist es die Leitung. Ein
+Rechercheeingang ohne Auftrag, Markierung und Ablage bleibt ein Hinweis an die ganze Kanzlei.
+Die Prüfung mit frei gewählter Person (`app.risk_research_result_visible_to_staff`) ist für die
+Anwendung nicht ausführbar.
+
+Ein Kontakt gibt nur Adressen der Kanzleioberfläche an (`/staff/…`), und die Anzeige lässt bei
+jedem Hinweis eine andere Adresse weg (`server/notifications/latest.ts`). Seit dem 30. Dezember
+2026 gilt dafür eine Regel in Datenbank (`app.interne_adresse`) und Anwendung
+(`@taxtronik/db/interne-adresse`): Der Pfad enthält keine Rückstriche, Steuerzeichen, leeren
+Segmente oder Punktsegmente, auch nicht einfach oder doppelt kodiert, weil der Browser sie erst
+beim Öffnen auflöst. Sie gilt als Bedingung der Tabelle für jeden Hinweis, für Lesezeichen (dort
+sind auch Quellen im Netz erlaubt), für den Kanzlei-Link eines Versandauftrags und für das
+Rücksprungziel eines Anmeldelinks. Hinweise und Lesezeichen mit anderer Adresse haben bei der
+Umstellung ihren Link verloren, der Text bleibt. Erledigen kann ein
+Kontakt nur den Hinweis zu einer zurückgezogenen Terminanfrage seines Mandanten; die Zeit setzt die
+Datenbank. Zu einer offenen oder entschiedenen Anfrage scheitert der Aufruf. Zurückziehen kann jeder
+Kontakt des Mandanten, auch die Anfrage eines anderen; ob das so bleiben soll, ist von der Kanzlei
+noch zu bestätigen. Bis dahin ließ sich über die
+Datenbankfunktion jede Warnung zum eigenen Mandanten als gelesen markieren, auch zu Fristen,
+Bescheiden, Vollmachten und Rechnungen.
+
+Ob die E-Mail zu einer Kanzleiantwort im Nachrichtenfach schon versandt ist, steht im
+Prüfprotokoll. Weil dort alle Mitarbeitenden Einträge anlegen dürfen, zählen für den Versand nur
+Einträge des Systems, der antwortenden Person und derer, die den Mandanten öffnen dürfen
+(`server/inbox/client-notification.ts`, `portal-inbox-mail-claims.ts`).
 
 ### E-Mail an die Betreuung zu einer Rückfrage (Nachtrag 18. Dezember 2026, E3)
 
 Ungeprüfter Entwurf (Freigabe E3.1, Befund K-T01; `MAIL-OUTBOX-001`). Empfänger sind die Personen
 mit einer Zuständigkeit (`ClientResponsibility`, alle Rollen) für den Mandanten, aktiv, nur
 Personen der Kanzlei (`NUR_PERSONAL`) und gefiltert mit `filterStaffAccessClientTx` (aktueller
-Zugriff). Der Systemkontext liest dafür Personen und Zuständigkeiten, der Inhalt ist neutral (Name
+Zugriff). Bestimmt werden sie im Worker, nicht im Portal; der Inhalt ist neutral (Name
 der Person und Link). Vor jedem Versand prüft die Aktualitätsprüfung Person, Kontoart, Adresse und
 Zugriff erneut.
 
@@ -472,7 +546,8 @@ zusätzlich an aktive ADMIN/PARTNER mit Zugriff; ohne Zuständige wie bisher nur
 erfuhr die Leitung nichts, wenn die Zuständigen nicht antworten konnten. Das Recht prüft dieselbe
 Funktion wie der Hinweis in der Glocke (`eligibleInboxStaffIdsTx`). Dort geht er an den
 Hauptbearbeiter mit dem Recht, sonst an ADMIN/PARTNER; wer das Recht nicht hat, bekommt keinen, weil
-sein Link in das Postfach führt (`benachrichtigung.test.ts`, `rueckfragen-db.test.ts`).
+sein Link in das Postfach führt (`taxone-rueckfrage.test.ts`,
+`taxone-rueckfrage-db.test.ts`, `rueckfragen-db.test.ts`).
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -507,8 +582,10 @@ ist derzeit absichtlich auf `APPOINTMENT_REQUESTED`, `REQUEST_RESPONDED`,
 `CLIENT_MASTER_CHANGE_REQUEST`, `GWG_ONBOARDING_SUBMITTED` und `POA_SIGNED` mit
 ihren jeweils festen Ressourcentypen begrenzt (`REQUEST_RESPONDED`: Anforderung oder
 abgegebenes Formular); ein neuer Portal-Producer braucht
-eine bewusste Migration und einen DB-Nachweis. `POA_SIGNED` ist an die eigene
-unterschriebene Vollmacht und die Person gebunden, die sie angelegt hat. Nur wenn
+eine bewusste Migration und einen DB-Nachweis. Seit dem 29. Dezember 2026 (ungeprüfter Entwurf)
+schreibt den Hinweis `POA_SIGNED` der Abschluss der Unterschrift selbst
+(`app.poa_signing_notify`), in derselben Reihenfolge der Empfänger. In der Positivliste steht der
+Typ weiterhin: an die eigene unterschriebene Vollmacht und die Person gebunden, die sie angelegt hat. Nur wenn
 diese inaktiv oder ohne Zugriff ist, nimmt die Datenbank eine andere berechtigte
 Person oder den kanzleiweiten Hinweis an. Allein dieser Typ setzt keinen aktiven
 Portalzugang voraus
@@ -527,6 +604,8 @@ Gate. Damit bleibt die ältere Positivliste unverändert geschlossen.
 - Müssen E-Mail- und n8n-Pfade dieselbe aktuelle Revalidierung verwenden?
 - Welche Freitextdaten sind in Titel und Body zulässig?
 - Soll die auslösende Person erfahren, dass eine empfangende Person mangels Zugriff keinen Hinweis erhält?
+- Darf ein Kontakt die offene Terminanfrage eines anderen Kontakts desselben Mandanten zurückziehen?
+  Heute darf er es; der Hinweis an die Kanzlei gilt damit als erledigt.
 
 ## Technische Nachweise
 
@@ -552,6 +631,10 @@ während der validierende Portal-Upsert idempotent funktioniert. Portal-Lesen,
 erhalten. Strukturtests sichern außerdem die abschließende Migrationsreihenfolge
 und die unveränderte Policy aus dem write-only Portalpfad. Diese Regression
 deckt die konkrete Merge-Reihenfolge ab, nicht das gesamte Producer-Inventar.
+
+`interne-adresse.test.ts` vergleicht die Regel für Adressen in Datenbank und Anwendung an über
+1.700 Schreibweisen, löst jede angenommene wie ein Browser auf und versucht andere in Hinweis
+und Lesezeichen.
 
 `client-notification-db.test.ts` belegt gegen PostgreSQL mit den echten Triggern
 den Hinweis und den Journaleintrag nach einer Ablehnung durch den Mailserver, das

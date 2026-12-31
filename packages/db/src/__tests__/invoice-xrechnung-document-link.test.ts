@@ -227,7 +227,7 @@ describeWithDatabase('XRechnung-FK unter echter Owner- und App-Rolle', () => {
           data: { xrechnungDocumentId: foreignTenantDocumentId },
         }),
       ),
-      /Foreign key constraint|Archivgrenze/,
+      'Verweis invoice.xrechnung_document_id nicht vorhanden oder ohne Zugriff.',
     );
 
     let releaseMutation!: () => void;

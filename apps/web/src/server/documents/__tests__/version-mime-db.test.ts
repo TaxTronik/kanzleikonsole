@@ -1,9 +1,10 @@
 // Fachkatalog: DOC-VERSION-IMMUTABILITY-001
 // Fachkatalog: DOC-PORTAL-SHARING-001
 //
-// Dateityp und Dateiname durchgehend gegen PostgreSQL als taxtronik_app: Upload,
+// Dateityp und Dateiname durchgehend gegen PostgreSQL als taxtronik_app und taxtronik_portal: Upload,
 // neue Version und jede Auslieferung laufen über die echten Routen. Ersetzt sind
 // Sitzung, Rate-Limit, n8n, Logger und der Object Store.
+import { portalmodul } from '@taxtronik/db/testing/zwei-prozesse';
 import { createHash } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { strToU8, unzipSync, zipSync } from 'fflate';
@@ -19,6 +20,7 @@ import { memoryObjects, putMemoryObject } from './memory-object-store';
 
 const h = vi.hoisted(() => ({ staff: null as unknown, portal: null as unknown }));
 
+vi.mock('@/app/api/portal/documents/[id]/download/route', (laden) => portalmodul(laden));
 vi.mock('@/server/auth/staff', () => ({
   staffAuth: async () => h.staff,
   fibuAuditorAuth: async () => null,
@@ -35,7 +37,8 @@ vi.mock('@taxtronik/storage', async (importOriginal) =>
   (await import('./memory-object-store')).memoryStorageModule(await importOriginal()),
 );
 
-import { prisma, prismaOwner as owner, withSystemContext, withTenantContext } from '@taxtronik/db';
+import { prisma, withSystemContext, withTenantContext } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { titleFromFileName } from '@/lib/document-file-name';
 import { listExtractableDocuments } from '@/server/risk/queries';

@@ -58,9 +58,10 @@ import { env } from '@taxtronik/config';
 import { createPostgresAdapter } from '@taxtronik/db/prisma-adapter';
 import { pgConnArgs, pgRestoreArgs } from '@taxtronik/db/pg-tools';
 import { fmtBytes } from '@/lib/fmt';
-import { prismaOwner } from '@/server/db/prisma-owner';
+import { prismaOwner } from '@taxtronik/db/owner-client';
 import {
   applyCanonicalRoleSettings,
+  settleRestoredRoles,
   assertRestoreRolesPresent,
   assertRestoreTargetSecurity,
 } from '@taxtronik/db/restore-security';
@@ -684,6 +685,7 @@ async function applyRoleSettingsBeforeRestore(targetUrl: string): Promise<void> 
   const applied = await applyCanonicalRoleSettings(
     targetUrl,
     (url) => new PrismaClient({ adapter: createPostgresAdapter(url) }),
+    (text) => process.stdout.write(`  ${text}\n`),
   );
   process.stdout.write(
     applied.length > 0
@@ -721,11 +723,9 @@ async function restoreIntoEmpty(
   await applyRoleSettingsBeforeRestore(targetUrl);
   process.stdout.write(`Spiele in DB ein …\n`);
   await runPgRestore(path, targetUrl);
-  await assertRestoreTargetSecurity(
-    targetUrl,
-    (url) => new PrismaClient({ adapter: createPostgresAdapter(url) }),
-    options.consequence,
-  );
+  const client = (url: string) => new PrismaClient({ adapter: createPostgresAdapter(url) });
+  await settleRestoredRoles(targetUrl, client);
+  await assertRestoreTargetSecurity(targetUrl, client, options.consequence);
   await holdOutgoing(targetUrl);
   if (options.smokeTest) await smokeTest(targetUrl);
 }
@@ -761,7 +761,7 @@ async function restoreIntoTarget(path: string, targetUrl: string, args: CliArgs)
         'Bitte erneut mit --confirm-overwrite aufrufen, wenn das gewollt ist.',
     );
   }
-  // Nur --production-target stoppt App, Worker und n8n und sperrt den Start bis
+  // Nur --production-target stoppt Kanzlei, Portal, Worker und n8n und sperrt den Start bis
   // zum passenden Release. Sonst tauschte der Restore ihnen die Datenbank aus.
   const productionUrl = process.env['DATABASE_URL'];
   if (!empty && args.targetUrl && productionUrl && isSameDatabase(args.targetUrl, productionUrl)) {
@@ -827,7 +827,7 @@ export async function main(argv: string[]): Promise<void> {
 
   if (args.productionTarget && process.env['TAXTRONIK_PRODUCTION_RESTORE_QUIESCED'] !== '1') {
     throw new Error(
-      '--production-target darf nur über `./taxtronik restore` nach verifiziertem Stop von App, Worker und n8n ausgeführt werden.',
+      '--production-target darf nur über `./taxtronik restore` nach verifiziertem Stop von Kanzlei, Portal, Worker und n8n ausgeführt werden.',
     );
   }
 
@@ -836,8 +836,8 @@ export async function main(argv: string[]): Promise<void> {
     throw new Error('DATABASE_URL fehlt für das explizit gewählte --production-target.');
   }
 
-  // ACLs/REVOKEs sind Teil des Backups: taxtronik_app und (S-01) taxtronik_owner
-  // muessen vor pg_restore mit sicheren Attributen existieren (B6).
+  // ACLs/REVOKEs sind Teil des Backups: taxtronik_app, taxtronik_owner (S-01) und
+  // taxtronik_portal muessen vor pg_restore mit sicheren Attributen existieren (B6).
   await assertRestoreRolesPresent(
     targetUrl,
     (url) => new PrismaClient({ adapter: createPostgresAdapter(url) }),
@@ -855,7 +855,7 @@ export async function main(argv: string[]): Promise<void> {
 
   if (args.productionTarget) {
     process.stdout.write(
-      '\nPRODUKTIONS-RESTORE ABGESCHLOSSEN — App, Worker und n8n bleiben absichtlich gestoppt.\n' +
+      '\nPRODUKTIONS-RESTORE ABGESCHLOSSEN — Kanzlei, Portal, Worker und n8n bleiben absichtlich gestoppt.\n' +
         '  1. Audit-Chain, RLS/Rollen und Migrationsstand prüfen.\n' +
         '  2. Den zum Backup passenden signierten Release-Vertrag aktivieren.\n' +
         '  3. Erst danach Dienste starten und Login-/Modul-Smoke durchführen.\n' +

@@ -14,7 +14,6 @@ const h = vi.hoisted(() => ({
   headers: new Headers(),
   findFirst: vi.fn(),
   update: vi.fn(),
-  transaction: vi.fn(),
   queryRaw: vi.fn(),
   compare: vi.fn(),
   verifyTotp: vi.fn(),
@@ -63,6 +62,7 @@ vi.mock('@taxtronik/config', () => ({
     TRUST_PROXY_REQUIRED: true,
   },
 }));
+vi.mock('../anti-timing', () => ({ antiTimingDelay: async () => {} }));
 vi.mock('../totp', () => ({
   decryptTotpSecret: () => 'secret',
   verifyTotpCode: h.verifyTotp,
@@ -99,13 +99,12 @@ vi.mock('@/server/redis', () => ({
     },
   }),
 }));
-vi.mock('@/server/db/prisma-owner', () => ({
-  prismaOwner: {
-    tenant: { findFirst: async () => ({ id: 'tenant-1' }) },
-    staffUser: { findFirst: h.findFirst, update: h.update },
-    $transaction: h.transaction,
-  },
-}));
+vi.mock('@taxtronik/db/tenant-context', async () =>
+  (await import('./anmelde-kontext')).anmeldeKontext({
+    tx: { staffUser: { findFirst: h.findFirst, update: h.update }, $queryRaw: h.queryRaw },
+    konto: h.findFirst,
+  }),
+);
 
 import { probeHash } from '@/__tests__/probe-hash';
 import { checkPasswordAction } from '@/app/staff/(auth)/login/actions';
@@ -169,11 +168,7 @@ beforeEach(() => {
   counters.clear();
   distinctIps.clear();
   h.tickets.clear();
-  // Die Frage nach Konten mit altem Hash (startsWith) beantwortet das Konto selbst: nein.
-  h.findFirst.mockImplementation(
-    async ({ where }: { where: { passwordHash?: string | { startsWith: string } } }) =>
-      typeof where.passwordHash === 'object' ? null : structuredClone(account),
-  );
+  h.findFirst.mockImplementation(async () => structuredClone(account));
   h.update.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
     const { failedLoginCount, ...rest } = data;
     Object.assign(account, rest);
@@ -181,9 +176,6 @@ beforeEach(() => {
     else if (failedLoginCount) account.failedLoginCount += 1;
     return structuredClone(account);
   });
-  h.transaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
-    fn({ staffUser: { update: h.update }, $queryRaw: h.queryRaw }),
-  );
   h.queryRaw.mockImplementation(async () => [{ totp_backup_codes: [...account.totpBackupCodes] }]);
   h.compare.mockImplementation(
     async (plain: string, hashed: string) => hashed === probeHash(plain),

@@ -295,7 +295,8 @@ export function fmtAppointmentSlot(value: string, format: (instant: Date) => str
   return instant ? format(instant) : 'Ungültige Ortszeit';
 }
 
-const wallClockBerlinFormatter = new Intl.DateTimeFormat('en-US', {
+// sv-SE liefert bereits `YYYY-MM-DD HH:MM`; das Zerlegen in Teile dauert mehr als doppelt so lange.
+const wallClockBerlinFormatter = new Intl.DateTimeFormat('sv-SE', {
   timeZone: TIME_ZONE,
   hourCycle: 'h23',
   year: 'numeric',
@@ -311,12 +312,8 @@ const wallClockBerlinFormatter = new Intl.DateTimeFormat('en-US', {
  * `<input type="datetime-local">` — unabhängig von der Zeitzone des Browsers.
  */
 export function berlinWallClock(d: Date): string {
-  const p = Object.fromEntries(
-    wallClockBerlinFormatter.formatToParts(d).map((x) => [x.type, x.value]),
-  );
   // Manche ICU-Stände formatieren Mitternacht trotz h23 als '24'.
-  const hour = p.hour === '24' ? '00' : p.hour;
-  return `${p.year}-${p.month}-${p.day}T${hour}:${p.minute}`;
+  return wallClockBerlinFormatter.format(d).replace(' ', 'T').replace('T24:', 'T00:');
 }
 
 /** `12.05.2026, 14:35 Uhr` in Europe/Berlin: Zeitangabe in abgelegten Nachweisen. */

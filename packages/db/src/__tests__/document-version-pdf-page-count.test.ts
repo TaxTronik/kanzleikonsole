@@ -51,7 +51,7 @@ function evidenceWithVersion(pdfPageCount: number | null) {
       data: {
         documentId: document.id,
         versionNo: 1,
-        storageBucket: 'taxtronik-gwg',
+        storageBucket: 'gwg',
         storageKey: `tenants/${tenantId}/gwg/${randomUUID()}.bin`,
         storageVersionId: 'storage-version-1',
         sha256: new Uint8Array(32),

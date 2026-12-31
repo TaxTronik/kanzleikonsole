@@ -14,7 +14,6 @@ const ROUTES = [
   'overdue-requests',
   'request-detail',
   'request-inbound',
-  'research-result',
 ] as const;
 
 async function freshModule() {
@@ -51,8 +50,8 @@ describe('Deprecation-Signal der Legacy-n8n-Callbacks', () => {
   });
 
   it('meldet nach einem Neustart erneut', async () => {
-    (await freshModule()).reportLegacyN8nCallbackUse('research-result');
-    (await freshModule()).reportLegacyN8nCallbackUse('research-result');
+    (await freshModule()).reportLegacyN8nCallbackUse('request-inbound');
+    (await freshModule()).reportLegacyN8nCallbackUse('request-inbound');
 
     expect(warnMock).toHaveBeenCalledTimes(2);
   });

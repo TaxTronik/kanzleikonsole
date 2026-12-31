@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   issueEmployeeInvite: vi.fn(),
   payrollGuard: vi.fn(),
   persistPayrollFile: vi.fn(),
+  persistPortalPayrollFile: vi.fn(),
   writeLimit: vi.fn(),
 }));
 
@@ -25,17 +26,21 @@ vi.mock('@/server/auth/rbac', () => ({ assertClientAccessTx: vi.fn() }));
 vi.mock('@/server/rate-limit', () => ({ checkPortalWriteLimit: h.writeLimit }));
 vi.mock('@/server/payroll/export', () => ({ createPayrollExport: vi.fn() }));
 vi.mock('@/server/payroll/service', () => ({
-  createPayroll: h.createPayroll,
   saveEmployer: h.saveEmployer,
   issueEmployeeInvite: h.issueEmployeeInvite,
+  payrollGuard: h.payrollGuard,
+}));
+vi.mock('@/server/payroll/staff-service', () => ({
+  createPayroll: h.createPayroll,
+  discardPayrollUpload: vi.fn(),
   reviewPayroll: vi.fn(),
   confirmPayrollNumbers: vi.fn(),
   recordImmediateRegistration: vi.fn(),
   checkDatevGate: vi.fn(),
-  payrollGuard: h.payrollGuard,
 }));
 vi.mock('@/server/payroll/storage', () => ({
   persistPayrollFile: h.persistPayrollFile,
+  persistPortalPayrollFile: h.persistPortalPayrollFile,
   PayrollUploadError: class PayrollUploadError extends Error {
     constructor(
       readonly pendingId: string,
@@ -183,7 +188,7 @@ describe('Lohn-Actions des Arbeitgebers über portalAction', () => {
   });
 
   it('zählt jede Aktion genau einmal gegen das Schreiblimit', async () => {
-    h.persistPayrollFile.mockResolvedValue({ filename: 'nachweis.pdf' });
+    h.persistPortalPayrollFile.mockResolvedValue({ filename: 'nachweis.pdf' });
     const upload = new FormData();
     upload.set('id', '6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f');
     for (const run of [

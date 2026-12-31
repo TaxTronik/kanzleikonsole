@@ -430,7 +430,7 @@ Aktive Regeln im Fachbereich: 26
 - Fachprüfung: **Ungeprüfter Entwurf**
 - Umsetzung: **Umgesetzt und getestet**
 - Geltung: nicht eingegrenzt
-- Kurzfassung: Anwendungszugriffe auf Tenantdaten laufen in einer Transaktion mit gesetztem Tenant-, Akteur- und Akteurtyp-Kontext. PostgreSQL erzwingt auf den erfassten Tabellen Row-Level-Security auch für den Tabellenowner der App-Rolle. Die Schicht ist ein technischer Backstop gegen Cross-Tenant-Zugriffe, kein Ersatz für Objektberechtigungen innerhalb einer Kanzlei.
+- Kurzfassung: Anwendungszugriffe auf Tenantdaten laufen in einer Transaktion mit gesetztem Tenant-, Akteur- und Akteurtyp-Kontext. PostgreSQL erzwingt auf den erfassten Tabellen Row-Level-Security auch für den Tabellenowner der App-Rolle. Die Schicht ist ein technischer Backstop gegen Cross-Tenant-Zugriffe. Innerhalb der Kanzlei trennt sie bei Personal, Leitung und Kanzleidaten zusätzlich nach Person und Rolle; sonst ersetzt sie keine Objektberechtigungen.
 
 ### [APPT-BERLIN-WALLCLOCK-001 — Kanzleitermine und Terminwünsche in Berliner Ortszeit erfassen](regeln/mandat-und-zugriff/appt-berlin-wallclock-001-berliner-terminzeiten.md)
 

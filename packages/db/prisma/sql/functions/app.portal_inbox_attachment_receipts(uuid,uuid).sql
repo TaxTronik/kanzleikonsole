@@ -1,5 +1,5 @@
 CREATE OR REPLACE FUNCTION app.portal_inbox_attachment_receipts(p_tenant_id uuid, p_thread_id uuid)
- RETURNS TABLE(attachment_id uuid, message_id uuid, original_name text, mime_type text, size_bytes bigint, decision public.portal_inbox_attachment_decision, rejection_reason text, decided_at timestamp with time zone, download_allowed boolean)
+ RETURNS TABLE(attachment_id uuid, message_id uuid, original_name text, mime_type text, size_bytes bigint, decision public.portal_inbox_attachment_decision, rejection_reason text, decided_at timestamp with time zone, download_allowed boolean, scan_status public.portal_inbox_attachment_scan_status)
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
  SET search_path TO 'pg_catalog', 'pg_temp'
@@ -34,6 +34,8 @@ BEGIN
              THEN attachment.rejection_reason::TEXT ELSE NULL END,
            attachment.decided_at,
            attachment.decision IN ('PENDING_REVIEW', 'ACCEPTED')
+             AND attachment.scan_status = 'CLEAN',
+           attachment.scan_status
       FROM public.portal_inbox_attachment attachment
       JOIN public.portal_inbox_upload_batch batch
         ON batch.id = attachment.batch_id
@@ -47,8 +49,6 @@ BEGIN
        AND attachment.client_id = thread_client_id
        AND message.thread_id = p_thread_id
        AND batch.status = 'CONSUMED'
-       AND attachment.scan_status = 'CLEAN'
-       AND attachment.decision IN ('PENDING_REVIEW', 'ACCEPTED', 'REJECTED')
      ORDER BY message.created_at, attachment.position, attachment.id;
 END;
 $function$;

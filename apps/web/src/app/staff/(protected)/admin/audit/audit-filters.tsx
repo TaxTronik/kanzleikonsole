@@ -1,17 +1,10 @@
 import Link from 'next/link';
+import { RESSOURCENARTEN } from '@/server/audit/client-scope';
 import { AUDIT_CATEGORIES } from '@/server/audit/query';
 import { FilterForm } from '@/components/filter-form';
 import type { SearchParams, AuditPageQuery } from './audit-page-state';
 
-export function AuditFilters({
-  sp,
-  filters,
-  resourceTypeRows,
-}: {
-  sp: SearchParams;
-  filters: AuditPageQuery;
-  resourceTypeRows: { resourceType: string }[];
-}) {
+export function AuditFilters({ sp, filters }: { sp: SearchParams; filters: AuditPageQuery }) {
   return (
     <>
       {/* Filter */}
@@ -104,9 +97,9 @@ export function AuditFilters({
             defaultValue={sp.resourceType ?? ''}
           >
             <option value="">Alle</option>
-            {resourceTypeRows.map((r) => (
-              <option key={r.resourceType} value={r.resourceType}>
-                {r.resourceType}
+            {RESSOURCENARTEN.map((art) => (
+              <option key={art} value={art}>
+                {art}
               </option>
             ))}
           </select>

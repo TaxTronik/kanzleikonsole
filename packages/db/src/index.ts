@@ -3,7 +3,8 @@
 // =============================================================================
 
 export { prisma, type PrismaClient } from './client';
-export { prismaOwner } from './owner-client';
+// Der Owner-Client (BYPASSRLS) steht nur unter `@taxtronik/db/owner-client`: Wer den
+// Barrel importiert, baut keinen Pool mit umgangener Mandantentrennung auf.
 export {
   withTenantContext,
   withSystemContext,

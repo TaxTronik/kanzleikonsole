@@ -83,6 +83,8 @@ beforeEach(() => {
         immutable: true,
         sha256: new Uint8Array(SHA256),
         sizeBytes: BigInt(BYTES.length),
+        scanStatus: 'CLEAN',
+        scanCompletedAt: new Date(),
       },
     ],
   });
@@ -93,6 +95,25 @@ beforeEach(() => {
 });
 
 describe('Portal-Bescheiddokument: gebundene Fassung (R-05)', () => {
+  it.each([
+    ['PENDING', null],
+    ['CLEAN', null],
+    ['INFECTED', new Date()],
+    ['FAILED', new Date()],
+  ])(
+    'DOC-UPLOAD-JOURNAL-001: liefert bei Virenprüfung %s (Abschluss %s) nichts aus',
+    async (scanStatus, scanCompletedAt) => {
+      const document = await h.document();
+      h.document.mockResolvedValue({
+        ...document,
+        versions: [{ ...document.versions[0], scanStatus, scanCompletedAt }],
+      });
+      expect((await call()).status).toBe(404);
+      expect(h.send).not.toHaveBeenCalled();
+      expect(h.record).not.toHaveBeenCalled();
+    },
+  );
+
   it('liefert die geprüfte Fassung mit unveränderten Headern und einem Abrufnachweis', async () => {
     stored(BYTES);
 

@@ -1,7 +1,7 @@
 // taxone im Portal: Rechnung schreiben (F6, ADR 0016). Fachkatalog: FIBU-PORTAL-001
 import type { Metadata } from 'next';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite } from '@/server/fibu/portal-seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { finalizeDraft, findEditorCustomers, saveDraft } from '../../_aktionen/belege';
 import { saveCustomer } from '../../_aktionen/stammdaten';

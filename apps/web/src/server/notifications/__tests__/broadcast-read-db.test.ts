@@ -20,6 +20,7 @@ import {
   type NotificationUpsertInput,
 } from '@taxtronik/db/notification';
 import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 import { GET as readBell } from '@/app/api/staff/notifications/recent/route';
 import { markAllNotificationsReadAction, markNotificationReadByIdAction } from '../actions';
 
@@ -65,7 +66,8 @@ dbSuite('Kanzleiweite Hinweise je Person', () => {
   const READ = { open: [], read: ['Versand gescheitert'], unread: 0, latest: false };
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     const suffix = randomUUID();
     tenantId = (
       await owner.tenant.create({ data: { slug: `hinweis-${suffix}`, name: 'Kanzlei Beispiel' } })
@@ -85,8 +87,11 @@ dbSuite('Kanzleiweite Hinweise je Person', () => {
     annaId = await person('anna');
     maxId = await person('max');
     clientId = (
-      await owner.client.create({ data: { tenantId, kind: 'NATPERS', name: 'Anna Muster' } })
+      await owner.client.create({ data: { tenantId, kind: 'JURPERS', name: 'Muster GmbH' } })
     ).id;
+    // Ein Kontakt meldet nur, solange sein Mandant offen ist.
+    await createVerifiedLegalEntityGwgFixture(owner, { tenantId, clientId, verifiedBy: annaId });
+    await owner.client.update({ where: { id: clientId }, data: { allowActive: true } });
   });
 
   beforeEach(async () => {

@@ -27,6 +27,9 @@ implementation:
     Portalzugang haben. Die Abbildung (Kanzleileitung, zuständige
     Berufsträgerin, „nur meine Mandate“, Rechtsform des Ankers) ist durch
     Produktentscheidung bestätigt; die fachliche Freigabe steht aus.
+    Stand 29. Dezember 2026 (ungeprüfter Entwurf) – Der Dienst nimmt von einem
+    Schlüssel nur die Akteursarten an, für die er eingetragen ist: Kanzlei und
+    System von der Kanzlei, Mandantenkontakte vom Portal.
 sources:
   - kind: product_documentation
     citation: Anbindung des Tax-CMS, Abschnitt 4 (Akteursabbildung) und Abschnitt 7 (Oberflächen)
@@ -46,7 +49,10 @@ sources:
 code_refs:
   - apps/web/src/server/tcms/akteur.ts
   - apps/web/src/server/tcms/seite.ts
+  - apps/web/src/server/tcms/portal-seite.ts
+  - apps/web/src/server/tcms/seitenabruf.ts
   - apps/web/src/server/tcms/aktion.ts
+  - apps/web/src/server/tcms/portal-aktion.ts
   - apps/web/src/server/tcms/personen.ts
   - apps/web/src/server/tcms/kanzlei-personen.ts
   - apps/web/src/server/tcms/namen.ts
@@ -63,6 +69,8 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/kontrollen/actions.ts
   - apps/web/src/server/tcms/ereignisse/personen.ts
   - apps/web/src/server/tcms/route.ts
+  - apps/web/src/server/tcms/portal-route.ts
+  - apps/web/src/server/tcms/routenabruf.ts
   - packages/db/src/portal-zugang.ts
   - apps/web/src/components/tcms/empfaenger.ts
   - apps/web/src/components/tcms/risiken/detail.tsx
@@ -78,6 +86,7 @@ code_refs:
   - packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql
   - apps/web/src/server/portal/staff.ts
 test_refs:
+  - packages/tcms-client/src/__tests__/vertrag.contract.test.ts
   - apps/web/src/server/tcms/__tests__/seite.test.ts
   - apps/web/src/server/tcms/__tests__/aktion.test.ts
   - apps/web/src/server/tcms/__tests__/zustand.test.ts
@@ -170,6 +179,7 @@ Tax-CMS auf Grundlage der Bestätigung trifft (siehe TCMS-DIENST-001).
 | Empfänger einer Freigabe, Risikoakzeptanz, Kenntnisnahme oder Zielfreigabe (Code im Portal) | nur Kontakt genau dieses Mandanten mit aktivem Portalzugang (aktiv; Mandant zugelassen, nicht anonymisiert, Mandat nicht beendet; zustellbare Adresse; mindestens einmal angemeldet); sonst feste Meldung vor dem Dienstaufruf, in Auswahllisten gesperrt mit „ohne Portalzugang – kann nicht freigeben“ | Produktentscheidung (Rey Koxha, 21.10.2026); dieselbe Regel wie die Zustellung (MAIL-OUTBOX-001) |
 | Kontaktrolle für einen Kontakt ohne Portalzugang                                            | zulässig (Rolle im Tax-CMS), Hinweis in Kontakte & Rollen                                                                                                                                                                                                                                                | Produktentscheidung (Rey Koxha, 21.10.2026)                                                      |
 | Portfolio-Filter „nur meine Mandate“                                                        | Mandanten, bei denen die Person zuständige Berufsträgerin oder Hauptbearbeitung ist (`bt` oder `hb`)                                                                                                                                                                                                     | Produktentscheidung (Rey Koxha, 21.10.2026)                                                      |
+| Akteursart passt nicht zum Schlüssel des Prozesses                                          | der Dienst weist ab, bevor er etwas ändert (`ZUGANG_NICHT_ZUGELASSEN`)                                                                                                                                                                                                                                   | das Portal bestätigt nur Mandantenkontakte                                                       |
 
 ## Ausnahmen und Grenzfälle
 
@@ -198,14 +208,16 @@ fragen.
 
 `apps/web/src/server/tcms/akteur.ts` bildet die Bestätigung (Stufe 2).
 Seiten nutzen ausschließlich `tcmsMandantSeite`, `tcmsKanzleiSeite`,
-`tcmsAdminSeite` oder `tcmsPortalSeite` (`server/tcms/seite.ts`): Zugriffs-
+`tcmsAdminSeite` (`server/tcms/seite.ts`) oder `tcmsPortalSeite`
+(`server/tcms/portal-seite.ts`): Zugriffs-
 und Modulprüfung zuerst, dann in einer Tenant-Transaktion Aktivierung und
 Akteur. Lesezugriffe setzen Mandant, Akteur und Mandantenliste aus der Seite;
 eine Seite kann sie nicht überschreiben. Aktionen nutzen `tcmsKanzleiAktion`
-bzw. `tcmsPortalAktion` (`server/tcms/aktion.ts`) mit demselben Ablauf,
-Datei-Abrufe den Route-Einstieg `tcmsMandantRoute` bzw. `tcmsPortalRoute`
-(`server/tcms/route.ts`; Sitzung zuerst, Mandantenzugriff vor der
-Bestätigung). Seiten, Aktionen und Route-Handler lassen einen Endpunkt nur zu,
+(`server/tcms/aktion.ts`) bzw. `tcmsPortalAktion`
+(`server/tcms/portal-aktion.ts`) mit demselben Ablauf,
+Datei-Abrufe den Route-Einstieg `tcmsMandantRoute` (`server/tcms/route.ts`)
+bzw. `tcmsPortalRoute` (`server/tcms/portal-route.ts`; Sitzung zuerst,
+Mandantenzugriff vor der Bestätigung). Seiten, Aktionen und Route-Handler lassen einen Endpunkt nur zu,
 wenn dessen `akteure` im Register des Vertrags die Art der Fläche nennen
 (Kanzlei: `KANZLEI`, Portal: `MANDANT`). Die Web-App bestätigt nur Personen
 (KANZLEI, MANDANT); den Systemakteur bildet allein der Zustell-Worker
@@ -251,6 +263,12 @@ Ungeprüfter Entwurf (28. Dezember 2026): Ein Akteur ohne Mandantenbezug entsteh
 ausdrücklichem `mandantId: null`. Fehlt der Wert, wird er wie ein fremder Mandant behandelt
 und abgewiesen.
 
+Ungeprüfter Entwurf (29. Dezember 2026, von der Kanzlei noch zu bestätigen): Bis dahin durfte jeder
+Schlüssel der Konsole jede Akteursart bestätigen. Jetzt trägt der Dienst zu jedem Schlüssel den
+Aufrufer und die Akteursarten ein: `KANZLEI` und `SYSTEM` für die Kanzlei, `MANDANT` allein für das
+Portal. Wer nur den Schlüssel des Portals hat, kann sich damit nicht als Kanzleiperson oder
+Systemakteur ausgeben (`vertrag.contract.test.ts`, „Zugang je Aufrufer“).
+
 ## Bekannte Abweichungen und Grenzen
 
 Die Abbildungstabelle ist fachlich nicht freigegeben. Der Zustell-Worker ruft
@@ -260,6 +278,9 @@ Sitzung gibt es nicht. Alle Bereiche der Oberflächen (Programm und
 Dokumentation, Risiken, Kontrollen, Kalender, Prüfung, Länder,
 Durchführungen, Feststellungen, Arbeitskorb, Ereignisse, Portal, Audit) nutzen
 dieselben Helfer.
+
+Der Schlüssel des Portals ist nicht an einen Mandanten gebunden: Wer ihn hat, kann Kontakte jedes
+Mandanten bestätigen. Dagegen schützt nur, dass das Portal den Mandanten aus der Sitzung nimmt.
 
 ## Fachliche Prüffragen
 

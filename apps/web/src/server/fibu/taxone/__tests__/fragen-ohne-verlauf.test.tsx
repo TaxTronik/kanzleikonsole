@@ -27,11 +27,11 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/fragen',
 }));
 vi.mock('@/components/portal-page', () => ({ portalPage: (seite: unknown) => seite }));
-vi.mock('@/server/fibu/seite', () => ({
-  fibuPortalSeite: async () => h.seite,
-  fibuMandantSeite: async () => h.seite,
+vi.mock('@/server/fibu/portal-seite', () => ({ fibuPortalSeite: async () => h.seite }));
+vi.mock('@/server/fibu/seite', () => ({ fibuMandantSeite: async () => h.seite }));
+vi.mock('@/server/fibu/seitenabruf', () => ({
   fibuTenantLesen: (_seite: unknown, fn: (tx: unknown) => unknown) =>
-    fn({ portalInboxThread: { findMany: async () => h.verlaeufe } }),
+    fn({ $queryRaw: async () => h.verlaeufe.flat() }),
 }));
 vi.mock('@/server/settings/portal-features', () => ({
   readPortalFeaturesTx: async () => ({ clientInbox: h.fachAn }),
@@ -73,15 +73,20 @@ const beantwortet = {
   ref: { kind: 'inbound', id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', label: 'Beispielfirma' },
   answer: { text: '', at: '', by: 'Erika Beispiel' },
 };
-const verlauf = (id: string, frage: string, antwort?: string) => ({
-  id,
-  messages: [
-    { authorType: 'CLIENT_CONTACT', body: frage, createdAt: new Date('2026-12-22T10:00:00Z') },
-    ...(antwort === undefined
-      ? []
-      : [{ authorType: 'STAFF', body: antwort, createdAt: new Date('2026-12-23T10:00:00Z') }]),
-  ],
-});
+const verlauf = (threadId: string, frage: string, antwort?: string) => [
+  {
+    ...{ threadId, authorType: 'CLIENT_CONTACT', body: frage },
+    createdAt: new Date('2026-12-22T10:00:00Z'),
+  },
+  ...(antwort === undefined
+    ? []
+    : [
+        {
+          ...{ threadId, authorType: 'STAFF', body: antwort },
+          createdAt: new Date('2026-12-23T10:00:00Z'),
+        },
+      ]),
+];
 
 function portal() {
   h.seite = {

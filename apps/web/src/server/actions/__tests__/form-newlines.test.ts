@@ -38,20 +38,17 @@ vi.mock('@/server/workflows/year-end-return', () => ({
 }));
 vi.mock('@/server/client-assistance/service', () => ({
   saveAssistance: vi.fn(),
-  reviewAssistance: h.reviewAssistance,
   reimportAssistance: vi.fn(),
 }));
+vi.mock('@/server/client-assistance/review', () => ({ reviewAssistance: h.reviewAssistance }));
 vi.mock('@/server/client-assistance/outputs', () => ({ archiveAssistance: vi.fn() }));
 
 import { respondInteractionAction } from '@/app/portal/(protected)/interactions/actions';
 import { reviewAction } from '@/app/staff/(protected)/client-assistance/actions';
 import { inviteNoticeDecisionAction } from '@/app/staff/(protected)/interactions/actions';
 import { returnCampaignSubmissionAction } from '@/app/staff/(protected)/year-end/actions';
-import {
-  payrollAnswers,
-  recordImmediateRegistration,
-  reviewPayroll,
-} from '@/server/payroll/service';
+import { payrollAnswers } from '@/server/payroll/service';
+import { recordImmediateRegistration, reviewPayroll } from '@/server/payroll/staff-service';
 
 const ID = '11111111-1111-4111-8111-111111111111';
 

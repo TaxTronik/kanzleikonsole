@@ -79,9 +79,7 @@ export async function loadAbsenceCoverage(
   if (clientIds.length === 0) return [...absent.values()];
 
   // Offene Anforderungen dieser Mandanten — nur soweit der Aufrufer den Mandanten
-  // sehen darf (vertraulich-Flag / RESTRICTED). RLS trennt nur nach Tenant; ohne
-  // den Filter stünden Titel, Fälligkeit und Mandantenname gesperrter Mandanten
-  // in der Vertretungssicht.
+  // sehen darf (vertraulich-Flag / RESTRICTED).
   const clientAccess = await accessibleClientsWhereFor(tx, session);
   const requests = await tx.request.findMany({
     where: {

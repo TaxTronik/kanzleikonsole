@@ -20,9 +20,12 @@ import {
   alterRoleSettingStatement,
   applyCanonicalRoleSettings,
   CANONICAL_ROLE_SETTINGS,
+  RESET_DEFAULT_PRIVILEGES_STATEMENT,
   ROLE_SETTING_ROLES,
 } from '../restore-security';
 import { anwendungAbgewiesen } from '../testing/db-fehler';
+import { PORTALROLLE, rollenUrl } from '../testing/portalanmeldung';
+import { mitRollensperre } from '../testing/rollensperre';
 
 const MIGRATIONS = fileURLToPath(new URL('../../prisma/migrations/', import.meta.url));
 const INIT = fileURLToPath(new URL('../../prisma/init/', import.meta.url));
@@ -87,6 +90,30 @@ describe('Welle 15: kanonische Rolleneinstellungen = Migrationen', () => {
       expect(sql).toContain(`'${setting.value}'`);
       expect(ROLE_SETTING_ROLES).toContain(setting.role);
     }
+  });
+
+  it('setzt sie beim Abgleich der Rollen vor jedem Start unverändert neu', () => {
+    const skript = readFileSync(
+      new URL('../../../../scripts/ops/postgres.sh', import.meta.url),
+      'utf8',
+    );
+    const gesetzt = [
+      ...skript.matchAll(
+        /ALTER ROLE (\w+) IN DATABASE %I SET (\w+) = %L', current_database\(\), '([^']+)'/g,
+      ),
+    ];
+    expect(gesetzt.map(([, role, name, value]) => ({ role, name, value }))).toEqual(
+      CANONICAL_ROLE_SETTINGS.map(({ role, name, value }) => ({ role, name, value })),
+    );
+  });
+
+  // Wer die Einträge nicht entfernt, spielt sie mit jeder Sicherung wieder ein.
+  it('entfernt eigene Default-Privilegien der Dienstrollen im Abgleich und im Restore gleich', () => {
+    const skript = readFileSync(
+      new URL('../../../../scripts/ops/postgres.sh', import.meta.url),
+      'utf8',
+    );
+    expect(skript).toContain(`${RESET_DEFAULT_PRIVILEGES_STATEMENT};\nSQL\n`);
   });
 
   it('kennt außerhalb der Migrationen keine weitere Rolleneinstellung (Bootstrap)', () => {
@@ -171,36 +198,50 @@ describe('Welle 15: kanonische Rolleneinstellungen gegen echtes PostgreSQL', () 
       await expect(settingsOf(scratch)).resolves.toEqual([]);
 
       // Migrationsrolle: setzt genau den kanonischen Satz, zweiter Lauf ist No-op.
-      await expect(
-        applyCanonicalRoleSettings(withDatabase(url, scratch), writerFor),
-      ).resolves.toEqual(CANONICAL);
+      const gesetzt = await applyCanonicalRoleSettings(withDatabase(url, scratch), writerFor);
+      expect(gesetzt.sort()).toEqual(CANONICAL);
       await expect(settingsOf(scratch)).resolves.toEqual(CANONICAL);
       await expect(
         applyCanonicalRoleSettings(withDatabase(url, scratch), writerFor),
       ).resolves.toEqual([]);
 
-      // Wirkung: neue Verbindung der App-Rolle zur neuen Datenbank.
-      const app = new Client({ connectionString: withDatabase(appUrl, scratch) });
-      await app.connect();
-      try {
-        const { rows } = await app.query<{ lock: string }>(
-          "SELECT current_setting('lock_timeout') AS lock",
-        );
-        expect(rows[0]?.lock).toBe('5s');
-      } finally {
-        await app.end();
+      // Wirkung: neue Verbindung der App- und der Portalrolle zur neuen Datenbank.
+      for (const connection of [appUrl, rollenUrl(PORTALROLLE)]) {
+        const service = new Client({ connectionString: withDatabase(connection, scratch) });
+        await service.connect();
+        try {
+          const { rows } = await service.query<{ lock: string; temp: boolean }>(
+            `SELECT current_setting('lock_timeout') AS lock,
+                    has_database_privilege(current_database(), 'TEMPORARY') AS temp`,
+          );
+          // ACCESS-TENANT-RLS-001: PUBLIC verliert das Recht auch in der neuen Datenbank.
+          expect(rows[0]).toEqual({ lock: '5s', temp: false });
+        } finally {
+          await service.end();
+        }
       }
 
-      // Zusätzliche Einstellung einer Dienstrolle: kein stilles Entfernen.
+      // Zusätzliche Einstellung einer Dienstrolle: entfernt und gemeldet.
       await owner.$executeRawUnsafe(
         `ALTER ROLE taxtronik_owner IN DATABASE ${scratch} SET lock_timeout = '5s'`,
       );
-      await anwendungAbgewiesen(
-        applyCanonicalRoleSettings(withDatabase(url, scratch), writerFor),
-        /abweichend oder zusätzlich: taxtronik_owner lock_timeout=5s.*RESET <parameter>/s,
-      );
+      const gemeldet: string[] = [];
+      await mitRollensperre(async () => {
+        await owner.$executeRawUnsafe(`ALTER ROLE taxtronik_owner SET work_mem = '1MB'`);
+        await expect(
+          applyCanonicalRoleSettings(withDatabase(url, scratch), writerFor, (text) =>
+            gemeldet.push(text),
+          ),
+        ).resolves.toEqual([]);
+      });
+      expect(gemeldet).toEqual([
+        'Zusätzliche Rolleneinstellungen entfernt: taxtronik_owner lock_timeout=5s, taxtronik_owner work_mem=1MB',
+      ]);
+      await expect(settingsOf(scratch)).resolves.toEqual(CANONICAL);
     } finally {
-      await owner.$executeRawUnsafe(`DROP DATABASE IF EXISTS ${scratch} WITH (FORCE)`);
+      await mitRollensperre(() =>
+        owner.$executeRawUnsafe(`DROP DATABASE IF EXISTS ${scratch} WITH (FORCE)`),
+      );
     }
   }, 30_000);
 });

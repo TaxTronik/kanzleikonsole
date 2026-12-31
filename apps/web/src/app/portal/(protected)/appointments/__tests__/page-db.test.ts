@@ -1,9 +1,10 @@
 // Fachkatalog: APPT-CLIENT-VISIBILITY-001, ACCESS-TENANT-RLS-001
 //
-// Die Terminseite des Portals gegen PostgreSQL mit der App-Rolle im Kontext des
+// Die Terminseite des Portals gegen PostgreSQL mit der Portalrolle im Kontext des
 // Kontakts: Mandantentermine erscheinen, interne und private Termine desselben
 // Mandanten sowie Notizen nicht. Ersetzt sind nur Sitzung, Modulschalter und die
 // interaktiven Teile der Seite.
+import '@taxtronik/db/testing/portalprozess';
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
@@ -18,7 +19,7 @@ vi.mock('@/server/auth/staff', () => ({
   staffAuth: async () => null,
   fibuAuditorAuth: async () => null,
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn() }));
+vi.mock('@/server/settings/portal-module-page', () => ({ requirePortalModulePage: vi.fn() }));
 vi.mock('../request-form', () => ({ AppointmentRequestForm: () => null }));
 vi.mock('../cancel-request-button', () => ({ CancelRequestButton: () => null }));
 vi.mock('../ical-subscribe', () => ({ IcalSubscribe: () => null }));
@@ -35,7 +36,8 @@ dbSuite('Portal-Termine je Terminart', () => {
   let staffId = '';
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     const suffix = randomUUID();
     tenantId = (
       await owner.tenant.create({

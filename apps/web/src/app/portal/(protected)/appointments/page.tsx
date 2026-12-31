@@ -11,9 +11,10 @@ import { redirect } from 'next/navigation';
 import { CalendarDays, Check, Clock } from 'lucide-react';
 import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requirePortalModulePage } from '@/server/settings/portal-module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { loadOpenFirstPage, type ListParam } from '@/lib/list-page';
+import { wunschtermine } from '@/lib/wunschtermine';
 import { PORTAL_LIST_PAGE_SIZE } from '@/server/portal/list-query';
 import { portalStaffNamesTx, portalStaffOptionsTx } from '@/server/portal/staff';
 import { ListPageNav } from '@/components/offset-pagination';
@@ -46,7 +47,7 @@ async function PortalAppointmentsPage({
   const now = new Date();
   const session = await portalAuth();
   if (!session?.user) redirect(await loginPath('portal'));
-  await requireModulePage('portal', 'appointments');
+  await requirePortalModulePage('appointments');
 
   const { tenantId, contactId, clientId } = session.user;
   const features = await readPortalFeatures({
@@ -92,7 +93,16 @@ async function PortalAppointmentsPage({
                 ...range,
                 where,
                 orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-                include: {
+                select: {
+                  id: true,
+                  subject: true,
+                  preferredStaffId: true,
+                  proposedSlots: true,
+                  status: true,
+                  acceptedSlot: true,
+                  acceptedAppointmentId: true,
+                  rejectionReason: true,
+                  createdAt: true,
                   // C1: Stand des daraus entstandenen Termins (verschoben/abgesagt).
                   acceptedAppointment: { select: { status: true, startsAt: true } },
                 },
@@ -100,8 +110,7 @@ async function PortalAppointmentsPage({
           },
         ),
         portalStaffOptionsTx(tx),
-        // Eigener Kontakt: icalTokenVersion geht in den Feed-Token-HMAC ein
-        // (Einzelwiderruf, Audit 2026-06 Befund 3).
+        // Eigener Kontakt: icalTokenVersion geht in den Feed-Token-HMAC ein.
         tx.clientContact.findUnique({
           where: { id: contactId },
           select: { icalTokenVersion: true },
@@ -111,7 +120,10 @@ async function PortalAppointmentsPage({
         ...appointments.map((appointment) => appointment.ownerStaffId),
         ...requests.rows.map((request) => request.preferredStaffId),
       ]);
-      return { appointments, requests, staffList, contact, staffNames };
+      // Erst mit der Anzeige gilt die Adresse des Abos (ACCESS-TENANT-RLS-001).
+      const icalToken = signIcalToken(contactId, contact?.icalTokenVersion ?? 1);
+      await tx.$executeRaw`SELECT app.portal_calendar_register(${icalToken})`;
+      return { appointments, requests, staffList, icalToken, staffNames };
     },
     { isolationLevel: 'RepeatableRead' },
   );
@@ -128,9 +140,7 @@ async function PortalAppointmentsPage({
         </p>
       </div>
 
-      <IcalSubscribe
-        url={`${portalBaseUrl}/api/portal/ical/${signIcalToken(contactId, data.contact?.icalTokenVersion ?? 1)}`}
-      />
+      <IcalSubscribe url={`${portalBaseUrl}/api/portal/ical/${data.icalToken}`} />
 
       {features.appointmentRequests && (
         <div className="mb-6">
@@ -174,7 +184,7 @@ async function PortalAppointmentsPage({
         ) : (
           <ul className="divide-y divide-border-subtle">
             {data.requests.rows.map((r) => {
-              const slots = (r.proposedSlots as Array<{ startsAt: string; endsAt: string }>) ?? [];
+              const slots = wunschtermine(r.proposedSlots);
               const view = portalRequestView(r);
               return (
                 <li key={r.id} className="px-6 py-3">

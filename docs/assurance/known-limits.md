@@ -204,9 +204,10 @@ senden die Datei binär als `File` in FormData. Die Grenze je Upload-Art steht
 in `apps/web/src/lib/upload-limits.mjs`; daraus leitet `next.config.mjs` das
 Server-Action-Body-Limit ab (größte Art 25 MiB plus 1 MiB, also 26 MiB wie
 `client_max_body_size 26M` bzw. Traefik `maxRequestBodyBytes`). Next.js puffert
-diese Bodies vor der Action im Web-Prozess. Die Parallelitätsgrenzen des
-nginx-Beispiels gelten nur für die API-Upload-Routen, nicht für Server-Action-
-POSTs auf Seitenpfade.
+diese Bodies vor der Action im Web-Prozess. Die Parallelitätsgrenzen von
+nginx-Beispiel und Traefik gelten je Absender und für jeden Pfad; dahinter liest
+jeder Webprozess zwei Uploads zugleich ein (`MAX_GROSSE_ZUGLEICH`), weitere
+bleiben so lange beim Proxy.
 
 Weil `proxy.ts` vor allen Seiten und Routen läuft, hält Next.js den Body jeder
 Anfrage bis `experimental.proxyClientMaxBodySize` im Speicher, bevor
@@ -214,8 +215,17 @@ Anwendungscode ihn sieht, auch ohne Anmeldung. Der Wert liegt mit 27 MiB knapp
 über der größten eigenen Grenze: Darunter schnitte Next.js den Rest ohne Fehler
 ab, und die Route könnte das Überschreiten nicht melden. Danach gelten die
 Grenzen der einzelnen Einstiege, etwa 64 KiB für den Passwortschritt und die
-Auth.js-Endpunkte oder 10 MiB für n8n-Callbacks. Den Speicher je Anfrage begrenzt
-damit erst der Reverse Proxy.
+Auth.js-Endpunkte. Ohne Dateien sind es überall 2 MiB, auch für n8n-Callbacks.
+Ein Formular, das ein Browser ohne JavaScript sendet, darf samt Dateien 10 MiB
+groß sein, denn Next.js liest es am Stück; mit JavaScript gilt die Grenze der
+Upload-Art. Was eine einzelne Anfrage kosten darf, prüft der Webprozess vor
+Next.js (`apps/web/src/server/http/anfragepruefung.ts`). Wie viele zugleich
+ankommen und wie langsam, begrenzt erst der Reverse Proxy: Ohne ihn, oder mit
+einem, der die [Anforderungen](../operations/subdomain-trennung.md) nicht
+erfüllt, kann ein einzelner Absender einen Webprozess für alle anhalten. Wie viele
+Verbindungen eine Adresse aufbaut, begrenzt nur die
+[Firewall des Hosts](../operations/initial-deploy.md#verbindungen-je-adresse-in-der-firewall-begrenzen);
+der Assistent richtet sie nicht ein.
 
 ## 14. SMTP-Übergabe und Versandstatus sind keine gemeinsame Transaktion
 
@@ -228,8 +238,8 @@ Empfängerpostfach.
 
 ## 15. Fail-closed Session-Widerruf hat eine Redis-Verfügbarkeitsabhängigkeit
 
-Schreiben und Lesen des benutzerbezogenen Session-Widerrufszeitpunkts sind
-fail-closed. Bei Redis-Ausfall werden betroffene Sessionprüfungen abgelehnt und
+Schreiben und Lesen des benutzerbezogenen Session-Widerrufszeitpunkts des Personals sind
+fail-closed. Portalsitzungen führt PostgreSQL. Bei Redis-Ausfall werden betroffene Sessionprüfungen abgelehnt und
 Aktionen mit ausdrücklich benötigtem Redis-Widerruf nicht als erfolgreich
 gemeldet. Das verhindert die Nutzung eines Tokens ohne belastbare
 Widerrufsprüfung, kann aber Authentifizierung und bestehende Sitzungen bis zur

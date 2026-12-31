@@ -66,12 +66,13 @@ code_refs:
   - apps/web/src/app/staff/(protected)/dashboard/widgets/list-widgets.tsx
   - packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql
   - packages/db/prisma/sql/functions/app.portal_profiles().sql
+  - packages/db/prisma/migrations/20261231100050_portalsitzung/migration.sql
 test_refs:
   - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/calendar-dates.test.tsx
   - apps/web/src/app/api/portal/ical/[token]/__tests__/route.test.ts
   - apps/web/src/server/auth/__tests__/session-renewal.test.ts
-  - apps/web/src/server/auth/__tests__/portal-session-email.test.ts
-  - apps/web/src/server/auth/__tests__/portal-profiles.test.ts
+  - apps/web/src/server/auth/__tests__/portal-anmeldung-db.test.ts
+  - apps/web/src/server/auth/__tests__/portal-profiles-db.test.ts
   - apps/web/src/server/dsgvo/__tests__/client-retention.test.ts
   - apps/web/src/app/staff/(protected)/poa/__tests__/actions.test.ts
   - packages/db/src/__tests__/portal-inbox-rls.test.ts
@@ -86,7 +87,6 @@ test_refs:
   - apps/web/src/server/gwg-onboarding/__tests__/invite-binding.test.ts
   - apps/web/src/server/mandate-expansion/__tests__/service.test.ts
   - apps/web/src/app/staff/(protected)/dashboard/__tests__/gwg-expiring-widget-db.test.ts
-  - apps/web/src/server/auth/__tests__/portal-profiles-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/dsgvo-konzept.md
@@ -184,11 +184,11 @@ bezeichnet nach Übernahme um 00:00 UTC denselben Berliner Kalendertag.
 Die Übergabeseite zeigt auch ein über die Stammdatenaktion gesetztes Mandatsende
 mit seinem Berliner Kalendertag an.
 
-Auch bestehende, von Portal-Cookies unabhängige iCal-Abonnements prüfen
-`mandateEndedAt` vor jeder Datenabfrage. Ein beendetes Mandat erhält dieselbe
+Bestehende, von Portal-Cookies unabhängige iCal-Abonnements prüft
+`app.portal_calendar` in derselben Abfrage, die den Inhalt liefert. Ein beendetes Mandat erhält dieselbe
 404-Antwort wie ein ungültiges Token; Termine, Orte und Fristen werden nicht
-mehr geladen. Die Session-Erneuerung verwendet denselben Mandats-Guard wie
-der direkte Portalzugriff. Tests decken beide bisher getrennten Zugriffswege
+mehr geladen. Portalsitzungen beendet die Datenbank mit dem Mandatsende
+(`client_portal_sessions`, ACCESS-TENANT-RLS-001). Tests decken beide Zugriffswege
 mit weiterhin aktiven Kontakten und vorhandenen Tokens ab.
 
 `setMandateEndAction` ist ADMIN/PARTNER-beschränkt, prüft Mandantenzugriff und
@@ -258,6 +258,7 @@ und vorgemerkte Mails, `operations-db.test.ts` für die n8n-Abfragen,
 Widerruf und Sperre der GwG-Einladungen auf beiden Wegen zum Mandatsende.
 
 Die Portaltests belegen zusätzlich die Ablehnung vorhandener Sitzungen sowie
-die Einschränkung der Profil- und Magic-Link-Auswahl auf nicht beendete Mandate.
+die Einschränkung der Profil- und Magic-Link-Auswahl auf nicht beendete Mandate
+(`portal-anmeldung-db.test.ts`).
 `portal-profiles-db.test.ts` prüft gegen PostgreSQL, dass `app.portal_profiles` beendete
 und gesperrte Mandate weder anbietet noch als Ziel eines Wechsels annimmt.

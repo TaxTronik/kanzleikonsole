@@ -6,14 +6,17 @@
 // Fachkatalog: CLIENT-MANDATE-LIFECYCLE-001
 // Fachkatalog: CLIENT-OFFBOARDING-001
 // Fachkatalog: DOC-UPLOAD-JOURNAL-001
+// Fachkatalog: ACCESS-TENANT-RLS-001
 // Weg einer GwG-Einladung gegen PostgreSQL: ausstellen, öffnen, hochladen,
-// absenden und mit dem Mandat beenden. Es laufen die echten Actions als
-// taxtronik_app; nur Sitzung, Rate-Limit, Mailversand und Dateispeicher sind
-// ersetzt.
+// absenden und mit dem Mandat beenden. Es laufen die echten Actions, die der
+// Kanzlei als taxtronik_app, die des Mandanten als taxtronik_portal; nur Sitzung,
+// Rate-Limit, Mailversand und Dateispeicher sind ersetzt. Den Abschluss eines Uploads durch den
+// Worker stellt `schliesseUploadsAb` nach.
+import { imPortalprozess, portalmodul } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
-import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
+import { mitAdminVerbindung, ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import type { TxClient } from '@taxtronik/db';
 import type { StaffSession } from '@/server/auth/staff';
@@ -21,75 +24,52 @@ import type { StaffSession } from '@/server/auth/staff';
 const m = vi.hoisted(() => ({
   session: null as unknown,
   audit: vi.fn(),
+  logError: vi.fn(),
   putError: null as Error | null,
-  /** Läuft, während die Datei im Speicher abgelegt wird. */
+  /** Läuft, während die Datei im Eingang abgelegt wird. */
   duringPut: undefined as (() => Promise<void>) | undefined,
-  failFinalize: false,
-  failNotification: false,
+  /** Läuft, wenn das Portal den Worker anstößt. */
+  worker: undefined as (() => Promise<unknown>) | undefined,
 }));
+vi.mock('../actions', (laden) => portalmodul(laden));
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => m.session }));
-vi.mock('@/server/auth/revocation', () => ({ revokeAllSessions: async () => undefined }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.audit } }));
 vi.mock('@/server/logger', () => ({
-  log: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
+  log: { error: m.logError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 vi.mock('@/server/rate-limit', () => ({
   checkRateLimit: async () => ({ ok: true }),
   checkIpOrGlobalLimit: async () => ({ ok: true }),
   getClientIp: () => '192.0.2.1',
 }));
-vi.mock('@/server/mail/outbox', () => ({
-  enqueueDirectMailTx: vi.fn(),
-  kickMailOutboxDelivery: vi.fn(),
+vi.mock('@/server/mail/outbox', () => ({ kickMailOutboxDelivery: vi.fn() }));
+vi.mock('@/server/mail/kick', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/server/mail/kick')>()),
+  kickJob: (job: string) => void (job === 'uploadAbschluss' && m.worker?.()),
 }));
+vi.mock('@taxtronik/mail/outbox-secrets', () => ({ enqueueSecretMailTx: vi.fn() }));
 vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: vi.fn() }));
 vi.mock('@/server/client-assistance/outputs', () => ({ readAssistanceBytes: vi.fn() }));
 vi.mock('@taxtronik/storage', async (importOriginal) => {
   const memory = await import('@/server/inbox/__tests__/inbox-memory-storage');
+  const { gwgUploadIntent } = await import('@/server/gwg-onboarding/__tests__/gast-upload');
   return {
     ...(await importOriginal<typeof import('@taxtronik/storage')>()),
-    recoverPreparedBytesCommit: memory.recoverPreparedBytesCommit,
     fetchVerifiedObjectBytes: memory.fetchVerifiedObjectBytes,
-    prepareBytesCommitWithTier: async (
-      input: Parameters<typeof memory.prepareBytesCommitWithTier>[0],
-    ) => ({ ...(await memory.prepareBytesCommitWithTier(input)), detectedMime: 'image/png' }),
-    commitPreparedBytes: async (input: Parameters<typeof memory.commitPreparedBytes>[0]) => {
+    prepareBytesCommitWithTier: async (input: Parameters<typeof gwgUploadIntent>[0]) =>
+      gwgUploadIntent(input),
+    legeInEingang: async (input: Parameters<typeof memory.legeInEingang>[0]) => {
       if (m.putError) throw m.putError;
       await m.duringPut?.();
-      return memory.commitPreparedBytes(input);
-    },
-    deleteObjectVersion: async (bucket: string, key: string) => {
-      memory.memoryStorage.objects.delete(`${bucket}/${key}`);
-    },
-  };
-});
-vi.mock('@/server/documents/upload-helpers', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@/server/documents/upload-helpers')>();
-  return {
-    ...original,
-    finalizePendingDocumentVersion: async (
-      ...args: Parameters<typeof original.finalizePendingDocumentVersion>
-    ) => {
-      if (m.failFinalize) throw new Error('FINALIZE_FAILED');
-      return original.finalizePendingDocumentVersion(...args);
-    },
-  };
-});
-vi.mock('@/server/notifications/service', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@/server/notifications/service')>();
-  return {
-    ...original,
-    notifyMany: async (tx: TxClient, ...rest: unknown[]) => {
-      // Ein echter Datenbankfehler: Er bricht die laufende Transaktion ab.
-      if (m.failNotification) await tx.$executeRaw`SELECT 1 / 0`;
-      return (original.notifyMany as (...args: unknown[]) => unknown)(tx, ...rest);
+      return memory.legeInEingang(input);
     },
   };
 });
 
-import { prisma, prismaOwner as owner, withSystemContext, withTenantContext } from '@taxtronik/db';
+import { prisma, withSystemContext, withTenantContext } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { PRIVACY_NOTICE_SETTING_KEY } from '@taxtronik/db/privacy-notice';
 import { setMandateEndAction } from '@/app/staff/(protected)/clients/[id]/edit/actions';
 import { sendInviteAction } from '@/app/staff/(protected)/clients/[id]/gwg/invite-actions';
@@ -111,9 +91,10 @@ import { requireGwgReverificationTx } from '@/server/gwg/reverification';
 import { gwgIdentityDocumentSetRevision, gwgPersonGeneralRevision } from '@/server/gwg/revisions';
 import {
   GENERIC_TOKEN_ERROR,
-  loadInviteByRawToken,
+  loadInviteByRawToken as loadInviteAsGuest,
   type LoadedInviteDraft,
 } from '@/server/gwg-onboarding/service';
+import { schliesseUploadsAb } from '@/server/documents/__tests__/upload-abschluss';
 import { memoryStorage } from '@/server/inbox/__tests__/inbox-memory-storage';
 import {
   handoverPreparationHash,
@@ -157,6 +138,8 @@ const REPRESENTATIVE = {
 };
 const MANDATE_ENDED =
   'Das Mandat ist beendet. Eine GwG-Einladung setzt ein laufendes Mandat voraus. Es wurde keine Einladung versendet; der aktuelle Stand wird nachgeladen.';
+
+const loadInviteByRawToken = (token: string) => imPortalprozess(() => loadInviteAsGuest(token));
 
 type SubmitInput = Parameters<typeof submitOnboardingAction>[0];
 type SubmittedOwner = SubmitInput['owners'][number];
@@ -379,7 +362,7 @@ dbSuite('GwG-Einladung (PostgreSQL)', () => {
             create: {
               versionNo: 1,
               storageBucket: 'gobd',
-              storageKey: `tenants/${tenantId}/${randomUUID()}.pdf`,
+              storageKey: `tenants/${tenantId}/none/${randomUUID()}.pdf`,
               sha256: Buffer.alloc(32, 1),
               sizeBytes: 8n,
               createdById: staffId,
@@ -463,11 +446,11 @@ dbSuite('GwG-Einladung (PostgreSQL)', () => {
 
   beforeEach(() => {
     m.audit.mockReset();
+    m.logError.mockReset();
     m.audit.mockResolvedValue(undefined);
     m.putError = null;
     m.duringPut = undefined;
-    m.failFinalize = false;
-    m.failNotification = false;
+    m.worker = () => schliesseUploadsAb(owner, tenantId, { speicher: memoryStorage });
   });
 
   afterAll(async () => {
@@ -475,10 +458,12 @@ dbSuite('GwG-Einladung (PostgreSQL)', () => {
     if (tenantId) {
       await ohneSchutztrigger(async (tx) => {
         await tx.documentVersion.deleteMany({ where: { document: { tenantId } } });
+        await tx.storageOrphan.deleteMany({ where: { tenantId } });
         await tx.gwgIdDocument.deleteMany({ where: { check: { client: { tenantId } } } });
         await tx.mandateArtifact.deleteMany({ where: { tenantId } });
         await tx.mandateOffboarding.deleteMany({ where: { tenantId } });
         await tx.document.deleteMany({ where: { tenantId } });
+        await tx.auditLog.deleteMany({ where: { tenantId } });
       });
       await owner.tenant.delete({ where: { id: tenantId } });
     }
@@ -822,13 +807,12 @@ dbSuite('GwG-Einladung (PostgreSQL)', () => {
           supersededByDocumentSetId: current[0]!.documentSetId,
         });
       }
-      expect(m.audit).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({
-          action: 'gwg.onboarding.submit',
-          after: expect.objectContaining({ supersededIdentityCount: old.length }),
+      await expect(
+        owner.auditLog.findFirstOrThrow({
+          where: { tenantId, action: 'gwg.onboarding.submit' },
+          orderBy: { id: 'desc' },
         }),
-      );
+      ).resolves.toMatchObject({ after: { supersededIdentityCount: old.length } });
 
       // Die nächste Einladung zeigt den neuen Ausweis und lässt sich wieder absenden.
       const third = await invite(check);
@@ -907,7 +891,7 @@ dbSuite('GwG-Einladung (PostgreSQL)', () => {
               create: {
                 versionNo: 1,
                 storageBucket: 'gwg',
-                storageKey: `tenants/${tenantId}/${randomUUID()}.png`,
+                storageKey: `tenants/${tenantId}/gwg/${randomUUID()}.png`,
                 storageVersionId: randomUUID(),
                 sha256: Buffer.alloc(32, 2),
                 sizeBytes: 8n,
@@ -1123,7 +1107,7 @@ dbSuite('GwG-Einladung (PostgreSQL)', () => {
         ),
       ).resolves.toEqual({
         ok: false,
-        error: 'Referenziertes Dokument wurde nicht über diesen Onboarding-Link hochgeladen.',
+        error: expect.stringMatching(/^Eine Datei steht nicht zur Verfügung/),
       });
     });
 
@@ -1575,11 +1559,27 @@ dbSuite('GwG-Einladung (PostgreSQL)', () => {
   it('schließt die Einreichung ab, wenn die Benachrichtigung in der Datenbank scheitert', async () => {
     const check = await newCheck();
     const token = await invite(check);
-    m.failNotification = true;
-
-    await expect(
-      submit(token, [await submittedOwner(token)], [linkedRepresentative('neu-1')]),
-    ).resolves.toEqual({ ok: true });
+    const failing = [
+      `CREATE FUNCTION public.probe_hinweisfehler() RETURNS trigger LANGUAGE plpgsql
+         AS $$ BEGIN RAISE division_by_zero; END $$`,
+      `CREATE TRIGGER probe_hinweisfehler BEFORE INSERT ON public.notification
+         FOR EACH ROW WHEN (NEW.tenant_id = '${tenantId}')
+         EXECUTE FUNCTION public.probe_hinweisfehler()`,
+    ];
+    await mitAdminVerbindung(async (admin) => {
+      for (const statement of failing) await admin.$executeRawUnsafe(statement);
+      try {
+        await expect(
+          submit(token, [await submittedOwner(token)], [linkedRepresentative('neu-1')]),
+        ).resolves.toEqual({ ok: true });
+      } finally {
+        await admin.$executeRawUnsafe('DROP FUNCTION public.probe_hinweisfehler() CASCADE');
+      }
+    });
+    expect(m.logError).toHaveBeenCalledWith(
+      expect.objectContaining({ component: 'gwg-onboarding-submit', clientId: check.clientId }),
+      'GwG onboarding submit notification failed',
+    );
 
     const submitted = await latestInvite(check.clientId);
     expect(submitted.status).toBe('SUBMITTED');
@@ -1679,7 +1679,7 @@ dbSuite('GwG-Einladung (PostgreSQL)', () => {
       // Auf dem aktuellen Stand bleibt es bei der Meldung zum Dokument.
       await expect(send(2)).resolves.toEqual({
         ok: false,
-        error: 'Referenziertes Dokument wurde nicht über diesen Onboarding-Link hochgeladen.',
+        error: expect.stringMatching(/^Eine Datei steht nicht zur Verfügung/),
       });
       await expect(latestInvite(check.clientId)).resolves.toMatchObject({ submittedAt: null });
       await expect(storedDraft(check.clientId)).resolves.toMatchObject({ revision: 2 });
@@ -1812,35 +1812,69 @@ dbSuite('GwG-Einladung (PostgreSQL)', () => {
     });
   });
 
-  describe('gescheiterter Upload', () => {
+  describe('Virenprüfung und gescheiterter Upload', () => {
     const documents = (clientId: string) =>
       owner.document.findMany({
         where: { clientId },
         select: { versions: { select: { scanStatus: true } } },
       });
 
-    it('entfernt nach gescheiterter Finalisierung Datei und leeren Dokumentsatz', async () => {
+    it('legt den Upload in den Eingang; geprüft und gespeichert ist er erst durch den Worker', async () => {
       const check = await newCheck();
       const token = await invite(check);
-      const before = memoryStorage.objects.size;
-      m.failFinalize = true;
+      const vorher = new Set(memoryStorage.objects.keys());
+      const neue = () => [...memoryStorage.objects.keys()].filter((key) => !vorher.has(key));
+      m.duringPut = async () => expect(await documents(check.clientId)).toEqual([]);
+      const pruefen = m.worker!;
+      m.worker = async () => {
+        expect(await documents(check.clientId)).toEqual([
+          { versions: [{ scanStatus: 'PENDING' }] },
+        ]);
+        expect(neue()).toEqual([expect.stringMatching(`^eingang/tenants/${tenantId}/gwg/`)]);
+        await pruefen();
+      };
 
-      await expect(upload(token)).resolves.toMatchObject({ ok: false });
-      expect(memoryStorage.objects.size).toBe(before);
-      await expect(documents(check.clientId)).resolves.toEqual([]);
-
-      m.failFinalize = false;
       await expect(upload(token)).resolves.toMatchObject({ ok: true });
       await expect(documents(check.clientId)).resolves.toEqual([
         { versions: [{ scanStatus: 'CLEAN' }] },
       ]);
+      expect(neue()).toEqual([expect.stringMatching(`^gwg/tenants/${tenantId}/gwg/`)]);
+    });
+
+    it('verwirft eine Datei, die der Worker abweist, und meldet es sofort', async () => {
+      const check = await newCheck();
+      const token = await invite(check);
+      m.worker = () => schliesseUploadsAb(owner, tenantId, { abweisen: true });
+
+      await expect(upload(token)).resolves.toEqual({
+        ok: false,
+        error: expect.stringMatching(/^Die Virenprüfung hat die Datei nicht freigegeben/),
+      });
+      await expect(documents(check.clientId)).resolves.toEqual([]);
+    });
+
+    it('nimmt die Einreichung erst an, wenn alle Dateien geprüft sind', async () => {
+      const check = await newCheck();
+      const token = await invite(check);
+      const pruefen = m.worker!;
+      const person = await submittedOwner(token);
+      m.worker = undefined;
+      const vertrag = await upload(token, 'EXTRA');
+      const absenden = () =>
+        submit(token, [person], [linkedRepresentative('neu-1')], vertrag.documentId);
+
+      await expect(absenden()).resolves.toEqual({
+        ok: false,
+        error: expect.stringMatching(/^Die Virenprüfung Ihrer Dateien läuft noch/),
+      });
+      await pruefen();
+      await expect(absenden()).resolves.toEqual({ ok: true });
     });
 
     it('hängt nach einem parallel abgeschlossenen Absenden nichts mehr an die Einladung', async () => {
       const check = await newCheck();
       const token = await invite(check);
-      const before = memoryStorage.objects.size;
-      // Zwischen Vorprüfung und Finalisierung sendet dieselbe Person das Formular ab.
+      // Zwischen Vorprüfung und Eintrag sendet dieselbe Person das Formular ab.
       m.duringPut = async () => {
         const { count } = await owner.gwgOnboardingInvite.updateMany({
           where: { clientId: check.clientId, status: { in: ['PENDING', 'STARTED'] } },
@@ -1850,30 +1884,16 @@ dbSuite('GwG-Einladung (PostgreSQL)', () => {
       };
 
       await expect(upload(token)).resolves.toMatchObject({ ok: false });
-      expect(memoryStorage.objects.size).toBe(before);
       await expect(documents(check.clientId)).resolves.toEqual([]);
     });
 
-    it('entfernt den leeren Dokumentsatz, wenn der Speicher den Upload ablehnt', async () => {
-      const check = await newCheck();
-      const token = await invite(check);
-      m.putError = Object.assign(new Error('AccessDenied'), {
-        $metadata: { httpStatusCode: 403 },
-      });
-
-      await expect(upload(token)).resolves.toMatchObject({ ok: false });
-      await expect(documents(check.clientId)).resolves.toEqual([]);
-    });
-
-    it('behält die Speicherabsicht, wenn der Speicher nicht antwortet', async () => {
+    it('trägt nichts ein, wenn der Speicher den Upload nicht annimmt', async () => {
       const check = await newCheck();
       const token = await invite(check);
       m.putError = new Error('socket hang up');
 
       await expect(upload(token)).resolves.toMatchObject({ ok: false });
-      await expect(documents(check.clientId)).resolves.toEqual([
-        { versions: [{ scanStatus: 'PENDING' }] },
-      ]);
+      await expect(documents(check.clientId)).resolves.toEqual([]);
     });
   });
 });

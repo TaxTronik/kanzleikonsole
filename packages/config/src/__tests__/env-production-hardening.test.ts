@@ -3,9 +3,10 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 const VALID_BASE: NodeJS.ProcessEnv = {
   NODE_ENV: 'development',
-  DATABASE_URL: 'postgres://owner:pw@localhost:5432/taxtronik',
+  DATABASE_APP_URL: 'postgres://app:pw@localhost:5432/taxtronik',
   REDIS_URL: 'redis://localhost:6379',
   AUTH_SECRET: 'a-securely-generated-secret-of-at-least-32-chars',
+  SECRET_BOX_KEY: 'a-securely-generated-box-key-of-at-least-32-chars',
   NEXTAUTH_URL: 'http://localhost:3000',
   S3_ENDPOINT: 'http://localhost:9000',
   S3_ACCESS_KEY: 'seaweedfs',
@@ -18,7 +19,7 @@ const VALID_BASE: NodeJS.ProcessEnv = {
 const PROD_BASE: NodeJS.ProcessEnv = {
   ...VALID_BASE,
   NODE_ENV: 'production',
-  DATABASE_APP_URL: 'postgres://app:pw@localhost:5432/taxtronik',
+  TAXTRONIK_PROZESS: 'kanzlei',
   N8N_HMAC_SECRET: 'a-securely-generated-hmac-secret-of-at-least-32-chars',
   NEXTAUTH_URL: 'https://staff.example.de',
   PORTAL_PUBLIC_URL: 'https://portal.example.de',
@@ -157,21 +158,36 @@ describe('ENV production hardening', () => {
     );
   });
 
-  it('verlangt PORTAL_PUBLIC_URL fuer Cookie-Domain-Trennung', () => {
+  it('verlangt getrennte Hosts fuer Kanzlei und Portal', () => {
     const broken = { ...PROD_BASE };
     delete broken.PORTAL_PUBLIC_URL;
-    expect(() => parseEnvFrom(broken)).toThrow(/PORTAL_PUBLIC_URL/);
+    expect(() => parseEnvFrom(broken)).toThrow(/PORTAL_PUBLIC_URL ist in Produktion Pflicht/);
+    // Ein anderer Port trennt keine Cookies.
+    for (const portal of ['https://staff.example.de', 'https://staff.example.de:8443']) {
+      expect(() =>
+        parseEnvFrom({ ...PROD_BASE, PORTAL_PUBLIC_URL: portal, PORTAL_COOKIE_DOMAIN: '' }),
+      ).toThrow(/nennen denselben Host/);
+    }
+  });
+
+  it('blockt Cookie-Domains, die nicht der eigene Host sind', () => {
+    expect(() => parseEnvFrom({ ...PROD_BASE, STAFF_COOKIE_DOMAIN: 'example.de' })).toThrow(
+      /STAFF_COOKIE_DOMAIN muss der Host aus NEXTAUTH_URL sein/,
+    );
+    expect(() => parseEnvFrom({ ...PROD_BASE, PORTAL_COOKIE_DOMAIN: 'example.de' })).toThrow(
+      /PORTAL_COOKIE_DOMAIN muss der Host aus PORTAL_PUBLIC_URL sein/,
+    );
   });
 
   it('blockt Cookie-Domains mit Protokoll, Pfad oder Port', () => {
     expect(() =>
       parseEnvFrom({ ...PROD_BASE, STAFF_COOKIE_DOMAIN: 'https://staff.example.de' }),
-    ).toThrow(/Hostnames/);
+    ).toThrow(/Hostnamen/);
     expect(() =>
       parseEnvFrom({ ...PROD_BASE, PORTAL_COOKIE_DOMAIN: 'portal.example.de:443' }),
-    ).toThrow(/Hostnames/);
+    ).toThrow(/Hostnamen/);
     expect(() =>
       parseEnvFrom({ ...PROD_BASE, PORTAL_COOKIE_DOMAIN: 'portal.example.de/login' }),
-    ).toThrow(/Hostnames/);
+    ).toThrow(/Hostnamen/);
   });
 });

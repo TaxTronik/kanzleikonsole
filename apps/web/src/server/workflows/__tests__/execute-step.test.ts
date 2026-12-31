@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: h.withTenantContext,
+  withSystemContext: h.withTenantContext,
   readBooleanTenantModules: h.readBooleanTenantModules,
 }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: h.evidenceRecord } }));

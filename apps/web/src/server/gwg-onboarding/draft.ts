@@ -160,19 +160,36 @@ export function draftDocumentIds(
   ];
 }
 
-/** Zwischenstand einer offenen Einladung; ungültige oder fremde Inhalte zählen nicht. */
+interface StoredDraft {
+  revision: number;
+  updatedAt: string;
+  payload: unknown;
+}
+
+async function readStoredDraftTx(tx: TxClient): Promise<StoredDraft | null> {
+  const [row] = await tx.$queryRaw<Array<{ draft: StoredDraft | null }>>`
+    SELECT app.gwg_guest_draft() AS draft`;
+  return row?.draft ?? null;
+}
+
+/** Ein ungültiger Stand zählt als nicht vorhanden. */
+function validPayload(stored: Pick<StoredDraft, 'payload'>): OnboardingDraftPayload | null {
+  const parsed = OnboardingDraftPayloadSchema.safeParse(stored.payload);
+  return parsed.success ? parsed.data : null;
+}
+
+/** Zwischenstand der Einladung des Kontexts; ungültige oder fremde Inhalte zählen nicht. */
 export async function loadOnboardingDraftTx(
   tx: TxClient,
-  input: { inviteId: string; allowedDocumentIds: ReadonlySet<string> },
+  allowedDocumentIds: ReadonlySet<string>,
 ): Promise<LoadedOnboardingDraft | null> {
-  const row = await tx.gwgOnboardingDraft.findUnique({ where: { inviteId: input.inviteId } });
-  if (!row) return null;
-  const parsed = OnboardingDraftPayloadSchema.safeParse(row.payload);
-  if (!parsed.success) return null;
+  const stored = await readStoredDraftTx(tx);
+  const payload = stored && validPayload(stored);
+  if (!payload) return null;
   return {
-    revision: row.revision,
-    updatedAt: row.updatedAt.toISOString(),
-    payload: sanitizeDraftDocuments(parsed.data, input.allowedDocumentIds),
+    revision: stored.revision,
+    updatedAt: stored.updatedAt,
+    payload: sanitizeDraftDocuments(payload, allowedDocumentIds),
   };
 }
 
@@ -180,17 +197,16 @@ export type SaveOnboardingDraftResult =
   | { ok: true; revision: number; updatedAt: string }
   | { ok: false; conflict: true; revision: number };
 
-/** Gespeicherter Stand; ein ungültiger zählt wie beim Laden als nicht vorhanden. */
-async function readStoredDraftTx(tx: TxClient, inviteId: string) {
-  const row = await tx.gwgOnboardingDraft.findUnique({ where: { inviteId } });
-  const parsed = row && OnboardingDraftPayloadSchema.safeParse(row.payload);
-  return { row, payload: parsed?.success ? parsed.data : null };
+/** Revision, auf der ein Gerät nach dem Laden aufbaut (0 = kein gültiger Zwischenstand). */
+export async function onboardingDraftRevisionTx(tx: TxClient): Promise<number> {
+  const stored = await readStoredDraftTx(tx);
+  return stored && validPayload(stored) ? stored.revision : 0;
 }
 
-/** Revision, auf der ein Gerät nach dem Laden aufbaut (0 = kein gültiger Zwischenstand). */
-export async function onboardingDraftRevisionTx(tx: TxClient, inviteId: string): Promise<number> {
-  const { row, payload } = await readStoredDraftTx(tx, inviteId);
-  return row && payload ? row.revision : 0;
+/** Revision eines ungültigen Zwischenstands: Ihn hat kein Gerät geladen, er zählt als keiner. */
+export async function invalidOnboardingDraftRevisionTx(tx: TxClient): Promise<number | null> {
+  const stored = await readStoredDraftTx(tx);
+  return stored && !validPayload(stored) ? stored.revision : null;
 }
 
 /** Inhaltsgleich nach dem Weg durch JSONB (Schlüsselfolge und undefined zählen nicht). */
@@ -203,47 +219,28 @@ function isSameDraft(stored: OnboardingDraftPayload, sent: OnboardingDraftPayloa
  * (0 = noch kein Zwischenstand). Ist genau dieser Inhalt schon gespeichert, ging
  * nur die Antwort des ersten Versuchs verloren: Erfolg mit der aktuellen Revision.
  * Sonst hat ein anderes Gerät inzwischen gespeichert; der Wizard bietet dann das
- * Neuladen an. Der Aufrufer hält die Einladungssperre.
+ * Neuladen an. Die Datenbank hält die Einladung bis zum Ende der Transaktion gesperrt.
+ * `null`, wenn sie nicht mehr offen ist.
  */
 export async function saveOnboardingDraftTx(
   tx: TxClient,
-  input: {
-    inviteId: string;
-    tenantId: string;
-    expectedRevision: number;
-    payload: OnboardingDraftPayload;
-  },
-): Promise<SaveOnboardingDraftResult> {
-  const now = new Date();
-  if (input.expectedRevision === 0) {
-    const created = await tx.gwgOnboardingDraft.createMany({
-      data: [
-        {
-          inviteId: input.inviteId,
-          tenantId: input.tenantId,
-          payload: input.payload,
-          revision: 1,
-          updatedAt: now,
-        },
-      ],
-      skipDuplicates: true,
-    });
-    if (created.count === 1) return { ok: true, revision: 1, updatedAt: now.toISOString() };
-  } else {
-    const updated = await tx.gwgOnboardingDraft.updateMany({
-      where: { inviteId: input.inviteId, revision: input.expectedRevision },
-      data: { payload: input.payload, revision: { increment: 1 }, updatedAt: now },
-    });
-    if (updated.count === 1)
-      return { ok: true, revision: input.expectedRevision + 1, updatedAt: now.toISOString() };
-  }
-  const { row, payload } = await readStoredDraftTx(tx, input.inviteId);
-  if (row && payload && isSameDraft(payload, input.payload)) {
-    return { ok: true, revision: row.revision, updatedAt: row.updatedAt.toISOString() };
-  }
-  if (row && !payload && input.expectedRevision === 0) {
+  input: { expectedRevision: number; payload: OnboardingDraftPayload },
+): Promise<SaveOnboardingDraftResult | null> {
+  const [row] = await tx.$queryRaw<
+    Array<{ result: (StoredDraft & { saved: boolean }) | null }>
+  >`SELECT app.gwg_guest_draft_save(
+      ${input.expectedRevision}::integer, ${JSON.stringify(input.payload)}::jsonb) AS result`;
+  const result = row?.result;
+  if (!result) return null;
+  const { revision, updatedAt } = result;
+  if (result.saved) return { ok: true, revision, updatedAt };
+  if (revision > 0) {
+    const stored = validPayload(result);
+    if (stored && isSameDraft(stored, input.payload)) return { ok: true, revision, updatedAt };
     // Den ungültigen Stand hat kein Gerät geladen; er darf das Speichern nicht sperren.
-    return saveOnboardingDraftTx(tx, { ...input, expectedRevision: row.revision });
+    if (!stored && input.expectedRevision === 0) {
+      return saveOnboardingDraftTx(tx, { ...input, expectedRevision: revision });
+    }
   }
-  return { ok: false, conflict: true, revision: row?.revision ?? 0 };
+  return { ok: false, conflict: true, revision };
 }

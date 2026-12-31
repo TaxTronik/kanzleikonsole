@@ -33,9 +33,6 @@ vi.mock('@/server/auth/rbac', () => ({
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: async (_ctx: unknown, fn: (tx: typeof h.tx) => unknown) => fn(h.tx),
 }));
-vi.mock('@/server/request-creation-options', () => ({
-  readRequestCreationOptionsTx: async () => ({ requestTemplates: [], requestFormTemplates: [] }),
-}));
 vi.mock('@/components/recent-clients', () => ({ RecentClients: () => null }));
 vi.mock('@/components/saved-views', () => ({ SavedViews: () => null }));
 vi.mock('@/components/quick-request-dialog', () => ({ QuickRequestDialog: () => null }));

@@ -12,7 +12,8 @@
 
 import { NextResponse } from 'next/server';
 import { staffAuth } from '@/server/auth/staff';
-import { requireClientAccess, ForbiddenError, UnauthorizedError } from '@/server/auth/rbac';
+import { requireClientAccess } from '@/server/auth/staff-gate';
+import { ForbiddenError, UnauthorizedError } from '@/server/auth/rbac';
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
 import { readModules } from '@/server/settings/modules';
 import { darfSteuern } from '@/server/reminders/access';

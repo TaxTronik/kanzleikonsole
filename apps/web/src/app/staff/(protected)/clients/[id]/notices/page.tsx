@@ -9,7 +9,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, FileWarning, Plus } from 'lucide-react';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { FilingsSection } from './filings/filings-section';
 import { NoticeRow } from './notice-row';
@@ -23,7 +23,7 @@ import { berlinTodayUtcMidnight } from '@/lib/fmt';
 export default async function ClientNoticesPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: clientId } = await params;
   const session = await requireClientPageAccess(clientId);
-  await requireModulePage('staff', 'taxNotices');
+  await requireStaffModulePage('taxNotices');
   const { tenantId, staffId } = session.user;
 
   const data = await withTenantContext(

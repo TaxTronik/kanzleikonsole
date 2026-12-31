@@ -18,7 +18,6 @@ vi.mock('@taxtronik/storage/client', async (importOriginal) => ({
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: (_ctx: unknown, fn: (tx: unknown) => unknown) => fn(mocks.tx),
 }));
-vi.mock('@/server/auth/rbac', () => ({ ActionError: class extends Error {} }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: vi.fn() } }));
 vi.mock('@/server/rate-limit', () => ({
   checkStaffExportLimit: vi.fn().mockResolvedValue({ ok: true }),
@@ -57,6 +56,9 @@ import { mitLesedienst } from '@taxtronik/lesedienst/testing';
 import { PDFDocument } from 'pdf-lib';
 import { ResumableDocumentUploadError } from '@/server/documents/resumable-upload';
 import type { TxClient } from '@taxtronik/db';
+import type { SurfaceAccess } from '@/server/actions/surface-access';
+/** Den Zugriff entscheidet hier die Attrappe von `assistanceAccess`. */
+const KANZLEI: SurfaceAccess = { surface: 'staff', guard: vi.fn() };
 const id = '11111111-1111-4111-8111-111111111111';
 const snapshot = buildAssistanceSnapshot(
   {
@@ -106,7 +108,7 @@ describe('CLIENT-ASSISTANCE-001 / DOC-UPLOAD-JOURNAL-001 exact stored output', (
         create,
       },
     };
-    await archiveAssistance('staff', {
+    await archiveAssistance(KANZLEI, {
       id,
       clientId: id,
       kind: 'PROCEDURE',
@@ -213,7 +215,7 @@ describe('CLIENT-ASSISTANCE-001 combined view of an uploaded receipt', () => {
         throw new ResumableDocumentUploadError('prepare', cause);
       });
     });
-    await archiveAssistance('staff', {
+    await archiveAssistance(KANZLEI, {
       id,
       clientId: id,
       kind: 'BEWIRTUNG',

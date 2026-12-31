@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF request_id, template_id, workflow_item_id ON public.form_submission FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('request_id', 'request', 'template_id', 'form_template', 'workflow_item_id', 'workflow_item');

@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF shelf_document_id ON public.risk_research_result FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('shelf_document_id', 'document');

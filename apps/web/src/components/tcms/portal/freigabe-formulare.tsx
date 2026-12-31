@@ -30,7 +30,7 @@ export function FreigabeCodeFormular({
   freigabeTitel: string;
 }) {
   const id = useId();
-  const { ergebnis, laeuft, onSubmit } = useTcmsFormular(aktion, {
+  const { ergebnis, laeuft, formular } = useTcmsFormular(aktion, {
     zuruecksetzen: false,
     // Code sofort nach dem Lesen aus dem Formular entfernen (nie stehen lassen).
     nachLesen: (form) => {
@@ -41,10 +41,9 @@ export function FreigabeCodeFormular({
   const fieldErrors = ergebnis && !ergebnis.ok ? ergebnis.fieldErrors : undefined;
   return (
     <form
-      onSubmit={onSubmit}
+      {...formular}
       className="flex flex-wrap items-end gap-3"
       aria-label={`${freigabeTitel} freigeben`}
-      autoComplete="off"
     >
       <div>
         <label htmlFor={`${id}-code`} className="label-sm">
@@ -77,10 +76,10 @@ export function FreigabeCodeFormular({
 
 export function KenntnisnahmeFormular({ aktion }: { aktion: TcmsFormAktion }) {
   const id = useId();
-  const { ergebnis, laeuft, onSubmit } = useTcmsFormular(aktion, { zuruecksetzen: false });
+  const { ergebnis, laeuft, formular } = useTcmsFormular(aktion, { zuruecksetzen: false });
   const fieldErrors = ergebnis && !ergebnis.ok ? ergebnis.fieldErrors : undefined;
   return (
-    <form onSubmit={onSubmit} className="space-y-2">
+    <form {...formular} className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <label className="inline-flex items-start gap-2 text-sm">
           <input

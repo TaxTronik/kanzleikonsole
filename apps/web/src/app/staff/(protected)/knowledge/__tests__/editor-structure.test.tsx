@@ -36,7 +36,9 @@ vi.mock('@/server/auth/staff-page', () => ({
   })),
 }));
 vi.mock('@/server/auth/rbac', () => ({ isStaffAdmin: () => true }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn(async () => ({})) }));
+vi.mock('@/server/settings/module-page', () => ({
+  requireStaffModulePage: vi.fn(async () => ({})),
+}));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: vi.fn(async (_ctx: unknown, fn: (tx: unknown) => unknown) => fn(h.tx)),
 }));

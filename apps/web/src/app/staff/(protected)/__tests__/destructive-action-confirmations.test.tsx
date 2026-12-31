@@ -31,7 +31,9 @@ vi.mock('@/server/auth/staff-page', () => ({
     user: { tenantId: 'tenant-1', staffId: 'staff-1', roles: ['ADMIN'] },
   })),
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn(async () => ({})) }));
+vi.mock('@/server/settings/module-page', () => ({
+  requireStaffModulePage: vi.fn(async () => ({})),
+}));
 vi.mock('@/server/auth/rbac', () => ({
   canAccessClientTx: vi.fn(async () => true),
   isStaffAdmin: () => true,
@@ -54,7 +56,6 @@ vi.mock('../poa/actions', () => ({
 vi.mock('../admin/dsgvo/actions', () => ({
   anonymizeContactAction: h.anonymize,
   updateStatusAction: vi.fn(),
-  exportContactDataAction: vi.fn(),
 }));
 vi.mock('../clients/[id]/subsumtion/research-actions', () => ({
   archiveResultAction: h.archiveResult,

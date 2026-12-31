@@ -1,0 +1,49 @@
+id: FK-EXC-20261229-302
+date: '2026-12-29'
+paths:
+  - apps/web/src/app/api/staff/search/route.ts
+  - apps/web/src/app/staff/(protected)/invoices/page.tsx
+  - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/list-data-db.test.ts
+  - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/list-data.test.ts
+  - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/page-render.test.tsx
+  - apps/web/src/app/staff/(protected)/tax-deadlines/_list-data.ts
+  - apps/web/src/app/staff/(protected)/tax-deadlines/page.tsx
+  - apps/web/src/app/staff/(protected)/workflows/page.tsx
+  - apps/web/src/server/dashboard/my-day.ts
+  - apps/web/src/server/fristen/__tests__/kontrollbuch.test.ts
+  - apps/web/src/server/fristen/kontrollbuch.ts
+  - apps/web/src/server/fristen/quellen/anforderungen.ts
+  - apps/web/src/server/fristen/quellen/einspruchsfristen.ts
+  - apps/web/src/server/fristen/quellen/interne-prueftermine.ts
+  - apps/web/src/server/fristen/quellen/klagefristen.ts
+  - apps/web/src/server/fristen/quellen/steuertermine.ts
+  - apps/web/src/server/fristen/quellen/typen.ts
+  - apps/web/src/server/fristen/quellen/ungeklaerte-fristlage.ts
+  - apps/web/src/server/fristen/quellen/wiedervorlagen.ts
+  - apps/web/src/server/inbox/queries.ts
+rule_ids:
+  - ACCESS-CLIENT-MODE-001
+  - ACCESS-SEARCH-SCOPE-001
+  - CLIENT-OFFBOARDING-001
+  - DOC-PORTAL-SHARING-001
+  - INV-DUE-OVERDUE-001
+  - INV-STORNO-REFERENCE-001
+  - PORTAL-INBOX-SUBMISSION-001
+  - TAX-CONTROL-STATUS-001
+  - TAX-DEADLINE-AUTOREQUEST-001
+  - TAX-NOTICE-APPEAL-001
+  - WORKFLOW-LIFECYCLE-001
+reason: >-
+  Fristenkontrollbuch, Steuertermine, Rechnungen, Workflows, Mein Tag, Suche und Mandantenpost
+  prüfen die sichtbaren Mandanten direkt an der Mandanten-ID (ACCESS-CLIENT-MODE-001) und
+  zählen Steuertermine mit einer Abfrage. Welche Fristen, Termine und Vorgänge erscheinen,
+  wann eine Frist als erledigt gilt und wie gezählt wird, ist unverändert. Keine fachliche
+  Freigabe.
+tests:
+  - apps/web/src/server/auth/__tests__/client-access-filter-db.test.ts
+  - apps/web/src/server/fristen/__tests__/kontrollbuch.test.ts
+  - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/list-data-db.test.ts
+  - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/page-render.test.tsx
+  - apps/web/src/server/dashboard/__tests__/my-day.test.ts
+  - apps/web/src/server/inbox/__tests__/queries.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

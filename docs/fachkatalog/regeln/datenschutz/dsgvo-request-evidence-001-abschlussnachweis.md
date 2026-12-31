@@ -40,6 +40,7 @@ code_refs:
   - packages/db/prisma/migrations/20261228130300_dsgvo_rueckfrage_festschreibung/migration.sql
   - apps/worker/src/jobs/dsgvo-export.ts
 test_refs:
+  - apps/e2e/tests/33-zurueck.spec.ts
   - apps/web/src/server/dsgvo/__tests__/workflow.test.ts
   - apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-speichern.test.tsx
   - apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-db.test.tsx
@@ -134,7 +135,10 @@ eines laufenden Auftrags selbst neu, verwirft ein neues Ergebnis einen schon
 gesetzten Haken. Hat inzwischen eine andere Person Notiz, Ergebnisdokument,
 Versandangaben oder Begründung geändert, gilt deren Stand erst als gelesen, wenn
 das Formular keine eigenen Eingaben mehr enthält; bis dahin wird das Speichern
-abgelehnt. Das Kontaktpaket erzeugt seit Welle 15 der Worker
+abgelehnt. Nach „Zurück“ oder Neuladen gilt der gespeicherte Stand, und der Haken ist
+leer. Bis zur Behebung vom 30.12.2026 setzte Chromium frühere Eingaben wieder ein: Ein
+alter Antwortweg überschrieb den neueren, und der Haken galt für ein Paket, das niemand
+geprüft hatte. Das Kontaktpaket erzeugt seit Welle 15 der Worker
 `dsgvo-export` und bindet seinen Hash wie zuvor die Admin-Action als
 Ergebnis am noch offenen Antrag (DSGVO-CONTACT-EXPORT-001); an einem
 inzwischen abgeschlossenen Antrag ändert er nichts. Check-Constraints sichern Feldpaare, Reihenfolge und
@@ -167,7 +171,8 @@ Unveränderlichkeit des terminalen Stands und die abgelehnte Rückkehr auf `RECE
 PostgreSQL mit der gerenderten Seite, dass ein ausgetauschtes Ergebnis den
 Prüfvermerk verliert, wiederholtes Speichern ihn nicht verschiebt und ein
 veralteter Stand abgewiesen wird. `status-speichern.test.tsx` belegt das
-Verhalten des Formulars beim selbsttätigen Neuladen. Diese Tests validieren keinen
+Verhalten des Formulars beim selbsttätigen Neuladen, `33-zurueck.spec.ts` im Browser das
+nach „Zurück“. Diese Tests validieren keinen
 Antwortinhalt und keine Rechtsauffassung.
 
 `festschreibung-spalten.test.ts` versucht im jeweiligen Zustand jede Spalte zu ändern und

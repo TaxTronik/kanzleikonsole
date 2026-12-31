@@ -12,13 +12,19 @@
 
 import { withTenantContext } from '@taxtronik/db';
 import type { TenantContext, TxClient } from '@taxtronik/db';
-import { readTenantSettingValue } from '@taxtronik/db/tenant-settings';
-import { readSellerInfoTx } from '@/server/settings/tenant-settings';
+import { loadTenantSettings, readTenantSettingValue } from '@taxtronik/db/tenant-settings';
+import { TAX_REGION_SETTING_KEY } from '@taxtronik/tax';
+import { readSellerInfoTx, SETTING_KEY_SELLER } from '@/server/settings/tenant-settings';
 import { readBrandingTx } from '@/server/settings/branding';
+import { SETTING_KEY_MODULES } from '@/server/settings/layout-settings';
 import { readTaxRegionSettingTx } from '@/server/settings/tax-region';
-import { getSmtpStatusTx } from '@/server/settings/smtp';
-import { readLegalTx } from '@/server/settings/legal';
-import { isPrivacyConfigComplete, readPrivacyConfigTx } from '@/server/privacy/notice';
+import { getSmtpStatusTx, SMTP_SETTING_KEY } from '@/server/settings/smtp';
+import { readLegalTx, SETTING_KEY_LEGAL } from '@/server/settings/legal';
+import {
+  isPrivacyConfigComplete,
+  PRIVACY_NOTICE_SETTING_KEY,
+  readPrivacyConfigTx,
+} from '@/server/privacy/notice';
 import { buildSetupItems, isSellerSetupComplete, type SetupItem } from './checklist';
 import { SETUP_DISMISSED_SETTING_KEY } from './constants';
 
@@ -63,22 +69,28 @@ async function loadSetupStatusTx(
   tenantId: string,
   dismissed: boolean,
 ): Promise<SetupStatus> {
-  const seller = await readSellerInfoTx(tx, tenantId);
+  const settings = await loadTenantSettings(tx, tenantId, [
+    SETTING_KEY_SELLER,
+    TAX_REGION_SETTING_KEY,
+    SMTP_SETTING_KEY,
+    PRIVACY_NOTICE_SETTING_KEY,
+    SETTING_KEY_LEGAL,
+    SETTING_KEY_MODULES,
+  ]);
+  const seller = await readSellerInfoTx(tx, tenantId, settings);
   // Branding kommt aus dem kurzen Prozess-Cache (layout-settings.ts), sonst aus
   // derselben Transaktion.
   const branding = await readBrandingTx(tx, tenantId);
-  const region = (await readTaxRegionSettingTx(tx, tenantId)).region;
-  const smtp = await getSmtpStatusTx(tx, tenantId);
-  const privacyConfig = await readPrivacyConfigTx(tx, tenantId);
-  const legal = await readLegalTx(tx, tenantId);
-  const contactCount = await tx.clientContact.count({ where: { active: true } });
-  const activeClientCount = await tx.client.count({ where: { allowActive: true } });
+  const region = (await readTaxRegionSettingTx(settings, tenantId)).region;
+  const smtp = await getSmtpStatusTx(settings, tenantId);
+  const privacyConfig = await readPrivacyConfigTx(settings, tenantId);
+  const legal = await readLegalTx(settings, tenantId);
+  // Die Checkliste fragt nur, ob es einen gibt; einer genügt.
+  const contactCount = await tx.clientContact.count({ where: { active: true }, take: 1 });
+  const activeClientCount = await tx.client.count({ where: { allowActive: true }, take: 1 });
   // readModules liefert Defaults, wenn nie gespeichert wurde — für die
   // Checkliste zählt die BEWUSSTE Entscheidung, also die Setting-Zeile.
-  const modulesRow = await tx.tenantSetting.findUnique({
-    where: { tenantId_key: { tenantId, key: 'modules' } },
-    select: { tenantId: true },
-  });
+  const modules = await readTenantSettingValue(settings, tenantId, SETTING_KEY_MODULES);
 
   const items = buildSetupItems({
     brandingComplete: Boolean(branding.displayName) && Boolean(branding.logoDataUrl),
@@ -89,7 +101,7 @@ async function loadSetupStatusTx(
     // meldet, während die E-Rechnungs-Erzeugung noch verweigert.
     sellerComplete: isSellerSetupComplete(seller),
     smtpConfigured: smtp.configured,
-    modulesConfigured: modulesRow !== null,
+    modulesConfigured: modules !== undefined,
     privacyComplete: isPrivacyConfigComplete(privacyConfig) && legal.privacyUrl !== '',
     activeClientCount,
     contactCount,

@@ -8,8 +8,16 @@ const { findUniqueMock, redisEvalMock, getRedisMock } = vi.hoisted(() => ({
   getRedisMock: vi.fn(),
 }));
 
-vi.mock('@/server/db/prisma-owner', () => ({
-  prismaOwner: { n8nConnection: { findUnique: findUniqueMock } },
+// Vor der Kanzlei: genau eine Verbindung zur Schlüsselkennung über app.n8n_callback_connection.
+vi.mock('@taxtronik/db/tenant-context', () => ({
+  withEmptyContext: async (fn: (tx: object) => unknown) =>
+    fn({
+      $queryRaw: async (teile: TemplateStringsArray, ...werte: unknown[]) => {
+        expect(teile.join('?')).toContain('app.n8n_callback_connection(');
+        const row = await findUniqueMock(...werte);
+        return row ? [row] : [];
+      },
+    }),
 }));
 
 vi.mock('@/server/redis', () => ({
@@ -69,9 +77,7 @@ describe('authenticateN8nCallback', () => {
       tenantId: TENANT_ID,
       requestId: 'n8n-execution-42',
     });
-    expect(findUniqueMock).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { callbackKeyId: KEY_ID } }),
-    );
+    expect(findUniqueMock).toHaveBeenCalledWith(KEY_ID);
     expect(getRedisMock).not.toHaveBeenCalled();
     expect(redisEvalMock).not.toHaveBeenCalled();
   });
@@ -146,9 +152,7 @@ describe('authenticateN8nCallback', () => {
     const result = await authenticateN8nCallback(req, 'requests:read');
 
     expect(result).toMatchObject({ ok: true, connectionId: CONNECTION_ID, tenantId: TENANT_ID });
-    expect(findUniqueMock).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { callbackKeyId: KEY_ID } }),
-    );
+    expect(findUniqueMock).toHaveBeenCalledWith(KEY_ID);
   });
 
   it('weist die Single-Header-Form mit falschem Token zurueck', async () => {
@@ -190,9 +194,7 @@ describe('authenticateN8nCallback', () => {
       connectionId: CONNECTION_ID,
       tenantId: TENANT_ID,
     });
-    expect(findUniqueMock).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { callbackKeyId: KEY_ID } }),
-    );
+    expect(findUniqueMock).toHaveBeenCalledWith(KEY_ID);
   });
 
   it('laesst einen explizit gesetzten Key-ID-Header Vorrang vor der eingebetteten Key-ID', async () => {
@@ -209,9 +211,7 @@ describe('authenticateN8nCallback', () => {
       ok: false,
       status: 401,
     });
-    expect(findUniqueMock).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { callbackKeyId: otherKeyId } }),
-    );
+    expect(findUniqueMock).toHaveBeenCalledWith(otherKeyId);
   });
 
   it('weist ein Bearer-Token ohne Key-ID (weder Header noch eingebettet) zurueck', async () => {

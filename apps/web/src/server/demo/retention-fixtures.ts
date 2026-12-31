@@ -9,12 +9,14 @@
 // Bewusst nie in Production ausführen.
 // =============================================================================
 
+// Wählt das ENV-Profil mit der Owner-Verbindung; muss der erste Import bleiben (K-09).
+import '@taxtronik/config/profiles/cli-betrieb';
 import { randomUUID, createHash } from 'node:crypto';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { Prisma } from '@taxtronik/db/prisma-client';
 import { s3, getBucketForTier } from '@taxtronik/storage';
 import { prismaBytes } from '@/server/db/prisma-bytes';
-import { prismaOwner } from '@/server/db/prisma-owner';
+import { prismaOwner } from '@taxtronik/db/owner-client';
 import { evidenceService } from '@/server/container';
 
 if (process.env['NODE_ENV'] === 'production') {

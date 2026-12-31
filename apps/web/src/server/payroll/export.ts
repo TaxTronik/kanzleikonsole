@@ -6,8 +6,10 @@ import { payrollTx } from './service';
 import { persistPayrollFile, payrollFileBytes } from './storage';
 import { DATEV_GATE_MESSAGE } from './definition';
 import { checkStaffExportLimit } from '@/server/rate-limit';
+import { textangaben } from '@/lib/textangaben';
 import { ActionError } from '@/server/actions/action-error';
 import { formEntries } from '@/server/actions/form-data';
+import { staffAccess } from '@/server/actions/staff-access';
 export async function createPayrollExport(data: FormData) {
   const input = z
     .object({
@@ -16,7 +18,7 @@ export async function createPayrollExport(data: FormData) {
       resumeId: z.union([z.uuid(), z.literal('')]).optional(),
     })
     .parse(formEntries(data));
-  const source = await payrollTx('staff', input.id, async (tx, item, g) => {
+  const source = await payrollTx(staffAccess, input.id, async (tx, item, g) => {
     if (
       item.status !== 'REVIEWED' ||
       item.revokedAt ||
@@ -30,7 +32,12 @@ export async function createPayrollExport(data: FormData) {
       where: { intakeId_revision: { intakeId: item.id, revision: item.revision } },
     });
     if (!revision) throw new ActionError('Prüfstand fehlt.');
-    const snapshot = revision.snapshot as unknown as PayrollSnapshot;
+    const stored = revision.snapshot as unknown as PayrollSnapshot;
+    const snapshot = {
+      ...stored,
+      employer: textangaben(stored.employer),
+      employee: textangaben(stored.employee),
+    };
     const expected = snapshot.attachments ?? [];
     const attachments = await tx.payrollAttachment.findMany({
       where: { intakeId: item.id, id: { in: expected.map((a) => a.id) }, status: 'COMPLETE' },
@@ -103,7 +110,7 @@ export async function createPayrollExport(data: FormData) {
     return buildZip(entries);
   };
   const file = await persistPayrollFile({
-    surface: 'staff',
+    access: staffAccess,
     intakeId: input.id,
     artifact: true,
     expectedRevision: source.item.revision,
@@ -111,7 +118,7 @@ export async function createPayrollExport(data: FormData) {
     bytes: makeBytes,
     ...(input.resumeId ? { resumeId: input.resumeId } : {}),
     onJournal: async (row) => {
-      await payrollTx('staff', input.id, async (tx, item) => {
+      await payrollTx(staffAccess, input.id, async (tx, item) => {
         if (item.revokedAt || item.revision !== source.item.revision || item.status !== 'REVIEWED')
           throw new ActionError('Prüfstand wurde geändert.');
         await tx.payrollExport.update({
@@ -121,7 +128,7 @@ export async function createPayrollExport(data: FormData) {
       });
     },
   });
-  await payrollTx('staff', input.id, async (tx, item) => {
+  await payrollTx(staffAccess, input.id, async (tx, item) => {
     if (item.revokedAt || item.revision !== source.item.revision || item.status !== 'REVIEWED')
       throw new ActionError('Prüfstand wurde während der Exporterstellung geändert.');
     if (source.exportRow.status === 'COMPLETE') return;

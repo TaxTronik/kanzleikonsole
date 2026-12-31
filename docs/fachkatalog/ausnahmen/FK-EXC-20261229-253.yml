@@ -1,0 +1,48 @@
+id: FK-EXC-20261229-253
+date: '2026-12-29'
+paths:
+  - apps/web/src/app/portal/(protected)/forms/[id]/__tests__/actions.test.ts
+  - apps/web/src/app/portal/(protected)/forms/__tests__/entwurf-veraltet-db.test.tsx
+  - apps/web/src/app/portal/(protected)/requests/[id]/__tests__/antwort-dokument-db.test.tsx
+  - apps/web/src/app/portal/(protected)/requests/[id]/__tests__/internal-comment-visibility.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/freigabe-db.test.ts
+  - apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts
+  - apps/web/src/server/documents/__tests__/version-mime-db.test.ts
+  - apps/web/src/server/fibu/__tests__/akteur-db.test.ts
+  - apps/web/src/server/fibu/__tests__/uebergabe-db.test.ts
+  - apps/web/src/server/fibu/taxone/__tests__/rueckfragen-db.test.ts
+  - apps/web/src/server/invoicing/__tests__/rechnungsnummern-db.test.ts
+  - apps/web/src/server/storage/__tests__/storage-failure-downloads.test.ts
+  - apps/web/src/server/documents/__tests__/storage-journal-fake.ts
+rule_ids:
+  - REQ-LIFECYCLE-001
+  - FORM-SCHEMA-SNAPSHOT-001
+  - REQ-INTERNAL-COMMENT-001
+  - DOC-PORTAL-SHARING-001
+  - POA-SIGNING-CONFIRMATION-001
+  - POA-LIFECYCLE-001
+  - DOC-VERSION-IMMUTABILITY-001
+  - FIBU-AKTEUR-001
+  - FIBU-NACHWEIS-001
+  - INV-NUMBER-ALLOCATION-001
+reason: >-
+  Nur Tests sind geändert: Schritte des Mandantenportals laufen in den DB-Suiten mit der
+  Anmeldung taxtronik_portal statt taxtronik_app (ACCESS-TENANT-RLS-001), Attrappen kennen
+  die engere Spaltenauswahl und das Speicherjournal des Portals. Geprüfte Abläufe und
+  Sollwerte sind unverändert. Unterschrift einer Vollmacht und Rückfrage aus taxone
+  scheitern mit dieser Anmeldung noch, weil ihre Wege Eigentümer oder Systemkontext
+  brauchen. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/portal/(protected)/forms/[id]/__tests__/actions.test.ts
+  - apps/web/src/app/portal/(protected)/forms/__tests__/entwurf-veraltet-db.test.tsx
+  - apps/web/src/app/portal/(protected)/requests/[id]/__tests__/antwort-dokument-db.test.tsx
+  - apps/web/src/app/portal/(protected)/requests/[id]/__tests__/internal-comment-visibility.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/freigabe-db.test.ts
+  - apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts
+  - apps/web/src/server/documents/__tests__/version-mime-db.test.ts
+  - apps/web/src/server/fibu/__tests__/akteur-db.test.ts
+  - apps/web/src/server/fibu/__tests__/uebergabe-db.test.ts
+  - apps/web/src/server/fibu/taxone/__tests__/rueckfragen-db.test.ts
+  - apps/web/src/server/invoicing/__tests__/rechnungsnummern-db.test.ts
+  - apps/web/src/server/storage/__tests__/storage-failure-downloads.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

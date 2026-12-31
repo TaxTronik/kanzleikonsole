@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, ShieldCheck } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { MarkdownContent } from '@/components/markdown-content';
 import { POA_STATUS_LABELS } from '@/lib/domain-labels';
@@ -15,7 +15,7 @@ import { RevokePoaForm, SendPoaForm } from './revoke-poa-form';
 
 export default async function PoaDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireStaffPage();
-  await requireModulePage('staff', 'poa');
+  await requireStaffModulePage('poa');
 
   const { id } = await params;
   notFoundUnlessUuid(id);

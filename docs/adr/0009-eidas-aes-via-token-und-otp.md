@@ -2,7 +2,7 @@
 
 **Status**: Revidiert (Iteration 107; frühere AES-Einstufung zurückgenommen)
 
-**Datum**: 2026-05-10, revidiert 2026-08-01
+**Datum**: 2026-05-10, revidiert 2026-08-01, ergänzt 2026-12-29 (Entwurf, von der Kanzlei noch nicht geprüft)
 
 **Kontext**: Vollmachtgeber sollen eine konkrete Vollmachtsfassung elektronisch
 bestätigen können. Für eine fortgeschrittene elektronische Signatur verlangt
@@ -39,18 +39,37 @@ ein bereits laufender Signaturversuch mit dem alten Code nicht abschließen.
 
 Eine erneute Linkausgabe beendet auch noch laufende Codeanforderungen und
 Fehlversuche des alten Links: Sie dürfen weder einen Code überschreiben noch
-die Zähler des neuen Links verändern. Erst nach erfolgreichem Codeclaim wird
-eine Code-Mail versandt. Der finale Signaturclaim prüft Link, Code, Ablauf und
+die Zähler des neuen Links verändern. Erst nach dem Hinterlegen des Codes wird
+eine Code-Mail versandt. Der Abschluss prüft Link, Code, Ablauf und
 Fehlversuchsgrenzen; Statuswechsel und Evidence bleiben in derselben
-Transaktion. Der Fehlerpfad einer Codesperre hält die Zeilensperre vom
-Fehlversuchsinkrement bis zur Entwertung.
+Transaktion.
 
-Die Regressionen in `apps/web/src/app/staff/(protected)/poa/__tests__/otp-concurrency.test.ts`
-prüfen diese Überschneidungen mit den echten öffentlichen Actions und einem
-kontrollierten Persistenzmodell. Sie belegen zusätzlich die erneute
-Ablaufprüfung nach der Dokumentvalidierung sowie den einmaligen erfolgreichen
-Abschluss mit einem aktuellen Code. Die bestehenden Snapshot- und
-Datenbanktests bleiben die Nachweise für Inhaltsbindung und Statusintegrität.
+## Code im Worker, Prüfung in der Datenbank (29. Dezember 2026)
+
+Der Weg mit Link läuft im Portalprozess, der aus dem Internet erreichbar ist. Bis dahin würfelte er
+den Code selbst, zählte die Fehlversuche und las die Vollmacht mit Eigentümerrechten. Wer ihn
+übernimmt, hätte damit ohne das Postfach unterschreiben können. Seither gilt:
+
+- Der Worker erzeugt und versendet den Code. Der Portalprozess vermerkt nur die Anforderung und
+  liest deren Stand; hinterlegen darf einen Code allein die Owner-Rolle.
+- Link, Obergrenzen, Vergleich, Statuswechsel, Evidence und Hinweis liegen in Funktionen der
+  Datenbank, die der Prozess als Gast mit `taxtronik_portal` aufruft.
+- Eingabe und Ergebnis sind zwei Transaktionen. Die Datenbank vergleicht nur eine Eingabe, deren
+  Zählung festgeschrieben ist. In einer Transaktion könnte der Aufrufer nach einem falschen Code
+  zurückrollen und beliebig oft raten.
+
+Verworfen wurde, den Vergleich dem Worker zu überlassen: Er bräuchte je Eingabe einen Auftrag, und
+eine Störung des Workers hielte auch den Abschluss auf. Verworfen wurde auch, den Code im
+Portalprozess zu erzeugen und nur zu versenden: Er wäre dort lesbar.
+
+Der Preis: Fällt der Worker aus, kann niemand unterschreiben, der noch keinen Code hat. Die
+Seite meldet den Versand dann als ungewiss. Eine Übernahme des Portalprozesses bleibt gefährlich,
+solange jemand gerade unterschreibt: Link und Code gehen bei der Eingabe durch ihn hindurch.
+
+Nachweise sind `apps/web/src/server/poa/__tests__/signing-link-db.test.ts` für Zählung,
+Gleichzeitigkeit und Rechte gegen PostgreSQL sowie
+`apps/worker/src/jobs/__tests__/poa-signing-code-db.test.ts` für den Versand. Die bestehenden
+Snapshot- und Datenbanktests bleiben die Nachweise für Inhaltsbindung und Statusintegrität.
 
 ## Konsequenzen
 

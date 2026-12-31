@@ -98,6 +98,8 @@ test_refs:
   - packages/db/src/__tests__/tax-deadline-request-consistency.test.ts
   - apps/web/src/server/backup/__tests__/restore-outgoing-db.test.ts
   - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/erledigen-db.test.ts
+  - apps/web/src/server/tax-deadlines/__tests__/angriff-portal-umplanung-db.test.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 feature_refs:
   - FEATURES.md
   - docs/anwenderdoku/kalender-fristen-bescheide.md
@@ -109,7 +111,6 @@ tags:
   - anforderung
   - automation
   - steuertermin
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # TAX-DEADLINE-AUTOREQUEST-001 — Automatische Mandantenanforderung vor Steuerterminen steuern
@@ -362,7 +363,9 @@ geführt wurde. Die Seite meldet Anzahl und Überfälligkeit, der Audit-Eintrag
 `tax_schedule.update` nennt je Periode alte und neue Frist.
 
 Ob erst eine Umstellung einen Termin überfällig gemacht hat, entscheidet dessen
-jüngster Eintrag unter allen `tax_schedule.update` der Terminart. Bis zum 28. Dezember 2026 las das Speichern nur die letzten 50; nach mehr Änderungen
+jüngster Eintrag unter allen `tax_schedule.update` der Terminart. Es zählen nur
+Einträge von Personen der Kanzlei: Ein Portalkontakt könnte Aktion und Inhalt
+seiner Einträge frei wählen und so eine versäumte Frist verdecken. Bis zum 28. Dezember 2026 las das Speichern nur die letzten 50; nach mehr Änderungen
 blieb der Termin trotz Rücknahme überfällig.
 
 Fehlende oder nicht lesbare Tagesangaben ersetzt der Server durch die Vorgaben
@@ -507,7 +510,8 @@ vollständigen CI-Datenbanktest des DB-Pakets.
 `actions-db.test.ts` prüft das Speichern des Terminplans gegen PostgreSQL:
 Dauerfrist und „Beraten“ in beide Richtungen, schon abgelaufene neue Fristen,
 Rücknahme, laufende Anforderung, erledigte, übersprungene, versäumte und
-gestoppte Termine, Abwahl der Terminart, die Tagesgrenze um 23:30 Uhr UTC und
+gestoppte Termine, Abwahl der Terminart samt erledigtem Hinweis auf eine abgewiesene
+Datei der Anforderung (`REQ-LIFECYCLE-001`), die Tagesgrenze um 23:30 Uhr UTC und
 beide Tage der Zeitumstellung. `tax-schedule-form.test.tsx` speichert das
 Formular zweimal nacheinander und prüft, dass die abgeschaltete Automatik
 abgeschaltet bleibt. `tax-deadline-materialize-db.test.ts` belegt laufende,

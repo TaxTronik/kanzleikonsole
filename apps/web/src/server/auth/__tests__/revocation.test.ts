@@ -78,12 +78,12 @@ describe('ACCESS-TENANT-RLS-001: Zeitanker einer neuen Sitzung', () => {
 });
 
 describe('revokeAllSessions', () => {
-  it('writes a per-surface user timestamp with a 30 day ttl', async () => {
+  it('writes a user timestamp with a 30 day ttl', async () => {
     const redis = makeRedis();
     redis.eval.mockResolvedValue('OK');
     m.getRedis.mockReturnValue(redis);
 
-    await revokeAllSessions('staff', 'staff-1');
+    await revokeAllSessions('staff-1');
 
     expect(redis.eval).toHaveBeenCalledWith(
       expect.stringContaining("redis.call('TIME')"),
@@ -94,7 +94,7 @@ describe('revokeAllSessions', () => {
   });
 
   it('fails closed when Redis is unavailable', async () => {
-    await expect(revokeAllSessions('portal', 'contact-1')).rejects.toBeInstanceOf(
+    await expect(revokeAllSessions('contact-1')).rejects.toBeInstanceOf(
       SessionRevocationUnavailableError,
     );
     expect(m.logWarn).toHaveBeenCalledWith(
@@ -108,7 +108,7 @@ describe('revokeAllSessions', () => {
     redis.eval.mockRejectedValue(new Error('redis down'));
     m.getRedis.mockReturnValue(redis);
 
-    await expect(revokeAllSessions('staff', 'staff-1')).rejects.toBeInstanceOf(
+    await expect(revokeAllSessions('staff-1')).rejects.toBeInstanceOf(
       SessionRevocationUnavailableError,
     );
 
@@ -123,7 +123,7 @@ describe('revokeAllSessions', () => {
     redis.eval.mockResolvedValue(null);
     m.getRedis.mockReturnValue(redis);
 
-    await expect(revokeAllSessions('staff', 'staff-1')).rejects.toBeInstanceOf(
+    await expect(revokeAllSessions('staff-1')).rejects.toBeInstanceOf(
       SessionRevocationUnavailableError,
     );
   });
@@ -131,7 +131,7 @@ describe('revokeAllSessions', () => {
 
 describe('getRevocationTimestamp', () => {
   it('fails closed without Redis and returns 0 only when Redis confirms no cutoff', async () => {
-    await expect(getRevocationTimestamp('staff', 'staff-1')).rejects.toBeInstanceOf(
+    await expect(getRevocationTimestamp('staff-1')).rejects.toBeInstanceOf(
       SessionRevocationUnavailableError,
     );
 
@@ -139,7 +139,7 @@ describe('getRevocationTimestamp', () => {
     redis.get.mockResolvedValue(null);
     m.getRedis.mockReturnValue(redis);
 
-    expect(await getRevocationTimestamp('staff', 'staff-1')).toBe(0);
+    expect(await getRevocationTimestamp('staff-1')).toBe(0);
   });
 
   it('returns the stored numeric timestamp', async () => {
@@ -147,8 +147,8 @@ describe('getRevocationTimestamp', () => {
     redis.get.mockResolvedValue(String(FIXED_NOW.getTime()));
     m.getRedis.mockReturnValue(redis);
 
-    expect(await getRevocationTimestamp('portal', 'contact-1')).toBe(FIXED_NOW.getTime());
-    expect(redis.get).toHaveBeenCalledWith('revoke:portal:contact-1');
+    expect(await getRevocationTimestamp('contact-1')).toBe(FIXED_NOW.getTime());
+    expect(redis.get).toHaveBeenCalledWith('revoke:staff:contact-1');
   });
 
   it('treats an existing empty cutoff as corrupt, never as an absent revocation', async () => {
@@ -156,10 +156,10 @@ describe('getRevocationTimestamp', () => {
     redis.get.mockResolvedValue('');
     m.getRedis.mockReturnValue(redis);
 
-    await expect(getRevocationTimestamp('portal', 'contact-1')).rejects.toBeInstanceOf(
+    await expect(getRevocationTimestamp('contact-1')).rejects.toBeInstanceOf(
       SessionRevocationUnavailableError,
     );
-    expect(await isTokenRevoked('portal', 'contact-1', Math.floor(Date.now() / 1000))).toBe(true);
+    expect(await isTokenRevoked('contact-1', Math.floor(Date.now() / 1000))).toBe(true);
   });
 
   it('logs and fails closed on Redis read errors', async () => {
@@ -167,7 +167,7 @@ describe('getRevocationTimestamp', () => {
     redis.get.mockRejectedValue(new Error('redis read failed'));
     m.getRedis.mockReturnValue(redis);
 
-    await expect(getRevocationTimestamp('staff', 'staff-1')).rejects.toBeInstanceOf(
+    await expect(getRevocationTimestamp('staff-1')).rejects.toBeInstanceOf(
       SessionRevocationUnavailableError,
     );
     expect(m.logWarn).toHaveBeenCalledWith(
@@ -179,7 +179,7 @@ describe('getRevocationTimestamp', () => {
 
 describe('isTokenRevoked', () => {
   it('rejects tokens when the revocation store is unavailable', async () => {
-    expect(await isTokenRevoked('staff', 'staff-1', undefined)).toBe(true);
+    expect(await isTokenRevoked('staff-1', undefined)).toBe(true);
   });
 
   it('accepts a token without iat only when Redis confirms there is no cutoff', async () => {
@@ -187,7 +187,7 @@ describe('isTokenRevoked', () => {
     redis.get.mockResolvedValue(null);
     m.getRedis.mockReturnValue(redis);
 
-    expect(await isTokenRevoked('staff', 'staff-1', undefined)).toBe(false);
+    expect(await isTokenRevoked('staff-1', undefined)).toBe(false);
   });
 
   it('does not let a token without iat bypass an existing cutoff', async () => {
@@ -195,7 +195,7 @@ describe('isTokenRevoked', () => {
     redis.get.mockResolvedValue(String(FIXED_NOW.getTime()));
     m.getRedis.mockReturnValue(redis);
 
-    expect(await isTokenRevoked('staff', 'staff-1', undefined)).toBe(true);
+    expect(await isTokenRevoked('staff-1', undefined)).toBe(true);
   });
 
   it('revokes tokens issued before the stored timestamp', async () => {
@@ -205,7 +205,7 @@ describe('isTokenRevoked', () => {
 
     const oneSecondBefore = Math.floor(FIXED_NOW.getTime() / 1000) - 1;
 
-    expect(await isTokenRevoked('staff', 'staff-1', oneSecondBefore)).toBe(true);
+    expect(await isTokenRevoked('staff-1', oneSecondBefore)).toBe(true);
   });
 
   it('revokes the complete cutoff second and keeps only later tokens', async () => {
@@ -216,7 +216,7 @@ describe('isTokenRevoked', () => {
     const sameSecond = Math.floor(FIXED_NOW.getTime() / 1000);
     const oneSecondAfter = sameSecond + 1;
 
-    expect(await isTokenRevoked('portal', 'contact-1', sameSecond)).toBe(true);
-    expect(await isTokenRevoked('portal', 'contact-1', oneSecondAfter)).toBe(false);
+    expect(await isTokenRevoked('contact-1', sameSecond)).toBe(true);
+    expect(await isTokenRevoked('contact-1', oneSecondAfter)).toBe(false);
   });
 });

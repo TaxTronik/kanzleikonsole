@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF snapshot_id ON public.sanctions_source_state FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('snapshot_id', 'sanctions_snapshot');

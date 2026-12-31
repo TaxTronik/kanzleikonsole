@@ -1,0 +1,21 @@
+id: FK-EXC-20261229-252
+date: '2026-12-29'
+paths:
+  - apps/web/src/server/payroll/service.ts
+  - apps/worker/src/fibu/ablage.ts
+  - apps/worker/src/jobs/backup-drill.ts
+  - scripts/release/smoke-release-images.sh
+rule_ids:
+  - PAYROLL-INTAKE-001
+  - FIBU-NACHWEIS-001
+  - BACKUP-DRILL-INTEGRITY-001
+reason: >-
+  Technische Nachzüge zur Portalrolle (ACCESS-TENANT-RLS-001): Der Lohnbereich liest nach
+  dem Anlegen und Prüfen nur die Kennung zurück, die Beleg-Abholung im Worker übergibt das
+  unveränderte Tabellenjournal als Baustein, ein Kommentar des Restore-Drills nennt die dritte
+  Rolle, und die Probe der Release-Images kennt deren Passwort. Ablauf, Prüfungen und Ergebnis
+  bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/worker/src/jobs/__tests__/backup-drill.test.ts
+  - packages/db/src/__tests__/journaled-upload-core.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

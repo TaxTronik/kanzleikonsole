@@ -84,7 +84,8 @@ dbSuite('Einwilligungen gegen PostgreSQL', () => {
   }
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({
         data: { slug: `consent-${randomUUID()}`, name: 'Einwilligungstest' },

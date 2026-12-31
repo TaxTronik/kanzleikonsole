@@ -32,6 +32,7 @@ import { eventHash } from '../chain';
 import { Rfc3161HttpAdapter } from '../ports/rfc3161-http';
 import { LocalTimestampAdapter } from '../ports/timestamp';
 import { EvidenceService } from '../service';
+import { mitGestellterUhr } from '../testing/gestellte-uhr';
 import { AUDIT_VERIFY_RESULT_SETTING_KEY, toPersistedVerifyResult } from '../verify-status';
 import { createMiniTsa, type MiniTsa } from './mini-tsa';
 
@@ -85,16 +86,16 @@ dbSuite('CLI verify:chain gegen PostgreSQL', () => {
     }
     if (occurredAt) vi.useFakeTimers({ toFake: ['Date'], now: occurredAt });
     try {
-      const row = await addEntry(id);
+      const row = await addEntry(id, occurredAt !== undefined);
       return { slug, id, auditId: row.id, hash: Buffer.from(row.thisHash) };
     } finally {
       vi.useRealTimers();
     }
   }
 
-  function addEntry(tenantId: string) {
+  function addEntry(tenantId: string, gestellteUhr = false) {
     return owner.$transaction((tx) =>
-      service.record(tx, {
+      service.record(gestellteUhr ? mitGestellterUhr(tx) : tx, {
         tenantId,
         actorType: 'SYSTEM',
         actorId: null,
@@ -381,7 +382,7 @@ dbSuite('CLI verify:chain gegen PostgreSQL', () => {
     ): Promise<string> {
       const file = serializeArchive(rows);
       const storageKey = `tenants/${tenantId}/audit-archive/${randomUUID()}.ndjson`;
-      files.set(`/archiv/${storageKey}`, file.ndjson);
+      files.set(`/gobd/${storageKey}`, file.ndjson);
       await owner.auditArchive.create({
         data: {
           tenantId,
@@ -394,7 +395,7 @@ dbSuite('CLI verify:chain gegen PostgreSQL', () => {
           lastThisHash: new Uint8Array(file.lastThisHash),
           fileSha256: new Uint8Array(file.fileSha256),
           fileSizeBytes: BigInt(file.ndjson.length),
-          storageBucket: 'archiv',
+          storageBucket: 'gobd',
           storageKey,
           // Auch ein nachgemachtes Segment trägt ein gültiges Token über seine Datei.
           tsaResponseBlob: new Uint8Array(await tsa.token(file.fileSha256)),
@@ -402,7 +403,7 @@ dbSuite('CLI verify:chain gegen PostgreSQL', () => {
           tsaStampedAt: new Date(),
         },
       });
-      return `/archiv/${storageKey}`;
+      return `/gobd/${storageKey}`;
     }
 
     async function chainOf(entries: number): Promise<Fixture & { rows: ArchiveAuditRow[] }> {

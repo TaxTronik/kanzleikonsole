@@ -12,7 +12,7 @@ import { InboundView, readBankPage, readPile } from '@taxone/ui';
 import { SeiteQuerySchema, ZuordnungenQuerySchema } from '@taxtronik/fibu-contract';
 import { isUuid } from '@/lib/uuid';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite } from '@/server/fibu/portal-seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import {
   answerBank,

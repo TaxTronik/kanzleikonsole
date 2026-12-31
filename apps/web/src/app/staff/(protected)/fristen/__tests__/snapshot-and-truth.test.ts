@@ -119,6 +119,57 @@ describe('Fristenkontrollbuch — Snapshot- und Wahrheitsgrenzen', () => {
     expect(document.body.textContent).not.toContain('CSV-Nachweis');
   });
 
+  it('zeigt je Frist Fälligkeit, Hinweis, Zuständigkeit, Erledigung und beide Links', async () => {
+    const erledigt = { erledigt: true, erledigtAm: new Date('2026-10-19T00:00:00.000Z') };
+    h.loadSeite.mockResolvedValue({
+      ...(await h.loadSeite()),
+      offen: [eintrag({ id: 'e1', faelligAm: null, kontrollhinweis: 'Bekanntgabe prüfen' })],
+      erledigt: [
+        eintrag({ id: 'e2', ...erledigt, erledigtVon: 'Erika', verantwortlich: 'Max' }),
+        eintrag({
+          id: 'e3',
+          ...erledigt,
+          erledigtAm: null,
+          kontrollzustand: 'CLOSED_DISPOSITION',
+        }),
+      ],
+      offenGesamt: 1,
+      erledigtGesamt: 2,
+    });
+    await renderServer(FristenPage({ searchParams: Promise.resolve({ filter: 'alle' }) }));
+
+    const zellen = (row: HTMLElement) => [...row.querySelectorAll('td')].map((c) => c.textContent);
+    const [offen, erfuellt, disposition] = screen
+      .getAllByRole('row')
+      .filter((row) => row.querySelector('td'));
+    const art = 'Einspruchsfrist';
+    const titel = 'Einspruch ESt 2025';
+    const mandant = 'Muster GmbH';
+    expect(zellen(offen!)).toEqual([
+      'ohne Datum',
+      art,
+      `${titel}Bekanntgabe prüfen`,
+      mandant,
+      '—',
+      '—',
+      '',
+    ]);
+    expect(zellen(erfuellt!)).toEqual([
+      '20.10.2026',
+      art,
+      titel,
+      mandant,
+      'Max',
+      'Erfüllt · 19.10.2026 · Erika',
+      '',
+    ]);
+    expect(zellen(disposition!)[5]).toBe('Disposition · Datum fehlt');
+    expect([...offen!.querySelectorAll('a')].map((link) => link.getAttribute('href'))).toEqual([
+      '/staff/clients/client-1',
+      '/staff/x',
+    ]);
+  });
+
   it('nennt ohne Steuermodul nur die tatsächlich geladenen Quellen', async () => {
     h.modules = { taxNotices: false, reminders: false };
     await renderServer(FristenPage({ searchParams: Promise.resolve({}) }));

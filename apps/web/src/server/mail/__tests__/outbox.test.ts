@@ -1,49 +1,37 @@
 // F-08: Anstoß des Mail-Outbox-Workers nach dem Commit und Zustellstatus am Vorgang.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const m = vi.hoisted(() => ({
-  add: vi.fn(),
-  getWebQueue: vi.fn(),
-  warn: vi.fn(),
-}));
+const m = vi.hoisted(() => ({ set: vi.fn(), warn: vi.fn() }));
 
-vi.mock('@/server/jobs/bullmq', () => ({
-  getWebQueue: m.getWebQueue,
-  WEB_QUEUE_TIMEOUT_MS: 2_000,
-}));
+vi.mock('@/server/redis', () => ({ getRedis: () => ({ set: m.set }) }));
 vi.mock('@/server/logger', () => ({
   log: { warn: m.warn, error: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
-import { JOB_QUEUES, MAIL_OUTBOX_KICK_JOB_OPTIONS } from '@taxtronik/config/job-queues';
 import type { TxClient } from '@taxtronik/db';
 import { kickMailOutboxDelivery } from '../outbox';
 import { loadMailDeliveryTx } from '../delivery-status';
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  m.getWebQueue.mockReturnValue({ add: m.add });
-});
+beforeEach(() => vi.clearAllMocks());
 
 describe('kickMailOutboxDelivery', () => {
-  it('reiht einen datenlosen Anstoß ohne BullMQ-Retry ein', async () => {
-    m.add.mockResolvedValue({ id: 'job-1' });
+  it('setzt einen Schalter ohne Daten, der ohne Worker verfällt', async () => {
+    m.set.mockResolvedValue('OK');
 
     kickMailOutboxDelivery();
 
-    await vi.waitFor(() => expect(m.add).toHaveBeenCalledOnce());
-    expect(m.getWebQueue).toHaveBeenCalledWith(JOB_QUEUES.mailOutboxDeliver.name);
-    expect(m.add).toHaveBeenCalledWith('kick', {}, MAIL_OUTBOX_KICK_JOB_OPTIONS);
+    await vi.waitFor(() => expect(m.set).toHaveBeenCalledOnce());
+    expect(m.set).toHaveBeenCalledWith('taxtronik:anstoss:mail-outbox-deliver', '1', 'EX', 300);
   });
 
   it('wirft nie und protokolliert einen Redis-Fehler; der Minutentakt holt nach', async () => {
-    m.add.mockRejectedValue(new Error('ECONNREFUSED'));
+    m.set.mockRejectedValue(new Error('ECONNREFUSED'));
 
     expect(() => kickMailOutboxDelivery()).not.toThrow();
 
     await vi.waitFor(() =>
       expect(m.warn).toHaveBeenCalledWith(
-        { label: 'mail-outbox-deliver kick', err: 'ECONNREFUSED' },
+        { label: 'mailOutboxDeliver kick', err: 'ECONNREFUSED' },
         'fire-and-forget failed',
       ),
     );

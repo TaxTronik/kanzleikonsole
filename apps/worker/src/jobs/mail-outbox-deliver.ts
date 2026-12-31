@@ -13,6 +13,7 @@
 // =============================================================================
 
 import { JOB_QUEUES } from '@taxtronik/config/job-queues';
+import { documentVersionReadiness } from '@taxtronik/db/document-version-ready';
 import { fetchVerifiedObjectBytes } from '@taxtronik/storage';
 import type { MailAttachment } from '@taxtronik/mail';
 import type { OutboxAttachmentRef } from '@taxtronik/mail/outbox';
@@ -24,21 +25,41 @@ import { notify } from '../notify';
 import { prismaOwner } from '../prisma-owner';
 import { TenantRun } from '../tenant-run';
 import { withWorkerTenantContext } from '../tenant-context';
-import { processMailOutbox, type MailOutboxDeliveryDeps } from './mail-outbox';
+import {
+  AnhangNichtFreigegeben,
+  processMailOutbox,
+  type MailOutboxDeliveryDeps,
+} from './mail-outbox';
+import { rueckfragenVerteilen } from './taxone-rueckfrage';
 
 /** Höchstens so viele volle Batches je Lauf; der nächste Lauf setzt fort. */
 const MAX_BATCHES_PER_RUN = 8;
 const BATCH_SIZE = 25;
 
-/** Lädt einen Anhang aus genau der beim Auftrag gebundenen Dokumentfassung. */
+/**
+ * Lädt einen Anhang aus genau der beim Auftrag gebundenen Dokumentfassung. Den Verweis hat
+ * die Anwendungsrolle geschrieben, gelesen wird als Owner: Das Dokument muss zum Mandanten
+ * des Auftrags gehören und für alle offen sein, die diesen Mandanten öffnen dürfen
+ * (ACCESS-CLIENT-MODE-001). Wie jede Auslieferung verlangt der Versand eine abgeschlossene,
+ * saubere Virenprüfung.
+ */
 async function loadDocumentVersionAttachment(input: {
   tenantId: string;
+  clientId: string;
   ref: OutboxAttachmentRef;
 }): Promise<MailAttachment> {
   const version = await prismaOwner.documentVersion.findFirst({
     where: {
       id: input.ref.documentVersionId,
-      document: { tenantId: input.tenantId, deletedAt: null },
+      document: {
+        tenantId: input.tenantId,
+        clientId: input.clientId,
+        deletedAt: null,
+        requiresPayrollAccess: false,
+        vertraulich: false,
+        analysisId: null,
+        hasMandateArtifact: false,
+      },
     },
     select: {
       storageBucket: true,
@@ -46,9 +67,13 @@ async function loadDocumentVersionAttachment(input: {
       storageVersionId: true,
       sha256: true,
       sizeBytes: true,
+      scanStatus: true,
+      scanCompletedAt: true,
     },
   });
   if (!version) throw new Error('Anhang des Versandauftrags nicht gefunden.');
+  const pruefung = documentVersionReadiness(version);
+  if (pruefung !== 'ready') throw new AnhangNichtFreigegeben(pruefung);
   const content = await fetchVerifiedObjectBytes(
     { bucket: version.storageBucket, key: version.storageKey, versionId: version.storageVersionId },
     { sizeBytes: version.sizeBytes, sha256: version.sha256 },
@@ -86,6 +111,7 @@ export const mailOutboxDeliverWorker = createWorker(
       resendContentCleared: 0,
     };
     const run = new TenantRun('mail-outbox-deliver');
+    await rueckfragenVerteilen(run);
     const failedIds = new Set<string>();
     for (let batch = 0; batch < MAX_BATCHES_PER_RUN; batch++) {
       const failedBefore = failedIds.size;

@@ -1,0 +1,13 @@
+id: FK-EXC-20261230-601
+date: '2026-12-30'
+paths:
+  - apps/web/src/app/staff/(protected)/admin/archive/page.tsx
+rule_ids:
+  - AUDIT-ARCHIVE-001
+reason: >-
+  Die Archivseite nennt zur Prüfung der Kette ./taxtronik werkzeug verify-chain statt eines
+  pnpm-Befehls, den es auf dem Server nicht gibt. Beide starten dieselbe Prüfung. Archivierung,
+  Prüfung und angezeigte Segmente bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/admin/archive/__tests__/page-db.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

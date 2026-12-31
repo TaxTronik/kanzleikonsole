@@ -85,7 +85,8 @@ async function entferneReste(): Promise<void> {
   );
   for (const { datname } of rows) {
     const start = Number(/^tt_restore_altstand_(\d{13})_[0-9a-f]{12}$/.exec(datname)?.[1]);
-    if (start < Date.now() - REST_NACH_MS) await admin.query(`DROP DATABASE IF EXISTS ${datname}`);
+    if (start < Date.now() - REST_NACH_MS)
+      await mitRollensperre(() => admin.query(`DROP DATABASE IF EXISTS ${datname}`));
   }
 }
 
@@ -102,13 +103,13 @@ beforeAll(async () => {
     migration_name varchar(255) NOT NULL, logs text, rolled_back_at timestamptz,
     started_at timestamptz NOT NULL DEFAULT now(), applied_steps_count integer NOT NULL DEFAULT 0)`);
   // Wie restore.ts vor pg_restore: Rolleneinstellungen gehören nicht zum Dump.
-  await applyCanonicalRoleSettings(scratchUrl, probeFor);
+  await mitRollensperre(() => applyCanonicalRoleSettings(scratchUrl, probeFor));
 }, 60_000);
 
 afterAll(async () => {
   await pruefer.$disconnect();
   await db?.end();
-  await admin.query(`DROP DATABASE IF EXISTS ${scratch} WITH (FORCE)`);
+  await mitRollensperre(() => admin.query(`DROP DATABASE IF EXISTS ${scratch} WITH (FORCE)`));
   await admin.end();
 }, 60_000);
 
@@ -126,9 +127,10 @@ describe('Restore-Abnahme an jedem Stand ab der Owner-Rolle', () => {
     expect(later.length).toBeGreaterThan(RESTORE_GATE_LATER_TABLES.length);
     for (const name of later) {
       await migrate(name);
-      await expect(assertRestoreTargetSecurity(scratchUrl, probeFor), name).resolves.toBe(
-        undefined,
-      );
+      await expect(
+        mitRollensperre(() => assertRestoreTargetSecurity(scratchUrl, probeFor)),
+        name,
+      ).resolves.toBe(undefined);
     }
   }, 180_000);
 });

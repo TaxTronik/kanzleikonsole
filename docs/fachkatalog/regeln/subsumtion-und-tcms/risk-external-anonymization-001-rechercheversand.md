@@ -56,6 +56,7 @@ test_refs:
   - apps/web/src/server/risk/__tests__/research-stammdaten-db.test.ts
   - apps/web/src/server/risk/__tests__/research-vertraulich.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/eingabegrenzen.test.tsx
+  - apps/web/src/server/risk/__tests__/research-versandvermerk-db.test.ts
 feature_refs:
   - docs/anwenderdoku/subsumtion-tcms-quantenlos.md
   - docs/assurance/known-limits.md
@@ -213,6 +214,10 @@ Mapping wird am tenantgebundenen Request gespeichert, nicht in den
 n8n-Payload geschrieben; eine vorherige Vorschau ist serverseitig nicht an den
 Versand gebunden.
 
+Nimmt n8n einen Auftrag nicht an, steht er als gescheitert in der Akte. Das gilt auch, wenn
+der Person der Zugriff auf den Mandanten während der Übergabe entzogen wurde (ungeprüfter
+Entwurf, 29. Dezember 2026).
+
 ## Bekannte Abweichungen und Grenzen
 
 Die Umsetzung ist teilweise. Deterministische Stammdatenersetzung,
@@ -252,6 +257,7 @@ Registernummer und Steuerverbindungen sowie eine Prüfung der Auszugsgrenzen. Am
 Schwärzungen in Rechtsfrage, Normankern und Governance-Typ (Dialog und
 Payload), für Apostrophvarianten bekannter Namen und fremder Firmen und für
 Hausnummernzusätze mit und ohne Leerzeichen hinzu; vor der Korrektur blieb dort
-jeweils Klartext stehen. Die Tests belegen keine erzwungene Vorschau, keine vollständige
+jeweils Klartext stehen. `research-versandvermerk-db.test.ts` prüft den Vermerk eines nicht
+angenommenen Auftrags. Die Tests belegen keine erzwungene Vorschau, keine vollständige
 Anonymität, keine rechtliche Übermittlungsbefugnis und keinen realen
 n8n-/Dienstleisterschutz.

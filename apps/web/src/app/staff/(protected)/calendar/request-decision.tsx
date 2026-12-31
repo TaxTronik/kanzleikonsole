@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Check, X, Calendar } from 'lucide-react';
 import { acceptAppointmentRequestAction, rejectAppointmentRequestAction } from './actions';
 import { fmtAppointmentSlot, fmtDateTimeShort } from '@/lib/fmt';
+import type { Wunschtermin } from '@/lib/wunschtermine';
 import { noticeDialog } from '@/components/ui/modal';
 import { callAction } from '@/lib/call-action';
 
@@ -21,7 +22,8 @@ export interface RequestRow {
   clientName: string;
   contactName: string | null;
   preferredStaffId: string | null;
-  slots: Array<{ startsAt: string; endsAt: string }>;
+  /** Auf dem Server gelesen (`wunschtermine`): Der Browser bekommt weder Rohwert noch Prüfschema. */
+  slots: readonly Wunschtermin[];
 }
 
 export function RequestDecision({
@@ -46,6 +48,7 @@ export function RequestDecision({
     preferredUnavailable ? currentStaffId : (request.preferredStaffId ?? currentStaffId),
   );
   const [reason, setReason] = useState('');
+  const { slots } = request;
 
   function accept() {
     startMut(async () => {
@@ -104,7 +107,10 @@ export function RequestDecision({
             </p>
           )}
           <ul className="mt-2 space-y-1">
-            {request.slots.map((s, i) => (
+            {slots.length === 0 && (
+              <li className="text-xs text-secondary">Keine lesbaren Wunschtermine.</li>
+            )}
+            {slots.map((s, i) => (
               <li key={i} className="text-xs flex items-center gap-2">
                 <Calendar className="h-3 w-3 shrink-0 text-disabled" />
                 <span className="text-secondary">
@@ -120,7 +126,7 @@ export function RequestDecision({
             <button
               type="button"
               onClick={() => setMode('accept')}
-              disabled={isMutating}
+              disabled={isMutating || slots.length === 0}
               className="btn-primary text-[11px] py-1 inline-flex items-center gap-1"
             >
               <Check className="h-3 w-3" />
@@ -149,7 +155,7 @@ export function RequestDecision({
                 onChange={(e) => setSlotIndex(Number(e.target.value))}
                 className="input text-xs mt-1"
               >
-                {request.slots.map((s, i) => (
+                {slots.map((s, i) => (
                   <option key={i} value={i}>
                     {fmtAppointmentSlot(s.startsAt, fmtDateTimeShort)}
                   </option>

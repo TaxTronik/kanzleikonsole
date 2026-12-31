@@ -50,15 +50,16 @@ verknüpft. Neue Module MÜSSEN vor Merge ihre Invarianten hier eintragen.
 
 ## 2. Security Boundaries
 
-Fünf harte Schichten, die ein Angreifer überwinden muss:
+Sechs harte Schichten, die ein Angreifer überwinden muss:
 
-| Schicht             | Technologie                                  | Durchbruch-Schutz                                                                                                                               |
-| ------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Proxy**           | Next.js 16 `proxy.ts`                        | Surface-Detection, Session-/Host-Routing                                                                                                        |
-| **App-Gate**        | `staffActionGuard`, `portalActionGuard`      | RBAC, Object-Gates, `decideStaffGuard`                                                                                                          |
-| **Tenant-Kontext**  | `withTenantContext` (Postgres `SET LOCAL`)   | Session-scoped RLS-Kontext pro Transaction                                                                                                      |
-| **RLS (Datenbank)** | Postgres `ENABLE + FORCE ROW LEVEL SECURITY` | `taxtronik_app` Role, Policy pro Tabelle                                                                                                        |
-| **Storage**         | SeaweedFS S3 + Object-Lock                   | GoBD typabhängig 6/8/10 J.; GwG grundsätzlich 5 J. plus Prüfung längerer Pflichten und Vernichtung spätestens nach 10 J.; Versioning, Lifecycle |
+| Schicht             | Technologie                                                                     | Durchbruch-Schutz                                                                                                                               |
+| ------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Proxy**           | Next.js 16 `proxy.ts`                                                           | Surface-Detection, Session-/Host-Routing                                                                                                        |
+| **Prozess**         | Kanzlei und Portal getrennt ([ADR 0027](../adr/0027-portal-eigener-prozess.md)) | je Prozess nur eigene Seiten, Actions, Schlüssel und Zugänge                                                                                    |
+| **App-Gate**        | `staffActionGuard`, `portalActionGuard`                                         | RBAC, Object-Gates, `decideStaffGuard`                                                                                                          |
+| **Tenant-Kontext**  | `withTenantContext` (Postgres `SET LOCAL`)                                      | Session-scoped RLS-Kontext pro Transaction                                                                                                      |
+| **RLS (Datenbank)** | Postgres `ENABLE + FORCE ROW LEVEL SECURITY`                                    | Rollen `taxtronik_app` und `taxtronik_portal`, Policy pro Tabelle                                                                               |
+| **Storage**         | SeaweedFS S3 + Object-Lock                                                      | GoBD typabhängig 6/8/10 J.; GwG grundsätzlich 5 J. plus Prüfung längerer Pflichten und Vernichtung spätestens nach 10 J.; Versioning, Lifecycle |
 
 **Verteidigung in der Tiefe:** App-Filter UND RLS filtern unabhängig. Ein
 Fehler in einer Schicht wird von der anderen abgefangen.

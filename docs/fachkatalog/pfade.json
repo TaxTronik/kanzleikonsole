@@ -65,6 +65,7 @@
     "packages/db/src/tenant-context.ts",
     "packages/db/src/notification.ts",
     "packages/db/scripts/verify-rls.ts",
+    "packages/db/scripts/client-access-rules.ts",
     "packages/mail/src/dispatch.ts",
     "packages/mail/src/request-opened.ts",
     "apps/web/src/lib/tax-deadline-pipeline.ts",

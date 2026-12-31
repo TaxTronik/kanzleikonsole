@@ -32,7 +32,7 @@ import {
   isRequestBodyTooLargeError,
   readRequestBodyBounded,
 } from '@/server/http/bounded-form-data';
-import { fibuPortalRoute, fibuRouteLesen } from '@/server/fibu/route';
+import { fibuPortalRoute, fibuRouteLesen } from '@/server/fibu/portal-route';
 import { TAXONE_TEXTE } from '@/server/fibu/taxone/aktion';
 import {
   eingangAntwort,

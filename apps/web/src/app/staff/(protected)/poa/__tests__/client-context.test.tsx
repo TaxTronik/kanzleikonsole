@@ -37,7 +37,9 @@ vi.mock('@/server/auth/staff-page', () => ({
     user: { tenantId: 'tenant-1', staffId: 'staff-1', roles: ['ADMIN'] },
   })),
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn(async () => ({})) }));
+vi.mock('@/server/settings/module-page', () => ({
+  requireStaffModulePage: vi.fn(async () => ({})),
+}));
 vi.mock('@/server/settings/modules', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/server/settings/modules')>()),
   readModules: vi.fn(async () => ({ poaMode: 'MARKDOWN_OTP' })),

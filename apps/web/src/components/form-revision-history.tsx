@@ -1,4 +1,5 @@
 import { fmtDateTimeMedium } from '@/lib/fmt';
+import { gespeicherteAntworten } from '@/server/forms/gespeicherte-antworten';
 import { readFormSchema } from '@/server/forms/schema-snapshot';
 import { antwortzahlAlsText } from '@/server/forms/zahlen-und-grenzen';
 
@@ -31,7 +32,7 @@ export function FormRevisionHistory({
           introMd: null,
           fields: [],
         });
-        const answers = row.answers as Record<string, unknown>;
+        const answers = gespeicherteAntworten(row.answers);
         return (
           <details key={row.id} className="border-t py-2">
             <summary>

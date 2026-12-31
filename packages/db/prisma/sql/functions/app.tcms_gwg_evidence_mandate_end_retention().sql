@@ -8,26 +8,18 @@ AS $function$
 DECLARE
   d record;
 BEGIN
-  -- TCMS-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001 (RT3D-K-01, kk-tcms-fix5):
-  -- Mit dem Mandatsende beginnt die GwG-Frist. Für GwG-Belege mit Verweis des
-  -- Tax-CMS hält app.raise_tcms_gwg_evidence_retention sie im
-  -- Aufbewahrungsende fest, das für diese Belege nie sinkt. Ein später
-  -- zurückgenommenes oder auf ein früheres Datum gesetztes Mandatsende
-  -- verkürzt die Aufbewahrung dann nicht mehr. Ohne RLS (SECURITY DEFINER):
-  -- Jeder solche Beleg des Mandanten wird angehoben, auch wenn die handelnde
-  -- Person ihn nicht sieht; die Funktion hebt nur an, nie herab.
+  -- TCMS-NACHWEIS-001, FIBU-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001 (RT3D-K-01): Mit dem
+  -- Mandatsende beginnt die GwG-Frist. Für GwG-Belege, die auch steuerliche Unterlage sind,
+  -- hält app.raise_tcms_gwg_evidence_retention sie im Aufbewahrungsende fest. Mit
+  -- Eigentümerrecht: Jeder solche Beleg wird angehoben, auch wenn die handelnde Person ihn
+  -- nicht sieht.
   FOR d IN
     SELECT doc.id
       FROM public.document doc
      WHERE doc.client_id = NEW.id
        AND doc.tenant_id = NEW.tenant_id
        AND doc.classification = 'GWG_EVIDENCE'
-       AND EXISTS (
-         SELECT 1
-           FROM public.tcms_document_reference r
-          WHERE r.document_id = doc.id
-            AND r.tenant_id = doc.tenant_id
-       )
+       AND app.steuerliche_unterlage(doc.id)
      ORDER BY doc.id
   LOOP
     PERFORM app.raise_tcms_gwg_evidence_retention(d.id);

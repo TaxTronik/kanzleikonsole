@@ -10,6 +10,7 @@ vi.mock('@/server/auth/rbac', () => ({
   assertClientAccessTx: mocks.access,
   accessibleClientsWhereFor: vi.fn(),
   ActionError: class extends Error {},
+  ForbiddenError: class extends Error {},
   isStaffAdmin: mocks.admin,
 }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: mocks.audit } }));
@@ -30,12 +31,15 @@ beforeEach(() => {
   mocks.access.mockResolvedValue(undefined);
   mocks.admin.mockReturnValue(true);
 });
+/** Antwort von `app.mandate_structure_accessible`. */
+const zugaenglich = (accessible = true) => vi.fn().mockResolvedValue([{ accessible }]);
 describe('MANDATE-STRUCTURE-001 authorization and stale writes', () => {
   it('does not return the saved labels when either linked mandate becomes inaccessible', async () => {
     mocks.access.mockImplementation(async (_tx, _session, id) => {
       if (id === b) throw new Error('denied');
     });
     const tx = {
+      $queryRaw: zugaenglich(),
       client: { findFirst: vi.fn().mockResolvedValue({ id: a }) },
       mandateStructureVersion: {
         findFirst: vi
@@ -44,6 +48,16 @@ describe('MANDATE-STRUCTURE-001 authorization and stale writes', () => {
       },
     } as unknown as TxClient;
     await expect(loadStructureTx(tx, session, a)).rejects.toThrow('denied');
+  });
+  it('names missing access instead of a changed hash when the database hides a node', async () => {
+    const tx = {
+      $queryRaw: zugaenglich(false),
+      client: { findFirst: vi.fn().mockResolvedValue({ id: a }) },
+      mandateStructureVersion: {
+        findFirst: vi.fn().mockResolvedValue({ id: b, contentHash: 'x', nodes: [], edges: [] }),
+      },
+    } as unknown as TxClient;
+    await expect(loadStructureTx(tx, session, a)).rejects.toThrow('Kein Zugriff');
   });
   it('rejects a stale revision before creating any snapshot', async () => {
     const create = vi.fn();
@@ -89,6 +103,7 @@ describe('MANDATE-STRUCTURE-001 authorization and stale writes', () => {
       ],
     };
     const tx = {
+      $queryRaw: zugaenglich(),
       client: {
         findFirst: vi
           .fn()
@@ -129,6 +144,7 @@ describe('MANDATE-STRUCTURE-001 authorization and stale writes', () => {
   });
   it('refuses a stored structure whose current content does not match its bound hash', async () => {
     const tx = {
+      $queryRaw: zugaenglich(),
       client: { findFirst: vi.fn().mockResolvedValue({ id: a }) },
       mandateStructureVersion: {
         findFirst: vi.fn().mockResolvedValue({
@@ -156,6 +172,35 @@ describe('MANDATE-STRUCTURE-001 authorization and stale writes', () => {
   });
 });
 describe('WORKFLOW-DEPENDENCY-001 access at mutation', () => {
+  it('names a missing step instead of blaming the selection', async () => {
+    const tx = {
+      $executeRaw: vi.fn(),
+      workflowItem: { findMany: vi.fn().mockResolvedValue([{ id: 'one' }]) },
+    } as unknown as TxClient;
+    await expect(changeDependencyTx(tx, session, 'one', 'two')).rejects.toThrow('nicht gefunden');
+    await expect(changeDependencyTx(tx, session, 'one', 'one')).rejects.toThrow('unterschiedliche');
+  });
+  it('records nothing when the connection to remove or add does not change', async () => {
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ between: null }]),
+      $executeRaw: vi.fn(),
+      workflowItem: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: 'one', instance: { clientId: a, assessmentYear: 2025 } },
+          { id: 'two', instance: { clientId: b, assessmentYear: 2025 } },
+        ]),
+      },
+      workflowDependency: {
+        createMany: vi.fn().mockResolvedValue({ count: 0 }),
+        deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+    } as unknown as TxClient;
+    await expect(changeDependencyTx(tx, session, 'one', 'two', true)).rejects.toThrow(
+      'besteht nicht mehr',
+    );
+    await changeDependencyTx(tx, session, 'one', 'two');
+    expect(mocks.audit).not.toHaveBeenCalled();
+  });
   it('rejects a hidden endpoint before inserting or removing an edge', async () => {
     mocks.access.mockImplementation(async (_tx, _session, id) => {
       if (id === b) throw new Error('denied');
@@ -465,7 +510,7 @@ describe('CLIENT-OFFBOARDING-001 verified scope and mandate end', () => {
     ).rejects.toThrow('Akte oder Mandatsstatus');
     expect(data.client.update).not.toHaveBeenCalled();
   });
-  it('sets the reviewed actual date and returns contacts for additional revocation', async () => {
+  it('sets the reviewed actual date and cancels open GwG invites', async () => {
     const data = db();
     const source = await offboardingSourceTx(data as unknown as TxClient, session, a);
     data.mandateOffboarding.findFirst.mockResolvedValue({
@@ -489,7 +534,7 @@ describe('CLIENT-OFFBOARDING-001 verified scope and mandate end', () => {
           endDate: new Date(input.endDate),
         }),
       ),
-    ).resolves.toEqual({ clientId: a, contactIds: [b] });
+    ).resolves.toEqual({ clientId: a });
     expect(data.client.update).toHaveBeenCalledWith({
       where: { id: a },
       data: { mandateEndedAt: new Date(input.endDate) },

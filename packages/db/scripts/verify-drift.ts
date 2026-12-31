@@ -22,7 +22,7 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
-import { assertSeparateShadowDatabase, resetShadowAppSchema } from './drift-shadow';
+import { assertSeparateShadowDatabase, resetShadowSchemas } from './drift-shadow';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pkgRoot = resolve(__dirname, '..');
@@ -90,11 +90,11 @@ if (!run(process.execPath, [ledgerCheck, '--after-deploy'])) {
 
 console.log('[verify:schema-drift] Resette Shadow-DB + applye Migrationen ...');
 try {
-  await resetShadowAppSchema(shadowUrl, sourceUrls);
+  await resetShadowSchemas(shadowUrl, sourceUrls);
 } catch {
   // Connection errors may include credentials. Keep the public diagnostic generic.
   console.error(
-    '[verify:schema-drift] Separates app-Schema der Shadow-DB konnte nicht zurückgesetzt werden.',
+    '[verify:schema-drift] Die Schemas app und portal der Shadow-DB konnten nicht zurückgesetzt werden.',
   );
   process.exit(1);
 }

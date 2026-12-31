@@ -2,6 +2,7 @@
 // Fachkatalog: DOC-VERSION-IMMUTABILITY-001
 // Fachkatalog: AUDIT-HASH-CHAIN-001
 // Fachkatalog: FIBU-NACHWEIS-001
+// Fachkatalog: ACCESS-CLIENT-MODE-001, ACCESS-TENANT-RLS-001
 // Review-Finding P-18: Bulk-Actions der Dokumentenverwaltung gegen echtes
 // PostgreSQL — App-Rolle mit RLS, Datenbank-Trigger, Audit-Hash-Chain und die
 // echte Mandanten-Zugriffsprüfung. Ersetzt werden nur Session, Next-Cache,
@@ -11,6 +12,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
+import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { sitzung, wartetAufSperre } from '@taxtronik/db/testing/sperren';
 import type { TenantContext, TxClient } from '@taxtronik/db';
 import { EvidenceService, LocalTimestampAdapter, type AuditEventInput } from '@taxtronik/evidence';
@@ -28,7 +30,6 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => fixture.session }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
-vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: {} }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: (ctx: TenantContext, run: (tx: TxClient) => unknown) => fixture.run(ctx, run),
 }));
@@ -49,6 +50,7 @@ vi.mock('@taxtronik/storage', () => ({
         ? 'GWG'
         : 'NONE',
   gobdRetentionYears: () => 10,
+  getBucketForTier: () => 'general',
 }));
 vi.mock('@/server/container', () => ({
   evidenceService: {
@@ -239,7 +241,8 @@ dbSuite('P-18 Bulk-Actions gegen PostgreSQL', () => {
       ok: false,
       done: 2,
       rejected: expect.arrayContaining([
-        { id: secret, error: 'Kein Zugriff auf diesen Mandanten.' },
+        // Die Datenbank verbirgt das Dokument; die Meldung nennt den Mandanten nicht.
+        { id: secret, error: 'Dokument nicht gefunden oder bereits gelöscht.' },
         { id: gone, error: 'Dokument nicht gefunden oder bereits gelöscht.' },
         { id: gwgEvidence, error: expect.stringContaining('GwG-Prüfung zugeordnet') },
       ]),
@@ -262,6 +265,72 @@ dbSuite('P-18 Bulk-Actions gegen PostgreSQL', () => {
       [`/staff/clients/${openClient}`],
     ]);
     await expectIntactChainTail();
+  });
+
+  // Ein Ergebnis ohne Auftrag und Markierung liest nur die Leitung; die Person sieht es nicht.
+  it('löst auch den Verweis eines Rechercheergebnisses ohne Zuordnung', async () => {
+    const abgelegt = await document('Recherche.md', { clientId: null });
+    const daneben = await document('Recherche 2.md', { clientId: null });
+    const ergebnis = async (shelfDocumentId: string) =>
+      (
+        await owner.riskResearchResult.create({
+          data: { tenantId, body: 'Ergebnis', shelfDocumentId },
+          select: { id: true },
+        })
+      ).id;
+    const betroffen = await ergebnis(abgelegt);
+    const anderes = await ergebnis(daneben);
+    const verweis = async (id: string) =>
+      (await owner.riskResearchResult.findUniqueOrThrow({ where: { id } })).shelfDocumentId;
+    const alsPerson = <T>(run: (tx: TxClient) => Promise<T>) =>
+      fixture.run({ tenantId, actorId: staffId, actorType: 'STAFF' }, run) as Promise<T>;
+    expect(await alsPerson((tx) => tx.riskResearchResult.count({ where: { id: betroffen } }))).toBe(
+      0,
+    );
+
+    expect(await softDeleteDocumentsAction({ documentIds: [abgelegt] })).toEqual({
+      ok: true,
+      done: 1,
+      rejected: [],
+    });
+
+    expect(await verweis(betroffen)).toBeNull();
+    expect(await verweis(anderes)).toBe(daneben);
+    expect(await audits([abgelegt])).toEqual([
+      expect.objectContaining({ after: expect.objectContaining({ unlinkedResearchResults: 1 }) }),
+    ]);
+
+    // Ohne eigene Löschung löst die Funktion nichts.
+    const loesen = (id: string) =>
+      alsPerson((tx) => tx.$queryRaw`SELECT app.release_research_shelf_link(${id}::uuid)`);
+    const nurNachLoeschung = {
+      sqlState: '42501',
+      meldung: 'release_research_shelf_link: nur nach dem Löschen des Dokuments',
+    };
+    await dbAbgewiesen(loesen(daneben), nurNachLoeschung);
+    const andere = await owner.staffUser.create({
+      data: {
+        tenantId,
+        email: `${randomUUID()}@example.test`,
+        fullName: 'Eva Muster',
+        passwordHash: 'x',
+      },
+    });
+    await owner.document.update({
+      where: { id: daneben },
+      data: { deletedAt: new Date(), deletedByStaff: andere.id },
+    });
+    await dbAbgewiesen(loesen(daneben), nurNachLoeschung);
+    expect(await verweis(anderes)).toBe(daneben);
+
+    // Die Sperre vor dem Protokoll greift auch bei verborgenen Ergebnissen.
+    await alsPerson(async (tx) => {
+      await tx.$queryRaw`SELECT app.lock_research_shelf_links(${[daneben]}::uuid[])::text`;
+      expect(
+        await owner.$queryRaw`
+          SELECT id FROM risk_research_result WHERE id = ${anderes}::uuid FOR UPDATE SKIP LOCKED`,
+      ).toEqual([]);
+    });
   });
 
   it('isoliert einen Trigger-Fehler (Lohnarchiv) per Einzel-Rückfall; Audit nur für Freigegebenes', async () => {

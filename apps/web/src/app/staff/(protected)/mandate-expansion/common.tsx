@@ -2,11 +2,11 @@ import Link from 'next/link';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { isStaffAdmin } from '@/server/auth/rbac';
 import { readModules } from '@/server/settings/modules';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { resolveMandateExpansionItems } from '@/lib/navigation-registry';
 import { ClientCombobox } from '@/components/ui/client-combobox';
 import { FilterForm } from '@/components/filter-form';
-/** Seiten-Gate der Unterseiten: Registry-Bereich je Unterseite (requireModulePage). */
+/** Seiten-Gate der Unterseiten: Registry-Bereich je Unterseite (requireStaffModulePage). */
 export async function expansionPage(
   area: 'mandateStructure' | 'workflowDependencies' | 'mandateOffboarding' | 'vdbPreparation',
   admin = false,
@@ -17,7 +17,7 @@ export async function expansionPage(
     actorId: session.user.staffId,
     actorType: 'STAFF' as const,
   };
-  const modules = await requireModulePage('staff', area);
+  const modules = await requireStaffModulePage(area);
   return { session, ctx, modules };
 }
 export async function ExpansionNavigation() {

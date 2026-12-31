@@ -66,7 +66,7 @@ describe('GET/POST /api/staff/force-logout', () => {
     const response = await POST(request('POST'));
 
     expect(mocks.staffSignOut).toHaveBeenCalledWith({ redirect: false });
-    expect(mocks.revokeAllSessions).toHaveBeenCalledWith('staff', 'staff-1');
+    expect(mocks.revokeAllSessions).toHaveBeenCalledWith('staff-1');
     expect(response.status).toBe(303);
     expect(response.headers.get('location')).toBe('/staff/login');
     expect(response.headers.get('location')).not.toContain('0.0.0.0');

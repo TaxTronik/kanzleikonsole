@@ -32,12 +32,13 @@ import {
 } from '@taxtronik/crypto';
 import { mailLog } from './logger';
 
-const KEY = 'mail.smtp';
+export const SMTP_SETTING_KEY = 'mail.smtp';
+const KEY = SMTP_SETTING_KEY;
 
 export interface SmtpConfig {
   host: string;
   port: number;
-  secure: boolean; // True für Port 465 (TLS), sonst STARTTLS opportunistisch
+  secure: boolean; // True für Port 465 (TLS), sonst STARTTLS (Pflicht außer auf Port 25)
   user: string; // Login (oft = From-Adresse)
   password: string; // Klartext (im DB-Roundtrip verschlüsselt)
   from: string; // "Kanzlei Mustermann <kanzlei@example.de>"

@@ -66,7 +66,11 @@ const archivierteAnalyse = async (k: Kanzlei) => {
   const ids = await analyse(k);
   await k.owner.riskAnalysis.update({
     where: { id: ids.analysisId },
-    data: { archivedAt: new Date(), archiveBucket: 'gobd', archiveKey: 'test' },
+    data: {
+      archivedAt: new Date(),
+      archiveBucket: 'gobd',
+      archiveKey: `tenants/${k.tenantId}/gobd/test`,
+    },
   });
   return ids;
 };
@@ -93,8 +97,8 @@ const analyseMitEngine = (k: Kanzlei) => {
 /** Dokument mit auslesbarem Text; `dokument()` aus bausteine.ts legt nur ein leeres PDF an. */
 const textdokument = async ({ owner, tenantId, vertraulich, personen }: Kanzlei) => {
   const bytes = Buffer.from(SACHVERHALT);
-  const storageKey = `tenants/${tenantId}/${randomUUID()}`;
-  welt.objekte.set(`standard/${storageKey}`, bytes);
+  const storageKey = `tenants/${tenantId}/none/${randomUUID()}`;
+  welt.objekte.set(`general/${storageKey}`, bytes);
   const { id } = await owner.document.create({
     data: {
       tenantId,
@@ -105,7 +109,7 @@ const textdokument = async ({ owner, tenantId, vertraulich, personen }: Kanzlei)
       versions: {
         create: {
           versionNo: 1,
-          storageBucket: 'standard',
+          storageBucket: 'general',
           storageKey,
           storageVersionId: 'v1',
           sha256: createHash('sha256').update(bytes).digest(),

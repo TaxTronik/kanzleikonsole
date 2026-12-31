@@ -54,6 +54,7 @@ function context() {
     appointment: { findMany: vi.fn().mockResolvedValue([]) },
     phoneNote: { findMany: vi.fn().mockResolvedValue([]) },
     portalInboxThread: { findMany: vi.fn().mockResolvedValue([]) },
+    $queryRaw: vi.fn().mockResolvedValue([]),
   };
   const ctx: RenderCtx = {
     tx: db as unknown as RenderCtx['tx'],
@@ -126,7 +127,7 @@ describe('Mein Arbeitskorb im Dashboard', () => {
         where: {
           assigneeStaffId: 'staff-a',
           doneAt: null,
-          instance: { status: 'ACTIVE', client: clientAccess },
+          instance: { AND: [{ status: 'ACTIVE' }, { client: clientAccess }] },
         },
       }),
     );
@@ -150,8 +151,8 @@ describe('Mein Arbeitskorb im Dashboard', () => {
         id: 'inbox-a',
         subject: 'Neue Mandantenpost',
         lastMessageAt: new Date('2026-01-02T12:00:00Z'),
+        clientId: 'client-a',
         client: { name: 'Mandat A' },
-        messages: [],
       },
     ]);
 
@@ -160,23 +161,29 @@ describe('Mein Arbeitskorb im Dashboard', () => {
     expect(db.portalInboxThread.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         take: 100,
-        where: expect.objectContaining({
-          tenantId: 'tenant-a',
-          assignedStaffId: 'staff-a',
-          client: {
-            AND: [
-              clientAccess,
-              {
-                tenantId: 'tenant-a',
-                allowActive: true,
-                anonymizedAt: null,
-                mandateEndedAt: null,
+        where: {
+          AND: [
+            expect.objectContaining({
+              tenantId: 'tenant-a',
+              assignedStaffId: 'staff-a',
+              status: 'OPEN',
+              attention: 'STAFF',
+            }),
+            {
+              client: {
+                AND: [
+                  clientAccess,
+                  {
+                    tenantId: 'tenant-a',
+                    allowActive: true,
+                    anonymizedAt: null,
+                    mandateEndedAt: null,
+                  },
+                ],
               },
-            ],
-          },
-          status: 'OPEN',
-          attention: 'STAFF',
-        }),
+            },
+          ],
+        },
       }),
     );
     expect(html).toContain('Neue Mandantenpost');
@@ -203,7 +210,7 @@ describe('Mein Arbeitskorb im Dashboard', () => {
   it('begrenzt die echte Arbeitskorbvorschau auf 20 ohne eine Gesamtzahl zu behaupten', async () => {
     const { ctx, db } = context();
     ctx.modules.reminders = true;
-    db.clientReminder.findMany.mockResolvedValue(
+    db.clientReminder.findMany.mockResolvedValueOnce(
       Array.from({ length: 24 }, (_, index) => ({
         id: `reminder-${index}`,
         subject: `Wiedervorlage ${index}`,
@@ -259,7 +266,7 @@ describe('Dashboard-Kennzahlen für sichtbare offene Vorgänge', () => {
     const { ctx, db } = context();
     const html = renderToStaticMarkup(await renderWidget('kpi_open_requests', ctx));
     expect(db.request.count).toHaveBeenCalledWith({
-      where: { status: { in: ['OPEN', 'IN_PROGRESS'] }, client: clientAccess },
+      where: { AND: [{ status: { in: ['OPEN', 'IN_PROGRESS'] } }, { client: clientAccess }] },
     });
     expect(html).toContain('href="/staff/requests?status=OUTSTANDING"');
   });

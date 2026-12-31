@@ -7,10 +7,10 @@
 // Person und Zeitpunkt, Anzahl gegenüber der Mindestanzahl der Kontrolle.
 //
 // Reine Anzeige. Abrufbar ist eine Datei nur über den Link der Seite (Route
-// der kanzleikonsole mit SHA-256-Abgleich, server/tcms/route.ts). Kennt die
-// Seite den Abgleich mit der Ablage (Kanzlei), zeigt die Liste bei Abweichung
-// oder fehlendem Dokument keinen Link; ohne Abgleich (Portal) prüft allein die
-// Route. Entfernen und Hochladen kommen als fertige Bedienelemente der Seite.
+// der kanzleikonsole mit SHA-256-Abgleich, server/tcms/route.ts). Bei
+// Abweichung, fehlendem Dokument oder offener Virenprüfung zeigt die Liste
+// keinen Link; die Route prüft erneut. Entfernen und Hochladen kommen als
+// fertige Bedienelemente der Seite.
 //
 // Dateinamen (RT3B-K-04): angezeigt wird der Name aus der eigenen Ablage
 // (`dateinamen`, Titel und Typ des gebundenen Dokuments), nie der Dateiname
@@ -20,8 +20,10 @@
 
 import type { ReactNode } from 'react';
 import { Download, FileSpreadsheet, FileText, Hash, Lock, TriangleAlert } from 'lucide-react';
+import type { DocumentVersionReadiness } from '@taxtronik/db/document-version-ready';
 import type { DurchfuehrungDetail } from '@taxtronik/tcms-contract';
 import { fmtBytes } from '@/lib/fmt';
+import { ScanState } from '@/components/scan-state';
 import { tcmsTextBereinigen } from '@/server/tcms/zeichen';
 import { HashKurz } from '../badges';
 import { isoZeitText } from '../format';
@@ -31,7 +33,8 @@ import { TcmsText } from '@/components/tcms/text';
 export type Nachweis = DurchfuehrungDetail['nachweise'][number];
 
 /** Abgleich eines Nachweises mit der Ablage (server/tcms/durchfuehrung/verweis.ts). */
-export type NachweisZustand = 'OK' | 'ABWEICHUNG' | 'FEHLT';
+export type NachweisZustand =
+  'OK' | 'ABWEICHUNG' | 'FEHLT' | Exclude<DocumentVersionReadiness, 'ready'>;
 
 /**
  * Anzeigename eines Nachweises (RT3B-K-04): Name aus der eigenen Ablage, sonst
@@ -68,8 +71,8 @@ export interface NachweisListeProps {
   namen: { name(id: string | null | undefined): string };
   /** Link zum Abruf über die Route der kanzleikonsole. */
   abrufHref: (nachweisId: string) => string;
-  /** Abgleich mit der Ablage; ohne Angabe entscheidet allein die Route beim Abruf. */
-  abgleich?: ReadonlyMap<string, NachweisZustand>;
+  /** Abgleich mit der Ablage; die Route prüft beim Abruf erneut. */
+  abgleich: ReadonlyMap<string, NachweisZustand>;
   /** Dateinamen aus der eigenen Ablage je Nachweis-ID (RT3B-K-04, `nachweisAnzeigename`). */
   dateinamen?: ReadonlyMap<string, string>;
   /** Bis wann ungesperrte Dateien änderbar sind („Einreichen“ bzw. „Übermitteln“). */
@@ -124,7 +127,7 @@ export function NachweisListe({
       ) : (
         <ul>
           {nachweise.map((n) => {
-            const zustand: NachweisZustand = abgleich ? (abgleich.get(n.id) ?? 'FEHLT') : 'OK';
+            const zustand = abgleich.get(n.id) ?? 'FEHLT';
             const href = zustand === 'OK' ? abrufHref(n.id) : null;
             const name = nachweisAnzeigename(n, dateinamen);
             const knopf = entfernen(n);
@@ -167,6 +170,8 @@ export function NachweisListe({
                       </span>
                     ) : zustand === 'FEHLT' ? (
                       <span className="badge-gray">Dokument in der Ablage nicht verfügbar</span>
+                    ) : zustand !== 'OK' ? (
+                      <ScanState state={zustand} />
                     ) : null}
                     <span className="text-xs text-muted">
                       {fmtBytes(n.groesse)} · {namen.name(n.hochgeladenVon)} ·{' '}

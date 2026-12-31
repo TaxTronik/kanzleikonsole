@@ -29,7 +29,7 @@ dbSuite('Register der Mandantendaten (PostgreSQL)', () => {
   let tables: string[] = [];
 
   beforeAll(async () => {
-    owner = (await import('@taxtronik/db')).prismaOwner;
+    owner = (await import('@taxtronik/db/owner-client')).prismaOwner;
     const rows = await owner.$queryRaw<{ table_name: string; column_name: string }[]>`
       WITH RECURSIVE reference AS (
         SELECT conrelid AS child, confrelid AS parent FROM pg_constraint

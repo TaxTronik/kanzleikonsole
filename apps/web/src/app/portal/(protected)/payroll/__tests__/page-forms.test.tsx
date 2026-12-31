@@ -20,7 +20,7 @@ vi.mock('next/navigation', async (importOriginal) => ({
 vi.mock('@/server/auth/portal', () => ({
   portalAuth: async () => ({ user: { clientId: 'client' } }),
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn() }));
+vi.mock('@/server/settings/portal-module-page', () => ({ requirePortalModulePage: vi.fn() }));
 vi.mock('@/server/settings/instanz-name', () => ({ readInstanzName: async () => 'Musterkanzlei' }));
 vi.mock('../actions', () => ({
   saveEmployerAction: h.save,
@@ -28,7 +28,7 @@ vi.mock('../actions', () => ({
   uploadEmployerPayrollAction: vi.fn(),
 }));
 vi.mock('@/server/payroll/service', () => ({
-  payrollGuard: async () => ({ ok: true, clientId: 'client', ctx: {} }),
+  payrollGuard: async () => ({ ok: true, ctx: {} }),
   startedEmployeeParts: async () => h.started,
 }));
 vi.mock('@taxtronik/db', () => ({

@@ -2,16 +2,17 @@ import { Fragment } from 'react';
 import type { Metadata } from 'next';
 import { fmtDateShort } from '@/lib/fmt';
 import { guestRead } from '@/server/payroll/capability';
-import { payrollLabel } from '@/server/payroll/definition';
+import { payrollLabel, payrollScanState } from '@/server/payroll/definition';
 import { PayrollFields } from '@/components/payroll-fields';
 import { PayrollActionForm } from '@/components/payroll-action-form';
-import { PayrollUploadResume } from '@/components/payroll-upload-resume';
+import { ScanState } from '@/components/scan-state';
 import { EmployeeEntry } from './entry';
 import { saveEmployeeAction, uploadEmployeeAction, leaveEmployeeAction } from './actions';
 export const metadata: Metadata = {
   title: 'Persönlicher Personalfragebogen',
   robots: { index: false, follow: false },
-  referrer: 'no-referrer',
+  // Nicht `no-referrer`: Formulare ohne Skripte trügen dann `Origin: null`, Next wiese sie ab.
+  referrer: 'strict-origin',
 };
 export default async function EmployeePayrollPage() {
   const item = await guestRead();
@@ -104,17 +105,10 @@ export default async function EmployeePayrollPage() {
                       {a.filename}
                     </a>
                   ) : (
-                    a.filename + ' – Upload noch offen'
+                    <>
+                      {a.filename} <ScanState state={payrollScanState(a.status)} />
+                    </>
                   )}
-                  {a.status === 'PENDING' &&
-                    !item.submitted &&
-                    ['DRAFT', 'RETURNED'].includes(item.status) && (
-                      <PayrollUploadResume
-                        action={uploadEmployeeAction}
-                        id={a.id}
-                        intakeId={item.id}
-                      />
-                    )}
                 </li>
               ))}
             </ul>

@@ -4,8 +4,15 @@ import { portalAuth } from '@/server/auth/portal';
 import { documentPreviewResponse, loadDocumentDelivery } from '@/server/documents/delivery';
 import { checkPortalReadLimit } from '@/server/rate-limit';
 import { isUuid } from '@/lib/uuid';
+import { mitDateiCsp } from '@/lib/datei-csp';
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+type RouteContext = { params: Promise<{ id: string }> };
+
+export async function GET(req: NextRequest, context: RouteContext) {
+  return mitDateiCsp(await vorschau(req, context));
+}
+
+async function vorschau(req: NextRequest, { params }: RouteContext): Promise<Response> {
   const session = await portalAuth();
   if (!session?.user) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });

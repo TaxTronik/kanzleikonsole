@@ -20,7 +20,8 @@ implementation:
     und einen unveränderten Mandanten- oder Entwurfsstand, validiert Personen-
     und Dokumentreferenzen und persistiert Einreichung, Snapshot, Audit und
     Einwilligung atomar. Die Einreichung aktiviert den Mandanten nicht und ist
-    keine fachliche GwG-Freigabe.
+    keine fachliche GwG-Freigabe. Der Gast nennt der Datenbank nur den Hash
+    seines Tokens; Einladung, Kanzlei und Mandant bestimmt sie selbst.
 sources:
   - kind: product_documentation
     citation: GwG-Pflichten und technische Umsetzung in TaxTronik
@@ -67,8 +68,6 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/invite-section.tsx
   - apps/web/src/app/staff/(protected)/clients/onboarding/[id]/actions.ts
   - apps/web/src/app/staff/(protected)/clients/onboarding/[id]/gwg-step-forms.tsx
-  - apps/web/src/server/gwg-onboarding/identity-persistence.ts
-  - apps/web/src/server/gwg-onboarding/previous-identity.ts
   - apps/web/src/server/gwg-onboarding/invite-identity.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/page.tsx
   - apps/web/src/lib/gwg/identity-viewport.ts
@@ -79,13 +78,10 @@ code_refs:
   - apps/web/src/server/gwg-onboarding/submission-validation.ts
   - apps/web/src/server/gwg-onboarding/ownership-share.ts
   - apps/web/src/server/gwg-onboarding/residence.ts
-  - apps/web/src/server/gwg-onboarding/invite-draft-revision.ts
   - apps/web/src/server/gwg/snapshot-normalize.ts
   - apps/web/src/server/auth/token-hash.ts
-  - apps/web/src/server/gwg-onboarding/upload-compensation.ts
-  - apps/web/src/server/gwg-onboarding/bound-review.ts
+  - apps/worker/src/jobs/upload-abschluss.ts
   - apps/web/src/lib/text-limits.ts
-  - apps/web/src/server/gwg-onboarding/submission-transaction.ts
   - apps/web/src/server/gwg/reverification.ts
   - packages/db/prisma/migrations/20260801004100_onboarding_gwg_review_workflow/migration.sql
   - packages/db/prisma/migrations/20260819000000_gwg_onboarding_document_discard/migration.sql
@@ -93,14 +89,28 @@ code_refs:
   - packages/db/prisma/migrations/20261022200000_gwg_onboarding_draft/migration.sql
   - packages/db/prisma/migrations/20261022203601_gwg_onboarding_draft_drop_on_invite_closed/migration.sql
   - packages/db/prisma/migrations/20261222112001_gwg_failed_upload_discard/migration.sql
-  - packages/db/prisma/sql/functions/app.discard_failed_gwg_onboarding_upload(uuid,uuid).sql
   - packages/db/prisma/sql/functions/app.gwg_onboarding_draft_drop_on_invite_closed().sql
-  - packages/db/prisma/sql/policies/gwg_onboarding_draft.gwg_onboarding_draft_isolation.sql
+  - packages/db/prisma/sql/policies/gwg_onboarding_draft.gwg_onboarding_draft_staff_system.sql
   - packages/db/prisma/sql/triggers/gwg_onboarding_invite.gwg_onboarding_draft_drop_on_invite_closed.sql
   - packages/db/prisma/schema.prisma
   - packages/gwg/src/check-lifecycle.ts
   - packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql
   - packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql
+  - apps/web/src/server/gwg-onboarding/submission-transaction.ts
+  - apps/web/src/server/gwg-onboarding/guest-files.ts
+  - apps/web/src/server/gwg/identity-source.ts
+  - packages/db/src/tenant-context.ts
+  - packages/db/src/testing/portalrechte.ts
+  - packages/db/prisma/migrations/20261231210000_gwg_einladung_bindung/migration.sql
+  - packages/db/prisma/migrations/20261231210200_gwg_gast_einladung/migration.sql
+  - packages/db/prisma/migrations/20261231210300_gwg_gast_dateien/migration.sql
+  - packages/db/prisma/migrations/20261231210400_gwg_gast_einreichung/migration.sql
+  - packages/db/prisma/sql/functions/app.gwg_guest_open().sql
+  - packages/db/prisma/sql/functions/app.gwg_guest_draft_save(int4,jsonb).sql
+  - packages/db/prisma/sql/functions/app.gwg_guest_submit(jsonb,inet,text).sql
+  - packages/db/prisma/sql/functions/app.gwg_guest_apply_submission(public.gwg_onboarding_invite,jsonb,inet,text).sql
+  - packages/db/prisma/sql/functions/app.gwg_invite_check_revision(uuid,text).sql
+  - apps/web/src/server/gwg-onboarding/invite-uploads.ts
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
   - apps/web/src/app/staff/(protected)/__tests__/abgelehnte-aktionen.test.tsx
@@ -120,10 +130,7 @@ test_refs:
   - apps/web/src/app/staff/(protected)/clients/onboarding/__tests__/gwg-einladung-db.test.tsx
   - apps/web/src/server/gwg-onboarding/__tests__/invite-binding.test.ts
   - apps/web/src/server/onboarding/__tests__/completion-action.test.ts
-  - apps/web/src/server/gwg-onboarding/__tests__/identity-persistence.test.ts
-  - apps/web/src/server/gwg-onboarding/__tests__/previous-identity.test.ts
   - apps/web/src/server/gwg-onboarding/__tests__/invite-identity.test.ts
-  - apps/web/src/server/gwg-onboarding/__tests__/submission-transaction-structure.test.ts
   - apps/web/src/server/gwg-onboarding/__tests__/submission-validation.test.ts
   - apps/web/src/app/gwg-onboarding/__tests__/bound-draft-submit.test.ts
   - apps/web/src/app/gwg-onboarding/__tests__/actions-expiry.test.ts
@@ -135,12 +142,21 @@ test_refs:
   - apps/web/src/server/gwg-onboarding/__tests__/draft.test.ts
   - apps/web/src/server/gwg-onboarding/__tests__/ownership-share.test.ts
   - apps/web/src/server/gwg-onboarding/__tests__/residence.test.ts
-  - apps/web/src/server/gwg-onboarding/__tests__/invite-draft-revision.test.ts
-  - apps/web/src/server/gwg-onboarding/__tests__/bound-review.test.ts
   - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
-  - packages/db/src/__tests__/gwg-onboarding-document-discard.test.ts
   - apps/web/src/server/privacy/__tests__/consent-policy-ui.test.ts
   - packages/db/src/__tests__/gwg-onboarding-draft.test.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/submission-transaction.test.ts
+  - apps/worker/src/jobs/__tests__/upload-abschluss-db.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/invite-uploads.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/einladung-bindung-db.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/gast-gleichstand-db.test.ts
+  - packages/db/src/__tests__/gwg-gastzugang.test.ts
+  - packages/db/src/__tests__/gwg-gast-dateien.test.ts
+  - packages/db/src/__tests__/gwg-gasteinreichung.test.ts
+  - packages/db/src/__tests__/gwg-gast-ausweise.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/gast-upload.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/gast-datenbank.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -157,7 +173,6 @@ tags:
   - einladung
   - submit
   - upload
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # GWG-SELF-ONBOARDING-001 — Mandantendaten per gebundener Einladung nur als Prüfentwurf einreichen
@@ -205,6 +220,7 @@ zulässig.
 | Token fehlt, ist falsch, abgelaufen, widerrufen oder bereits verbraucht      | Generische Ablehnung; keine Datenänderung                                                                       | Geheimnis- und Replay-Schutz                             |
 | Einladung ist an einen veränderten oder nicht mehr neuesten Entwurf gebunden | Submit fail-closed ablehnen                                                                                     | Parallele Staff-Änderung darf nicht überschrieben werden |
 | Mandat ist beendet oder anonymisiert                                         | Keine Einladung ausstellen; offene Einladungen widerrufen; Laden, Zwischenspeichern, Upload und Submit ablehnen | Kein Onboarding ohne laufendes Mandat                    |
+| Datenschutzangaben der Kanzlei sind unvollständig                            | Keine Einladung ausstellen; Formular bleibt für bestehende Einladungen gesperrt                                 | Mandant stünde vor einem gesperrten Formular             |
 | Anteil ist keine eindeutige Prozentangabe („1/3“, Betrag, Umschreibung)      | Im Wortlaut an der Person speichern und der Kanzlei zeigen; keinen Prozentwert ableiten                         | Kein geratener Anteil                                    |
 | Angabe ist länger als zulässig                                               | Nicht speichern; Person, Feld und Höchstlänge nennen                                                            | Keine stille Kürzung                                     |
 | Dokument wurde nicht über diese Einladung hochgeladen                        | Referenz ablehnen                                                                                               | Mandanten- und Einladungsscope                           |
@@ -284,7 +300,9 @@ der Grund darüber.
 
 Eine Einladung gibt es nur, solange der Mandant noch keine Prüfung hat oder die jüngste ein
 offener, nicht vernichteter Entwurf ist. Server, Mandatsanlage und GwG-Seite fragen dafür
-dieselbe Regel (`invite-availability.ts`). Ist sie nicht erfüllt, zeigen beide Seiten statt
+dieselbe Regel (`invite-availability.ts`). Dazu müssen die Datenschutzangaben der Kanzlei
+(verantwortliche Stelle, Aufsichtsbehörde, Kontakt) vollständig sein: Ohne sie sperrt sich das
+Formular, und der Mandant erfuhr es erst nach dem Öffnen des Links. Ist die Regel nicht erfüllt, zeigen beide Seiten statt
 des Formulars den Grund und den nächsten Schritt. Einladungen einer vernichteten Prüfung
 erscheinen nicht mehr. Bis zur Behebung vom 23.12.2026 bot die Mandatsanlage das Formular
 auch bei eingereichter, abgelehnter, abgelaufener oder vernichteter Prüfung und nach dem Ende
@@ -448,9 +466,9 @@ offene Einladungen; bereits eingereichte Daten und historische Hashes bleiben
 erhalten. Details stehen in der Betriebsdokumentation zur Erweiterung.
 
 Einladungsausgabe und -nutzung verwenden gehashte Tokens, Ablaufstatus,
-Rate-Limits und einen Mandanten-Lifecycle-Lock. Uploads werden vor der
-Verknüpfung gescannt und auf eine offene Einladung gescopt; fehlerhafte
-Vorab-Uploads können über einen kontrollierten Vernichtungspfad entfernt werden.
+Rate-Limits und einen Mandanten-Lifecycle-Lock. Uploads werden auf eine offene
+Einladung gescopt und vor der Einreichung gescannt; fehlerhafte
+Vorab-Uploads lassen sich vor der Einreichung verwerfen.
 Die Zuordnung eines Uploads zur Einladung steht ausschließlich im
 Fremdschlüssel `document.gwg_onboarding_invite_id`, den der Uploadpfad schon
 beim Anlegen setzt; Referenzprüfung beim Submit, Verwerfen und GwG-Vernichtung
@@ -465,9 +483,10 @@ Einladungen in derselben Transaktion mit dem Grund „Mandat beendet“. Zusätz
 verlangen Ausstellung, Laden, Zwischenspeichern, Upload und Submit ein laufendes,
 nicht anonymisiertes Mandat; nach einer Wiederaufnahme ist eine neue Einladung nötig (CLIENT-MANDATE-LIFECYCLE-001).
 
-Scheitert ein Upload nach dem Journaleintrag, entfernt der Server den leeren
-Dokumentsatz nur, wenn feststeht, dass keine Datei gespeichert ist
-(DOC-UPLOAD-JOURNAL-001). Beim Anzeigen einer Ausweisdatei prüft die Transaktion
+Ein Upload gilt erst als geprüft, wenn der Worker ihn auf Viren geprüft und mit seiner Frist
+abgelegt hat (DOC-UPLOAD-JOURNAL-001, 30. Dezember 2026, ungeprüfter Entwurf). Das dauert meist
+weniger als eine Sekunde; die Seite wartet bis zu acht Sekunden und zeigt danach „Virenprüfung
+läuft“. Die Einreichung verlangt das Ergebnis für jede Datei. Beim Anzeigen einer Ausweisdatei prüft die Transaktion
 Einladung und Quelle und protokolliert den Zugriff; die Bytes liest der Server
 danach, damit ein langsamer Speicher Einladung und Verbindung nicht sperrt.
 
@@ -475,9 +494,35 @@ Der Submit validiert zuerst sämtliche Personen- und Dokumentreferenzen. Danach
 claimt eine Datenbanktransaktion die Einladung, löst den gebundenen Entwurf auf,
 speichert Stammdaten, Personen, Identitätssätze und Nachweise, schreibt Audit,
 Benachrichtigung und den angezeigten Einwilligungssnapshot. Ein Fehler vor
-Transaktionsabschluss rollt die fachlichen Datenänderungen zurück. Der interne
-Hinweis läuft unter einem Savepoint; sein Fehler wird protokolliert und verwirft
-die Einreichung nicht.
+Transaktionsabschluss rollt die fachlichen Datenänderungen zurück. Scheitert nur
+der interne Hinweis, wird das protokolliert und verwirft die Einreichung nicht.
+
+Ungeprüfter Entwurf (29. Dezember 2026): Öffnen, Zwischenspeichern, Hochladen, Verwerfen,
+Rückbau und Einreichen laufen als Gast ohne Konto. Der Portalprozess nennt nur den Hash des
+Tokens (`withGwgInviteContext`). Die Funktionen `app.gwg_guest_*` bestimmen daraus bei jedem
+Schritt Einladung, Kanzlei und Mandant. An Tabellen hat der Gast kein Recht
+(`ACCESS-TENANT-RLS-001`). Vorher las und schrieb die Anwendung diese Schritte als
+Eigentümer der Datenbank oder als Systemprozess.
+
+- Der Gast sieht, was das Formular zeigt: Stammdaten, Personen des gebundenen Entwurfs,
+  deren aktuelle Ausweise, seine eigene Anteilsangabe und den Datenschutzhinweis. Weitere
+  Notizen, Bestätigungen, Risikobewertung, Prüfstatus und abgelöste Nachweise gibt keine
+  Funktion heraus.
+- Ein unbekannter, abgelaufener, widerrufener oder eingereichter Token öffnet nichts, auch
+  nicht, wenn er in derselben Transaktion auf einen gültigen folgt.
+- Den Stand, an den eine Einladung gebunden ist, rechnen Kanzlei und Gast mit derselben
+  Datenbankfunktion (`app.gwg_invite_check_revision`, `app.gwg_invite_client_revision`).
+  Format und Ergebnis sind unverändert; offene Einladungen bleiben gültig.
+- Die Einreichung ist ein einziger Aufruf (`app.gwg_guest_submit`). Personenbezüge, Dateien,
+  Ausschnitte, Zwischenstand und Einwilligung prüft die Datenbank selbst; die Anwendung prüft
+  weiter das Format der Angaben. Der Aufruf bestätigt keinen Ausweis, leert die
+  Risikobewertung und setzt nie `VERIFIED` oder `allowActive`.
+- Gilt der gebundene Stand nicht mehr, wird der Link dabei widerrufen, auch beim Hochladen
+  einer Datei. Das bleibt bestehen, obwohl der Mandant eine Ablehnung sieht.
+- Eine Datei legt der Gast ungeprüft an (`app.gwg_guest_upload`). Mandant, Klassifikation und
+  Ordner bestimmt die Datenbank, Prüfergebnis und Frist (fünf volle Kalenderjahre) der Worker.
+- Verwirft er sie vor der Einreichung, löst die Datenbank die Verknüpfung und merkt die Datei zum
+  Löschen vor. Löschen kann sie nur der Worker.
 
 Ungeprüfter Entwurf (28. Dezember 2026): Der Widerruf einer Einladung, die es nicht
 gibt, meldet einen Fehler, statt ohne Hinweis zu enden. Ist sie schon zurückgezogen, bleibt es dabei
@@ -502,6 +547,9 @@ Grenzen:
   korrigiert.
 - Wer den QR-Code oder Link hat, sieht und ändert den Zwischenstand; der Link
   ist das einzige Zugangsmerkmal.
+- Seitenzählung älterer PDF, Format der Angaben und den Wortlaut des Datenschutzhinweises
+  liefert der Portalprozess. Wer ihn übernimmt und einen offenen Link kennt, kann in dieser
+  einen Einladung einen anderen Hinweistext speichern. Freigeben oder bestätigen kann er nichts.
 - Der Zwischenstand einer abgelaufenen, nie eingereichten Einladung wird nicht
   nach Zeitablauf gelöscht und ist nicht Teil des DSGVO-Exports (siehe
   Prüffragen).
@@ -520,6 +568,8 @@ Grenzen:
   eine Auskunft nach Art. 15 DSGVO?
 - Soll der Mandant statt des Personalausweises auch einen Reisepass einreichen und die
   Ausweisart selbst wählen dürfen?
+- Wird ein Link ersetzt, während der Mandant absendet, sagt der Wizard, die Einladung sei
+  abgeschickt, abgelaufen oder nicht mehr gültig, und nennt den neueren Link nicht. Genügt das?
 
 ## Technische Nachweise
 
@@ -531,11 +581,24 @@ Dateiverweise einschließlich des Ausschlusses von lokaler Datei und Objekt-URL.
 
 `page-render.test.tsx`: Der gerenderte Seitentest prüft die sichtbare jüngste Einladung und bestätigt, dass die nur noch für den Rollback gepflegte Upload-Liste der Einladung keinen weiteren Dokumentabruf auslöst.
 
-Einladungsbindung, Preflight und Transaktionsskript belegen Scope, CAS und
-Phasenreihenfolge. Die Tests prüfen invitefremde und doppelte Dokumente,
-abgelaufene Links, geänderte gebundene Entwürfe, stabile Personen-IDs,
-Upload-Cleanup und die Claim-zuerst-/Einwilligung-zuletzt-Reihenfolge. Sie
+Einladungsbindung, Preflight und Datenbanktests belegen Scope, Einmaligkeit und
+Atomarität. Sie prüfen invitefremde und doppelte Dokumente, abgelaufene Links,
+geänderte gebundene Entwürfe, stabile Personen-IDs und Upload-Cleanup. Sie
 belegen keine fachliche Wahrheit der eingereichten Angaben.
+
+Vier Suiten rufen die Gastfunktionen als `taxtronik_portal` auf. `gwg-gastzugang.test.ts`:
+falscher, abgelaufener, widerrufener, eingereichter, abgelöster und fremder Token, Wechsel des
+Tokens in derselben Transaktion, SQL ohne Token und unmittelbar auf Tabellen und innere
+Funktionen, sowie was Formular, Datenschutzhinweis und Zwischenstand ausgeben.
+`gwg-gast-dateien.test.ts`: Anlegen und Verwerfen mit eigenen und fremden Kennungen und
+Ablageorten. `gwg-gasteinreichung.test.ts`: genau eine von zwei
+gleichzeitigen Einreichungen, vollständige Rücknahme bei jedem Konflikt, fremde Kennungen,
+Hinweis und Protokoll, und dass Prüfstatus, Risiko, Bestätigungen und Freigabe des Mandanten
+sich nicht setzen lassen. `gwg-gast-ausweise.test.ts`: welcher Ausweis danach je Person gilt.
+`einladung-bindung-db.test.ts` vergleicht den gebundenen Stand mit der Rechnung in TypeScript,
+auch für v2-Einladungen, `gast-gleichstand-db.test.ts` Namensvergleich, Ausschnitte,
+Stammdatenvergleich und Ordnernamen. `submission-transaction.test.ts` prüft, was
+der Portalprozess übergibt.
 
 `draft.test.ts`, `draft-action.test.ts` und `draft-sync.test.tsx` belegen für
 den Zwischenstand: nur eigene Dateiverweise, Revision und Konflikt zwischen
@@ -554,7 +617,8 @@ Löschung der Einladung, nicht aber bei Ablauf.
 Beträge und Anschriften mit Komma in beide Richtungen. `gwg-einladung-db.test.tsx`
 vergleicht für jeden Stand der jüngsten Prüfung, ob die Mandatsanlage das Formular genau
 dann anbietet, wenn der Server die Einladung annimmt. `einladung-db.test.ts`
-führt Einladung, Upload und Einreichung gegen PostgreSQL als Anwendungsrolle aus:
+führt Einladung, Upload und Einreichung gegen PostgreSQL aus, die Schritte der Kanzlei als
+`taxtronik_app`, die des Mandanten als `taxtronik_portal`:
 Widerruf und Sperre beim Mandatsende auf beiden Wegen, Einreichung trotz
 gescheitertem Hinweis, Anteil im Wortlaut, Angaben der Vertretung bei gleichem und bei
 geändertem Namen und das Aufräumen gescheiterter Uploads. Für die erneute Selbstauskunft
@@ -562,7 +626,8 @@ mit den vorbelegten Dateien eines zweiseitigen Ausweises prüft die Suite unver�
 ausgetauschte Seiten je Rolle, eine andere Person unter derselben Kennung, den Ersatz durch
 die Kanzlei vor der Einladung, mehrere aktuelle Ausweise, einen Ausweis mit zu vielen Dateien
 und den Ausweis einer natürlichen Person als Mandant. `gwg-einladung-db.test.tsx`
-vergleicht auch die GwG-Seite mit dem Server.
+vergleicht auch die GwG-Seite mit dem Server und belegt,
+dass ohne vollständige Datenschutzangaben keine Einladung hinausgeht.
 Sie belegt außerdem, dass eine Einreichung mit veralteter Revision Einladung und neueren
 Zwischenstand unberührt lässt, auch nach einem auf dem anderen Gerät ersetzten Ausweisfoto,
 und dass die Wiederholung desselben Inhalts keinen Konflikt

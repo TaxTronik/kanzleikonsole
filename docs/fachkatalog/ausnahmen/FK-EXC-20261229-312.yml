@@ -1,0 +1,37 @@
+id: FK-EXC-20261229-312
+date: '2026-12-30'
+paths:
+  - apps/web/src/app/payroll/employee/actions.ts
+  - apps/web/src/app/payroll/employee/page.tsx
+  - apps/web/src/app/portal/(protected)/payroll/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/cockpit-blocks.tsx
+  - apps/web/src/app/staff/(protected)/payroll/page.tsx
+  - apps/web/src/components/client-assistance/assistance-page.tsx
+  - apps/web/src/components/form-revision-history.tsx
+  - apps/web/src/server/client-assistance/service.ts
+  - apps/web/src/server/client-assistance/snapshot.ts
+  - apps/web/src/server/forms/revision-download.ts
+  - apps/web/src/server/payroll/export.ts
+  - apps/web/src/server/risk/los.ts
+  - packages/db/prisma/migrations/20261230234800_protokoll_ziehungen_speicherjournal/migration.sql
+  - packages/db/prisma/rollback/20261230234800_protokoll_ziehungen_speicherjournal.sql
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+  - AUDIT-HASH-CHAIN-001
+  - CLIENT-ASSISTANCE-001
+  - FORM-SCHEMA-SNAPSHOT-001
+  - PAYROLL-INTAKE-001
+  - REMINDER-TICKET-001
+  - RISK-CONFIDENTIAL-ANALYSIS-001
+reason: >-
+  Gespeicherte Antworten und Angaben liest die Anwendung über ein Schema statt mit einer
+  Typzusicherung; eine unlesbare Angabe erscheint als solche, statt die Seite abzubrechen. Die
+  Rücknahme der Zugriffsregeln lässt neue Funktionen stehen, die ohne Policy und Trigger niemand
+  aufruft. Lesbare Angaben, Zugriff und Prüfkette bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/lib/__tests__/portalangaben.test.ts
+  - apps/web/src/server/client-assistance/__tests__/snapshot.test.ts
+  - apps/web/src/server/forms/__tests__/revision-download.test.ts
+  - packages/db/src/__tests__/mandantengrenze-ruecknahme.test.ts
+  - packages/db/src/__tests__/portalangaben-form.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

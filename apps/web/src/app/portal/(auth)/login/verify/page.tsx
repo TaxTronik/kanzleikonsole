@@ -13,10 +13,9 @@ import type { ReactNode } from 'react';
 // serverseitig gerenderten Form, kein useSearchParams).
 //
 // Referrer (Audit 2026-06 Befund 5): Die Seite trägt den Token im URL-Query.
-// Die Route liefert bereits `Referrer-Policy: no-referrer` als Header
-// (next.config.mjs H-3) — zusätzlich referrerPolicy="no-referrer" an den
-// internen Links, damit der Schutz nicht allein an der Header-Konfiguration
-// hängt (Defense in Depth, wirkt auch wenn die next.config-Regel je verrutscht).
+// Die Route liefert `Referrer-Policy: strict-origin` (next.config.mjs H-3): Der
+// Referer nennt nur den Host, und das Formular geht auch ohne Skripte. Die
+// internen Links tragen zusätzlich referrerPolicy="no-referrer".
 // =============================================================================
 
 import Link from 'next/link';

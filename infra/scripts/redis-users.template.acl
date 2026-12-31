@@ -1,14 +1,21 @@
-# Zugänge am Redis der Kanzleikonsole (ADR 0019). redis-entrypoint.sh setzt die
-# SHA-256-Werte der Passwörter ein; Zeilen mit # entfallen dabei (das ACL-Format
+# Zugänge am Redis der Kanzlei (ADR 0019); das Portal hat ein eigenes
+# (redis-portal-users.template.acl). redis-entrypoint.sh setzt die SHA-256-Werte der
+# Passwörter ein; Zeilen mit # entfallen dabei (das ACL-Format
 # von Redis kennt keine Kommentare). Reihenfolge zählt: Eine Regel wirkt auf die
 # davor.
 #
 # Schlüssel: bull:* Warteschlangen (BullMQ), revoke:* Widerruf von Sitzungen,
-# taxtronik:* Zustand des Workers. BullMQ führt auch reine Abfragen als
+# taxtronik:anstoss:* Schalter, mit denen Webprozesse einen Job sofort starten lassen,
+# taxtronik:* sonst Zustand des Workers. BullMQ führt auch reine Abfragen als
 # EVALSHA aus; dafür verlangt Redis Schreibrecht an bull:*.
 # Befehle: -@dangerous nimmt FLUSHALL, KEYS, CONFIG, ACL, SHUTDOWN usw. weg;
-# INFO (Versionsprüfung) und CLIENT LIST (Zahl der Worker) braucht BullMQ.
-user default off
-user web on #__REDIS_PASSWORD_WEB__ ~bull:* ~revoke:* ~rl:* ~staff-fail-ips:* ~staff-login-ticket:* ~staff-webauthn:* ~totp-used:* ~n8n-nonce:* ~n8n-callback:* %R~taxtronik:worker:* -@all +@read +@write +@transaction +eval +evalsha +time -@dangerous +info +ping +client|setname +client|setinfo +client|list
-user worker on #__REDIS_PASSWORD_WORKER__ ~bull:* ~revoke:portal:* ~taxtronik:* -@all +@read +@write +@transaction +eval +evalsha +time -@dangerous +info +ping +client|setname +client|setinfo +client|list
-user betrieb on #__REDIS_PASSWORD__ ~revoke:all -@all +get +set +ttl +expire +eval +time +ping
+# INFO (Versionsprüfung) und CLIENT LIST (Zahl der Worker) braucht BullMQ. SCRIPT KILL und
+# SHUTDOWN hat nur `betrieb`, damit der Healthcheck ein hängendes Skript beenden kann.
+#
+# Als Standardnutzer meldet sich niemand an (`off`, kein Passwort). Seine Rechte braucht Redis
+# selbst: Es liest die AOF beim Start in seinem Namen ein und verwirft sonst jede Transaktion
+# und jedes Skript, also fast alle Aufträge.
+user default off ~* &* +@all
+user web on #__REDIS_PASSWORD_WEB__ ~bull:* ~revoke:* ~rl:* ~staff-fail-ips:* ~staff-login-ticket:* ~staff-webauthn:* ~totp-used:* ~n8n-nonce:* ~n8n-callback:* ~taxtronik:anstoss:* %R~taxtronik:worker:* -@all +@read +@write +@transaction +eval +eval_ro +evalsha +time -@dangerous +info +ping +client|setname +client|setinfo +client|list
+user worker on #__REDIS_PASSWORD_WORKER__ ~bull:* ~taxtronik:* -@all +@read +@write +@transaction +eval +evalsha +time -@dangerous +info +ping +client|setname +client|setinfo +client|list
+user betrieb on #__REDIS_PASSWORD__ ~revoke:all -@all +get +set +ttl +expire +eval +time +ping +script|kill +shutdown

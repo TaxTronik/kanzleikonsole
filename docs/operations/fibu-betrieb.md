@@ -70,6 +70,7 @@ nicht Compose selbst: Compose interpoliert keinen geheimen Wert.
   nur an `127.0.0.1`; der Worker erreicht über die Brücke also keinen
   Konsole-Dienst. Dienste, die auf dem Host an `0.0.0.0` lauschen, schützt die
   Host-Firewall (Abschnitt 12).
+- Das Mandantenportal erreicht `fibu-api` über ein eigenes Netz (`fibu-portal`).
 - fibu erreicht weder die Konsole-Datenbank noch Redis, SeaweedFS, n8n oder die
   App. Jede Verbindung geht von der Konsole zu `fibu-api` (ADR 0016 Nr. 4).
   App und Worker erreichen die fibu-Datenbank nie.
@@ -150,17 +151,24 @@ startet die drei Images mit Geheimnissen nur als Dateien.
 
 **deploy, update, rollback.** Wie beim Tax-CMS: Pins des signierten Commits
 nur für den laufenden Prozess stagen, Images per Digest ziehen, Label prüfen –
-alles vor Pflichtbackup und Migration. Nach den Konsole-Migrationen startet die
-CLI `fibu-db`, sichert eine vorhandene fibu-Datenbank, führt `fibu-migrate`
-aus (Exit-Code wird ausgewertet) und erzeugt `fibu-api` und `fibu-worker` neu;
-erst danach starten app und worker. Wird ein neuer fibu-Dienst nicht gesund
-(`fibu-api`) bzw. läuft er nicht stabil (`fibu-worker`),
+bei `deploy` vor Pflichtbackup und Migration, bei `update` nach Pflichtbackup und
+Fast-forward, aber vor jeder Migration und bevor Kanzlei, Portal, Worker und fibu
+wechseln. Nach den Konsole-Migrationen startet die CLI `fibu-db`, sichert eine
+vorhandene fibu-Datenbank, führt `fibu-migrate` aus (Exit-Code wird ausgewertet) und
+erzeugt `fibu-api` und `fibu-worker` neu; erst danach starten app und worker. Wird ein
+neuer fibu-Dienst nicht gesund (`fibu-api`) bzw. läuft er nicht stabil (`fibu-worker`),
 starten die Last-Good-Images aus `.env` wieder, und der Ablauf bricht ab. Der
 Rückfall versucht immer beide Dienste und nennt jeden, der nicht hochkommt.
 Scheitert schon das neue `fibu-api`, wechselt der laufende `fibu-worker` nicht auf
 die neue Version.
 `update` sichert fibu im Pflichtbackup vor jeder Code-Änderung. Rollback
 migriert nie und verweigert ein Ziel ohne `docker-compose.fibu.yml`.
+
+Token- und Schlüsselliste nennen seit dem Vertragsstand mit Aufrufern je Eintrag den
+Aufrufer; ältere `fibu-api`-Images lesen nur die Form ohne. Die CLI stellt die Listen
+vor dem Start von `fibu-api` um, vorwärts wie beim `rollback`, mit denselben Regeln wie
+beim Tax-CMS
+([Listen mit und ohne Aufrufer](tcms-betrieb.md#3-images-und-release)).
 
 **Schnittstelle zu den Images** (fibu-Repository, `Dockerfile`,
 `image/migrate-start.sh`, `apps/api/README.md`, `apps/worker/src/konfiguration.ts`;
@@ -189,8 +197,7 @@ Die Konsole stempelt die Tagessiegel mit der TSA aus ihren Einstellungen
 (Abschnitt 10); die früheren Optionen `--tsa-url`, `--tsa-ca` und `--tsa-kette`
 weist `setup` mit Hinweis ab. `setup` erzeugt fehlende Geheimnisse und lässt
 vorhandene unverändert: drei getrennte Datenbankpasswörter (verschieden auch von
-denen der Konsole und des Tax-CMS), ein Dienst-Token (`FIBU_SERVICE_TOKEN`,
-Liste `FIBU_SERVICE_TOKENS` mit genau diesem Eintrag), ein eigenes
+denen der Konsole und des Tax-CMS), je Aufrufer ein Dienst-Token und ein eigenes
 Ed25519-Schlüsselpaar (`kk-<Datum>-<Fingerabdruck>`, Formate wie beim Tax-CMS)
 und **einmal** den Siegel-Schlüsselring (Abschnitt 5). Auf einer installierten
 Instanz startet `setup` danach `fibu-db`, den Migrationsschritt, `fibu-api`
@@ -200,10 +207,20 @@ setzt `setup` die Image-Werte aus den Pins des installierten Stands. Der Wechsel
 `managed` → `external` geht nur über `disable`; beim Wechsel `external` →
 `managed` entsteht ein neues Dienst-Token.
 
+**Zugang je Aufrufer.** Kanzlei (app und worker) und Mandantenportal haben je einen
+eigenen Zugang. Mit dem des Portals bestätigt ein Prozess nur Mandanten (`MANDANT`),
+mit dem der Kanzlei `KANZLEI`, `PRUEFER` und `SYSTEM`; `GET /v1/health` steht nur der
+Kanzlei offen. `fibu-api` liest `kanzlei:<token>,portal:<token>` und
+`kanzlei:<kid>:KANZLEI+PRUEFER+SYSTEM=<SPKI>,portal:<kid>:MANDANT=<SPKI>`. Einen
+fehlenden Zugang des Portals erzeugen `setup managed`, `deploy`, `update` und
+`./taxtronik doctor --fix`; einen ungültigen ersetzen sie nicht. Ablage: Abschnitt 5.
+
 **external.** `setup` verlangt `https://host[:port]` ohne Pfad und ohne
-Zugangsdaten und ein Dienst-Token, erzeugt bei Bedarf das eigene Schlüsselpaar
-und gibt nur den öffentlichen Eintrag `kid=<SPKI>` aus, den die Betreiber des
-externen fibu an ihre `FIBU_ACTOR_PUBLIC_KEYS` anhängen. Ersetzt `setup` ein
+Zugangsdaten und ein Dienst-Token, fragt nach einem eigenen für das Mandantenportal
+(leer: hier erzeugt) und erzeugt bei Bedarf beide Schlüsselpaare. Danach nennt es wie
+`deploy` und `update` die Einträge beider Aufrufer für die Betreiber des externen fibu:
+die öffentlichen Schlüssel im Wortlaut, von den Tokens nur Aufrufer und Ablageort. Bis
+der Zugang des Portals dort hinterlegt ist, weist fibu nur das Portal ab. Ersetzt `setup` ein
 vorhandenes Paar, weil die Kennung (`FIBU_ACTOR_KEY_ID`) fehlt oder ungültig
 ist, warnt es: Der bisher hinterlegte öffentliche Schlüssel gilt dann nicht mehr.
 
@@ -218,9 +235,9 @@ Start ab. Das Initialsetup fragt (noch) nicht nach fibu.
 - alle Modi: gültiger Modus; kein fibu-Geheimnis als Wert in der `.env`
   (Altstand); `disabled` ohne Zugangsreste,
 - `managed`: Datenbankpasswörter (vorhanden, verschieden von allen anderen
-  Rollen), Token (Format, gelistet, nicht gleich dem Tax-CMS-Token),
-  Schlüsselliste und Zuordnung zum privaten Schlüssel (nicht gleich dem
-  Tax-CMS-Schlüssel), Material (Ring Pflicht, Formate, Shop-URL nur mit
+  Rollen), Form der Listen, je Aufrufer Token (Format, gelistet, nicht gleich dem
+  Tax-CMS-Token) und Schlüssel (mit den richtigen Akteursarten gelistet, passend zum
+  privaten, nicht gleich dem Tax-CMS-Schlüssel), Material (Ring Pflicht, Formate, Shop-URL nur mit
   Zertifikat, Schlüssel und HMAC-Datei), Image-Werte je Kanal; im laufenden Betrieb Container, Exit-Code von
   `fibu-migrate`, `internal` der Netze, `fibu-db` nur im Backend, `fibu-api`
   nicht im Ausgangsnetz, `fibu-worker` nicht im Frontend, app/worker weder im
@@ -245,18 +262,20 @@ als Umgebung). Die Ablage ist `.taxtronik/fibu-geheim/` im Checkout
 jedem Aufruf nach und verweigert Symlinks und Unterverzeichnisse). Sie ist die
 einzige Quelle der Werte und gehört ins Full-Backup (Abschnitt 7):
 
-| Datei                                   | Inhalt                                                                |
-| --------------------------------------- | --------------------------------------------------------------------- |
-| `db-superuser-passwort`                 | Passwort des Superusers `fibu` (gilt ab dem ersten Start des Volumes) |
-| `db-owner-passwort`                     | Passwort von `fibu_owner`                                             |
-| `db-app-passwort`                       | Passwort der Laufzeitrolle `fibu_app`                                 |
-| `dienst-token`                          | Dienst-Token der Konsole (`FIBU_SERVICE_TOKEN`)                       |
-| `dienst-tokens`                         | Token-Liste des Dienstes (`FIBU_SERVICE_TOKENS`, managed)             |
-| `akteur-privat`                         | privater Ed25519-Schlüssel der Konsole (PKCS#8-DER, base64)           |
-| `akteur-oeffentlich`                    | Liste `kid=SPKI` des Dienstes (`FIBU_ACTOR_PUBLIC_KEYS`, managed)     |
-| `dienst-token-neu`, `akteur-privat-neu` | nur während einer Rotation bis zur Umstellung                         |
+| Datei                                     | Inhalt                                                                |
+| ----------------------------------------- | --------------------------------------------------------------------- |
+| `db-superuser-passwort`                   | Passwort des Superusers `fibu` (gilt ab dem ersten Start des Volumes) |
+| `db-owner-passwort`                       | Passwort von `fibu_owner`                                             |
+| `db-app-passwort`                         | Passwort der Laufzeitrolle `fibu_app`                                 |
+| `dienst-token`                            | Dienst-Token der Konsole (`FIBU_SERVICE_TOKEN`)                       |
+| `dienst-tokens`                           | Token-Liste des Dienstes (`FIBU_SERVICE_TOKENS`, managed)             |
+| `akteur-privat`                           | privater Ed25519-Schlüssel der Konsole (PKCS#8-DER, base64)           |
+| `akteur-oeffentlich`                      | Schlüsselliste des Dienstes (`FIBU_ACTOR_PUBLIC_KEYS`, managed)       |
+| `portal-dienst-token`                     | Dienst-Token des Mandantenportals (`FIBU_PORTAL_SERVICE_TOKEN`)       |
+| `portal-akteur-privat`                    | privater Schlüssel des Portals (`FIBU_PORTAL_ACTOR_PRIVATE_KEY`)      |
+| `…dienst-token-neu`, `…akteur-privat-neu` | nur während einer Rotation bis zur Umstellung, je Aufrufer            |
 
-Die `kid` (`FIBU_ACTOR_KEY_ID`, `…_NEXT`) ist nicht geheim und bleibt in der
+Die `kid` (`FIBU_ACTOR_KEY_ID`, `FIBU_PORTAL_ACTOR_KEY_ID`, `…_NEXT`) ist nicht geheim und bleibt in der
 `.env`. Mehrzeiliges Material liegt in derselben Ablage:
 
 | Material                | Datei                        | Pflicht      | Inhalt (Format wie der Worker)                                                                                                                           |
@@ -353,8 +372,10 @@ schreibgeschützten Diensten; die Umgebung eines Containers nennt nur Pfade
 | `fibu-api.db-url`, `.dienst-tokens`, `.akteur-schluessel` (nur öffentliche Schlüssel)                 | `fibu-api`                  | 10003   |
 | `fibu-worker.db-url`, `.siegel-schluesselring`, `.billbee-zugaenge`, `.shop-…` (4), `.bedrock-zugang` | `fibu-worker`               | 10002   |
 | `konsole.dienst-token`, `konsole.akteur-schluessel`                                                   | `app`, `worker` (USER node) | 1000    |
+| `portal.dienst-token`, `portal.akteur-schluessel`                                                     | `portal` (USER node)        | 1000    |
 
-`external` braucht nur die beiden `konsole.*`-Dateien, `disabled` keine.
+`external` braucht nur die Dateien `konsole.*` und `portal.*`, `disabled` keine. app und
+worker binden die des Portals nicht ein und umgekehrt.
 
 **Wer sie schreibt.** Der Compose-Wrapper stellt die Laufzeitdateien vor jedem
 Aufruf mit fibu-Dateien bereit (`fibu_laufzeit_bereitstellen`, in einer
@@ -412,19 +433,20 @@ dem es gebildet wurde; ohne diesen Schlüssel ist es nicht mehr prüfbar. Darum:
 ```bash
 ./taxtronik fibu rotate-token     # Dienst-Token, überlappend
 ./taxtronik fibu rotate-key       # Akteursschlüssel, alter Eintrag ≥ 300 s nach dem Umstellen
+./taxtronik fibu rotate-token --aufrufer portal   # Zugang des Mandantenportals, ebenso rotate-key
 ./taxtronik fibu rotate-siegel    # neuer Siegel-Schlüssel, alte bleiben
 ./taxtronik fibu status           # Phase einer unterbrochenen Rotation
 ```
 
-**Token und Akteursschlüssel** wie beim Tax-CMS: neuen Eintrag an die Liste des
-Dienstes hängen → `fibu-api` neu (akzeptiert alt und neu) → app/worker umstellen
+**Token und Akteursschlüssel** wie beim Tax-CMS, je Aufrufer: neuen Eintrag an die Liste des
+Dienstes hängen → `fibu-api` neu (akzeptiert alt und neu) → app/worker bzw. das Portal umstellen
 und neu starten → warten (Schlüssel ≥ 300 s, weil Bestätigungen bis zu 120 s
 leben) → alten Eintrag entfernen → `fibu-api` neu. Zustand in
-`.taxtronik.fibu-rotation` (`0600`, nur Art, Phase, `kid` bzw. `tok:`-Kennung,
+`.taxtronik.fibu-rotation` (`0600`, nur Art, Aufrufer, Phase, `kid` bzw. `tok:`-Kennung,
 Zeitpunkte); ein erneuter Aufruf setzt an der gespeicherten Phase fort, ohne
 neue Geheimnisse und ohne die Wartezeit zu verkürzen. Eine zweite Rotation
 startet erst nach Abschluss der laufenden. Alle Werte (auch die neuen bis zur
-Umstellung, `dienst-token-neu`, `akteur-privat-neu`) schreibt die Rotation in
+Umstellung, `…-neu`) schreibt die Rotation in
 die Ablage; der Compose-Wrapper stellt vor jedem Neustart die geänderten
 Laufzeitdateien bereit, und `--force-recreate` bindet sie neu ein.
 
@@ -667,7 +689,7 @@ bzw. einen Endpunkt des Dienstes, sobald es ihn gibt; Abschnitt 12) und
 
 **Vollständiges DR.** Reihenfolge:
 
-1. Auf einem neuen Host zuerst Docker Engine mit Compose v2, Git, Node.js,
+1. Auf einem neuen Host zuerst Docker Engine mit Compose ab 2.24.4, Git, Node.js,
    `curl` und `cron` selbst installieren: Mit zurückgelegtem `.taxtronik.state`
    prüft `deploy` die Werkzeuge nur noch.
 2. Aus dem Full-Backup zurücklegen: `.env`, `.taxtronik.state`,
@@ -732,6 +754,12 @@ Schlüssel als Wert oder als Datei (`…_FILE`), nie beides, und prüft den Inha
 der Datei mit denselben Regeln. Die Operator-CLI liefert im Betrieb immer die
 Dateien.
 
+Der Portalcontainer bekommt dieselben Variablen mit seinem eigenen Zugang:
+`FIBU_ACTOR_KEY_ID` aus `FIBU_PORTAL_ACTOR_KEY_ID`, dazu die Secrets
+`fibu_portal_dienst_token` und `fibu_portal_akteur_schluessel` aus den Dateien
+`portal.*`. Seine Bereitschaft (`/api/health`) hängt nicht an fibu: Der Dienst weist
+den Zugang des Portals an `GET /v1/health` ab, das prüft die Kanzlei.
+
 Die Worker-Jobs der Konsole, die fibu rufen, stehen unter `/staff/admin/jobs`.
 „Rückstand“ bedeutet dort:
 
@@ -776,8 +804,8 @@ Konsole-Workers (`fibu-abholung: zurückgestellt …`, Feld `grund`).
 
 | Variable                                                                                                                              | Inhalt                                                                                                                                                               |
 | ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `FIBU_DEPLOYMENT`, `FIBU_URL`, `FIBU_ACTOR_KEY_ID`                                                                                    | Modus, Adresse des Dienstes, `kid` des eigenen Schlüssels (nicht geheim)                                                                                             |
-| `FIBU_ACTOR_KEY_ID_NEXT`                                                                                                              | nur während einer Rotation bis zur Umstellung                                                                                                                        |
+| `FIBU_DEPLOYMENT`, `FIBU_URL`, `FIBU_ACTOR_KEY_ID`, `FIBU_PORTAL_ACTOR_KEY_ID`                                                        | Modus, Adresse des Dienstes, `kid` des Schlüssels von Kanzlei und Portal (nicht geheim)                                                                              |
+| `FIBU_ACTOR_KEY_ID_NEXT`, `FIBU_PORTAL_ACTOR_KEY_ID_NEXT`                                                                             | nur während einer Rotation bis zur Umstellung                                                                                                                        |
 | `FIBU_VERSION`, `FIBU_API_DIGEST_SUFFIX`, `FIBU_WORKER_DIGEST_SUFFIX`, `FIBU_MIGRATE_DIGEST_SUFFIX`                                   | Image-Tag und `@sha256:…`-Suffixe; im Release-Kanal aus dem signierten Stand                                                                                         |
 | `FIBU_SHOP_FEED_URL`, `FIBU_SHOP_FEED_TIMEOUT_MS`, `…_MAX_PAGES`, `…_MAX_PAGE_BYTES`, `…_MAX_DOCUMENT_BYTES`                          | Shop-Feed (optional) und seine Grenzen                                                                                                                               |
 | `FIBU_LESEDIENST`, `FIBU_BEDROCK_MODELL`, `FIBU_BEDROCK_REGION`, `FIBU_BEDROCK_ROLLE_ARN`, `FIBU_BEDROCK_ZEITLIMIT_MS`                | KI-Lesedienst über AWS Bedrock (optional): `aus` schaltet ab; Modell-ID, Region der Geografie EU (leer: `eu-central-1`), Rolle, Zeitlimit je Anfrage (5000–90000 ms) |
@@ -787,7 +815,7 @@ Konsole-Workers (`fibu-abholung: zurückgestellt …`, Feld `grund`).
 | `FIBU_BACKUP_SCHEDULE`, `FIBU_BACKUP_KEEP`                                                                                            | `auto`/`off`; lokale Läufe in `backups/fibu-zeitplan/` (Standard 14)                                                                                                 |
 
 Geheimnisse (`FIBU_DB_*_PASSWORD`, `FIBU_SERVICE_TOKEN(S)`,
-`FIBU_ACTOR_PRIVATE_KEY`, `FIBU_ACTOR_PUBLIC_KEYS`, Rotationswerte) gehören
+`FIBU_ACTOR_PRIVATE_KEY`, `FIBU_ACTOR_PUBLIC_KEYS`, dieselben mit `FIBU_PORTAL_`, Rotationswerte) gehören
 nicht in die `.env`, sondern in die Ablage (Abschnitt 5); in der `.env`
 meldet doctor sie als `FEHLT` (`disabled`: `WARN`), und `fibu setup`
 übernimmt sie. Die Datenbankpasswörter müssen 32–256 Zeichen aus
@@ -855,6 +883,7 @@ Entwicklung möglich) bleiben die Siegel offen.
 | `--tsa-url entfaellt (E13)` (auch `--tsa-ca`, `--tsa-kette`)                                                    | Die Konsole stempelt mit der TSA aus ihren Einstellungen (Abschnitt 10); Option weglassen.                                                                                                                                                                                                                        |
 | `Registry-Compose verweigert: … verankert kein fibu-Release`                                                    | Der installierte Release gibt keine fibu-Images frei; Update auf einen Release mit fibu oder `fibu disable`.                                                                                                                                                                                                      |
 | `Registry-Compose verweigert: fibu-Images … weichen … ab`                                                       | `.env` oder Prozessumgebung nennt andere Digests als der signierte Stand; nicht von Hand ändern, deploy/update/rollback nutzen.                                                                                                                                                                                   |
+| `FIBU_DEPLOYMENT managed/external verlangt FIBU_SERVICE_TOKEN …` bei `backup`, `backup-full` oder `update`      | Die CLI eines älteren Stands sichert auf dem Host und kennt die Geheimnisdateien nicht. Beide Dateien mitgeben ([release.md, Abschnitt 2](release.md#2-update-einspielen-betreiber-seite)).                                                                                                                       |
 | `fibu-migrate fehlgeschlagen`                                                                                   | Logs (`compose --profile fibu logs fibu-migrate`); `fibu-api`/`fibu-worker` laufen auf dem bisherigen Stand weiter. Nach dem Tausch eines Restores gibt es ihn nicht mehr: Ursache beheben, Restore wiederholen.                                                                                                  |
 | doctor: `FEHLT FIBU_MIGRATE nicht erfolgreich (exited …)`                                                       | Nach einem gescheiterten `deploy` wie oben. Sonst von Hand gestartet (Log `…_DATEI: Datei ist leer`), migriert wurde nichts: `./taxtronik deploy` wiederholt den Schritt nach frischer Sicherung.                                                                                                                 |
 | `Eine fibu-Rotation (…) ist nicht abgeschlossen`                                                                | Denselben `rotate-…`-Befehl erneut ausführen.                                                                                                                                                                                                                                                                     |

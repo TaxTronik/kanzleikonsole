@@ -6,7 +6,9 @@
 // Account, Datenschutzfall, fristlose Kündigung) müssen Tokens trotzdem sofort
 // ungültig werden — Warten bis 24h-Ablauf ist nicht akzeptabel.
 //
-// Ansatz: pro (Surface, UserId) wird in Redis ein Timestamp gespeichert. Tokens,
+// Portalsitzungen stehen in der Datenbank und enden dort (portal-session.ts).
+//
+// Ansatz: pro Person wird in Redis ein Timestamp gespeichert. Tokens,
 // deren ursprünglicher Anmeldezeitpunkt (`sessionIssuedAt`) VOR diesem
 // Timestamp liegt, gelten als revoked. Cookie-Erneuerungen
 // dürfen diesen Vergleichszeitpunkt nicht verschieben.
@@ -24,29 +26,26 @@ import {
   readSessionRevocationState,
   readSessionRevocationTimestamp,
   SessionRevocationUnavailableError,
-  type SessionSurface,
-} from '@taxtronik/crypto';
+} from '@taxtronik/crypto/session-revocation';
 import { log } from '@/server/logger';
 import { getRedis } from '@/server/redis';
 import { SESSION_MAX_AGE_SECONDS } from './session-factory';
 
-// R-02: Lua-Skript (monoton, ACCESS-TENANT-RLS-001), Key-Schema, TTL und
-// Fehlerklasse liegen in @taxtronik/crypto — derselbe Kern schreibt auch die
-// Portal-Widerrufe des Workers (gwg-expiry-check). Hier bleiben nur der
-// Web-Redis-Singleton und das Logging.
-export { SessionRevocationUnavailableError, type SessionSurface };
+// Lua-Skript (monoton, ACCESS-TENANT-RLS-001), Key-Schema, TTL und Fehlerklasse
+// liegen in @taxtronik/crypto. Hier bleiben nur der Redis-Singleton und das Logging.
+export { SessionRevocationUnavailableError };
 
 /**
- * Markiert alle bisher ausgestellten Sessions für (surface, userId) als revoked.
+ * Markiert alle bisher ausgestellten Sessions für userId als revoked.
  * Wird typischerweise aufgerufen bei:
  *  - Account-Deaktivierung
  *  - Rollen-Reduktion
  *  - Passwort-Reset
  *  - Admin-Aktion „alle Sessions ausloggen"
  */
-export async function revokeAllSessions(surface: SessionSurface, userId: string): Promise<void> {
+export async function revokeAllSessions(userId: string): Promise<void> {
   try {
-    await advanceSessionRevocation(getRedis(), surface, userId);
+    await advanceSessionRevocation(getRedis(), userId);
   } catch (e) {
     const cause = (e as Error).cause;
     log.warn(
@@ -58,16 +57,13 @@ export async function revokeAllSessions(surface: SessionSurface, userId: string)
 }
 
 /**
- * Liefert den ms-Timestamp, ab dem Tokens für (surface, userId) als revoked
+ * Liefert den ms-Timestamp, ab dem Tokens für userId als revoked
  * gelten. 0 = keine Revocation aktiv. Bei Redis-Ausfall wird abgebrochen;
  * `isTokenRevoked` behandelt diesen Zustand als widerrufen (fail-closed).
  */
-export async function getRevocationTimestamp(
-  surface: SessionSurface,
-  userId: string,
-): Promise<number> {
+export async function getRevocationTimestamp(userId: string): Promise<number> {
   try {
-    return await readSessionRevocationTimestamp(getRedis(), surface, userId);
+    return await readSessionRevocationTimestamp(getRedis(), userId);
   } catch (e) {
     const cause = (e as Error).cause;
     log.warn(
@@ -86,16 +82,15 @@ export async function getRevocationTimestamp(
  * erneuter Widerruf durch ein widerrufenes Token, aber 503 bei Ausfall).
  */
 export async function isTokenRevokedOrThrow(
-  surface: SessionSurface,
   userId: string,
   tokenIatSec: number | undefined,
   tokenIatMs?: number,
 ): Promise<boolean> {
   let revokedMs: number;
   if (tokenIatMs === undefined) {
-    revokedMs = await getRevocationTimestamp(surface, userId);
+    revokedMs = await getRevocationTimestamp(userId);
   } else {
-    const state = await readSessionRevocationState(getRedis(), surface, userId);
+    const state = await readSessionRevocationState(getRedis(), userId);
     if (
       tokenIatSec === undefined ||
       tokenIatMs > state.nowMs ||
@@ -112,13 +107,12 @@ export async function isTokenRevokedOrThrow(
  * Widerrufsstand gilt als widerrufen.
  */
 export async function isTokenRevoked(
-  surface: SessionSurface,
   userId: string,
   tokenIatSec: number | undefined,
   tokenIatMs?: number,
 ): Promise<boolean> {
   try {
-    return await isTokenRevokedOrThrow(surface, userId, tokenIatSec, tokenIatMs);
+    return await isTokenRevokedOrThrow(userId, tokenIatSec, tokenIatMs);
   } catch (error) {
     if (error instanceof SessionRevocationUnavailableError) return true;
     throw error;

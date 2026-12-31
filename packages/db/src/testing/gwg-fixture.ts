@@ -90,8 +90,8 @@ export async function createVerifiedLegalEntityGwgFixture(
       data: {
         documentId: evidence.id,
         versionNo: 1,
-        storageBucket: 'gwg-test',
-        storageKey: `gwg-test/${evidence.id}/v1`,
+        storageBucket: 'gwg',
+        storageKey: `tenants/${input.tenantId}/gwg/${evidence.id}/v1`,
         sha256: Buffer.alloc(32, 0x7a),
         sizeBytes: 1n,
         immutable: false,

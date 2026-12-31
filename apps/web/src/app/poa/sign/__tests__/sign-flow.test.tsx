@@ -5,10 +5,10 @@
 // bestätigt ist. Die Ergebnisse der Action belegt sign-contact-db.test.ts.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { requestSigningOtpAction } from '@/app/staff/(protected)/poa/sign-actions';
+import { requestSigningOtpAction } from '../actions';
 import { SignFlow } from '../sign-flow';
 
-vi.mock('@/app/staff/(protected)/poa/sign-actions', () => ({
+vi.mock('../actions', () => ({
   requestSigningOtpAction: vi.fn(),
   signPoaAction: vi.fn(),
 }));

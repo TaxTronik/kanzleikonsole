@@ -7,6 +7,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { getClientIp, checkStaffExportLimit } from '@/server/rate-limit';
 import { staffAuth } from '@/server/auth/staff';
 import { withTenantContext } from '@taxtronik/db';
+import { isSnapshotConflict } from '@/server/actions/database-error';
+import { SNAPSHOT_CONFLICT_MESSAGE } from '@/server/actions/to-action-error';
 import { evidenceService } from '@/server/container';
 import { toCsv, csvResponse, type CsvColumn } from '@/server/export/csv';
 import { loadKontrollbuch } from '@/server/fristen/kontrollbuch';
@@ -32,32 +34,40 @@ export async function GET(req: NextRequest) {
   const tage = RANGES.includes(Number(sp.get('tage'))) ? Number(sp.get('tage')) : 30;
   const nurMeine = sp.get('wer') === 'meine';
 
-  const rows = await withTenantContext(
-    ctx,
-    async (tx) => {
-      const eintraege = await loadKontrollbuch(tx, session, {
-        tage,
-        nurStaffId: nurMeine ? staffId : null,
-        sources: { taxNotices: modules.taxNotices, reminders: modules.reminders },
-      });
-      // Der Export-Snapshot wird in der Chain dokumentiert; die Nachweise der
-      // Quellhandlungen bleiben in den jeweiligen Fachvorgängen.
-      await evidenceService.record(tx, {
-        tenantId,
-        actorType: 'STAFF',
-        actorId: staffId,
-        action: 'fristen.export.csv',
-        resourceType: 'tenant',
-        resourceId: tenantId,
-        after: { tage, nurMeine, eintraege: eintraege.length },
-        ip: getClientIp(req.headers),
-      });
-      return eintraege;
-    },
-    // Raw-Vorabqueries und Prisma-Hauptqueries bilden genau einen stabilen
-    // Kontrollauszug; ein Commit dazwischen wird erst im Folgelauf sichtbar.
-    { isolationLevel: 'RepeatableRead' },
-  );
+  const exportieren = () =>
+    withTenantContext(
+      ctx,
+      async (tx) => {
+        const eintraege = await loadKontrollbuch(tx, session, {
+          tage,
+          nurStaffId: nurMeine ? staffId : null,
+          sources: { taxNotices: modules.taxNotices, reminders: modules.reminders },
+        });
+        // Der Export-Snapshot wird in der Chain dokumentiert; die Nachweise der
+        // Quellhandlungen bleiben in den jeweiligen Fachvorgängen.
+        await evidenceService.record(tx, {
+          tenantId,
+          actorType: 'STAFF',
+          actorId: staffId,
+          action: 'fristen.export.csv',
+          resourceType: 'tenant',
+          resourceId: tenantId,
+          after: { tage, nurMeine, eintraege: eintraege.length },
+          ip: getClientIp(req.headers),
+        });
+        return eintraege;
+      },
+      // Raw-Vorabqueries und Prisma-Hauptqueries bilden genau einen stabilen
+      // Kontrollauszug; ein Commit dazwischen wird erst im Folgelauf sichtbar.
+      { isolationLevel: 'RepeatableRead' },
+    );
+  let rows: FristEintrag[];
+  try {
+    rows = await exportieren();
+  } catch (error) {
+    if (!isSnapshotConflict(error)) throw error;
+    return NextResponse.json({ error: SNAPSHOT_CONFLICT_MESSAGE }, { status: 409 });
+  }
 
   const columns: CsvColumn<FristEintrag>[] = [
     {

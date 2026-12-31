@@ -69,16 +69,21 @@ const LEGACY_CONCURRENCY: Record<string, number | undefined> = {
   'workflow-auto-resume': 1,
   'storage-orphan-cleanup': 1,
   'portal-inbox-cleanup': 1,
+  'interne-ablage-umzug': 1,
   'document-version-mime-backfill': 1,
   // P-13: new queue.
   'pdf-page-count-backfill': 1,
-  // RT3D-K-01 (kk-tcms-fix5): new queue.
+  // RT3D-K-01: new queue.
   'gwg-object-lock-extend': 1,
   'n8n-retention': 1,
   'risk-analyse-llm': 1,
   'reminder-done-notify': 4,
+  'poa-signing-code': 4,
   // F-08: new queue.
   'mail-outbox-deliver': 1,
+  // Anmeldelinks: ein hängender Mailserver hält nur einen Lauf auf.
+  'login-link-deliver': 4,
+  'upload-abschluss': 1,
   // Welle 15: new queue.
   'mail-outbox-retention': 1,
   // Welle 15 (P-11): new queue.

@@ -1,4 +1,4 @@
-// Fachkatalog: GWG-ACTIVATION-GATE-001
+// Fachkatalog: GWG-ACTIVATION-GATE-001, AUDIT-HASH-CHAIN-001
 //
 // Review-Befund F-03: Datenbankfehler werden über Prisma-Code und SQLSTATE
 // eingeordnet, Trigger-Ablehnungen zusätzlich über den Migrationsmarker. Dieser
@@ -6,7 +6,7 @@
 // (Prisma 7 + @prisma/adapter-pg), statt sie nur nachzubauen.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { databaseErrorInfo, isUniqueViolation } from '../database-error';
+import { databaseErrorInfo, isSnapshotConflict, isUniqueViolation } from '../database-error';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 
@@ -113,6 +113,43 @@ describeWithDatabase('Einordnung echter Datenbankfehler (F-03)', () => {
       sqlState: '23505',
     });
     expect(isUniqueViolation(viaRaw)).toBe(true);
+  });
+
+  it('hält einen vergebenen Platz in der Audit-Kette nicht für einen vorhandenen Eintrag', async () => {
+    // Beide Paare rollt der Konflikt zurück; im append-only Protokoll bleibt nichts.
+    const viaModel = await rejection(
+      owner.$transaction(
+        ['11', '22'].map((hash) =>
+          owner.auditLog.create({
+            data: {
+              tenantId,
+              actorType: 'SYSTEM',
+              action: 'fehlerklassen.test',
+              resourceType: 'tenant',
+              prevHash: Buffer.alloc(32),
+              thisHash: Buffer.from(hash.repeat(32), 'hex'),
+            },
+          }),
+        ),
+      ),
+    );
+    const viaRaw = await rejection(
+      owner.$executeRaw`
+        INSERT INTO "audit_log"
+          ("tenant_id", "actor_type", "action", "resource_type", "prev_hash", "this_hash")
+        SELECT ${tenantId}::uuid, 'SYSTEM', 'fehlerklassen.test', 'tenant',
+               decode(repeat('00', 32), 'hex'), decode(repeat(n::text, 32), 'hex')
+          FROM generate_series(11, 12) n`,
+    );
+
+    for (const fehler of [viaModel, viaRaw]) {
+      expect(databaseErrorInfo(fehler)).toMatchObject({
+        kind: 'SNAPSHOT_CONFLICT',
+        sqlState: '23505',
+      });
+      expect(isSnapshotConflict(fehler)).toBe(true);
+      expect(isUniqueViolation(fehler)).toBe(false);
+    }
   });
 
   it('nennt unter RLS den Index, obwohl Postgres die Felder verschweigt', async () => {

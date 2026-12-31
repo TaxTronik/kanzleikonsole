@@ -75,8 +75,6 @@ code_refs:
   - apps/web/src/server/gwg/evidence-documents.ts
   - apps/web/src/server/gwg/identity-subject.ts
   - apps/web/src/server/gwg/revisions.ts
-  - apps/web/src/server/gwg-onboarding/identity-persistence.ts
-  - apps/web/src/server/gwg-onboarding/previous-identity.ts
   - apps/web/src/server/gwg-onboarding/invite-identity.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/id-document-actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/_action-helpers.ts
@@ -115,6 +113,12 @@ code_refs:
   - packages/gwg/src/id-document-labels.ts
   - packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql
   - packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql
+  - apps/web/src/server/gwg-onboarding/submission-transaction.ts
+  - packages/db/prisma/migrations/20261231210200_gwg_gast_einladung/migration.sql
+  - packages/db/prisma/migrations/20261231210400_gwg_gast_einreichung/migration.sql
+  - packages/db/prisma/sql/functions/app.gwg_guest_save_identity(public.gwg_onboarding_invite,uuid,public.gwg_id_document[],jsonb,uuid,jsonb).sql
+  - packages/db/prisma/sql/functions/app.gwg_guest_keep_previous(public.gwg_onboarding_invite,public.gwg_id_document[],jsonb,uuid,uuid[]).sql
+  - packages/db/prisma/sql/functions/app.gwg_guest_previous_identities(public.gwg_id_document[],public.gwg_beneficial_owner[],public.gwg_representative[],jsonb,text).sql
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/add-id-doc-form.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/form-input-retention.test.tsx
@@ -140,8 +144,6 @@ test_refs:
   - apps/web/src/server/gwg/__tests__/representatives.test.ts
   - apps/web/src/server/gwg/__tests__/reverification.test.ts
   - apps/web/src/server/gwg/__tests__/evidence-documents.test.ts
-  - apps/web/src/server/gwg-onboarding/__tests__/identity-persistence.test.ts
-  - apps/web/src/server/gwg-onboarding/__tests__/previous-identity.test.ts
   - apps/web/src/server/gwg-onboarding/__tests__/invite-identity.test.ts
   - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
@@ -153,6 +155,9 @@ test_refs:
   - apps/worker/src/jobs/__tests__/gwg-expiry-check.test.ts
   - apps/worker/src/jobs/__tests__/gwg-expiry-check-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/requests/__tests__/actions.test.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
+  - packages/db/src/__tests__/gwg-gast-ausweise.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/gast-gleichstand-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -169,7 +174,6 @@ tags:
   - identitaetsnachweis
   - ausweis
   - register
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # GWG-IDENTIFICATION-EVIDENCE-001 — Identitätsangaben erheben und mit zugeordnetem Nachweis prüfen
@@ -352,6 +356,11 @@ oder die Kanzlei im offenen Entwurf seinen Namen, entfällt sie. Bis zur Behebun
 vom 23.12.2026 zeigte das Formular ihn nicht, und nach einem Austausch genügte der Freigabe
 weiter der alte. Auch diese Produktannahme ist fachlich nicht bestätigt.
 
+Ungeprüfter Entwurf (29. Dezember 2026): Bei der Selbstauskunft entscheidet die Datenbank, welcher
+Ausweissatz weiterläuft und welcher abgelöst wird (`app.gwg_guest_save_identity`,
+`app.gwg_guest_keep_previous`), weil der Portalprozess den Bestand nicht lesen soll. Die Regeln
+sind unverändert.
+
 Eine Neuerfassung in der Kanzlei löst nichts ab. Hat jemand der Person inzwischen einen Ausweis oder dem
 Nachweistyp einen Beleg zugeordnet, weist der Server sie ab, und die Seite lädt den
 aktuellen Stand nach. Ein Ersatz gilt fest für die Person des bisherigen Ausweises und nur
@@ -369,7 +378,8 @@ danach begann, gilt so, wie sie ist, auch wenn jemand die eigene Änderung inzwi
 zurückgenommen hat. Eine vorher begonnene ändert weder die gezeigten Angaben noch die
 Personen, gegen die sich ein Ausweis bestätigen lässt; das gilt auch für Personen-, Rollen-
 und Rechtsträger-Angaben. Die Seite lädt auch dann nach, wenn das Formular vor der Antwort
-des Servers geschlossen wurde.
+des Servers geschlossen wurde. Nach „Zurück“ oder Neuladen gilt der gespeicherte Stand
+(GWG-RISK-REVIEW-001).
 
 Wechselt ein Ausweis durch eine eigene Änderung in einen anderen Abschnitt, etwa zu einer
 anderen Person oder unter „Nicht zugeordnete Nachweise“, bleiben seine offenen Angaben
@@ -616,7 +626,7 @@ der Mandantenart eine übernommene PEP-Person und reicht die Prüfung ein. Der A
 Mandanten lässt sich nach dem Entfernen sofort bestätigen.
 `details-toggle.test.tsx` und `rollenbereich-db.test.tsx` belegen, dass sich der Bereich einer
 Person öffnet, sobald ihr Ausweis wieder zu prüfen ist. `einladung-db.test.ts` und
-`previous-identity.test.ts` prüfen, welcher Ausweis nach einer erneuten Selbstauskunft je
+`gwg-gast-ausweise.test.ts` prüfen, welcher Ausweis nach einer erneuten Selbstauskunft je
 Rolle und ausgetauschter Seite gilt, auch bei einer natürlichen Person als Mandant, was alten
 Ausweisen dabei bleibt und welche Hinweise enden. `invite-identity.test.ts` prüft die Auswahl
 der gezeigten Dateien und den Namensvergleich mit dem Mandanten.

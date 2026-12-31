@@ -1,0 +1,1 @@
+CREATE TRIGGER _portalzeile_groesse BEFORE INSERT OR UPDATE ON public.n8n_outbox FOR EACH ROW WHEN ((SESSION_USER = 'taxtronik_portal'::name)) EXECUTE FUNCTION app.guard_portalzeile_groesse();

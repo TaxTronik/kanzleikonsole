@@ -8,7 +8,7 @@
 // Den Status setzt allein der Dienst (Meldung des Zustell-Workers bzw.
 // Verwerfen eines ungültigen Codes); die Antwort nennt nie Inhalte der
 // Nachricht. „Zugestellt“ meldet der Worker erst, wenn der Mailserver des
-// Anbieters die Mail angenommen hat (kk-tcms-s11); mehr ist ohne
+// Anbieters die Mail angenommen hat; mehr ist ohne
 // Zustellbericht nicht feststellbar, das sagt die Anzeige ausdrücklich. Gescheitert (unzustellbar oder verworfen) heißt: die Person hat
 // die Anforderung nicht erhalten – die Seite bietet dann die Neuadressierung
 // an (Kommunikation), sofern der Dienst sie erlaubt. Feste Texte je Wert,

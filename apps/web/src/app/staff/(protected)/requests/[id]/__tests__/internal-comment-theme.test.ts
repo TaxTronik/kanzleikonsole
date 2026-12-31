@@ -13,6 +13,7 @@ import { renderServer } from '@/__tests__/render-helpers';
 
 const h = vi.hoisted(() => ({
   findUnique: vi.fn(),
+  responses: vi.fn(async (): Promise<unknown[]> => []),
   canAccess: vi.fn(async () => true),
   loadMail: vi.fn(async () => new Map()),
   commentForms: [] as string[],
@@ -26,7 +27,7 @@ vi.mock('@/server/auth/staff-page', () => ({
 vi.mock('@/server/auth/rbac', () => ({ canAccessClientTx: h.canAccess }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: vi.fn(async (_ctx: unknown, fn: (tx: unknown) => unknown) =>
-    fn({ request: { findUnique: h.findUnique } }),
+    fn({ request: { findUnique: h.findUnique }, requestResponse: { findMany: h.responses } }),
   ),
 }));
 vi.mock('next/navigation', () => ({
@@ -65,7 +66,6 @@ function requestRow(overrides: Record<string, unknown> = {}) {
     dueAt: null,
     createdAt: new Date('2026-10-06T08:00:00.000Z'),
     wikiArticleIds: [],
-    responses: [],
     internalComments: [
       {
         id: 'comment-1',
@@ -124,6 +124,29 @@ describe('Anforderungsdetail (Staff)', () => {
     expect([...list.classList]).toContain('divide-border-subtle');
     expect(within(card).getByText('07.10.26, 11:30').className).toBe('text-xs text-muted');
   });
+
+  // DOC-UPLOAD-JOURNAL-001: Eine abgewiesene Datei gilt nicht still als beantwortet.
+  it.each([
+    ['PENDING', null, 'Virenprüfung läuft'],
+    ['INFECTED', new Date(), 'Virenprüfung nicht bestanden'],
+    ['CLEAN', new Date(), null],
+  ])(
+    'zeigt am Dokument einer Antwort den Prüfstand %s',
+    async (scanStatus, scanCompletedAt, text) => {
+      const antwort = {
+        id: 'response-1',
+        authorType: 'CLIENT_CONTACT',
+        createdAt: new Date('2026-10-07T09:30:00.000Z'),
+        message: 'Anbei',
+        document: { title: 'beleg.pdf', versions: [{ scanStatus, scanCompletedAt }] },
+      };
+      h.findUnique.mockResolvedValue(requestRow({ status: 'RESPONDED' }));
+      h.responses.mockResolvedValueOnce([antwort]);
+      await render();
+      expect(screen.getByText(/Dokument: beleg.pdf/)).toBeTruthy();
+      expect(screen.queryByText(/Virenprüfung/)?.textContent ?? null).toBe(text);
+    },
+  );
 
   it('verhält sich bei gesperrtem Mandanten wie nicht vorhanden', async () => {
     h.canAccess.mockResolvedValueOnce(false);

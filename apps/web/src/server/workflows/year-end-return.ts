@@ -4,6 +4,7 @@ import type { StaffCtx } from '@/server/actions/staff-action';
 import { ActionError } from '@/server/actions/action-error';
 import { assertClientAccessTx } from '@/server/auth/rbac';
 import { evidenceService } from '@/server/container';
+import { isDocumentVersionReady } from '@/server/documents/delivery-readiness';
 import { storageObjectBound } from '@/server/documents/storage-binding';
 import { readFormSchema } from '@/server/forms/schema-snapshot';
 import { validateFormAnswers } from '@/server/forms/validate-answers';
@@ -96,7 +97,7 @@ export async function returnCampaignSubmissionTx(
       },
     });
     const version = document?.versions[0];
-    if (!version || version.scanStatus !== 'CLEAN' || !storageObjectBound(version))
+    if (!version || !isDocumentVersionReady(version) || !storageObjectBound(version))
       throw new ActionError(
         'Ursprüngliche saubere Dateiversion ist nicht eindeutig verfügbar. Keine Rückgabe erfolgt.',
       );

@@ -124,7 +124,17 @@ describe('fibuClient', () => {
     const ziel = new URL(url);
     const token = new Headers(init.headers).get(AKTEUR_HEADER)!;
     const pruefung = pruefeAkteur(token, {
-      schluessel: new Map([['kk-1', createPublicKey(SCHLUESSEL.privateKey)]]),
+      schluessel: new Map([
+        [
+          'kk-1',
+          {
+            aufrufer: 'kanzlei',
+            arten: ['KANZLEI', 'PRUEFER', 'SYSTEM'],
+            schluessel: createPublicKey(SCHLUESSEL.privateKey),
+          },
+        ],
+      ]),
+      aufrufer: 'kanzlei',
       jetzt: new Date(),
       anfrage: {
         methode: 'POST',

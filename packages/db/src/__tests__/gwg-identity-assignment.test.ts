@@ -283,8 +283,8 @@ async function createEvidenceDocument(
         data: {
           documentId: document.id,
           versionNo: version.versionNo,
-          storageBucket: 'gwg-identity-test',
-          storageKey: `gwg-identity-test/${document.id}/v${version.versionNo}`,
+          storageBucket: 'gwg',
+          storageKey: `tenants/${tenantId}/gwg/${document.id}/v${version.versionNo}`,
           sha256: Buffer.alloc(32, version.versionNo),
           sizeBytes: 1n,
           immutable: false,
@@ -699,8 +699,8 @@ describeWithDatabase('GwG-Identitaetszuordnung – DB-Invarianten', () => {
             data: {
               documentId: identityEvidence.id,
               versionNo: 1,
-              storageBucket: 'gwg-identity-test',
-              storageKey: `gwg-identity-test/${identityEvidence.id}/v1`,
+              storageBucket: 'gwg',
+              storageKey: `tenants/${tenantId}/gwg/${identityEvidence.id}/v1`,
               sha256: Buffer.alloc(32, 0x4c),
               sizeBytes: 1n,
               immutable: false,
@@ -956,8 +956,8 @@ describeWithDatabase('GwG-Identitaetszuordnung – DB-Invarianten', () => {
         data: {
           documentId: evidenceId,
           versionNo: 2,
-          storageBucket: 'gwg-identity-test',
-          storageKey: `gwg-identity-test/${evidenceId}/v2`,
+          storageBucket: 'gwg',
+          storageKey: `tenants/${tenantId}/gwg/${evidenceId}/v2`,
           sha256: Buffer.alloc(32, 2),
           sizeBytes: 1n,
           immutable: false,

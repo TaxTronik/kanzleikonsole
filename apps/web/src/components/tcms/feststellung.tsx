@@ -23,7 +23,7 @@ export function feststellungText(f: FeststellungKern): string {
 
 /**
  * „<Nummer> · <Titel>“ als Inhalt einer Zeile; der Titel des Dienstes
- * richtungsisoliert (kk-tcms-qual), maskiert ohne Titel.
+ * richtungsisoliert, maskiert ohne Titel.
  */
 export function FeststellungName({ f }: { f: FeststellungKern }) {
   return (

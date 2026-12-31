@@ -44,7 +44,8 @@ export async function GET(req: NextRequest) {
           ? { status: status as 'DRAFT' | 'SENT' | 'PAID' | 'OVERDUE' | 'CANCELLED' }
           : {}),
       },
-      orderBy: [{ issueDate: 'desc' }],
+      // An der Obergrenze entscheidet die Reihenfolge, welche Rechnungen fehlen.
+      orderBy: [{ issueDate: 'desc' }, { id: 'desc' }],
       take: MAX_EXPORT_ROWS + 1, // +1 zur Trunkierungs-Erkennung
       include: { client: { select: { name: true, datevNo: true } } },
     });

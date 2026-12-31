@@ -1,0 +1,29 @@
+id: FK-EXC-20261229-030
+date: '2026-12-29'
+paths:
+  - apps/web/src/app/audit-verify/[token]/page.tsx
+  - apps/web/src/server/backup/restore-outgoing.ts
+  - apps/web/src/server/workflows/execute-step.ts
+  - apps/worker/src/fibu/ablage.ts
+  - apps/worker/src/jobs/fibu-abholung-holen.ts
+  - packages/n8n-shared/src/deliveries.ts
+rule_ids:
+  - AUDIT-VERIFY-ALERT-001
+  - FIBU-NACHWEIS-001
+  - TENANT-DISPLAY-NAME-001
+  - WORKFLOW-LIFECYCLE-001
+reason: >-
+  Audit-Prüflink, Upload-Journal der fibu-Abholung und n8n-Outbox verwenden statt der
+  Owner-Verbindung die App-Rolle im SYSTEM-Kontext der Kanzlei
+  (ACCESS-TENANT-RLS-001, DOC-UPLOAD-JOURNAL-001). Angezeigter Name, Prüflauf,
+  Ablage und Nachweisbindung sind gleich geblieben. Ereignisse an n8n gehören immer
+  zu einer Kanzlei, und ihr Schlüssel gegen Doppelzustellung gilt je Kanzlei; der
+  Schlüssel eines Workflow-Auftrags enthält dessen ID, zugestellt wird er weiter
+  höchstens einmal. Im Workflow-Schritt änderte sich nur ein Kommentar. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/app/audit-verify/[token]/__tests__/page.test.tsx
+  - apps/web/src/server/n8n/__tests__/outbox-je-kanzlei-db.test.ts
+  - apps/web/src/server/documents/__tests__/journal-eigene-transaktion-db.test.ts
+  - apps/worker/src/jobs/__tests__/fibu-abholung-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

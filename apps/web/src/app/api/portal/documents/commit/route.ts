@@ -1,26 +1,24 @@
 // App-proxied Upload (kein presigned-direct): Browser POSTet multipart,
 // die App streamt intern zu SeaweedFS. Object-Store nie öffentlich.
 //
-// Journal-first (K-06 / DOC-UPLOAD-JOURNAL-001): Feature-Freigabe vor Scan,
-// Journal und Object-Write und erneut in der Commit-Transaktion; die
-// Speicherabsicht steht vor dem PUT im Journal und wird mit dem
-// Dokument-Insert atomar abgeschlossen (auch im Portal-Kontext, der das
-// Journal per RLS nicht sieht).
+// DOC-UPLOAD-JOURNAL-001: Feature-Freigabe vor dem Object-Write und erneut in
+// der Commit-Transaktion. Das Dokument entsteht ungeprüft; Ablage, Virenprüfung und
+// das Ereignis für n8n schließt der Worker ab (documents/portal-upload.ts).
 import { NextResponse, type NextRequest } from 'next/server';
 import { portalBaseUrl } from '@taxtronik/config';
 import { getClientIp, checkPortalWriteLimit } from '@/server/rate-limit';
 import { z } from 'zod';
 import type { TxClient } from '@taxtronik/db';
+import { withTenantContext } from '@taxtronik/db/tenant-context';
 import { portalAuth } from '@/server/auth/portal';
 import { assertSameOrigin } from '@/server/http/assert-same-origin';
 import {
   parseMultipartUpload,
   storageCommitErrorResponse,
-  createDocumentWithVersion,
 } from '@/server/documents/upload-helpers';
-import { JournaledUploadError, runJournaledUpload } from '@/server/documents/journaled-upload';
+import { JournaledUploadError } from '@/server/documents/journaled-upload';
+import { createUncheckedDocumentTx, runPortalUpload } from '@/server/documents/portal-upload';
 import { evidenceService } from '@/server/container';
-import { emitN8nEvent } from '@/server/n8n/emit';
 import { readPortalFeaturesTx } from '@/server/settings/portal-features';
 import { DOCUMENT_TITLE_LIMIT } from '@/lib/document-file-name';
 import { PROFILE_SWITCHED, shownClientOf } from '@/lib/shown-client';
@@ -52,7 +50,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Befund 13: Rate-Limit analog zu den Portal-Write-Actions (S4-Backstop) —
-  // Uploads sättigen sonst Storage + ClamAV ohne jede Begrenzung.
+  // Uploads sättigen sonst Storage + Virenprüfung ohne jede Begrenzung.
   const rl = await checkPortalWriteLimit(session.user.contactId);
   if (!rl.ok) {
     return NextResponse.json({ error: 'rate_limited', retryAfter: rl.retryAfter }, { status: 429 });
@@ -84,32 +82,22 @@ export async function POST(req: NextRequest) {
 
   const { title, mimeType } = parsed.data;
 
-  let stored;
+  const context = { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' as const };
   try {
-    stored = await runJournaledUpload({
-      context: { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
-      source: 'portal.document.commit',
+    const documentId = await runPortalUpload({
+      tenantId,
+      runTx: (fn) => withTenantContext(context, fn),
       // F2: Feature-Flag-Guard für Portal-Document-Upload.
       check: (tx) => checkPortalUploadTx(tx, tenantId),
       readBytes: async () => Buffer.from(await file.arrayBuffer()),
-      storage: () => ({ tier: 'NONE', classification: 'GENERAL' }),
-      commitTx: async (tx, { commit }) => {
-        // M-2: Magic-Bytes-Detection schlägt Client-gemeldete mimeType, wenn
-        // ein bekanntes Format erkannt wurde. Ein User, der text/html als
-        // image/jpeg deklariert, bekommt jetzt die echte MIME gespeichert;
-        // Preview-Route serviert dann mit dem echten Type (preview-mime-
-        // Whitelist greift trotzdem).
-        const effectiveMime = commit.detectedMime ?? mimeType;
-        // Befund 12: Document+Version-Insert zentral (upload-helpers).
-        const { document } = await createDocumentWithVersion(tx, {
+      storage: { tier: 'NONE', classification: 'GENERAL' },
+      eintragen: async (tx, { prepared }) => {
+        const { documentId } = await createUncheckedDocumentTx(tx, {
           documentData: {
             tenantId,
             clientId,
-            ownerStaffId: null,
             title,
             classification: 'GENERAL',
-            mimeType: effectiveMime,
-            retentionUntil: commit.retentionUntil,
             // Vom Mandanten selbst hochgeladen (Portal-Upload / Anforderungs-
             // Antwort) → automatisch geteilt, sonst sähe er seinen eigenen
             // Upload nicht mehr. sharedByStaff bleibt null (client-originiert).
@@ -117,7 +105,10 @@ export async function POST(req: NextRequest) {
             // E3 (K-T02): Eingangsweg, unveränderlich ab dem Anlegen.
             origin: 'PORTAL_UPLOAD',
           },
-          commit,
+          prepared,
+          // M-2: Ein erkanntes Format schlägt die Angabe des Browsers. Wer text/html
+          // als image/jpeg meldet, bekommt den echten Typ gespeichert.
+          mimeType: prepared.detectedMime ?? mimeType,
           createdById: contactId,
         });
         await evidenceService.record(tx, {
@@ -126,41 +117,24 @@ export async function POST(req: NextRequest) {
           actorId: contactId,
           action: 'document.upload',
           resourceType: 'document',
-          resourceId: document.id,
+          resourceId: documentId,
           after: {
             title,
             classification: 'GENERAL',
             clientId,
-            sha256: commit.sha256.toString('hex'),
+            sha256: prepared.sha256.toString('hex'),
             source: 'portal',
           },
           ip: getClientIp(req.headers),
           userAgent: req.headers.get('user-agent'),
         });
-        return { id: document.id };
+        return documentId;
       },
     });
+    return NextResponse.json({ ok: true, documentId });
   } catch (error) {
     return uploadErrorResponse(error, tenantId);
   }
-
-  await emitN8nEvent(
-    'document.uploaded',
-    {
-      tenantId,
-      documentId: stored.result.id,
-      classification: 'GENERAL',
-      clientId,
-      isGobd: false,
-      source: 'portal',
-    },
-    { tenantId },
-  );
-
-  return NextResponse.json({
-    ok: true,
-    documentId: stored.result.id,
-  });
 }
 
 function uploadErrorResponse(error: unknown, tenantId: string): NextResponse {
@@ -175,8 +149,7 @@ function uploadErrorResponse(error: unknown, tenantId: string): NextResponse {
     // Befund 12: Mapping zentral (war 3× wortgleich kopiert).
     return storageCommitErrorResponse(cause);
   }
-  // Nach dem Object-Write bleibt die Speicherabsicht offen; der Cleanup-Worker
-  // räumt das Objekt nach der Sicherheitsfrist versionsgenau auf.
+  // Ohne Zeile räumt der Worker die Datei aus dem Eingang.
   log.error(
     {
       component: 'portal-documents-commit',

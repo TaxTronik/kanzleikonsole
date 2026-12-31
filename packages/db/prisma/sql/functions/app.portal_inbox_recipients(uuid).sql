@@ -6,13 +6,14 @@ CREATE OR REPLACE FUNCTION app.portal_inbox_recipients(p_thread_id uuid)
  SET row_security TO 'off'
 AS $function$
 DECLARE
+  v_client_id UUID := app.portal_eigener_mandant();
   v_thread public.portal_inbox_thread;
 BEGIN
   SELECT * INTO v_thread
     FROM public.portal_inbox_thread thread
    WHERE thread.id = p_thread_id
      AND thread.tenant_id = app.current_tenant_id()
-     AND thread.client_id = app.portal_eigener_mandant();
+     AND thread.client_id = v_client_id;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Nachrichtenverlauf gehört nicht zum eigenen Mandanten'
       USING ERRCODE = 'insufficient_privilege';

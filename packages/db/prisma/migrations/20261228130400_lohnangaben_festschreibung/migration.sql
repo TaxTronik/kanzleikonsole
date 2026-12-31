@@ -11,7 +11,7 @@ CREATE OR REPLACE FUNCTION app.payroll_guard_scope()
  LANGUAGE plpgsql
  SET search_path TO 'pg_catalog', 'public', 'pg_temp'
 AS $function$
-DECLARE i public.payroll_intake; offen BOOLEAN;
+DECLARE i RECORD; offen BOOLEAN;
 BEGIN
  IF TG_TABLE_NAME='payroll_intake' THEN
   IF NOT EXISTS(SELECT 1 FROM public.client WHERE id=NEW.client_id AND tenant_id=NEW.tenant_id) THEN RAISE EXCEPTION 'Invalid payroll client scope'; END IF;
@@ -26,7 +26,7 @@ BEGIN
    END IF;
   END IF;
  ELSE
-  SELECT * INTO i FROM public.payroll_intake WHERE id=NEW.intake_id;
+  EXECUTE format('SELECT * FROM %I.payroll_intake WHERE id=$1', app.read_schema()) INTO i USING NEW.intake_id;
   IF i.id IS NULL OR i.tenant_id<>NEW.tenant_id THEN RAISE EXCEPTION 'Invalid payroll scope'; END IF;
   IF TG_TABLE_NAME='payroll_employee_data' THEN
    -- PAYROLL-INTAKE-001: Angaben der beschäftigten Person nur bis zu deren Abgabe und erst wieder nach Rückgabe.

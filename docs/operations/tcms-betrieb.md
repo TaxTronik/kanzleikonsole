@@ -45,7 +45,8 @@ anderen Modi kennt Compose die TCMS-Dienste gar nicht.
 
 Beide TCMS-Netze sind `internal: true` (`taxtronik-tcms-backend`,
 `taxtronik-tcms-frontend`): kein Weg ins Internet, keine veröffentlichten
-Ports. App und Worker erreichen die TCMS-Datenbank nie; `tcms-api` erreicht
+Ports. Das Mandantenportal erreicht `tcms-api` über ein eigenes Netz (`tcms-portal`).
+App und Worker erreichen die TCMS-Datenbank nie; `tcms-api` erreicht
 weder die Hauptdatenbank noch Redis, SeaweedFS oder n8n. Reihenfolge:
 `tcms-db` gesund → `tcms-migrate` erfolgreich beendet → `tcms-api`.
 
@@ -68,7 +69,8 @@ Jeder Dienst bekommt nur seine eigenen Geheimnisse: `tcms-db` das
 Superuser-Passwort, `tcms-migrate` Superuser-, Owner- und App-Passwort,
 `tcms-api` die Token-Liste, die öffentlichen Schlüssel, den Code-Schlüssel
 (`TCMS_CODE_SCHLUESSEL`) und die URL der Rolle `tcms_app`; app und worker genau
-ein Dienst-Token und den eigenen privaten Schlüssel. Der Code-Schlüssel kommt
+ein Dienst-Token und den eigenen privaten Schlüssel, die des Portals nie
+(Abschnitt 4, „Zugang je Aufrufer“). Der Code-Schlüssel kommt
 wie die Token-Liste nur aus der `.env` (`0600`) als Pflichtwert
 (`${TCMS_CODE_SCHLUESSEL:?…}`), nie aus dem Image, nie zu `tcms-migrate`, in
 den Healthcheck oder zu app/worker. `scripts/tests/tcms-compose.test.mjs`
@@ -102,14 +104,17 @@ Image, bricht `deploy` vor jeder Migration ab.
 **deploy und update.** Nach der Signatur- und Checkout-Prüfung stagt die CLI
 die Pins des signierten Commits nur für den laufenden Prozess, zieht beide
 Images per Digest (Docker prüft den Inhalt gegen den Digest) und vergleicht
-das Label `org.opencontainers.image.version` mit der TCMS-Version, alles vor
-Pflichtbackup und Migration. Nach den Migrationen der kanzleikonsole startet
-sie `tcms-db`, führt `tcms-migrate` aus (Exit-Code wird ausgewertet) und
-erzeugt `tcms-api` neu; erst danach starten app und worker. Wird der neue
-`tcms-api` nicht gesund, startet der bisherige Stand aus `.env` wieder und der
-Ablauf bricht ab. Persistiert werden die Pins zusammen mit dem
+das Label `org.opencontainers.image.version` mit der TCMS-Version. Bei `deploy`
+geschieht das vor Pflichtbackup und Migration, bei `update` erst nach Pflichtbackup
+und Fast-forward, aber vor jeder Migration und bevor Kanzlei, Portal, Worker und
+Tax-CMS wechseln. Bricht `update` hier ab, laufen diese Dienste auf dem bisherigen
+Stand weiter, der Checkout steht schon auf dem neuen. Nach den Migrationen der
+kanzleikonsole startet sie `tcms-db`, führt `tcms-migrate` aus (Exit-Code wird
+ausgewertet) und erzeugt `tcms-api` neu; erst danach starten app und worker. Wird
+der neue `tcms-api` nicht gesund, startet der bisherige Stand aus `.env` wieder und
+der Ablauf bricht ab. Persistiert werden die Pins zusammen mit dem
 Last-Good-Vertrag. Verankert der signierte Stand kein TCMS-Release, bricht ein
-verwaltetes Tax-CMS den Ablauf vor jeder Wirkung ab; ohne verwaltetes Tax-CMS
+verwaltetes Tax-CMS den Ablauf an derselben Stelle ab; ohne verwaltetes Tax-CMS
 läuft er normal weiter.
 
 **Erster Rollout mit Code-Schlüssel (TCMS s8, Hinweis H5).** Ab diesem
@@ -144,8 +149,9 @@ haben, sonst melden einzelne Seiten „derzeit nicht erreichbar“. Der Dienst n
 seinen Stand in `GET /v1/health`; `doctor` (`TCMS_VERTRAG`), `tcms status` (Zeile
 „Vertragsstand“) und _Einstellungen → Integrationen_ vergleichen ihn mit der
 Konsole und nennen die ältere Seite. Diese aktualisieren. Ein Dienst ohne Angabe
-stammt aus der Zeit vor dem Feld und ist älter. Welche Aufrufe dann scheitern
-und wie bei `external` gewechselt wird, steht in
+stammt aus der Zeit vor dem Feld und ist älter. Bei `external` beide im
+selben Wartungsfenster wechseln, das Tax-CMS zuerst. Welche Aufrufe bei verschiedenen
+Ständen scheitern, steht in
 [Anbindung, Abschnitt 1](../development/tcms-anbindung.md#1-vendorte-pakete-vertrag-und-domain).
 
 **rollback.** Das Ziel muss das verwaltete Tax-CMS kennen (sonst Abbruch vor
@@ -161,6 +167,37 @@ TCMS-Image vor s8 kennt den Code-Schlüssel nicht: Es erkennt die HMAC-Codes
 des neueren Images nicht, eine Eingabe solcher Codes zählt dort als
 Fehlversuch. Nur im Notfall und mit Hinweis an die Nutzer; der Schlüssel bleibt
 in der `.env` (ältere Images ignorieren die Variable).
+
+**Listen mit und ohne Aufrufer.** Images vor dem Vertragsstand mit Aufrufern lesen
+`TCMS_SERVICE_TOKENS` und `TCMS_ACTOR_PUBLIC_KEYS` ohne Aufrufer, neuere nur mit;
+jedes weist die andere Form beim Start ab. Welche gilt, liest die CLI aus dem Vertrag
+des Commits, dessen Images starten (`packages/tcms-contract/vertragsstand.json`), und
+stellt beide Listen unmittelbar vor dem Start von `tcms-api` um:
+
+- `deploy` und `update` ergänzen den Aufrufer `kanzlei` und nehmen den Zugang des
+  Portals auf. Token, Schlüssel und `kid` der Kanzlei bleiben gleich, app und worker
+  brauchen dafür keinen Neustart. Bricht der Lauf ab, setzt der nächste ihn fort.
+- `rollback` auf einen älteren Stand schreibt die Listen wieder ohne Aufrufer, nur mit
+  den Einträgen der Kanzlei. Der Zugang des Portals bleibt in der `.env` und gilt mit
+  dem nächsten `update` wieder. Dasselbe geschieht, wenn eine Aktivierung scheitert und
+  die bisherigen Images zurückkehren.
+- Eine offene Rotation der Kanzlei (Abschnitt 5) übersteht beide Richtungen; derselbe
+  Befehl setzt sie danach fort. Eine offene Rotation des Portals verhindert den
+  `rollback` auf einen Stand ohne Aufrufer: zuerst abschließen.
+- Auch wer `tcms-api` von Hand neu erzeugt (`./taxtronik compose --profile tcms up …`),
+  bekommt die passende Form, dann nach dem zuletzt erfolgreichen Stand. `start` und
+  `restart` behalten Container und Listen.
+- Ist eine Liste ungültig (gemischte Form, fremder Aufrufer, andere Arten), startet
+  nichts, und nichts wird geändert; `doctor` nennt sie.
+
+Vorwärts geht es nach einem solchen `rollback` mit `update`, nicht mit einem zweiten
+`rollback`: Die ältere CLI kennt die neue Form nicht.
+Schaltet sie den Dienst ab, bleibt der Zugang des Portals stehen, bis das nächste
+`update` ihn leert.
+
+Maßgeblich ist immer der Commit, nicht das Image. Im Source-Kanal muss der lokale Tag
+deshalb zum ausgecheckten Stand gehören. Scheitert dort ein Update, nachdem derselbe
+Tag neu gebaut wurde, bringt nur `deploy` Image und Listen wieder zusammen.
 
 **Wie TCMS-Images in die Registry kommen.** Das TCMS-Repository baut
 `tcms-api` und `tcms-migrate` in seinem eigenen Release-Workflow (gepinnte
@@ -186,11 +223,24 @@ TCMS-Platzhalter, weil die Quellen nur im TCMS-Repository liegen.
 ```
 
 **managed.** `setup` erzeugt fehlende Geheimnisse und lässt vorhandene
-unverändert: drei getrennte Datenbankpasswörter, ein Dienst-Token
-(`TCMS_SERVICE_TOKEN`, Liste `TCMS_SERVICE_TOKENS` mit genau diesem Eintrag),
-den Code-Schlüssel `TCMS_CODE_SCHLUESSEL` und ein Ed25519-Schlüsselpaar mit
-neuem `kid` (`kk-<Datum>-<Fingerabdruck>`, wie `pnpm akteur:schluessel` im
-TCMS-Repo).
+unverändert: drei getrennte Datenbankpasswörter, den Code-Schlüssel
+`TCMS_CODE_SCHLUESSEL` und je Aufrufer ein Dienst-Token und ein
+Ed25519-Schlüsselpaar mit neuem `kid` (`kk-<Datum>-<Fingerabdruck>`, wie
+`pnpm akteur:schluessel` im TCMS-Repo).
+
+**Zugang je Aufrufer.** Kanzlei (app und worker) und Mandantenportal haben je einen
+eigenen Zugang. Der Dienst nimmt vom Portal nur Bestätigungen für Mandanten an; dessen
+Zugang öffnet weder Kanzleiseiten noch `GET /v1/health`.
+
+| Aufrufer  | Variablen in der `.env`                                                                  | im Container (jeweils nur der eigene)                                       | Akteursarten        |
+| --------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------- |
+| `kanzlei` | `TCMS_SERVICE_TOKEN`, `TCMS_ACTOR_PRIVATE_KEY`, `TCMS_ACTOR_KEY_ID`                      | app, worker: dieselben Namen                                                | `KANZLEI`, `SYSTEM` |
+| `portal`  | `TCMS_PORTAL_SERVICE_TOKEN`, `TCMS_PORTAL_ACTOR_PRIVATE_KEY`, `TCMS_PORTAL_ACTOR_KEY_ID` | portal: `TCMS_SERVICE_TOKEN`, `TCMS_ACTOR_PRIVATE_KEY`, `TCMS_ACTOR_KEY_ID` | `MANDANT`           |
+
+`tcms-api` bekommt beide als Listen: `TCMS_SERVICE_TOKENS=kanzlei:<token>,portal:<token>`
+und `TCMS_ACTOR_PUBLIC_KEYS=kanzlei:<kid>:KANZLEI+SYSTEM=<SPKI>,portal:<kid>:MANDANT=<SPKI>`.
+`setup managed`, `deploy`, `update` und `./taxtronik doctor --fix` erzeugen einen
+fehlenden Zugang des Portals; einen ungültigen ersetzen sie nicht, sondern nennen ihn.
 
 Der **Code-Schlüssel** (TCMS s8, Hinweis H5) entsteht genau einmal: 32
 Zufallsbyte als base64url ohne Padding (43 Zeichen, `openssl rand` in eine
@@ -207,7 +257,7 @@ die `.env` zu ändern und ohne den Wert zu nennen. Ausgegeben wird nur die
 Kennung `csk:<16 Hex-Zeichen>` (Anfang des SHA-256; nicht die
 `codeSchluesselId` des Dienstes). Der private Schlüssel ist
 PKCS#8-DER als base64 (`TCMS_ACTOR_PRIVATE_KEY`), der öffentliche SPKI-DER als
-base64 in `TCMS_ACTOR_PUBLIC_KEYS` (`kid=…`), exakt die Formate von
+base64 in `TCMS_ACTOR_PUBLIC_KEYS`, exakt die Formate von
 `parsePrivatenSchluessel`/`parseSchluesselListe`. Erzeugt wird mit
 `openssl genpkey -algorithm ed25519`; kein Schlüssel und kein Passwort steht
 dabei in einer Kommandozeile oder Datei außer der `.env` (`0600`). Auf einer
@@ -218,9 +268,14 @@ Im Release-Kanal setzt `setup` die Image-Werte aus den Pins des installierten
 Release-Stands.
 
 **external.** `setup` verlangt eine HTTPS-URL ohne Zugangsdaten und ein
-Dienst-Token (32–512 Zeichen, kein Platzhalter), erzeugt bei Bedarf das eigene
-Schlüsselpaar und gibt nur den öffentlichen Eintrag `kid=<SPKI>` aus, den die
-Betreiber des externen Tax-CMS an ihre `TCMS_ACTOR_PUBLIC_KEYS` anhängen.
+Dienst-Token (32–512 Zeichen, kein Platzhalter), fragt nach einem eigenen für das
+Mandantenportal (leer: hier erzeugt) und erzeugt bei Bedarf beide Schlüsselpaare.
+Danach nennt es die Einträge beider Aufrufer, die die Betreiber des externen Tax-CMS
+in `TCMS_ACTOR_PUBLIC_KEYS` und `TCMS_SERVICE_TOKENS` hinterlegen: die öffentlichen
+Schlüssel im Wortlaut, von den Tokens nur Aufrufer und Ablageort. Tokens auf einem
+geschützten Weg übergeben. `deploy` und `update` geben dieselben Einträge aus. Bis der
+Zugang des Portals dort hinterlegt ist, zeigen nur dessen Tax-CMS-Seiten „derzeit nicht
+erreichbar“; die Kanzlei arbeitet weiter.
 Ein neues Paar entsteht nur hier und im Initialsetup, nie bei `deploy` oder
 `update`: Fehlt der private Schlüssel oder seine Kennung (`kid`), brechen beide
 ab, bevor sie etwas ändern, und nennen den Wert. Dann die `.env` aus der
@@ -241,9 +296,10 @@ werden bei `deploy`/`update` als `disabled` festgeschrieben und nie gefragt.
 
 - alle Modi: gültiger Modus; bei `disabled` keine Zugangswerte mehr in `.env`,
 - `managed`: Datenbankpasswörter vorhanden und paarweise sowie von den
-  kanzleikonsole-Rollen verschieden, Token-Format, aktuelles Token in der
-  Liste, Schlüsselliste gültig, `kid` gelistet und der gelistete öffentliche
-  Schlüssel passt zum privaten (openssl), Image-Werte je Kanal; im laufenden
+  kanzleikonsole-Rollen verschieden, Form der Listen, je Aufrufer Token-Format,
+  aktuelles Token gelistet, `kid` mit den richtigen Akteursarten gelistet und der
+  gelistete öffentliche Schlüssel passend zum privaten (openssl), Image-Werte je
+  Kanal; Listen noch ohne Aufrufer → `WARN` bis zum nächsten `update`; im laufenden
   Betrieb Container (`tcms-db`/`tcms-api` healthy, `tcms-migrate` mit Exit 0),
   beide Netze `internal`, `tcms-db` nur im Backend-Netz, app/worker **nicht**
   im Backend-Netz (sonst `FEHLT`),
@@ -267,29 +323,35 @@ werden bei `deploy`/`update` als `disabled` festgeschrieben und nie gefragt.
 ## 5. Rotation mit Überlappung
 
 ```bash
-./taxtronik tcms rotate-token
+./taxtronik tcms rotate-token                      # Zugang der Kanzlei (app, worker)
 ./taxtronik tcms rotate-key
+./taxtronik tcms rotate-token --aufrufer portal    # Zugang des Mandantenportals
+./taxtronik tcms rotate-key --aufrufer portal
 ```
 
-Beide Befehle folgen der Schnittstelle und laufen ohne Ausfall:
+Jede Rotation betrifft genau einen Aufrufer; der andere behält Token und Schlüssel.
+Neu starten nur `tcms-api` und die Dienste dieses Aufrufers: app und worker oder
+das Portal. Beide Befehle folgen der Schnittstelle und laufen ohne Ausfall:
 
 1. neues Token bzw. Schlüsselpaar (neuer `kid`) erzeugen und an die Liste des
    Dienstes anhängen → `tcms-api` neu starten (akzeptiert alt und neu),
 2. `TCMS_SERVICE_TOKEN` bzw. `TCMS_ACTOR_PRIVATE_KEY`/`TCMS_ACTOR_KEY_ID`
-   umstellen → app und worker neu starten,
-3. warten (Schlüssel: mindestens 300 s nach dem Neustart von app/worker, weil
+   (Portal: `TCMS_PORTAL_…`) umstellen → app und worker bzw. das Portal neu starten,
+3. warten (Schlüssel: mindestens 300 s nach diesem Neustart, weil
    Bestätigungen bis zu 120 s leben; Token: keine Wartezeit, alte Prozesse
    existieren nicht mehr),
 4. alten Eintrag entfernen → `tcms-api` neu starten.
 
 Der Ablauf ist wiederaufnehmbar: `.taxtronik.tcms-rotation` (`0600`, ohne
-Geheimnisse) hält Art, Phase, `kid` bzw. Token-Kennung (`tok:` + 16 Hex-Zeichen
+Geheimnisse) hält Art, Aufrufer, Phase, `kid` bzw. Token-Kennung (`tok:` + 16 Hex-Zeichen
 SHA-256) und den Umstellungszeitpunkt. Neue Geheimnisse liegen bis zur
 Umstellung als `*_NEXT` in der `.env`. Bricht ein Schritt ab (Neustart
 scheitert, Strg-C während der Wartezeit), setzt derselbe Befehl an der
 richtigen Stelle fort, ohne neue Geheimnisse zu erzeugen und ohne die
 Wartezeit zu verkürzen. Eine zweite Rotation startet erst nach Abschluss der
-laufenden. Vor dem Start muss jede Liste genau den aktuellen Eintrag enthalten.
+laufenden, auch für den anderen Aufrufer. Vor dem Start muss jede Liste je Aufrufer
+genau den aktuellen Eintrag enthalten. `tcms status` nennt je Aufrufer Akteursarten,
+Zahl der Tokens und `kid`, nie einen Wert.
 
 Beide Befehle starten Dienste neu und laufen deshalb nie neben `deploy`,
 `update`, `rollback`, einem Restore oder einer Sicherung
@@ -360,7 +422,7 @@ Restore verlangt sie: Aus dem Bucket immer Dump und `.sha256` zusammen holen. Ge
 vor jeder Code-Änderung, vor jedem TCMS-Migrationsschritt mit vorhandenem
 Schema, mit `./taxtronik tcms backup` und **täglich nach Zeitplan**.
 
-**Zeitplan (kk-tcms-s11).** Die Hauptdatenbank sichert der Worker-Job
+**Zeitplan.** Die Hauptdatenbank sichert der Worker-Job
 `backup-run` täglich um 01:00 UTC; der Staleness-Alarm des `health-alert`
 meldet, wenn die letzte Sicherung älter als 26 Stunden ist. Der Worker
 erreicht die TCMS-Datenbank wegen der Netztrennung absichtlich nicht; den
@@ -500,18 +562,19 @@ gewollt.
 
 ## 8. Variablen
 
-| Variable                                                                           | Inhalt                                                                               |
-| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `TCMS_DB_SUPERUSER_PASSWORD`, `TCMS_DB_OWNER_PASSWORD`, `TCMS_DB_APP_PASSWORD`     | Passwörter von `tcms`, `tcms_owner`, `tcms_app`; nur `managed`                       |
-| `TCMS_SERVICE_TOKENS`                                                              | Token-Liste des Dienstes (Komma-Liste; zwei Einträge nur während der Rotation)       |
-| `TCMS_ACTOR_PUBLIC_KEYS`                                                           | `kid=<SPKI-base64>`, kommagetrennt (zwei Einträge nur während der Rotation)          |
-| `TCMS_CODE_SCHLUESSEL`                                                             | Code-Schlüssel (HMAC der Bestätigungscodes); `NEU,ALT` nur während `rotate-code-key` |
-| `TCMS_SERVICE_TOKEN_NEXT`, `TCMS_ACTOR_PRIVATE_KEY_NEXT`, `TCMS_ACTOR_KEY_ID_NEXT` | nur während einer Rotation bis zur Umstellung; danach leer                           |
-| `TCMS_VERSION`, `TCMS_API_DIGEST_SUFFIX`, `TCMS_MIGRATE_DIGEST_SUFFIX`             | Image-Tag und `@sha256:…`-Suffixe; im Release-Kanal aus dem signierten Stand         |
-| `TCMS_API_MEM_LIMIT`, `TCMS_DB_MEM_LIMIT`, `TCMS_MIGRATE_MEM_LIMIT`                | Speichergrenzen (Standard 512m, 1g, 256m)                                            |
-| `TCMS_DB_SHARED_BUFFERS`, `TCMS_DB_MAX_CONNECTIONS`, `TCMS_LOG_LEVEL`              | Datenbank-Tuning und Log-Stufe des Dienstes                                          |
-| `TCMS_BACKUP_SCHEDULE`                                                             | `auto` (Standard: täglicher Host-Cron der CLI) oder `off` (eigene Planung)           |
-| `TCMS_BACKUP_KEEP`                                                                 | lokal behaltene Sicherungen des Zeitplans in `backups/tcms-zeitplan/` (Standard 14)  |
+| Variable                                                                                 | Inhalt                                                                                      |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `TCMS_DB_SUPERUSER_PASSWORD`, `TCMS_DB_OWNER_PASSWORD`, `TCMS_DB_APP_PASSWORD`           | Passwörter von `tcms`, `tcms_owner`, `tcms_app`; nur `managed`                              |
+| `TCMS_SERVICE_TOKENS`                                                                    | `<Aufrufer>:<Token>`, kommagetrennt; je Aufrufer ein Eintrag, zwei nur während der Rotation |
+| `TCMS_ACTOR_PUBLIC_KEYS`                                                                 | `<Aufrufer>:<kid>:<Akteursarten>=<SPKI-base64>`, sonst wie die Token-Liste                  |
+| `TCMS_PORTAL_SERVICE_TOKEN`, `TCMS_PORTAL_ACTOR_PRIVATE_KEY`, `TCMS_PORTAL_ACTOR_KEY_ID` | eigener Zugang des Mandantenportals; ebenso mit `_NEXT` während einer Rotation              |
+| `TCMS_CODE_SCHLUESSEL`                                                                   | Code-Schlüssel (HMAC der Bestätigungscodes); `NEU,ALT` nur während `rotate-code-key`        |
+| `TCMS_SERVICE_TOKEN_NEXT`, `TCMS_ACTOR_PRIVATE_KEY_NEXT`, `TCMS_ACTOR_KEY_ID_NEXT`       | nur während einer Rotation bis zur Umstellung; danach leer                                  |
+| `TCMS_VERSION`, `TCMS_API_DIGEST_SUFFIX`, `TCMS_MIGRATE_DIGEST_SUFFIX`                   | Image-Tag und `@sha256:…`-Suffixe; im Release-Kanal aus dem signierten Stand                |
+| `TCMS_API_MEM_LIMIT`, `TCMS_DB_MEM_LIMIT`, `TCMS_MIGRATE_MEM_LIMIT`                      | Speichergrenzen (Standard 512m, 1g, 256m)                                                   |
+| `TCMS_DB_SHARED_BUFFERS`, `TCMS_DB_MAX_CONNECTIONS`, `TCMS_LOG_LEVEL`                    | Datenbank-Tuning und Log-Stufe des Dienstes                                                 |
+| `TCMS_BACKUP_SCHEDULE`                                                                   | `auto` (Standard: täglicher Host-Cron der CLI) oder `off` (eigene Planung)                  |
+| `TCMS_BACKUP_KEEP`                                                                       | lokal behaltene Sicherungen des Zeitplans in `backups/tcms-zeitplan/` (Standard 14)         |
 
 ## 9. Fehlerbilder
 
@@ -523,8 +586,9 @@ gewollt.
 | `tcms-migrate fehlgeschlagen` beim ersten Rollout von TCMS s8                                                       | Meist der CHECK der Migration `nachricht_abgerufen` bei Altbestand (Abschnitt 3, erster Rollout). `tcms-api` läuft auf dem bisherigen Stand weiter; Zeilen nur lesend zählen und an die TCMS-Betreuung geben.                                                                                      |
 | `Registry-Compose verweigert: … verankert kein TCMS-Release`                                                        | Der installierte Release gibt keine TCMS-Images frei. Auf einen Release mit TCMS aktualisieren oder `tcms disable`.                                                                                                                                                                                |
 | `Registry-Compose verweigert: TCMS-Images … weichen … ab`                                                           | `.env` oder Prozessumgebung nennt andere Digests als der signierte Stand. Nicht von Hand ändern; deploy/update/rollback nutzen.                                                                                                                                                                    |
+| `TCMS_SERVICE_TOKENS: Eintrag 1 …` (Log), danach `… abgebrochen: verwaltetes Tax-CMS ist nicht bereit`              | Der Release nennt Tax-CMS-Images mit anderem Vertragsstand als seine Konsole. `tcms-api` läuft wieder mit dem bisherigen Image, Daten sind unverändert. Wiederholen hilft nicht: ohne neue Migrationen `./taxtronik rollback <bisherige Version>`, sonst den berichtigten Release einspielen.      |
 | `TCMS-Compose-Datei fehlt im Checkout`                                                                              | `managed` in einem Checkout ohne TCMS-Unterstützung (älterer Release): vorher `./taxtronik tcms disable`.                                                                                                                                                                                          |
-| `Ein anderer Betriebslauf (…) ist noch nicht beendet`                                                               | Deploy, Update, Rollback, Sicherung, Restore oder ein anderer `tcms`-Befehl läuft noch, auch das Aufräumen eines abgebrochenen. Dessen Ende abwarten, dann wiederholen; es wurde nichts geändert.                                                                                                  |
+| `Ein anderer Betriebslauf (…) ist noch nicht beendet`                                                               | Deploy, Update, Rollback, Sicherung, Restore, `doctor --fix` oder ein anderer `tcms`-Befehl läuft noch, auch das Aufräumen eines abgebrochenen. Dessen Ende abwarten, dann wiederholen; es wurde nichts geändert.                                                                                  |
 | `Eine Rotation (…) ist nicht abgeschlossen`                                                                         | Denselben `rotate-…`-Befehl erneut ausführen; er setzt an der gespeicherten Phase fort.                                                                                                                                                                                                            |
 | `Code-Schluessel-Rotation: Abschluss fruehestens …`                                                                 | Die 7 Tage seit dem Neustart mit `NEU,ALT` sind nicht um. Zum genannten Zeitpunkt `rotate-code-key --finish` wiederholen; nur bewusst vorzeitig mit `--force --confirm-expiry OFFENE_CODES_LAUFEN_AB` (offene Codes laufen ab).                                                                    |
 | `Code-Schluessel-Rotation laeuft seit …`                                                                            | Ein Start ist schon veröffentlicht; erst `--finish`, dann neu starten.                                                                                                                                                                                                                             |
@@ -570,7 +634,7 @@ erst, wenn der Mailserver des Anbieters die Mail angenommen hat
 zugestellt) – mehr ist ohne Zustellbericht nicht feststellbar. Endet der
 Versandauftrag anders (`FAILED`, `NO_RECIPIENT`, `PARTIAL_FAILURE`, `UNKNOWN`,
 `SKIPPED`, auch nach Ablauf) oder ist die Mitteilung nicht zustellbar, meldet
-er sie mit festem Grund als unzustellbar (kk-tcms-s11). Technik: [Anbindung, Abschnitt 8](../development/tcms-anbindung.md#8-zustellung-des-postausgangs-stufe-4).
+er sie mit festem Grund als unzustellbar. Technik: [Anbindung, Abschnitt 8](../development/tcms-anbindung.md#8-zustellung-des-postausgangs-stufe-4).
 
 - **Voraussetzungen:** Modul „Tax-CMS“ des Tenants an, `TCMS_DEPLOYMENT`
   `managed` oder `external`, Worker mit derselben `TCMS_*`-Konfiguration wie
@@ -612,9 +676,9 @@ und TCMS-NACHWEIS-001.
 - **Zustand:** `tcms_portal_report` je Kontakt und Schlüssel (RLS je Tenant):
   Sendezeitpunkt, Versuche, Lease (mit Besitzer-Token `lease_token`: nur wer
   sie hält, markiert als gesendet und führt nach) und der Inhalt der
-  Meldung – nur Secret-Box-verschlüsselt (Slot `tcmsPortalReportPayload`,
-  Rotation über den Re-Wrap wie die übrigen Secret-Spalten,
-  [Secret-Rotation](secret-rotation.md)).
+  Meldung – nur verschlüsselt, mit einem Schlüssel aus dem Anmeldegeheimnis
+  des Portals. Wechselt dieses, sind offene Meldungen nicht mehr lesbar und
+  werden wie abgelaufene behandelt; ein Re-Wrap entfällt.
   Die Zeile entfällt mit jeder Klärung; nach Ablauf des Fensters löscht sie
   der Worker-Job `tcms-nachrichten-zustellen` (Zähler `meldungenBereinigt` im
   Log `tcms-nachrichten-zustellen: done`), auch wenn das Tax-CMS gerade nicht
@@ -626,7 +690,7 @@ und TCMS-NACHWEIS-001.
   sie im Arbeitskorb („Ungeklärte Anlagen aus Portal-Meldungen“) und im
   Ereigniseingang des Mandanten; Admins und Partner ordnen sie dort einem
   Ereignis zu, wenn das Tax-CMS die Anlage für dieses Ereignis führt.
-- **Freigabe ohne Ereignis (Oberfläche, kk-tcms-s11):** Admins und Partner
+- **Freigabe ohne Ereignis (Oberfläche):** Admins und Partner
   mit Zugriff auf den Mandanten geben eine ungeklärte Anlage im
   Ereigniseingang mit **Freigeben** frei (Pflichtbegründung). TaxTronik fragt
   vorher das Tax-CMS (`GET /v1/mandanten/:mandantId/ereignis-anlagen?dokumentId=`,

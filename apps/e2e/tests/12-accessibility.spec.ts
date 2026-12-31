@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { KANZLEI_URL, portalUrl } from './helpers/adressen';
 import { loginAsAdmin, openStaffLogin } from './helpers/auth';
 import { gotoReady } from './helpers/page-ready';
 import { loginAsMandant, openPortalLogin } from './helpers/portal-auth';
@@ -9,7 +10,7 @@ const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 async function visitPage(page: Page, path: string): Promise<void> {
   const response = await gotoReady(page, path);
   expect(response?.status(), `${path}: Die angeforderte Seite muss erfolgreich laden.`).toBe(200);
-  await expect(page).toHaveURL((url) => url.pathname === path);
+  await expect(page).toHaveURL((url) => url.pathname === new URL(path, KANZLEI_URL).pathname);
 }
 
 async function expectNoWcagViolations(page: Page, context: string): Promise<void> {
@@ -158,7 +159,7 @@ test.describe('Barrierefreiheit — WCAG 2.2 AA Baseline', () => {
       ['portal-settings', '/portal/settings'],
       ['portal-stammdaten', '/portal/stammdaten'],
     ] as const) {
-      await visitPage(page, path);
+      await visitPage(page, portalUrl(path));
       await expectNoWcagViolations(page, name);
     }
   });

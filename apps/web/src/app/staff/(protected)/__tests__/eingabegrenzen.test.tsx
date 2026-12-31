@@ -22,7 +22,7 @@ vi.mock('@/server/auth/staff-page', () => ({
 }));
 vi.mock('@/server/auth/rbac', () => ({ hasStaffPermission: () => true }));
 vi.mock('@/server/settings/modules', () => ({ readModules: async () => ({ gwg: true }) }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: async () => undefined }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: async () => undefined }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: async (_ctx: unknown, run: (tx: unknown) => unknown) =>
     run({

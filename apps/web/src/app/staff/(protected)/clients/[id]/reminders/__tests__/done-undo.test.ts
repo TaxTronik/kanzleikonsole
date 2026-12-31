@@ -44,10 +44,6 @@ vi.mock('@/server/auth/rbac', () => ({
   filterStaffAccessClientTx: m.filterStaffAccessClientTx,
   isStaffAdmin: m.isStaffAdmin,
 }));
-vi.mock('@/server/db/assert-tenant', () => ({
-  assertClientInTenant: vi.fn(),
-  assertStaffInTenant: vi.fn(),
-}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/server/logger', () => ({
   log: { warn: m.logWarn, info: vi.fn(), error: vi.fn(), debug: vi.fn() },

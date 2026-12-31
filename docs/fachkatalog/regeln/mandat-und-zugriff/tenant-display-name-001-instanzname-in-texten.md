@@ -48,7 +48,7 @@ code_refs:
   - packages/mail/src/request-opened.ts
   - packages/mail/src/tcms-vorlagen.ts
   - apps/web/src/server/appointments/client-mail.ts
-  - apps/web/src/server/auth/magic-link.ts
+  - apps/worker/src/jobs/login-link.ts
   - apps/web/src/server/inbox/client-notification.ts
   - apps/web/src/app/portal/(protected)/layout.tsx
   - apps/web/src/app/api/portal/ical/[token]/route.ts
@@ -67,6 +67,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/requests/actions.ts
   - apps/web/src/app/staff/(protected)/invoices/actions.ts
   - apps/web/src/server/settings/portal-instanz-name.ts
+  - apps/web/src/server/portal/rejected-answer.ts
   - apps/web/src/app/staff/(protected)/layout.tsx
   - apps/web/src/server/workflows/year-end-rollout.ts
   - packages/db/src/workflow-feedback.ts
@@ -75,7 +76,7 @@ code_refs:
   - apps/web/src/app/gwg-onboarding/wizard-steps.tsx
   - apps/web/src/app/poa/sign/page.tsx
   - apps/web/src/app/poa/sign/sign-flow.tsx
-  - apps/web/src/app/staff/(protected)/poa/sign-actions.ts
+  - apps/web/src/server/poa/signing-link.ts
   - apps/web/src/app/portal/(protected)/tcms/aufgaben/[id]/actions.ts
   - apps/web/src/app/portal/(protected)/tcms/aufgaben/[id]/page.tsx
   - apps/web/src/app/portal/(protected)/tcms/ereignis/actions.ts
@@ -99,7 +100,7 @@ test_refs:
   - apps/web/src/components/tcms/portal/__tests__/instanzname.test.tsx
   - apps/web/src/server/workflows/__tests__/year-end-rollout.test.ts
   - apps/web/src/app/audit-verify/[token]/__tests__/page.test.tsx
-  - apps/web/src/app/staff/(protected)/poa/__tests__/actions.test.ts
+  - apps/web/src/server/poa/__tests__/signing-link-db.test.ts
 feature_refs:
   - docs/anwenderdoku/erste-schritte.md
 related_rules:

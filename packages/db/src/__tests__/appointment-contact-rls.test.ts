@@ -10,6 +10,7 @@ import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import type { TxClient } from '../tenant-context';
 import { dbAbgewiesen } from '../testing/db-fehler';
+import { openPortalFixture } from '../testing/gwg-fixture';
 
 const hasDatabase = Boolean(process.env['DATABASE_URL'] && process.env['DATABASE_APP_URL']);
 if (process.env['CI'] === 'true' && !hasDatabase) {
@@ -76,6 +77,7 @@ describeWithDatabase('Termine unter RLS im Kontext eines Mandantenkontakts', () 
       owner.client.create({ data: { tenantId, kind: 'JURPERS', name } });
     clientId = (await client('Max Beispiel GmbH')).id;
     otherClientId = (await client('Probe GmbH')).id;
+    await openPortalFixture(owner, { tenantId, clientId, verifiedBy: staffId });
     const contact = (local: string, active: boolean) =>
       owner.clientContact.create({
         data: {

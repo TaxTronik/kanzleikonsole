@@ -28,8 +28,8 @@
 
 import {
   readBooleanTenantModules,
+  withSystemContext,
   withTenantContext,
-  type TenantContext,
   type TxClient,
 } from '@taxtronik/db';
 import { lockWorkflowItemTx } from '@taxtronik/db/workflow-lifecycle';
@@ -367,16 +367,21 @@ async function recordImmediateExecutionEvidence(opts: {
  * angenommen → `sentAt`; belegt nicht angenommen → `claimedAt` frei, erneutes
  * Anstoßen sendet wieder; alles andere → `claimedAt` bleibt, der Ausgang ist
  * unklar (MAIL-OUTBOX-001).
+ *
+ * Der Systemprozess verbucht den Ausgang: Ob die Person den Mandanten bearbeiten
+ * darf, entschied der Claim. Entfällt ihr Zugriff während des Versands, sähe sie die
+ * Zeile nicht mehr, und eine zugestellte Mail gälte als unklar. `claimedAt` bindet
+ * die Verbuchung an genau diesen Versuch.
  */
 async function deliverClientEmail(opts: {
-  ctx: TenantContext;
+  tenantId: string;
   job: MailJob;
   itemId: string;
   claimedAt: Date;
 }): Promise<void> {
-  const { ctx, job, itemId, claimedAt } = opts;
+  const { tenantId, job, itemId, claimedAt } = opts;
   const vermerken = (data: Prisma.WorkflowEmailRecipientUpdateManyMutationInput) =>
-    withTenantContext(ctx, (tx) =>
+    withSystemContext(tenantId, (tx) =>
       tx.workflowEmailRecipient.updateMany({
         where: { id: job.recipientId, itemId, sentAt: null, claimedAt },
         data,
@@ -390,7 +395,7 @@ async function deliverClientEmail(opts: {
       subject: job.subject,
       text: job.text,
       html: job.html,
-      tenantId: ctx.tenantId,
+      tenantId,
     });
   } catch (error) {
     // RT3B-K-03 (MAIL-OUTBOX-001): Ein Fehler des Mail-Providers landet nur
@@ -450,12 +455,12 @@ async function finalizeClientEmail(opts: {
   const { shouldRun, mailJobs, mailClaimedAt, mailAuditN8nEvent, tenantId, staffId, itemId } = opts;
   if (!shouldRun || !mailClaimedAt) return null;
 
-  const ctx = { tenantId, actorId: staffId, actorType: 'STAFF' as const };
   await Promise.all(
-    mailJobs.map((job) => deliverClientEmail({ ctx, job, itemId, claimedAt: mailClaimedAt })),
+    mailJobs.map((job) => deliverClientEmail({ tenantId, job, itemId, claimedAt: mailClaimedAt })),
   );
 
-  return withTenantContext(ctx, async (tx): Promise<ExecuteResult> => {
+  // Als Systemprozess wie die Verbuchung oben; das Protokoll nennt die Person.
+  return withSystemContext(tenantId, async (tx): Promise<ExecuteResult> => {
     const gesamt = await tx.workflowEmailRecipient.count({ where: { itemId } });
     const offen = await tx.workflowEmailRecipient.count({ where: { itemId, sentAt: null } });
     if (offen > 0) {
@@ -702,8 +707,8 @@ export async function executeWorkflowStep(opts: ExecuteOpts): Promise<ExecuteRes
   let n8nClaimedAt: Date | null = null;
   let executedKind: string | null = null;
   // M-N2: n8n-Events werden INNERHALB der Tx nur eingesammelt und erst NACH
-  // dem Commit gefeuert. `emitN8nEvent` schreibt über prismaOwner (eigene
-  // Connection) — ein Feuern vor dem Commit würde bei Rollback ein Event für
+  // dem Commit gefeuert. `emitN8nEvent` schreibt in einer eigenen
+  // Transaktion — ein Feuern vor dem Commit würde bei Rollback ein Event für
   // eine nie existierende Anforderung zustellen bzw. der Worker könnte es vor
   // Sichtbarkeit des Commits verarbeiten (gleiches Muster wie mailJobs).
   const n8nEvents: N8nDispatchJob[] = [];
@@ -869,7 +874,9 @@ export async function executeWorkflowStep(opts: ExecuteOpts): Promise<ExecuteRes
         // Evidence unten eine einzige Transaktion. So bleibt bei einem Crash
         // entweder alles pending (Worker-Recovery) oder alles abgeschlossen.
         if (n8nHandedOff(emitted) && executedKind === 'N8N_TRIGGER') return Promise.resolve(true);
-        return withTenantContext(ctx, (tx) => recordN8nHandoffTx(tx, event, tenantId, emitted));
+        return withSystemContext(tenantId, (tx) =>
+          recordN8nHandoffTx(tx, event, tenantId, emitted),
+        );
       }),
     );
   }
@@ -877,7 +884,7 @@ export async function executeWorkflowStep(opts: ExecuteOpts): Promise<ExecuteRes
   if (executedKind === 'N8N_TRIGGER' && n8nClaimedAt) {
     const failedHandoff = emittedN8n.find((event) => !n8nHandedOff(event));
     if (failedHandoff) {
-      await withTenantContext(ctx, (tx) =>
+      await withSystemContext(tenantId, (tx) =>
         tx.workflowItem.updateMany({
           where: { id: itemId, doneAt: null, startedAt: n8nClaimedAt },
           data: { startedAt: null },
@@ -897,7 +904,7 @@ export async function executeWorkflowStep(opts: ExecuteOpts): Promise<ExecuteRes
       return { ok: false, error: 'n8n-Schritt enthält keinen dauerhaften Dispatch.' };
     }
 
-    const completed = await withTenantContext(ctx, async (tx) => {
+    const completed = await withSystemContext(tenantId, async (tx) => {
       // Gleiche Lock-Reihenfolge wie der Worker: erst Dispatch, dann Item.
       // Gewinnt der Worker, sehen wir danach bereits doneAt und behandeln den
       // deduplizierten Abschluss idempotent als Erfolg.

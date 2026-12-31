@@ -158,6 +158,8 @@ function fehlerAusUmschlag(
     case 'NICHT_BERECHTIGT':
       // Der Vertrag erzwingt `grund` genau hier (FehlerSchema); ohne Grund kein 403.
       return new klassen.NichtBerechtigt({ ...mit, grund: fehler.grund ?? null });
+    case 'ZUGANG_NICHT_ZUGELASSEN':
+      return new klassen.NichtZugelassen(mit);
     case 'NICHT_GEFUNDEN':
       return new klassen.NichtGefunden(mit);
     case 'KONFLIKT': {

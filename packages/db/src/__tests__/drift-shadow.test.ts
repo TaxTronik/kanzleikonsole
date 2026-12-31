@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import { describe, expect, it } from 'vitest';
-import { assertSeparateShadowDatabase, resetShadowAppSchema } from '../../scripts/drift-shadow';
+import { assertSeparateShadowDatabase, resetShadowSchemas } from '../../scripts/drift-shadow';
 import { anwendungAbgewiesen } from '../testing/db-fehler';
 
 describe('isolated migration shadow reset', () => {
@@ -32,7 +32,7 @@ describe('isolated migration shadow reset', () => {
   });
 
   // CREATE/DROP DATABASE may wait for checkpoints on shared CI runners.
-  it('clears custom app functions repeatedly in its own database without touching public data', async () => {
+  it('clears the schemas app and portal repeatedly in its own database without touching public data', async () => {
     const sourceUrl = process.env['DATABASE_URL']!;
     const name = 'taxtronik_drift_test_' + randomUUID().replaceAll('-', '');
     const owner = new Client({ connectionString: sourceUrl });
@@ -49,18 +49,22 @@ describe('isolated migration shadow reset', () => {
       );
       for (let run = 0; run < 2; run++) {
         await shadow.query(
-          'CREATE SCHEMA app; CREATE FUNCTION app.prior_migration() RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$',
+          'CREATE SCHEMA app; CREATE FUNCTION app.prior_migration() RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$; CREATE SCHEMA portal; CREATE VIEW portal.prior_view AS SELECT app.prior_migration()',
         );
-        await resetShadowAppSchema(shadowUrl.toString(), [sourceUrl]);
+        await resetShadowSchemas(shadowUrl.toString(), [sourceUrl]);
         expect(
-          (await shadow.query("SELECT to_regnamespace('app') AS schema")).rows[0].schema,
-        ).toBeNull();
+          (
+            await shadow.query(
+              "SELECT to_regnamespace('app') AS app, to_regnamespace('portal') AS portal",
+            )
+          ).rows,
+        ).toEqual([{ app: null, portal: null }]);
         expect((await shadow.query('SELECT id FROM public.shadow_sentinel')).rows).toEqual([
           { id: 42 },
         ]);
       }
       await anwendungAbgewiesen(
-        resetShadowAppSchema(sourceUrl, [sourceUrl]),
+        resetShadowSchemas(sourceUrl, [sourceUrl]),
         'Shadow- und Ziel-Datenbank müssen unterschiedliche Datenbanknamen haben.',
       );
       expect(

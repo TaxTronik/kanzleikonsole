@@ -95,10 +95,10 @@ test('TAX-CONTROL-STATUS-001 – Rückgabetag beim Öffnen und bei Übergabe des
   await mountClientForms(page);
   await page.clock.setFixedTime(new Date('2026-11-19T23:30:00Z'));
   await page.getByRole('button', { name: 'Neu' }).click();
-  const due = page.getByTitle('Erwartete Rückgabe');
+  const due = page.getByLabel('Erwartete Rückgabe');
   await expect(due).toHaveValue('');
   await expect(due).toHaveAttribute('min', '2026-11-20');
-  const label = page.getByPlaceholder(/^Bezeichnung/);
+  const label = page.getByLabel('Bezeichnung');
   await label.fill('Novemberordner');
   await due.fill('2026-11-19');
   await page.getByRole('button', { name: 'Anlegen' }).click();

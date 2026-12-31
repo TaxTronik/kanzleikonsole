@@ -21,20 +21,25 @@ import {
 } from '../session-revocation';
 
 function redis(overrides: Partial<SessionRevocationRedis> = {}): SessionRevocationRedis {
-  return { eval: vi.fn(async () => 'OK'), get: vi.fn(async () => null), ...overrides };
+  return {
+    eval: vi.fn(async () => 'OK'),
+    eval_ro: vi.fn(async () => null),
+    get: vi.fn(async () => null),
+    ...overrides,
+  };
 }
 
 describe('advanceSessionRevocation', () => {
   it('schreibt den Cutoff atomar per Lua-Skript mit 30 Tagen TTL', async () => {
     const client = redis();
 
-    await advanceSessionRevocation(client, 'portal', 'contact-1');
+    await advanceSessionRevocation(client, 'contact-1');
 
     expect(SESSION_REVOCATION_TTL_SEC).toBe(30 * 24 * 60 * 60);
     expect(client.eval).toHaveBeenCalledWith(
       expect.any(String),
       1,
-      'revoke:portal:contact-1',
+      'revoke:staff:contact-1',
       SESSION_REVOCATION_TTL_SEC,
     );
     const script = vi.mocked(client.eval).mock.calls[0]![0];
@@ -47,7 +52,7 @@ describe('advanceSessionRevocation', () => {
   });
 
   it('bestätigt ohne Redis-Client keinen Widerruf', async () => {
-    await expect(advanceSessionRevocation(null, 'staff', 'staff-1')).rejects.toBeInstanceOf(
+    await expect(advanceSessionRevocation(null, 'staff-1')).rejects.toBeInstanceOf(
       SessionRevocationUnavailableError,
     );
   });
@@ -55,14 +60,10 @@ describe('advanceSessionRevocation', () => {
   it('meldet Redis-Fehler und unerwartete Antworten als nicht verfügbar (mit Ursache)', async () => {
     const failure = new Error('READONLY replica');
     await expect(
-      advanceSessionRevocation(
-        redis({ eval: vi.fn(async () => Promise.reject(failure)) }),
-        'portal',
-        'c',
-      ),
+      advanceSessionRevocation(redis({ eval: vi.fn(async () => Promise.reject(failure)) }), 'c'),
     ).rejects.toMatchObject({ name: 'SessionRevocationUnavailableError', cause: failure });
     await expect(
-      advanceSessionRevocation(redis({ eval: vi.fn(async () => 'QUEUED') }), 'portal', 'c'),
+      advanceSessionRevocation(redis({ eval: vi.fn(async () => 'QUEUED') }), 'c'),
     ).rejects.toBeInstanceOf(SessionRevocationUnavailableError);
   });
 });
@@ -84,12 +85,10 @@ describe('globaler Widerruf', () => {
 
 describe('readSessionRevocationTimestamp', () => {
   it('liefert 0 ohne Widerruf und den gespeicherten Cutoff', async () => {
-    await expect(readSessionRevocationTimestamp(redis(), 'staff', 's')).resolves.toBe(0);
+    await expect(readSessionRevocationTimestamp(redis(), 's')).resolves.toBe(0);
     const client = redis({ get: vi.fn(async () => '1780000000123') });
-    await expect(readSessionRevocationTimestamp(client, 'staff', 's')).resolves.toBe(
-      1_780_000_000_123,
-    );
-    expect(client.get).toHaveBeenCalledWith(sessionRevocationKey('staff', 's'));
+    await expect(readSessionRevocationTimestamp(client, 's')).resolves.toBe(1_780_000_000_123);
+    expect(client.get).toHaveBeenCalledWith(sessionRevocationKey('s'));
     expect(client.get).toHaveBeenCalledWith(GLOBAL_SESSION_REVOCATION_KEY);
   });
 
@@ -99,21 +98,15 @@ describe('readSessionRevocationTimestamp', () => {
       'revoke:all': '1780000005000',
     };
     const client = redis({ get: vi.fn(async (key: string) => stored[key] ?? null) });
-    await expect(readSessionRevocationTimestamp(client, 'staff', 's')).resolves.toBe(
-      1_780_000_005_000,
-    );
+    await expect(readSessionRevocationTimestamp(client, 's')).resolves.toBe(1_780_000_005_000);
     stored['revoke:all'] = null;
-    await expect(readSessionRevocationTimestamp(client, 'staff', 's')).resolves.toBe(
-      1_780_000_000_123,
-    );
+    await expect(readSessionRevocationTimestamp(client, 's')).resolves.toBe(1_780_000_000_123);
     stored['revoke:staff:s'] = null;
     stored['revoke:all'] = '1780000005000';
-    await expect(readSessionRevocationTimestamp(client, 'staff', 's')).resolves.toBe(
-      1_780_000_005_000,
-    );
+    await expect(readSessionRevocationTimestamp(client, 's')).resolves.toBe(1_780_000_005_000);
     // Ein unlesbarer globaler Wert sperrt fail-closed.
     stored['revoke:all'] = 'kaputt';
-    await expect(readSessionRevocationTimestamp(client, 'staff', 's')).rejects.toBeInstanceOf(
+    await expect(readSessionRevocationTimestamp(client, 's')).rejects.toBeInstanceOf(
       SessionRevocationUnavailableError,
     );
   });
@@ -122,19 +115,18 @@ describe('readSessionRevocationTimestamp', () => {
     'behandelt den unlesbaren Wert %s fail-closed',
     async (stored) => {
       await expect(
-        readSessionRevocationTimestamp(redis({ get: vi.fn(async () => stored) }), 'staff', 's'),
+        readSessionRevocationTimestamp(redis({ get: vi.fn(async () => stored) }), 's'),
       ).rejects.toBeInstanceOf(SessionRevocationUnavailableError);
     },
   );
 
   it('bricht ohne Redis-Client oder bei Lesefehlern ab', async () => {
-    await expect(readSessionRevocationTimestamp(undefined, 'portal', 'c')).rejects.toBeInstanceOf(
+    await expect(readSessionRevocationTimestamp(undefined, 'c')).rejects.toBeInstanceOf(
       SessionRevocationUnavailableError,
     );
     await expect(
       readSessionRevocationTimestamp(
         redis({ get: vi.fn(async () => Promise.reject(new Error('ECONNREFUSED'))) }),
-        'portal',
         'c',
       ),
     ).rejects.toBeInstanceOf(SessionRevocationUnavailableError);
@@ -183,20 +175,20 @@ describe('readSessionRevocationState', () => {
       [now - 50, now - 100, now - 50],
     ]) {
       const client = redis({
-        eval: vi.fn(async () => [
+        eval_ro: vi.fn(async () => [
           personal ? String(personal) : null,
           global ? String(global) : null,
           now,
         ]),
       });
-      await expect(readSessionRevocationState(client, 'portal', 'c')).resolves.toEqual({
+      await expect(readSessionRevocationState(client, 'c')).resolves.toEqual({
         cutoffMs: expected,
         nowMs: now,
       });
-      expect(client.eval).toHaveBeenCalledWith(
+      expect(client.eval_ro).toHaveBeenCalledWith(
         expect.stringContaining("redis.call('TIME')"),
         2,
-        'revoke:portal:c',
+        'revoke:staff:c',
         'revoke:all',
       );
     }
@@ -217,7 +209,7 @@ describe('readSessionRevocationState', () => {
     })),
   )('verwirft eine unlesbare Antwort ($reply)', async ({ reply }) => {
     await expect(
-      readSessionRevocationState(redis({ eval: vi.fn(async () => reply) }), 'staff', 's'),
+      readSessionRevocationState(redis({ eval_ro: vi.fn(async () => reply) }), 's'),
     ).rejects.toBeInstanceOf(SessionRevocationUnavailableError);
   });
 });

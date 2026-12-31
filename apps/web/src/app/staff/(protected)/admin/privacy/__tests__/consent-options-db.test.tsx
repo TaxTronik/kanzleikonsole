@@ -23,7 +23,8 @@ vi.mock('next/navigation', async (original) => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }),
 }));
 
-import { prisma, prismaOwner as owner } from '@taxtronik/db';
+import { prisma } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { defaultConsentOptionsCatalog, type ConsentOptionsCatalog } from '@/server/privacy/consent';
 import AdminPrivacyPage from '../page';
 import { saveConsentOptionsAction } from '../actions';

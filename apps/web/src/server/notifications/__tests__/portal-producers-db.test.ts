@@ -2,19 +2,21 @@
 // ACCESS-TENANT-RLS-001, REQ-LIFECYCLE-001, TAX-NOTICE-DECISION-001
 //
 // Jede Stelle im Mandantenportal, die der Kanzlei einen Hinweis schreibt, über
-// ihre echte Server-Action gegen PostgreSQL mit der App-Rolle im Kontext
+// ihre echte Server-Action gegen PostgreSQL mit der Portalrolle im Kontext
 // CLIENT_CONTACT: Die Aktion läuft durch, der Hinweis erreicht die zuständigen
 // Personen auch beim vertraulichen Mandanten, und der Kontakt kann ihn nicht
 // lesen. Ohne aktive zuständige Person geht er an die Leitung, nie ins Leere.
 // Das Prüferkonto ist überall als erstes zuständig und erhält nie einen Hinweis.
-// Die Probe nimmt dem Kontakt alle Rechte, die kein Portalweg braucht: Personen,
-// Rollen, Zuständigkeiten und Einstellungen der Kanzlei liest er nicht.
+// Personen, Rollen, Zuständigkeiten und Einstellungen der Kanzlei sind der Rolle
+// verschlossen.
 // Ersetzt sind nur Session, Logger, Cache und Ratenbegrenzung. Die
 // Signatur einer Vollmacht prüft sign-contact-db.test.ts, die Mandantenpost
 // portal-flow-db.test.ts.
+import '@taxtronik/db/testing/portalprozess';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import type { PrismaClient } from '@taxtronik/db';
 import type { PortalSession } from '@/server/auth/portal';
 
@@ -38,13 +40,14 @@ vi.mock('@/server/container', async () => {
   const { EvidenceService, LocalTimestampAdapter } = await import('@taxtronik/evidence');
   return { evidenceService: new EvidenceService(new LocalTimestampAdapter()) };
 });
-vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: m.emit }));
+vi.mock('@/server/n8n/portal-events', () => ({ meldePortalEreignis: m.emit }));
 vi.mock('@/server/rate-limit', () => ({
   checkRateLimit: async () => ({ ok: true }),
   checkPortalWriteLimit: async () => ({ ok: true }),
 }));
 
 import { withTenantContext } from '@taxtronik/db';
+import { mitAdminVerbindung } from '@taxtronik/db/testing/admin-verbindung';
 import {
   cancelAppointmentRequestAction,
   createAppointmentRequestAction,
@@ -59,7 +62,6 @@ import { submitMasterChangeAction } from '@/app/portal/(protected)/stammdaten/ac
 import { submitTaxChangeAction } from '@/app/portal/(protected)/stammdaten/tax-actions';
 import { loadTaxMasterDataTx } from '@/server/tax-master-data/service';
 import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
-import { portalprobeAn, portalprobeAus } from '@taxtronik/db/testing/portalrechte';
 
 type Person = 'admin' | 'betreuung' | 'kollegium' | 'pruefer';
 
@@ -93,11 +95,15 @@ dbSuite.each([
   async function expectWritten(expected: string[]) {
     expect(m.logError.mock.calls).toEqual([]);
     expect(await open()).toEqual(expected);
-    expect(await asContact((tx) => tx.notification.count())).toBe(0);
+    await dbAbgewiesen(
+      asContact((tx) => tx.notification.count()),
+      { sqlState: '42501', meldung: 'permission denied for table notification' },
+    );
   }
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     const suffix = randomUUID();
     tenantId = (
       await owner.tenant.create({
@@ -152,7 +158,6 @@ dbSuite.each([
     m.session = {
       user: { contactId, clientId, tenantId, fullName: 'Anna Muster' },
     } as unknown as PortalSession;
-    await portalprobeAn();
   });
 
   beforeEach(async () => {
@@ -168,7 +173,6 @@ dbSuite.each([
 
   afterAll(async () => {
     // Append-only Nachweise: Der synthetische Tenant bleibt in der Wegwerf-DB.
-    await portalprobeAus();
     await Promise.all([owner.$disconnect(), app.$disconnect()]);
   });
 
@@ -530,8 +534,8 @@ dbSuite.each([
         versions: {
           create: {
             versionNo: 1,
-            storageKey: `probe/${randomUUID()}`,
-            storageBucket: 'quarantine',
+            storageKey: `tenants/${tenantId}/none/${randomUUID()}`,
+            storageBucket: 'general',
             sha256: Buffer.alloc(32, 1),
             sizeBytes: 10n,
             createdById: staff.admin,
@@ -596,6 +600,32 @@ dbSuite.each([
     const { id } = await bescheidAnfrage();
     expect(await antworten(id, 'APPEAL_REQUESTED')).toMatchObject({ ok: true });
     await expectWritten(['betreuung: REQUEST_RESPONDED']);
+  });
+
+  // Eine Policy, die die Änderung der Anforderung abweist, meldet keinen Fehler: Die
+  // Aktion trifft null Zeilen. Der Trigger interaction_scope sperrt die Anforderung vor
+  // der Antwort und weist sie dann ab; sonst gälte die Rückmeldung als gesendet, während
+  // die Anforderung offen bleibt.
+  it('nimmt keine Rückmeldung an, wenn die Anforderung offen bliebe', async () => {
+    const { id } = await rueckmeldung();
+    await mitAdminVerbindung((admin) =>
+      admin.$executeRawUnsafe(`CREATE POLICY portalprobe_nur_lesen ON public.request
+        AS RESTRICTIVE FOR UPDATE USING (app.current_actor_type() <> 'CLIENT_CONTACT')`),
+    );
+    try {
+      expect(await antworten(id, '1')).toMatchObject({ ok: false });
+    } finally {
+      await mitAdminVerbindung((admin) =>
+        admin.$executeRawUnsafe('DROP POLICY portalprobe_nur_lesen ON public.request'),
+      );
+    }
+    const zeile = await owner.clientInteraction.findUniqueOrThrow({
+      where: { id },
+      include: { request: { select: { status: true } } },
+    });
+    expect(zeile).toMatchObject({ status: 'OPEN', response: null, request: { status: 'OPEN' } });
+    expect(await open()).toEqual([]);
+    expect(await antworten(id, '1')).toMatchObject({ ok: true });
   });
 
   it('nimmt keine Entscheidung zu einem Bescheid an, den die Kanzlei gerade ändert', async () => {

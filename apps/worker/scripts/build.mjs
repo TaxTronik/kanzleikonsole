@@ -7,7 +7,7 @@
 // dist/lesedienst.js mit dist/lesedienst-leser.js (eigener Dienst fuer fremde
 // Dateien, docs/adr/0024) und dist/werkzeug/ mit den Betriebswerkzeugen des
 // Einmal-Containers (ADR 0018, infra/compose/docker-compose.werkzeug.yml). Jeder
-// Einstieg ist ein eigenstaendiges Bundle: Mit gemeinsamen Teilen (splitting) waere
+// Einstieg ist ein eigenstaendiges Bundle (dist/index.js aus src/start.ts): Mit gemeinsamen Teilen (splitting) waere
 // nicht gesichert, dass das ENV-Profil als Erstes gewaehlt wird. Die
 // Workspace-Pakete (@taxtronik/*) exportieren TypeScript-Quellen und werden
 // eingebunden. Drittpakete bleiben extern und kommen zur Laufzeit aus dem per

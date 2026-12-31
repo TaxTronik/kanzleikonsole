@@ -1,4 +1,4 @@
-﻿import { loadPoaForSigning } from '@/app/staff/(protected)/poa/sign-actions';
+﻿import { loadPoaForSigning } from './actions';
 import { MarkdownContent } from '@/components/markdown-content';
 import { SignFlow } from './sign-flow';
 import { InstanzNameProvider } from '@/components/instanz-name';
@@ -25,7 +25,7 @@ export default async function PoaSignPage({
     );
   }
 
-  const { poa, tenantName } = result;
+  const { poa } = result;
 
   return (
     <div className="min-h-screen bg-surface-page py-12 px-4">
@@ -33,7 +33,7 @@ export default async function PoaSignPage({
         <div className="text-center mb-8">
           <div className="text-3xl font-bold text-brand-700 mb-1">TaxTronik</div>
           <p className="text-sm text-muted">
-            {tenantName} — Vollmacht zur elektronischen Unterschrift
+            {poa.tenantName} — Vollmacht zur elektronischen Unterschrift
           </p>
         </div>
 
@@ -59,7 +59,7 @@ export default async function PoaSignPage({
           <h2 className="text-sm font-medium text-muted uppercase tracking-wide mb-3">
             Vollmachtsumfang
           </h2>
-          {poa.documentId ? (
+          {poa.hasDocument ? (
             // Extern hinterlegtes PDF: der Vollmachtstext steht im Dokument. Der
             // Unterzeichner muss exakt den beim Versand gebundenen Inhalt vor
             // der Bestätigung ansehen können.
@@ -80,12 +80,12 @@ export default async function PoaSignPage({
           ) : (
             <MarkdownContent
               className="prose prose-sm max-w-none [&_h1]:text-xl [&_h1]:font-bold [&_h2]:text-lg [&_h2]:font-semibold [&_p]:my-3 [&_ul]:list-disc [&_ul]:ml-6 mb-6"
-              source={poa.scope}
+              source={poa.scope ?? ''}
             />
           )}
         </div>
 
-        <InstanzNameProvider name={tenantName}>
+        <InstanzNameProvider name={poa.tenantName}>
           <SignFlow token={token} signerEmail={poa.signerEmail} />
         </InstanzNameProvider>
       </div>

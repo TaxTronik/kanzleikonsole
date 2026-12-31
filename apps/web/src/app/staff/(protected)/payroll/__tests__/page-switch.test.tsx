@@ -19,7 +19,8 @@ vi.mock('next/navigation', async (importOriginal) => ({
   useRouter: () => ({ refresh: vi.fn() }),
 }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: vi.fn() }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn() }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: vi.fn() }));
+vi.mock('@/server/actions/staff-access', () => ({ staffAccess: { surface: 'staff' } }));
 vi.mock('../employer-fields', () => ({ PayrollEmployerFields: () => null }));
 vi.mock('../actions', () => {
   const action = (name: string) => {
@@ -41,8 +42,8 @@ vi.mock('../actions', () => {
   };
 });
 vi.mock('@/server/payroll/service', () => ({
-  payrollGuard: async () => ({ ok: true, staffId: 'staff', ctx: {} }),
-  payrollTx: async (_surface: string, id: string, run: (tx: unknown, item: unknown) => unknown) =>
+  payrollGuard: async () => ({ ok: true, ctx: {} }),
+  payrollTx: async (_access: unknown, id: string, run: (tx: unknown, item: unknown) => unknown) =>
     run(
       tx,
       h.items.find((item) => item.id === id)!,

@@ -14,9 +14,12 @@
 // Sicherheitsfrist und prüft Referenz, Objektversion und Retention, bevor er
 // versionsgenau löscht oder sie als nie geschrieben (ABSENT) abschließt.
 //
-// Journal und Freigabe laufen bewusst über die Owner-Verbindung in eigenen
-// Transaktionen: Die Absicht muss einen Rollback der Fachtransaktion
-// überleben, und Portal-/GwG-Akteure sehen das Journal per RLS nicht.
+// Journal und Freigabe laufen in eigenen Transaktionen: Die Absicht muss einen
+// Rollback der Fachtransaktion überleben. Innerhalb einer offenen Transaktion
+// dürfen sie deshalb nicht laufen; sie warteten dort auf eine zweite Verbindung
+// aus demselben Pool. Kanzlei und Worker schreiben die Tabelle im SYSTEM-Kontext
+// der Kanzlei. Das Portal sieht sie nicht und braucht sie nicht: Es legt nur in den
+// Eingang ab, die ungeprüfte Zeile ist seine Absicht (ACCESS-TENANT-RLS-001).
 //
 // Das Modul kennt den Object Store nicht: Der bedingte PUT (`put`, in Web und
 // Worker `commitPreparedBytes` aus @taxtronik/storage) und der Logger werden
@@ -25,7 +28,6 @@
 // PreparedBytesCommit und CommitDocumentResult aus @taxtronik/storage füllen.
 // =============================================================================
 
-import type { PrismaClient } from './client';
 import type { TxClient } from './tenant-context';
 
 /** Speicheridentität einer Absicht bzw. eines geschriebenen Objekts (Journalspalten). */
@@ -73,8 +75,14 @@ export interface StorageJournalLog {
   error(obj: Record<string, unknown>, msg: string): void;
 }
 
-/** Owner-Verbindung (BYPASSRLS) für Journal, Fehlervermerk und Freigabe. */
-export type StorageJournalOwner = Pick<PrismaClient, 'storageOrphan' | '$transaction'>;
+/**
+ * Eigene Transaktion im SYSTEM-Kontext der Kanzlei (`withSystemContext`) für
+ * Journal, Fehlervermerk und Freigabe.
+ */
+export type StorageJournalTransaction = <T>(
+  tenantId: string,
+  fn: (tx: Pick<TxClient, 'storageOrphan'>) => Promise<T>,
+) => Promise<T>;
 
 /**
  * Text eines Fehlers in Logfeldern (`failure`, `dbFailure`, `journalError`).
@@ -90,10 +98,12 @@ export interface StorageCompensationInput<C extends CommittedStorageWrite = Comm
   source: string;
   commit: C;
   cause: unknown;
+  /** Die Datei wurde planmäßig ersetzt: Das Vormerken ist kein Fehler und schreibt keinen ins Log. */
+  geplant?: boolean;
 }
 
 export interface StorageCompensationDeps {
-  owner: Pick<PrismaClient, 'storageOrphan'>;
+  transaction: StorageJournalTransaction;
   log: StorageJournalLog;
   logText?: StorageJournalLogText;
 }
@@ -102,7 +112,7 @@ export interface StorageIntentJournalDeps<
   P extends PreparedStorageWrite,
   C extends CommittedStorageWrite,
 > {
-  owner: StorageJournalOwner;
+  transaction: StorageJournalTransaction;
   log: StorageJournalLog;
   /** Bedingter PUT genau dieser Absicht (commitPreparedBytes). */
   put: (input: { fileData: Buffer; prepared: P }) => Promise<C>;
@@ -120,7 +130,7 @@ export interface StorageIntentJournal<
   C extends CommittedStorageWrite,
 > {
   /**
-   * Journalisiert die vorbereiteten Absichten atomar (eine Owner-Transaktion),
+   * Journalisiert die vorbereiteten Absichten atomar (eine Transaktion),
    * z. B. PDF und XML eines Rechnungsarchivs gemeinsam. Scheitert das Journal,
    * darf der Aufrufer nichts in den Object Store schreiben.
    */
@@ -202,7 +212,7 @@ export async function settleStorageIntentTx(
  *
  * Auch mutable Objekte werden hier bewusst NICHT sofort gelöscht: Ein
  * geworfener Commit kann serverseitig bereits erfolgreich gewesen sein. Erst
- * der verzögerte Cleanup-Worker prüft auf einer frischen Owner-Verbindung,
+ * der verzögerte Cleanup-Worker prüft auf einer frischen Verbindung,
  * ob irgendeine DocumentVersion die Storage-Identität referenziert. Damit
  * wird aus einem unsicheren Sofort-Delete eine wiederholbare Reconciliation.
  * Fällt auch das Journal aus, bleibt ein vollständiger strukturierter,
@@ -212,7 +222,7 @@ export async function compensateStorageCommit(
   deps: StorageCompensationDeps,
   input: StorageCompensationInput,
 ): Promise<StorageCompensationDisposition> {
-  const { owner, log } = deps;
+  const { transaction, log } = deps;
   const logText = deps.logText ?? storageErrorMessage;
   const { tenantId, source, commit, cause } = input;
   const failure = storageErrorMessage(cause);
@@ -226,46 +236,50 @@ export async function compensateStorageCommit(
     storageVersionId: commit.storageVersionId,
   };
   try {
-    await owner.storageOrphan.upsert({
-      where: {
-        storageBucket_storageKey_storageVersionId: {
+    await transaction(tenantId, (tx) =>
+      tx.storageOrphan.upsert({
+        where: {
+          storageBucket_storageKey_storageVersionId: {
+            storageBucket: commit.targetBucket,
+            storageKey: commit.targetKey,
+            storageVersionId,
+          },
+        },
+        create: {
+          tenantId,
+          source,
           storageBucket: commit.targetBucket,
           storageKey: commit.targetKey,
           storageVersionId,
+          sha256: new Uint8Array(commit.sha256),
+          sizeBytes: commit.sizeBytes,
+          immutable: commit.immutable,
+          retentionUntil: commit.retentionUntil,
+          failure,
+          cleanupError: null,
         },
-      },
-      create: {
-        tenantId,
-        source,
-        storageBucket: commit.targetBucket,
-        storageKey: commit.targetKey,
-        storageVersionId,
-        sha256: new Uint8Array(commit.sha256),
-        sizeBytes: commit.sizeBytes,
-        immutable: commit.immutable,
-        retentionUntil: commit.retentionUntil,
-        failure,
-        cleanupError: null,
-      },
-      update: {
-        source,
-        failure,
-        cleanupClaimedAt: null,
-        cleanupError: null,
-        immutable: commit.immutable,
-        retentionUntil: commit.retentionUntil,
-        cleanedAt: null,
-        resolution: null,
-      },
-    });
-    log.error(
-      {
-        ...identity,
-        immutable: commit.immutable,
-        retentionUntil: commit.retentionUntil?.toISOString() ?? null,
-      },
-      'storage commit queued for delayed reference reconciliation',
+        update: {
+          source,
+          failure,
+          cleanupClaimedAt: null,
+          cleanupError: null,
+          immutable: commit.immutable,
+          retentionUntil: commit.retentionUntil,
+          cleanedAt: null,
+          resolution: null,
+        },
+      }),
     );
+    if (!input.geplant) {
+      log.error(
+        {
+          ...identity,
+          immutable: commit.immutable,
+          retentionUntil: commit.retentionUntil?.toISOString() ?? null,
+        },
+        'storage commit queued for delayed reference reconciliation',
+      );
+    }
     return 'JOURNALED';
   } catch (journalError) {
     log.error(
@@ -284,7 +298,7 @@ export async function compensateStorageCommit(
   }
 }
 
-/** Journal der Speicherabsichten über die übergebene Owner-Verbindung. */
+/** Journal der Speicherabsichten mit den übergebenen Abhängigkeiten. */
 export function createStorageIntentJournal<
   P extends PreparedStorageWrite,
   C extends CommittedStorageWrite,
@@ -292,10 +306,9 @@ export function createStorageIntentJournal<
   const logText = deps.logText ?? storageErrorMessage;
   const compensate =
     deps.compensate ??
-    ((input: StorageCompensationInput<C>) =>
-      compensateStorageCommit({ owner: deps.owner, log: deps.log, logText }, input));
+    ((input: StorageCompensationInput<C>) => compensateStorageCommit(deps, input));
   return {
-    journal: (input) => journalIntents(deps.owner, input),
+    journal: (input) => journalIntents(deps.transaction, input),
     store: (intent, fileData) => storeIntent(deps, logText, intent, fileData),
     settleTx: (tx, intent, commit) => settleStorageIntentTx(tx, intent, commit),
     release: (input) => releaseIntent(deps, logText, compensate, input),
@@ -303,15 +316,17 @@ export function createStorageIntentJournal<
 }
 
 async function journalIntents<P extends PreparedStorageWrite>(
-  owner: StorageJournalOwner,
+  transaction: StorageJournalTransaction,
   input: { tenantId: string; intents: ReadonlyArray<{ source: string; prepared: P }> },
 ): Promise<StorageIntent<P>[]> {
-  for (const { prepared } of input.intents) assertStorageIntentTenant(input.tenantId, prepared);
-  const rows = await owner.$transaction(
-    input.intents.map(({ source, prepared }) =>
-      owner.storageOrphan.create({
+  const { tenantId, intents } = input;
+  for (const { prepared } of intents) assertStorageIntentTenant(tenantId, prepared);
+  return transaction(tenantId, async (tx) => {
+    const journaled: StorageIntent<P>[] = [];
+    for (const { source, prepared } of intents) {
+      const { id } = await tx.storageOrphan.create({
         data: {
-          tenantId: input.tenantId,
+          tenantId,
           source,
           intent: true,
           storageBucket: prepared.targetBucket,
@@ -323,15 +338,11 @@ async function journalIntents<P extends PreparedStorageWrite>(
           retentionUntil: prepared.retentionUntil,
         },
         select: { id: true },
-      }),
-    ),
-  );
-  return rows.map((row, index) => ({
-    id: row.id,
-    tenantId: input.tenantId,
-    source: input.intents[index]!.source,
-    prepared: input.intents[index]!.prepared,
-  }));
+      });
+      journaled.push({ id, tenantId, source, prepared });
+    }
+    return journaled;
+  });
 }
 
 async function storeIntent<P extends PreparedStorageWrite, C extends CommittedStorageWrite>(
@@ -344,10 +355,12 @@ async function storeIntent<P extends PreparedStorageWrite, C extends CommittedSt
     return await deps.put({ fileData, prepared: intent.prepared });
   } catch (error) {
     try {
-      await deps.owner.storageOrphan.updateMany({
-        where: { id: intent.id, intent: true, cleanedAt: null, storageVersionId: '' },
-        data: { failure: storageErrorMessage(error) },
-      });
+      await deps.transaction(intent.tenantId, (tx) =>
+        tx.storageOrphan.updateMany({
+          where: { id: intent.id, intent: true, cleanedAt: null, storageVersionId: '' },
+          data: { failure: storageErrorMessage(error) },
+        }),
+      );
     } catch (journalError) {
       deps.log.error(
         {
@@ -381,6 +394,7 @@ async function releaseIntent<P extends PreparedStorageWrite, C extends Committed
   input: { intent: StorageIntent<P>; commit: C; cause: unknown },
 ): Promise<StorageIntentRelease> {
   const { intent, commit, cause } = input;
+  const { tenantId, source } = intent;
   const storageVersionId = commit.storageVersionId ?? '';
   const identity = {
     component: 'storage-intent',
@@ -395,17 +409,19 @@ async function releaseIntent<P extends PreparedStorageWrite, C extends Committed
   };
   let updated: { count: number };
   try {
-    updated = await deps.owner.storageOrphan.updateMany({
-      where: {
-        id: intent.id,
-        intent: true,
-        cleanedAt: null,
-        storageBucket: commit.targetBucket,
-        storageKey: commit.targetKey,
-        storageVersionId: { in: ['', storageVersionId] },
-      },
-      data: { storageVersionId, failure: storageErrorMessage(cause) },
-    });
+    updated = await deps.transaction(tenantId, (tx) =>
+      tx.storageOrphan.updateMany({
+        where: {
+          id: intent.id,
+          intent: true,
+          cleanedAt: null,
+          storageBucket: commit.targetBucket,
+          storageKey: commit.targetKey,
+          storageVersionId: { in: ['', storageVersionId] },
+        },
+        data: { storageVersionId, failure: storageErrorMessage(cause) },
+      }),
+    );
   } catch (journalError) {
     // Die Absicht steht bereits vor dem Write im Journal; der Worker findet
     // sie auch ohne gebundene Version (Recovery über Hash und Größe).
@@ -428,11 +444,6 @@ async function releaseIntent<P extends PreparedStorageWrite, C extends Committed
     );
     return 'JOURNALED';
   }
-  const disposition = await compensate({
-    tenantId: intent.tenantId,
-    source: intent.source,
-    commit,
-    cause,
-  });
+  const disposition = await compensate({ tenantId, source, commit, cause });
   return disposition === 'JOURNALED' ? 'COMPENSATED' : 'LOG_ONLY';
 }

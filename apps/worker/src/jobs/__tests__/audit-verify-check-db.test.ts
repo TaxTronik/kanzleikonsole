@@ -42,8 +42,8 @@ vi.mock('../../http/ssrf-guard', () => ({
 }));
 // Die Owner-Transaktionen der Kettenprüfung dürfen weder Einstellungen noch
 // Hinweise oder Mitarbeiter anfassen; das liefe am Tenant-Kontext vorbei.
-vi.mock('@taxtronik/db', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@taxtronik/db')>();
+vi.mock('@taxtronik/db/owner-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@taxtronik/db/owner-client')>();
   const { guardOwnerClient, ownerAccess } = await import('../../__tests__/app-role-db');
   const real = actual.prismaOwner;
   const forbidden = new Set(['tenantSetting', 'notification', 'staffUser']);
@@ -95,7 +95,11 @@ dbSuite('S-01 audit-verify-check results and notifications via the app role', ()
   }
 
   beforeAll(async () => {
-    owner = (await vi.importActual<typeof import('@taxtronik/db')>('@taxtronik/db')).prismaOwner;
+    owner = (
+      await vi.importActual<typeof import('@taxtronik/db/owner-client')>(
+        '@taxtronik/db/owner-client',
+      )
+    ).prismaOwner;
     expect(await assertAppRoleConnection(prisma)).toBe('taxtronik_app');
     a.tenant = await createTenantFixture(owner, 'audit-verify-a');
     a.admin = await createStaffFixture(owner, a.tenant, { name: 'av-admin', role: 'ADMIN' });

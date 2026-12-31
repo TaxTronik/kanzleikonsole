@@ -6,7 +6,7 @@ CREATE OR REPLACE FUNCTION app.portal_settings(p_keys text[])
  SET row_security TO 'off'
 AS $function$
 BEGIN
-  PERFORM app.portal_eigener_mandant(TRUE);
+  PERFORM app.portal_eigener_mandant();
   IF NOT p_keys <@ ARRAY['branding', 'modules', 'portal.features'] THEN
     RAISE EXCEPTION 'Einstellung ist im Portal nicht lesbar'
       USING ERRCODE = 'insufficient_privilege';

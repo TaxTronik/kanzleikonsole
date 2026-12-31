@@ -24,7 +24,7 @@
 // =============================================================================
 
 import { pingClamAv } from '@taxtronik/storage/clamav-ping';
-import { S3_TIMEOUTS } from '@taxtronik/storage/s3-timeouts';
+import { S3_HINTERGRUND_TIMEOUTS } from '@taxtronik/storage/s3-timeouts';
 import { ListBucketsCommand, S3Client } from '@aws-sdk/client-s3';
 import { pruefeLesedienst } from '@taxtronik/lesedienst';
 import { createWorker } from '../worker-factory';
@@ -44,6 +44,7 @@ export type ServiceName =
   | 'lesedienst'
   | 'backup'
   | 'app'
+  | 'portal'
   | 'n8n'
   | 'n8nEndToEnd'
   | 'auditAnchor';
@@ -55,7 +56,8 @@ const SERVICE_LABEL: Record<ServiceName, string> = {
   clamav: 'ClamAV (Virenscanner)',
   lesedienst: 'Lesedienst (Auswertung fremder Dateien)',
   backup: 'Backup (letzte Sicherung veraltet)',
-  app: 'Web-App (Next.js)',
+  app: 'Kanzlei (app)',
+  portal: 'Mandantenportal (portal)',
   n8n: 'n8n (Automations/Outbox)',
   n8nEndToEnd: 'n8n-Verbindungstest (Workflow, Task-Runner, Signatur-Credential)',
   auditAnchor: 'RFC-3161-Verankerung der Audit-Kette',
@@ -131,7 +133,7 @@ const s3 = new S3Client({
   region: env.S3_REGION,
   credentials: { accessKeyId: env.S3_ACCESS_KEY, secretAccessKey: env.S3_SECRET_KEY },
   forcePathStyle: true,
-  requestHandler: S3_TIMEOUTS,
+  requestHandler: S3_HINTERGRUND_TIMEOUTS,
 });
 
 async function checkPostgres(): Promise<boolean> {
@@ -160,10 +162,10 @@ async function checkObjectStore(): Promise<boolean> {
   }
 }
 
-/** HTTP-GET-Healthcheck (2xx = up). Für App- und n8n-Erreichbarkeit im
+/** HTTP-GET-Healthcheck (2xx = up). Für die Webdienste und n8n im
  *  internen Netz — deckt Crashloop/Hänger ab, die der Prozess-Restart nicht
  *  erkennt (der Prozess lebt, antwortet aber nicht). */
-async function checkHttp(service: 'app' | 'n8n', url: string): Promise<boolean> {
+async function checkHttp(service: 'app' | 'portal' | 'n8n', url: string): Promise<boolean> {
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), CHECK_TIMEOUT_MS);
@@ -178,10 +180,10 @@ async function checkHttp(service: 'app' | 'n8n', url: string): Promise<boolean> 
   }
 }
 
-/** App-Healthcheck über das interne Netz (erkennt Crashloop trotz Restart).
- *  Service-Name `app` aus docker-compose.app.yml, Port 3000 (kein Host-Port). */
-function checkApp(): Promise<boolean> {
-  return checkHttp('app', 'http://app:3000/api/health');
+/** Healthcheck eines Webdienstes über das interne Netz (erkennt Crashloop trotz Restart).
+ *  Dienstnamen aus docker-compose.app.yml, dort beide auf Port 3000 (kein Host-Port). */
+export function checkWebdienst(dienst: 'app' | 'portal'): Promise<boolean> {
+  return checkHttp(dienst, `http://${dienst}:3000/api/health`);
 }
 
 /** n8n-Healthcheck (Outbox staut sich sonst still). */
@@ -256,7 +258,7 @@ async function checkAuditAnchor(): Promise<boolean> {
 /** zPING → PONG auf dem clamd-Socket (wie der App-Healthcheck). */
 async function checkClamAV(): Promise<boolean> {
   try {
-    await pingClamAv(env.CLAMAV_HOST, env.CLAMAV_PORT, CHECK_TIMEOUT_MS);
+    await pingClamAv(CHECK_TIMEOUT_MS);
     return true;
   } catch (err) {
     return checkFailed('clamav', err);
@@ -364,7 +366,8 @@ export async function runHealthAlert(): Promise<{ skipped?: boolean; down: Servi
     checkClamAV(),
     checkLesedienst(),
     checkBackupFresh(),
-    checkApp(),
+    checkWebdienst('app'),
+    checkWebdienst('portal'),
     checkN8n(),
     checkN8nEndToEnd(),
     checkAuditAnchor(),
@@ -377,6 +380,7 @@ export async function runHealthAlert(): Promise<{ skipped?: boolean; down: Servi
     lesedienst,
     backup,
     app,
+    portal,
     n8n,
     n8nEndToEnd,
     auditAnchor,
@@ -389,6 +393,7 @@ export async function runHealthAlert(): Promise<{ skipped?: boolean; down: Servi
     lesedienst: lesedienst ?? false,
     backup: backup ?? false,
     app: app ?? false,
+    portal: portal ?? false,
     n8n: n8n ?? false,
     n8nEndToEnd: n8nEndToEnd ?? false,
     auditAnchor: auditAnchor ?? false,

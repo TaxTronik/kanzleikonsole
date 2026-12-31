@@ -5,7 +5,8 @@
 // Ventil, RESTRICTED-Modus) in jeder Seite selbst durch, nicht nur im
 // Segment-Layout: Layouts rendern bei Navigation zwischen Unterseiten nicht
 // erneut, und ein gezielt gebauter RSC-Request kann das Layout überspringen.
-// RLS trennt nur nach Tenant, nicht nach Vertraulichkeit.
+// Die Datenbank verbirgt einen gesperrten Mandanten ebenfalls; der Guard führt mit
+// einem Hinweis zur Liste, statt eine leere Akte zu zeigen.
 //
 // `cache()` dedupliziert pro Request und Mandant: Layout und Seite rufen den
 // Guard beide, geprüft wird nur einmal. Bei Verweigerung Redirect auf die

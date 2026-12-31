@@ -60,13 +60,15 @@ fibu_bauen() {
 }
 
 # Wegwerfwerte: $tmp/geheim/* (für die Images, lesbar für deren Benutzer) und
-# $tmp/konsole/{token,schluessel.pem,schluessel.b64} (für die Konsole, nur
-# Eigentümer). schluessel.b64 ist das Format der Konsole-Konfiguration
-# (FIBU_ACTOR_PRIVATE_KEY[_FILE]: base64 des PKCS8-DER), schluessel.pem das des
-# Vertragstests.
+# je Aufrufer des Dienstes $tmp/<verzeichnis>/{token,schluessel.pem,schluessel.b64}
+# (für die Konsole, nur Eigentümer): `konsole` für den Aufrufer `kanzlei`
+# (KANZLEI, PRUEFER, SYSTEM; kid wie übergeben) und `portal` für den Aufrufer
+# `portal` (nur MANDANT; kid mit `-portal`). schluessel.b64 ist das Format der
+# Konsole-Konfiguration (FIBU_ACTOR_PRIVATE_KEY[_FILE]: base64 des PKCS8-DER),
+# schluessel.pem das des Vertragstests.
 fibu_geheimnisse() {
   local tmp=$1 db_host=$2 kid=$3
-  mkdir -p "$tmp/geheim" "$tmp/konsole"
+  mkdir -p "$tmp/geheim" "$tmp/konsole" "$tmp/portal"
   node --input-type=module - "$(fibu_nativ "$tmp")" "$db_host" "$kid" <<'JS'
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
@@ -74,9 +76,14 @@ import { join } from 'node:path';
 const [tmp, host, kid] = process.argv.slice(2);
 const pw = () => randomBytes(24).toString('hex');
 const [su, owner, app] = [pw(), pw(), pw()];
-const token = randomBytes(32).toString('base64url');
-const { publicKey, privateKey } = generateKeyPairSync('ed25519');
-const spki = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+const zugaenge = [
+  { verzeichnis: 'konsole', aufrufer: 'kanzlei', kid, arten: 'KANZLEI+PRUEFER+SYSTEM' },
+  { verzeichnis: 'portal', aufrufer: 'portal', kid: `${kid}-portal`, arten: 'MANDANT' },
+].map((zugang) => {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const spki = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  return { ...zugang, token: randomBytes(32).toString('base64url'), privateKey, spki };
+});
 const geheim = {
   pg_superuser_passwort: su,
   superuser_url: `postgresql://fibu:${su}@${host}:5432/fibu?sslmode=disable`,
@@ -84,22 +91,24 @@ const geheim = {
   owner_passwort: owner,
   app_passwort: app,
   datenbank_url: `postgresql://fibu_app:${app}@${host}:5432/fibu?sslmode=disable`,
-  dienst_tokens: token,
-  akteur_schluessel: `${kid}=${spki}`,
+  dienst_tokens: zugaenge.map((z) => `${z.aufrufer}:${z.token}`).join('\n'),
+  akteur_schluessel: zugaenge.map((z) => `${z.aufrufer}:${z.kid}:${z.arten}=${z.spki}`).join('\n'),
 };
 // Lesbar für die Benutzer der Images (70, 10002, 10003); nur Wegwerfwerte.
 for (const [name, wert] of Object.entries(geheim)) {
   writeFileSync(join(tmp, 'geheim', name), `${wert}\n`, { mode: 0o644 });
 }
-writeFileSync(join(tmp, 'konsole', 'token'), `${token}\n`, { mode: 0o600 });
-writeFileSync(join(tmp, 'konsole', 'schluessel.pem'), privateKey.export({ format: 'pem', type: 'pkcs8' }), {
-  mode: 0o600,
-});
-writeFileSync(
-  join(tmp, 'konsole', 'schluessel.b64'),
-  `${privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64')}\n`,
-  { mode: 0o600 },
-);
+for (const { verzeichnis, token, privateKey } of zugaenge) {
+  const pkcs8 = (format) => privateKey.export({ format, type: 'pkcs8' });
+  const dateien = {
+    token: `${token}\n`,
+    'schluessel.pem': pkcs8('pem'),
+    'schluessel.b64': `${pkcs8('der').toString('base64')}\n`,
+  };
+  for (const [name, wert] of Object.entries(dateien)) {
+    writeFileSync(join(tmp, verzeichnis, name), wert, { mode: 0o600 });
+  }
+}
 JS
   # umask 077 gilt auch für node (0o644 wird 0600): Rechte ausdrücklich setzen.
   chmod 0755 "$tmp/geheim"

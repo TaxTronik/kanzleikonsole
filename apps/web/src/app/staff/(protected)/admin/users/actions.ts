@@ -257,7 +257,7 @@ export async function setProfessionalProfileAction(input: {
           professionalQualificationSource: 'manual',
         };
         if (before.isProfessional && !after.isProfessional)
-          await revokeAllSessions('staff', parsed.data.userId);
+          await revokeAllSessions(parsed.data.userId);
         const updated = await tx.staffUser.updateMany({
           where: {
             id: parsed.data.userId,
@@ -1039,7 +1039,7 @@ export async function setActiveAction(input: {
         assertKeinPrueferkonto(before);
         assertPartnerCannotManageAdmin(session.user.roles, roleNames(before));
         if (!parsed.data.active) {
-          await revokeAllSessions('staff', parsed.data.userId);
+          await revokeAllSessions(parsed.data.userId);
         }
         if (isActualAdmin(session.user.roles)) {
           await tx.staffUser.update({
@@ -1142,7 +1142,7 @@ export async function setRolesAction(input: {
         const toAdd = parsed.data.roles.filter((r) => !oldSet.has(r));
 
         if (toAdd.length > 0 || toRemove.length > 0) {
-          await revokeAllSessions('staff', parsed.data.userId);
+          await revokeAllSessions(parsed.data.userId);
         }
         if (toRemove.length > 0) {
           await tx.staffRole.deleteMany({
@@ -1230,7 +1230,7 @@ export async function setPermissionsAction(input: {
         // Nur Entzug braucht einen Cutoff. Erweiterungen werden ohnehin aus dem
         // frischen DB-Stand geladen. Widerruf muss vor dem Delete bestaetigt sein.
         if (toRemove.length > 0) {
-          await revokeAllSessions('staff', parsed.data.userId);
+          await revokeAllSessions(parsed.data.userId);
         }
         if (toRemove.length > 0) {
           await tx.staffPermission.deleteMany({

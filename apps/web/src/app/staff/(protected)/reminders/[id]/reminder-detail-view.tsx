@@ -141,7 +141,6 @@ export function ReminderDetailView({
               () =>
                 cloneReminderAction({
                   id: detail.id,
-                  alsNachfrage: false,
                   dueDate: inZweiWochen(),
                 }),
               true,

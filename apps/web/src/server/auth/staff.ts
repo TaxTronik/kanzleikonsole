@@ -7,14 +7,13 @@ import type { TenantContext } from '@taxtronik/db';
 import { isTokenRevoked, isTokenRevokedOrThrow } from './revocation';
 import { getSessionIssuedAt, getSessionIssueTime } from './session-issued-at';
 import { staffSessionClaims, staffSessionFactory, type StaffSessionUser } from './staff-session';
-import { prismaOwner } from '@/server/db/prisma-owner';
 import { log } from '@/server/logger';
 import { getClientIp, checkIpOrGlobalLimit, resetRateLimit } from '@/server/rate-limit';
 import { ipRateLimitKey } from '@/server/rate-limit/ip-key';
 import { authenticateStaffHardwareCredential } from './webauthn';
 import { staffTokenMatchesCurrentAuthState, type StaffAuthMethod } from './staff-auth-state';
+import { withStaffAccount } from './staff-context';
 import { completeStaffLogin } from './staff-login';
-import { restrictAuthJsRoute, type AuthJsRouteSpec } from './authjs-route';
 
 // DEV-/E2E-only: TOTP-Bypass, definiert im Staff-Login-Service (R-04).
 export { DEV_SKIP_TOTP } from './staff-login';
@@ -125,9 +124,7 @@ async function hydrateStaffSessionFromToken(session: Session, token: unknown): P
 
   const issued = getSessionIssueTime(token);
   if (!issued) return session;
-  if (
-    await isTokenRevoked('staff', token.staffId, issued.sessionIssuedAt, issued.sessionIssuedAtMs)
-  ) {
+  if (await isTokenRevoked(token.staffId, issued.sessionIssuedAt, issued.sessionIssuedAtMs)) {
     return session;
   }
 
@@ -135,18 +132,21 @@ async function hydrateStaffSessionFromToken(session: Session, token: unknown): P
   let freshPermissions: string[];
   let accountKind: StaffAccountKindName;
   try {
-    const u = await prismaOwner.staffUser.findUnique({
-      where: { id: token.staffId },
-      select: {
-        active: true,
-        tenantId: true,
-        authRevision: true,
-        hardwareOnlyEnabledAt: true,
-        accountKind: true,
-        roles: { select: { role: true } },
-        permissions: { select: { permission: true } },
-      },
-    });
+    const { tenantId, staffId } = token;
+    const u = await withStaffAccount({ tenantId, staffUserId: staffId }, (tx) =>
+      tx.staffUser.findUnique({
+        where: { id: staffId },
+        select: {
+          active: true,
+          tenantId: true,
+          authRevision: true,
+          hardwareOnlyEnabledAt: true,
+          accountKind: true,
+          roles: { select: { role: true } },
+          permissions: { select: { permission: true } },
+        },
+      }),
+    );
     if (
       !u ||
       !u.active ||
@@ -194,23 +194,9 @@ function requestIp(request: Request | undefined): string | null {
   }
 }
 
-const STAFF_AUTH_BASE_PATH = '/api/auth/staff';
-
-// B5 (S-05): Über HTTP bleiben nur CSRF-Token, Abmelden und die Callbacks der
-// beiden Credentials-Provider erreichbar; session, signin, providers, error und
-// alle übrigen Auth.js-Aktionen antworten 404 (authjs-route.ts).
-export const STAFF_AUTHJS_ROUTE: AuthJsRouteSpec = {
-  basePath: STAFF_AUTH_BASE_PATH,
-  endpoints: [
-    { method: 'GET', action: 'csrf' },
-    { method: 'POST', action: 'signout' },
-    { method: 'POST', action: 'callback', providerId: 'credentials' },
-    { method: 'POST', action: 'callback', providerId: 'hardware-key' },
-  ],
-};
-
 const staffConfig: NextAuthConfig = {
-  basePath: STAFF_AUTH_BASE_PATH,
+  // Nur für die Adressen, die Auth.js intern bildet: Eine Route gibt es darunter nicht.
+  basePath: '/api/auth/staff',
   // Auth.js v5 verlangt trustHost=true. Der vorgeschaltete Proxy pinnt den
   // Host auf den konfigurierten VHost; Production-Config erzwingt das Opt-in.
   trustHost: env.NEXTAUTH_TRUST_HOST ?? true,
@@ -305,8 +291,7 @@ const staffConfig: NextAuthConfig = {
 
   pages: {
     signIn: '/staff/login',
-    // Die Auth.js-Fehlerseite ist gesperrt (STAFF_AUTHJS_ROUTE); Fehler der
-    // verbleibenden Endpunkte leiten auf die Anmeldung statt auf ein 404.
+    // Fehler leiten auf die Anmeldung; die Fehlerseite von Auth.js gibt es nicht.
     error: '/staff/login',
   },
 };
@@ -315,10 +300,6 @@ const _staff = NextAuth(staffConfig);
 
 // Explizite typeof-Annotationen verhindern den TS-Inferenz-Pfad zu
 // .pnpm/@auth+core/... (TS4023 in pnpm-Workspaces). Siehe portal.ts.
-export const staffHandlers: typeof _staff.handlers = restrictAuthJsRoute(
-  _staff.handlers,
-  STAFF_AUTHJS_ROUTE,
-);
 export const staffSignIn: typeof _staff.signIn = _staff.signIn;
 export const staffSignOut: typeof _staff.signOut = _staff.signOut;
 
@@ -340,24 +321,19 @@ export async function staffSessionSubject(): Promise<string | null> {
   const issued = getSessionIssueTime(token);
   if (!issued) return null;
   if (
-    await isTokenRevokedOrThrow(
-      'staff',
-      token.staffId,
-      issued.sessionIssuedAt,
-      issued.sessionIssuedAtMs,
-    )
+    await isTokenRevokedOrThrow(token.staffId, issued.sessionIssuedAt, issued.sessionIssuedAtMs)
   ) {
     return null;
   }
-  const u = await prismaOwner.staffUser.findUnique({
-    where: { id: token.staffId },
-    select: { active: true, tenantId: true, authRevision: true, hardwareOnlyEnabledAt: true },
-  });
-  return u &&
-    u.active &&
-    u.tenantId === token.tenantId &&
-    staffTokenMatchesCurrentAuthState(token, u)
-    ? token.staffId
+  const { tenantId, staffId } = token;
+  const u = await withStaffAccount({ tenantId, staffUserId: staffId }, (tx) =>
+    tx.staffUser.findUnique({
+      where: { id: staffId },
+      select: { active: true, tenantId: true, authRevision: true, hardwareOnlyEnabledAt: true },
+    }),
+  );
+  return u && u.active && u.tenantId === tenantId && staffTokenMatchesCurrentAuthState(token, u)
+    ? staffId
     : null;
 }
 

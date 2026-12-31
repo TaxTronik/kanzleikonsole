@@ -24,7 +24,7 @@ let speicher: SpeicherAttrappe;
 
 function journal(extra: { logText?: (fehler: unknown) => string } = {}) {
   return createStorageIntentJournal<PreparedStorageWrite, CommittedStorageWrite>({
-    owner: speicher.owner,
+    transaction: speicher.transaction,
     log: speicher.log,
     put: speicher.put,
     ...extra,
@@ -43,7 +43,7 @@ beforeEach(() => {
 });
 
 describe('journal', () => {
-  it('journalisiert mehrere Absichten in einer Owner-Transaktion mit eigener Herkunft', async () => {
+  it('journalisiert mehrere Absichten in einer Transaktion ihrer Kanzlei mit eigener Herkunft', async () => {
     const absichten = await journal().journal({
       tenantId: 'tenant-1',
       intents: [
@@ -52,7 +52,7 @@ describe('journal', () => {
       ],
     });
 
-    expect(speicher.ownerMocks.$transaction).toHaveBeenCalledTimes(1);
+    expect(speicher.transaction).toHaveBeenCalledExactlyOnceWith('tenant-1', expect.any(Function));
     expect(absichten.map((absicht) => absicht.source)).toEqual([
       'invoice.archive.zugferd_pdf',
       'worker.fibu.abholung',
@@ -288,7 +288,7 @@ describe('release', () => {
   it('nutzt eine übergebene Kompensation statt der eigenen', async () => {
     const compensate = vi.fn(async () => 'LOG_ONLY' as const);
     const j = createStorageIntentJournal<PreparedStorageWrite, CommittedStorageWrite>({
-      owner: speicher.owner,
+      transaction: speicher.transaction,
       log: speicher.log,
       put: speicher.put,
       compensate,
@@ -348,7 +348,7 @@ describe('compensateStorageCommit', () => {
   it('journalisiert die volle Objektidentität und setzt einen alten Abschluss zurück', async () => {
     await expect(
       compensateStorageCommit(
-        { owner: speicher.owner, log: speicher.log },
+        { transaction: speicher.transaction, log: speicher.log },
         {
           tenantId: 'tenant-1',
           source: 'test.upload',
@@ -357,7 +357,7 @@ describe('compensateStorageCommit', () => {
         },
       ),
     ).resolves.toBe('JOURNALED');
-    expect(speicher.ownerMocks.storageOrphan.upsert).toHaveBeenCalledWith(
+    expect(speicher.journalTx.storageOrphan.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           storageBucket_storageKey_storageVersionId: {
@@ -389,12 +389,33 @@ describe('compensateStorageCommit', () => {
     );
   });
 
+  it('schreibt für eine planmäßig ersetzte Datei nur dann einen Fehler, wenn das Vormerken scheitert', async () => {
+    const ersetzt = () =>
+      compensateStorageCommit(
+        { transaction: speicher.transaction, log: speicher.log },
+        {
+          tenantId: 'tenant-1',
+          source: 'test.umzug',
+          commit: commit(),
+          cause: new Error('umgezogen'),
+          geplant: true,
+        },
+      );
+    expect(await ersetzt()).toBe('JOURNALED');
+    expect(speicher.journalTx.storageOrphan.upsert).toHaveBeenCalledTimes(1);
+    expect(speicher.log.error).not.toHaveBeenCalled();
+
+    speicher.upsertFehler = new Error('database unavailable');
+    expect(await ersetzt()).toBe('LOG_ONLY');
+    expect(speicher.log.error).toHaveBeenCalledTimes(1);
+  });
+
   it('liefert LOG_ONLY und loggt mit der übergebenen Log-Regel', async () => {
     speicher.upsertFehler = new GeheimerFehler('database still unavailable');
 
     await expect(
       compensateStorageCommit(
-        { owner: speicher.owner, log: speicher.log, logText: nurKlasse },
+        { transaction: speicher.transaction, log: speicher.log, logText: nurKlasse },
         {
           tenantId: 'tenant-1',
           source: 'worker.fibu.abholung',

@@ -11,12 +11,7 @@ import {
   UNZULAESSIGE_ZEICHEN,
 } from '@taxtronik/tcms-contract';
 import { describe, expect, it } from 'vitest';
-import {
-  tcmsKuerzen,
-  tcmsTextBereinigen,
-  VERTRAG_ZEICHEN_MELDUNGEN,
-  vertragsZeichenMeldung,
-} from '../zeichen';
+import { tcmsTextBereinigen, VERTRAG_ZEICHEN_MELDUNGEN, vertragsZeichenMeldung } from '../zeichen';
 
 const Z = (cp: number) => String.fromCodePoint(cp);
 /** Zeichen, die der Vertrag in einzeiligen Texten und Dateinamen abweist (Auswahl der Aufgabe). */
@@ -65,8 +60,6 @@ describe('tcmsTextBereinigen', () => {
     const sauber = tcmsTextBereinigen(roh, 'EINZEILIG', 199);
     expect(sauber).toBe('a'.repeat(198));
     expect(einzeilig(1, 200).safeParse(sauber).success).toBe(true);
-    expect(tcmsKuerzen(`ab${Z(0x1f600)}cd`, 3)).toBe('ab');
-    expect(tcmsKuerzen(`ab${Z(0x1f600)}cd`, 4)).toBe(`ab${Z(0x1f600)}`);
   });
 
   it('DATEINAME: zusätzlich ohne Pfadtrenner; Ergebnis besteht die Dateinamensregel', () => {

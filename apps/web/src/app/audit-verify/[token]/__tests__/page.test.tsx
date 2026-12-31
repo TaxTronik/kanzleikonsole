@@ -19,27 +19,24 @@ const mocks = vi.hoisted(() => ({
   withSystemContext: vi.fn(),
   readSetting: vi.fn(),
   verifyChain: vi.fn(),
-  findTenant: vi.fn(),
+  tenantExists: vi.fn(),
   verifyAuditToken: vi.fn(),
 }));
 
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
 vi.mock('@taxtronik/db', () => ({ withSystemContext: mocks.withSystemContext }));
+vi.mock('@taxtronik/db/tenant-context', () => ({ withSystemContext: mocks.withSystemContext }));
+vi.mock('@taxtronik/db/instanz-name', () => ({
+  leseInstanzNameTx: async () => 'Kanzlei Beispiel',
+}));
 vi.mock('@taxtronik/db/tenant-settings', () => ({ readTenantSettingValue: mocks.readSetting }));
-vi.mock('@/server/container', () => ({ evidenceService: {} }));
+vi.mock('@/server/audit-access/chain-service', () => ({ chainService: {} }));
 // Die Prüfung in Abschnitten selbst prüft page-db.test.tsx gegen PostgreSQL.
 vi.mock('@taxtronik/evidence', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@taxtronik/evidence')>()),
   verifyChainStepwise: async function* () {
     yield { checked: 0, anchorsChecked: 0 };
     return await mocks.verifyChain();
-  },
-}));
-vi.mock('@/server/db/prisma-owner', () => ({
-  prismaOwner: {
-    tenant: { findUnique: mocks.findTenant },
-    // E21: leseInstanzNameTx liest zusätzlich das Branding (für die Wahl der Quelle).
-    tenantSetting: { findUnique: async () => null },
   },
 }));
 vi.mock('@/server/audit-access/token', () => ({ verifyAuditToken: mocks.verifyAuditToken }));
@@ -125,16 +122,23 @@ beforeEach(() => {
     tenantId,
     expiresAt: new Date('2026-12-31T00:00:00Z'),
   });
-  mocks.findTenant.mockResolvedValue({ name: 'Kanzlei Beispiel' });
+  mocks.tenantExists.mockResolvedValue(1);
   mocks.withSystemContext.mockImplementation(
     async (tenant: string, work: (tx: unknown) => unknown) => {
       expect(tenant).toBe(tenantId);
-      return work({});
+      return work({ tenant: { count: mocks.tenantExists } });
     },
   );
 });
 
 describe('AUDIT-VERIFY-ALERT-001: öffentliche Prüfseite gleicht mit dem persistierten Prüfergebnis ab', () => {
+  it('Kanzlei des Links gibt es nicht mehr → kein Prüflauf', async () => {
+    mocks.tenantExists.mockResolvedValue(0);
+    const html = await render({ current: chain(100n) });
+    expect(html).toContain('Ausstellende Stelle nicht gefunden');
+    expect(mocks.verifyChain).not.toHaveBeenCalled();
+  });
+
   it('persistierte lastAuditId höher als die aktuelle Kette → keine Intakt-Meldung', async () => {
     const html = await render({
       current: chain(100n),

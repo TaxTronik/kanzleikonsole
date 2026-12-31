@@ -147,7 +147,7 @@ export async function einrichtungSpeichernAction(
             errorCode: 'VALIDATION_ERROR' as const,
           };
         }
-        // kk-tcms-s11: Mit Version 1 versendet der Dienst die Zielfreigabe aus
+        // Mit Version 1 versendet der Dienst die Zielfreigabe aus
         // Schritt 3. Vorher den gespeicherten Empfänger erneut prüfen (Kontakt
         // dieses Mandanten mit aktivem Portalzugang) – er kann seit dem
         // Speichern den Zugang verloren haben.

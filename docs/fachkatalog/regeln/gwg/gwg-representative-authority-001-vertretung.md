@@ -72,7 +72,6 @@ code_refs:
   - apps/web/src/server/gwg/beneficial-owners.ts
   - apps/web/src/server/gwg/reverification.ts
   - apps/web/src/server/gwg/pep-representatives.ts
-  - apps/web/src/server/gwg-onboarding/submission-transaction.ts
   - packages/db/prisma/migrations/20261222112000_gwg_confirmed_identity_parity/migration.sql
   - packages/db/prisma/sql/functions/app.gwg_check_has_confirmed_identity(uuid).sql
   - packages/db/prisma/migrations/20261222136000_gwg_client_kind_change/migration.sql
@@ -81,6 +80,9 @@ code_refs:
   - apps/web/src/server/gwg/screening-gate.ts
   - packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql
   - packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql
+  - apps/web/src/server/gwg-onboarding/submission-transaction.ts
+  - packages/db/prisma/migrations/20261231210400_gwg_gast_einreichung/migration.sql
+  - packages/db/prisma/sql/functions/app.gwg_guest_replace_people(uuid,public.gwg_beneficial_owner[],public.gwg_representative[],jsonb).sql
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
   - apps/web/src/server/gwg/__tests__/representatives.test.ts
@@ -105,6 +107,9 @@ test_refs:
   - apps/web/src/app/gwg-onboarding/__tests__/wizard-flow.test.tsx
   - apps/web/src/server/gwg/__tests__/screening-gate.test.ts
   - packages/db/src/__tests__/gwg-identity-assignment.test.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
+  - packages/db/src/__tests__/gwg-gasteinreichung.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/gast-gleichstand-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -118,7 +123,6 @@ tags:
   - vertreter
   - vertretungsberechtigung
   - auftretende-person
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # GWG-REPRESENTATIVE-AUTHORITY-001 — Auftretende Person identifizieren und Vertretungsberechtigung prüfen
@@ -205,6 +209,8 @@ implementierten Wizard-Schemas.
   gilt für jedes Formular, das die gezeigte Prüfung ändert, auch zwischen juristischer Person und
   Personengesellschaft und auch für die Übernahme einer Strukturversion (MANDATE-STRUCTURE-001).
   Eine neue Prüfung und eine Einladung richten sich ohnehin nach dem gespeicherten Stand.
+- Nach „Zurück“ oder Neuladen zeigen die Formulare den gespeicherten Stand, und die Bestätigung
+  zur Übernahme einer Strukturversion ist wieder leer (GWG-RISK-REVIEW-001).
 
 ## Beispiele
 

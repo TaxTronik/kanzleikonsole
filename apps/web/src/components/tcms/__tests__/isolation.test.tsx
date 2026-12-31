@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// kk-tcms-qual (s9-Restpunkt): Richtungsisolation der Texte aus dem Tax-CMS.
+// Richtungsisolation der Texte aus dem Tax-CMS.
 // Prüft die gemeinsamen Bausteine (components/tcms/text.tsx) und die Prüfhilfe
 // (src/__tests__/tcms-isolation.ts), auf der die Isolationstests der Renderer
 // aufbauen: Beschreibung, Feststellungen, Durchführung samt Nachweisliste,

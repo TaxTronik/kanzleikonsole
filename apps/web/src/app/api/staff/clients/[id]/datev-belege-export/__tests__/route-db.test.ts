@@ -6,7 +6,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { unzipSync } from 'fflate';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
   createInboxDbFixture,
@@ -31,7 +32,8 @@ vi.mock('@taxtronik/storage', async (importOriginal) =>
   ),
 );
 
-import { prisma, prismaOwner as owner } from '@taxtronik/db';
+import { prisma } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { GET } from '../route';
 
 const BYTES = Buffer.from('%PDF-1.7\nBeleg');
@@ -58,7 +60,13 @@ dbSuite('DATEV-Belegexport gegen PostgreSQL', () => {
 
   async function beleg(
     title: string,
-    data: { createdAt?: Date; deletedAt?: Date; scanStatus?: 'CLEAN' | 'INFECTED' } = {},
+    data: {
+      createdAt?: Date;
+      deletedAt?: Date;
+      scanStatus?: 'CLEAN' | 'INFECTED';
+      analysisId?: string;
+      requiresPayrollAccess?: boolean;
+    } = {},
   ): Promise<string> {
     const { id } = await owner.document.create({
       data: {
@@ -69,6 +77,8 @@ dbSuite('DATEV-Belegexport gegen PostgreSQL', () => {
         mimeType: 'application/pdf',
         createdAt: data.createdAt ?? new Date(),
         deletedAt: data.deletedAt ?? null,
+        analysisId: data.analysisId ?? null,
+        requiresPayrollAccess: data.requiresPayrollAccess ?? false,
       },
       select: { id: true },
     });
@@ -92,13 +102,16 @@ dbSuite('DATEV-Belegexport gegen PostgreSQL', () => {
     return id;
   }
 
-  async function exportieren(query = '') {
-    const response = await GET(
+  const abrufen = (query = '') =>
+    GET(
       new NextRequest(
         `http://localhost:3000/api/staff/clients/${f.clientId}/datev-belege-export${query}`,
       ),
       { params: Promise.resolve({ id: f.clientId }) },
     );
+
+  async function exportieren(query = '') {
+    const response = await abrufen(query);
     expect(response.status).toBe(200);
     const files = unzipSync(new Uint8Array(await response.arrayBuffer()));
     const text = (name: string) => Buffer.from(files[name]!).toString('utf8');
@@ -148,6 +161,174 @@ dbSuite('DATEV-Belegexport gegen PostgreSQL', () => {
       'Nicht exportiert: Belege ohne bestandene Virenprüfung (1)\r\n- Abgewiesen\r\n',
     );
     expect(manifest).not.toContain('Papierkorb');
+  });
+
+  // ACCESS-CLIENT-MODE-001: Wer am Mandanten arbeiten darf, sieht einzelne Belege
+  // trotzdem nicht (Lohnkennzeichen, vertrauliche Subsumtion). Der Export ist dann
+  // unvollständig; wer ihn weitergibt, muss das am Archiv erkennen, ohne die Titel.
+  it.each([
+    ['mit Lohnkennzeichen', async () => ({ requiresPayrollAccess: true })],
+    [
+      'einer vertraulichen Subsumtion',
+      async () => ({
+        analysisId: (
+          await owner.riskAnalysis.create({
+            data: {
+              tenantId: f.tenantId,
+              clientId: f.clientId,
+              sourceText: 'Sachverhalt',
+              textHash: 'hash',
+              katalogVersion: '1',
+              engineVersion: '1',
+              createdById: f.adminId,
+              vertraulich: true,
+            },
+            select: { id: true },
+          })
+        ).id,
+      }),
+    ],
+  ])('sagt im Manifest, dass ein Beleg %s fehlt', async (_art, daten) => {
+    await beleg('Eingangsrechnung');
+    await beleg('Verborgener Titel', await daten());
+    // Im Papierkorb fehlt er auch der Leitung; er ist keine Lücke dieser Person.
+    await beleg('Abgelegter Titel', { ...(await daten()), deletedAt: new Date() });
+    // Die Leitung bekommt beide Belege.
+    expect((await exportieren()).belege).toHaveLength(2);
+
+    h.staff = staffSessionOf(f.tenantId, f.caseworkerId, 'EMPLOYEE');
+    const { belege, manifest } = await exportieren();
+
+    expect(belege).toEqual(['belege/0001_Eingangsrechnung.pdf']);
+    expect(manifest).not.toMatch(/Verborgener Titel|Abgelegter Titel|Papierkorb/);
+    expect(manifest).toMatch(/Nicht exportiert: .*\(1\)/);
+  });
+
+  it('zählt verborgene Belege nur im Zeitraum, nach Berliner Kalendertagen', async () => {
+    for (const createdAt of [
+      '2024-12-31T22:59:59.999Z',
+      '2024-12-31T23:00:00Z',
+      '2025-12-31T22:59:59.999Z',
+      '2025-12-31T23:00:00Z',
+    ])
+      await beleg('Lohn', { createdAt: new Date(createdAt), requiresPayrollAccess: true });
+    h.staff = staffSessionOf(f.tenantId, f.caseworkerId, 'EMPLOYEE');
+    const verborgen = async (query: string) =>
+      /nicht sehen dürfen \((\d+)\)/.exec((await exportieren(query)).manifest)?.[1];
+    expect(await verborgen('?from=2025-01-01&to=2025-12-31')).toBe('2');
+    expect(await verborgen('?from=2025-01-01')).toBe('3');
+    expect(await verborgen('?to=2024-12-31')).toBe('1');
+    expect(await verborgen('?from=2026-01-02')).toBeUndefined();
+  });
+
+  // ACCESS-TENANT-RLS-001: Was ein übernommenes Portal in Massen ablegt, darf einen Export
+  // weder scheitern lassen noch den Prozess beenden. Früher luden diese Fälle alles.
+  describe('sehr viele oder sehr lange Belege', () => {
+    /** Belege ohne Fassung, wie das Portal sie anlegen könnte; `lohn` nur für Lohnberechtigte. */
+    const viele = (anzahl: number, titel: number, dateityp = 15, lohn = false) =>
+      ohneSchutztrigger(
+        (tx) => tx.$executeRaw`
+          INSERT INTO document (tenant_id, client_id, title, classification, mime_type,
+                                requires_payroll_access, updated_at)
+          SELECT ${f.tenantId}::uuid, ${f.clientId}::uuid, repeat('x', ${titel}::int),
+                 'GOBD_INVOICE', repeat('y', ${dateityp}::int), ${lohn}::boolean, now()
+            FROM generate_series(1, ${anzahl}::int)`,
+      );
+    const nachweise = () =>
+      owner.auditLog.count({ where: { tenantId: f.tenantId, action: 'client.belege.export' } });
+
+    it('nimmt 40.000 Belege an, einen mehr nicht', async () => {
+      await viele(39_999, 10);
+      await beleg('Eingangsrechnung');
+      const { belege, manifest } = await exportieren();
+      expect(belege).toEqual(['belege/0001_Eingangsrechnung.pdf']);
+      expect(manifest).toContain(
+        'Nicht exportiert: Belege ohne bestandene Virenprüfung (39999)\r\n- xxxxxxxxxx\r\n',
+      );
+      expect(manifest.match(/^- x+\r$/gm)).toHaveLength(39_999);
+
+      await viele(1, 10);
+      const zuViele = await abrufen();
+      expect(zuViele.status).toBe(413);
+      expect(await zuViele.json()).toMatchObject({ error: 'export_too_large' });
+      expect(await nachweise()).toBe(1);
+    });
+
+    it('zählt verborgene Belege nicht mit und verrät sie in der Ablehnung nicht', async () => {
+      await beleg('Eingangsrechnung');
+      await viele(40_001, 10, 15, true);
+      h.staff = staffSessionOf(f.tenantId, f.caseworkerId, 'EMPLOYEE');
+      const { belege, manifest } = await exportieren();
+      expect(belege).toEqual(['belege/0001_Eingangsrechnung.pdf']);
+      expect(manifest).toContain('Nicht exportiert: Belege, die Sie nicht sehen dürfen (40001)');
+
+      await viele(40_000, 10);
+      const zuViele = await abrufen();
+      expect(zuViele.status).toBe(413);
+      expect(Object.values(await zuViele.json())).toEqual([
+        'export_too_large',
+        'Es sind mehr als 40.000 Belege. Bitte einen kürzeren Zeitraum wählen und die Belege in mehreren Exporten abrufen.',
+      ]);
+    });
+
+    it('verliert über Blockgrenzen und gleiche Zeitpunkte hinweg keinen Beleg', async () => {
+      const ref = { bucket: 'gobd', key: `tenants/${f.tenantId}/gobd/probe`, versionId: 'v-probe' };
+      putMemoryObject(ref, BYTES);
+      const sha256 = createHash('sha256').update(BYTES).digest();
+      await ohneSchutztrigger(async (tx) => {
+        await tx.$executeRaw`
+          INSERT INTO document (tenant_id, client_id, title, classification, mime_type,
+                                created_at, updated_at, deleted_at)
+          SELECT ${f.tenantId}::uuid, ${f.clientId}::uuid, 'Beleg ' || i, 'GOBD_INVOICE', 'application/pdf',
+                 timestamp '2026-03-01 10:00' + (i / 7) * interval '1 second', now(),
+                 CASE WHEN i % 11 = 0 THEN now() END
+            FROM generate_series(1, 20500) i`;
+        await tx.$executeRaw`
+          INSERT INTO document_version (document_id, version_no, storage_bucket, storage_key,
+                                        storage_version_id, sha256, size_bytes, scan_status,
+                                        scan_completed_at, mime_type, created_by_id)
+          SELECT id, 1, ${ref.bucket}, ${ref.key}, ${ref.versionId}, ${sha256}, ${BYTES.length}::int,
+                 CASE WHEN row_number() OVER (ORDER BY id) % 13 = 0 THEN 'INFECTED' ELSE 'CLEAN' END,
+                 now(), 'application/pdf', ${f.adminId}::uuid
+            FROM document WHERE client_id = ${f.clientId}::uuid AND title LIKE 'Beleg %'`;
+      });
+      const alle = await owner.$queryRaw<{ id: string; title: string; da: boolean }[]>`
+        SELECT d.id::text, d.title, d.deleted_at IS NULL AND v.scan_status = 'CLEAN' AS da
+          FROM document d JOIN document_version v ON v.document_id = d.id
+         WHERE d.client_id = ${f.clientId}::uuid AND d.title LIKE 'Beleg %'
+         ORDER BY d.created_at, d.id`;
+      const da = alle.filter((d) => d.da);
+
+      const { belege, rows, manifest } = await exportieren();
+      expect(belege).toHaveLength(da.length);
+      expect(rows.map((zeile) => zeile.split(';')[3])).toEqual(da.map((d) => d.title));
+      expect(manifest.match(/^- Beleg \d+\r?$/gm)).toHaveLength(alle.length - da.length);
+      const nachweis = await owner.auditLog.findFirstOrThrow({
+        where: { tenantId: f.tenantId, action: 'client.belege.export' },
+      });
+      expect(nachweis.after).toMatchObject({ documentIds: da.map((d) => d.id) });
+    });
+
+    it.each([
+      ['Titeln', 32_000, 15],
+      ['Dateitypen', 10, 32_000],
+    ])('lehnt übergroße Angaben in %s ab, ein Zeitraum ohne sie geht', async (_art, titel, typ) => {
+      await beleg('Vorjahr', { createdAt: new Date('2025-06-01T10:00:00Z') });
+      await viele(1_100, titel, typ);
+      const zuLang = await abrufen();
+      expect(zuLang.status).toBe(413);
+      expect((await zuLang.json()).message).toMatch(/zusammen zu lang\. Bitte einen kürzeren/);
+      expect(await nachweise()).toBe(0);
+      expect((await exportieren('?to=2025-12-31')).belege).toEqual(['belege/0001_Vorjahr.pdf']);
+    });
+
+    it('sagt ohne Zugriff auf den Mandanten nichts über die Menge', async () => {
+      await viele(40_001, 10);
+      await owner.client.update({ where: { id: f.clientId }, data: { vertraulich: true } });
+      await owner.clientResponsibility.deleteMany({ where: { clientId: f.clientId } });
+      h.staff = staffSessionOf(f.tenantId, f.caseworkerId, 'EMPLOYEE');
+      expect((await abrufen()).status).toBe(404);
+    });
   });
 
   it('zieht die Zeitraumgrenzen und den Dateinamen nach Berliner Kalendertagen', async () => {

@@ -122,8 +122,8 @@ async function attachConfirmedRepresentativeIdentity(
       data: {
         documentId: document.id,
         versionNo: 1,
-        storageBucket: 'gwg-allow-active-test',
-        storageKey: `gwg-allow-active-test/${document.id}/v1`,
+        storageBucket: 'gwg',
+        storageKey: `tenants/${tenantId}/gwg/${document.id}/v1`,
         sha256: Buffer.alloc(32, 0x41),
         sizeBytes: 1n,
         immutable: false,
@@ -383,6 +383,22 @@ describeWithDatabase('GwG-Schranke: allow_active erfordert verifizierten gwg_che
     await expect(
       owner.client.update({ where: { id }, data: { allowActive: false } }),
     ).resolves.toBeTruthy();
+  });
+
+  it('ein anonymisierter Mandant ist nie zugelassen, auch nicht mit gueltiger Pruefung', async () => {
+    const id = await makeClient('Anonymisiert');
+    await makeGwgCheck(id, 'VERIFIED', null);
+    await activate(id);
+    const abgewiesen = { sqlState: '23514', meldung: 'client_anonymized_not_active' };
+    const anonymizedAt = new Date();
+
+    await dbAbgewiesen(owner.client.update({ where: { id }, data: { anonymizedAt } }), abgewiesen);
+    await owner.client.update({ where: { id }, data: { anonymizedAt, allowActive: false } });
+    await dbAbgewiesen(activate(id), abgewiesen);
+    await dbAbgewiesen(makeDocument(id), {
+      sqlState: '23514',
+      meldung: 'ist nicht aktiv (GwG-Schranke). Dokumentenanlage abgewiesen.',
+    });
   });
 
   it('Dokumente fuer inaktive Mandanten bleiben grundsaetzlich blockiert', async () => {

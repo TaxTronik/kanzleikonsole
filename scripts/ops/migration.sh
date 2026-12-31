@@ -16,6 +16,12 @@ run_migrations() {
   # einen publizierten Postgres-Port.
   local gwg_status=0
   begin_migration_transition
+  # Migrationen sperren Tabellen in anderer Reihenfolge als die laufende Kanzlei;
+  # PostgreSQL bricht dann eine Seite ab (Deadlock), auch die Migration.
+  if [[ "$(pending_migration_value requires_db_restore)" != "false" ]]; then
+    info "Kanzlei, Portal, Worker und n8n fuer die Migrationen anhalten"
+    stop_schreibdienste || die "Schreibdienste konnten vor den Migrationen nicht angehalten werden; es wurde nichts migriert."
+  fi
   info "DB-Migrationen anwenden (migrate-Container)"
   compose run --rm migrate
   database_has_gwg_invariants_for_checkout || gwg_status=$?

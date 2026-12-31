@@ -33,6 +33,12 @@ import { dbAbgewiesen } from '../testing/db-fehler';
 const OWNER_ROLE = 'taxtronik_owner';
 const DRILL_ROLE = 'taxtronik_drill';
 const PURGE_FUNCTION = 'app.purge_tax_deadline_request_links(uuid,uuid[],uuid[])';
+const NUR_OWNER = [
+  // Hinterlegen den Bestätigungscode zur Vollmacht; kein Webprozess darf das (POA-SIGNING-CONFIRMATION-001).
+  'app.poa_signing_finish_code(uuid,text,poa_signing_code_status)',
+  'app.poa_signing_issue_code(uuid,text)',
+  PURGE_FUNCTION,
+];
 
 const migration = readFileSync(
   new URL(
@@ -351,7 +357,7 @@ describeWithDatabase('S-01: Rollenmodell gegen PostgreSQL', () => {
     expect(schemas).toEqual({ usage: true, create: false });
   });
 
-  it('Owner: EXECUTE-Parität mit taxtronik_app, einzige Zusatzfunktion ist der Purge', async () => {
+  it('Owner: EXECUTE-Parität mit taxtronik_app, zusätzlich nur die Funktionen des Workers', async () => {
     const missing = await admin.$queryRaw<Array<{ routine: string }>>`
       SELECT p.oid::regprocedure::text AS "routine"
         FROM pg_catalog.pg_proc p
@@ -372,7 +378,7 @@ describeWithDatabase('S-01: Rollenmodell gegen PostgreSQL', () => {
          AND NOT pg_catalog.has_function_privilege('taxtronik_app', p.oid, 'EXECUTE')
        ORDER BY 1
     `;
-    expect(ownerOnly).toEqual([{ routine: PURGE_FUNCTION, drill: false }]);
+    expect(ownerOnly).toEqual(NUR_OWNER.map((routine) => ({ routine, drill: false })));
   });
 
   it('Owner: Default-Privilegien für künftige Tabellen und Sequenzen der Migrationsrolle', async () => {

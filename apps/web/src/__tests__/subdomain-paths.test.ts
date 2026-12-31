@@ -1,93 +1,76 @@
-// Getrennte Domains für Kanzlei und Portal: Der Reverse-Proxy reicht nur die Pfade durch,
-// die docs/operations/subdomain-trennung.md nennt; alles Übrige beantwortet er mit 404.
-// Eine neue Seite außerhalb dieser Listen fiele erst im Betrieb auf.
+// Getrennte Domains für Kanzlei und Portal: Der Reverse-Proxy wählt nach der Adresse den
+// Prozess, die Pfade trennen die Prozesse selbst (lib/prozess-routen.ts). Geprüft wird das
+// Caddy-Beispiel aus docs/operations/subdomain-trennung.md; die nginx-Vorlage prüft
+// scripts/tests/nginx-template.test.mjs, das verwaltete Traefik traefik-upload.test.mjs.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import type { Prozess } from '@/lib/prozess';
+import { pfadZuEintrag, prozessFuer } from '@/lib/prozess-routen';
 import { REACHABILITY_PROBES } from '@/lib/reachable-refresh';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = join(SRC, '../public');
 const doc = readFileSync(join(SRC, '../../../docs/operations/subdomain-trennung.md'), 'utf8');
 
-/** Pfadliste eines Caddy-Matchers; `*` steht dort nur am Ende. */
-function reaches(matcher: string): (path: string) => boolean {
-  const list = new RegExp(`@${matcher} path (.+)`, 'u').exec(doc)?.[1]?.trim().split(/\s+/u) ?? [];
-  expect(list.length).toBeGreaterThan(5);
-  return (path) =>
-    list.some((entry) =>
-      entry.endsWith('*') ? path.startsWith(entry.slice(0, -1)) : path === entry,
-    );
+const caddy = /```caddy\n(staff\.[\s\S]+?)```/u.exec(doc)?.[1] ?? '';
+const PORTS: Record<string, Prozess> = { '3000': 'kanzlei', '3001': 'portal' };
+
+/** Prozess, an den das Beispiel einen Pfad der Adresse leitet. */
+function ziel(domain: 'staff' | 'portal', pfad: string): Prozess | undefined {
+  const block = new RegExp(`^${domain}\\.\\S+ \\{\\n([\\s\\S]*?)^\\}`, 'mu').exec(caddy)?.[1] ?? '';
+  const regeln = [
+    ...block.matchAll(/(?:handle (?:(\/\S*)\* )?\{\s*)?reverse_proxy 127\.0\.0\.1:(\d+)/gu),
+  ];
+  const regel = regeln.find(([, praefix]) => praefix === undefined || pfad.startsWith(praefix));
+  return PORTS[regel?.[2] ?? ''];
 }
-const staff = reaches('staffPaths');
-const portal = reaches('portalPaths');
 
-/** Nur von innen aufgerufen: Healthcheck des Containers und Statusseite der Anmeldung. */
-const INTERNAL = new Set(['/api/live', '/api/health/detail']);
+const pfade = readdirSync(join(SRC, 'app'), { recursive: true, withFileTypes: true })
+  .filter((datei) => datei.isFile() && /^(?:page|route)\.tsx?$/u.test(datei.name))
+  .map((datei) => relative(join(SRC, 'app'), datei.parentPath).replaceAll('\\', '/'))
+  .map((ordner) => pfadZuEintrag(`/${ordner ? `${ordner}/` : ''}page`));
 
-const ENTRY = /^(?:page\.tsx|route\.tsx?|icon\.svg)$/u;
-function paths(directory: string, prefix: string): string[] {
-  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    if (entry.isDirectory()) {
-      if (entry.name.startsWith('__')) return [];
-      const group = entry.name.startsWith('(');
-      return paths(join(directory, entry.name), group ? prefix : `${prefix}/${entry.name}`);
-    }
-    if (!ENTRY.test(entry.name)) return [];
-    return [entry.name === 'icon.svg' ? `${prefix}/icon.svg` : prefix || '/'];
-  });
-}
-/** Dateien aus `public`; die Ausweiserkennung legt erst der Build dort ab. */
-const files = readdirSync(PUBLIC, { recursive: true, withFileTypes: true })
-  .filter((entry) => entry.isFile())
-  .map((entry) => `/${relative(PUBLIC, join(entry.parentPath, entry.name)).replaceAll('\\', '/')}`);
-const identityAssets = /target = path\.resolve\([\s\S]*?'\.\.\/public(\/[\w-]+)'/u.exec(
-  readFileSync(join(SRC, '../scripts/prepare-identity-assets.mjs'), 'utf8'),
-)?.[1];
-
-const all = [...new Set(paths(join(SRC, 'app'), ''))].filter((path) => !INTERNAL.has(path));
-
-describe('dokumentierte Pfadlisten der getrennten Domains', () => {
-  it('reichen jede Seite und Route der App auf einer der beiden Domains durch', () => {
-    expect(all.length).toBeGreaterThan(200);
-    expect(all.filter((path) => !staff(path) && !portal(path))).toEqual([]);
+describe('Adressen von Kanzlei und Portal im dokumentierten Proxy', () => {
+  it('leiten jede Seite und Route an den Prozess, der sie bedient', () => {
+    const von = (prozess: string) => pfade.filter((pfad) => prozessFuer(pfad) === prozess);
+    expect(von('kanzlei').length).toBeGreaterThan(150);
+    expect(von('portal').length).toBeGreaterThan(50);
+    expect(von('kanzlei').filter((pfad) => ziel('staff', pfad) !== 'kanzlei')).toEqual([]);
+    expect(von('portal').filter((pfad) => ziel('portal', pfad) !== 'portal')).toEqual([]);
+    // Bereitschaft und Startseite beantwortet unter jeder Adresse deren eigener Prozess.
+    expect(von('beide').filter((pfad) => ziel('staff', pfad) !== 'kanzlei')).toEqual([]);
+    expect(von('beide').filter((pfad) => ziel('portal', pfad) !== 'portal')).toEqual([]);
   });
 
-  it('trennen Kanzlei und Portal', () => {
-    const surface = (name: string) =>
-      all.filter((path) => path.startsWith(`/${name}/`) || path.startsWith(`/api/${name}/`));
-    expect(surface('staff').filter((path) => !staff(path) || portal(path))).toEqual([]);
-    expect(surface('portal').filter((path) => !portal(path) || staff(path))).toEqual([]);
+  it('führen den Prüflink unter der Portaladresse zur Kanzlei, sonst keinen ihrer Wege', () => {
+    const beimPortal = pfade.filter((pfad) => ziel('portal', pfad) === 'kanzlei');
+    expect(beimPortal).toEqual(['/audit-verify/[token]']);
+    // Früher kopierte Prüflinks nennen noch die Kanzleiadresse.
+    expect(ziel('staff', '/audit-verify/kennung')).toBe('kanzlei');
   });
 
-  it('reichen gemeinsame Dateien samt Ausweiserkennung auf beiden Domains durch', () => {
-    expect(files).toContain('/.well-known/security.txt');
-    expect(identityAssets).toBe('/identity-assets');
-    const shared = [
-      ...files,
-      `${identityAssets}/ocr-worker.js`,
-      `${identityAssets}/wasm/kern.wasm`,
-    ];
-    expect(shared.filter((path) => !staff(path) || !portal(path))).toEqual([]);
+  it('bekommen gemeinsame Dateien samt Ausweiserkennung aus beiden Prozessen', () => {
+    /** Dateien aus `public`; die Ausweiserkennung legt erst der Build dort ab. */
+    const dateien = readdirSync(PUBLIC, { recursive: true, withFileTypes: true })
+      .filter((datei) => datei.isFile())
+      .map((datei) => relative(PUBLIC, join(datei.parentPath, datei.name)))
+      .map((pfad) => `/${pfad.replaceAll('\\', '/')}`);
+    expect(dateien).toContain('/.well-known/security.txt');
+    const ausweise = /target = path\.resolve\([\s\S]*?'\.\.\/public(\/[\w-]+)'/u.exec(
+      readFileSync(join(SRC, '../scripts/prepare-identity-assets.mjs'), 'utf8'),
+    )?.[1];
+    expect(ausweise).toBe('/identity-assets');
+    const alle = [...dateien, `${ausweise}/ocr-worker.js`, `${ausweise}/wasm/kern.wasm`];
+    expect(alle.filter((pfad) => prozessFuer(pfad) !== 'beide')).toEqual([]);
   });
 
-  it('nennen öffentliche Seiten dort, wohin ihre Links zeigen', () => {
-    const domains = (path: string) => [staff(path) && 'staff', portal(path) && 'portal'];
-    // Neue Prüfer-Links nennen das Portal, früher kopierte noch die Kanzlei-Adresse.
-    expect(domains('/audit-verify/kennung')).toEqual(['staff', 'portal']);
-    for (const path of ['/gwg-onboarding', '/poa/sign', '/payroll/employee']) {
-      expect(domains(path), path).toEqual([false, 'portal']);
-    }
-    // Client-IP-Prüfung beim Deploy über NEXTAUTH_URL.
-    expect(staff('/api/health/client-ip')).toBe(true);
-  });
-
-  it('lassen die Erreichbarkeitsprüfung vor dem Nachladen auf beiden Domains zu', () => {
-    expect(staff(REACHABILITY_PROBES.staff)).toBe(true);
-    expect(portal(REACHABILITY_PROBES.portal)).toBe(true);
-    for (const path of Object.values(REACHABILITY_PROBES)) {
-      expect(existsSync(join(SRC, 'app', path, 'route.ts')), path).toBe(true);
+  it('erreichen die Erreichbarkeitsprüfung vor dem Nachladen im eigenen Prozess', () => {
+    expect(prozessFuer(REACHABILITY_PROBES.staff)).toBe('kanzlei');
+    expect(prozessFuer(REACHABILITY_PROBES.portal)).toBe('portal');
+    for (const pfad of Object.values(REACHABILITY_PROBES)) {
+      expect(existsSync(join(SRC, 'app', pfad, 'route.ts')), pfad).toBe(true);
     }
   });
 });

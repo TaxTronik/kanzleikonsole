@@ -6,9 +6,8 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/prepare-identity-assets.mjs && next dev --port 3000",
-    "build": "node scripts/prepare-identity-assets.mjs && next build && node scripts/verify-standalone-trace.mjs",
+    "build": "node scripts/prepare-identity-assets.mjs && next build && node scripts/verify-standalone-trace.mjs && node scripts/prozesse-trennen.mjs",
     "identity:assets": "node scripts/prepare-identity-assets.mjs",
-    "start": "next start --port 3000",
     "typecheck": "next typegen && node --max-old-space-size=6144 ../../node_modules/typescript/bin/tsc --noEmit",
     "test": "vitest run --exclude \"**/*-db.test.{ts,tsx}\"",
     "test:db": "vitest run --config vitest.db.config.ts",
@@ -92,6 +91,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "dotenv": "^18.0.10",
+    "esbuild": "0.28.2",
     "eslint": "^10.14.0",
     "fast-check": "^4.10.2",
     "jsdom": "31.0.1",

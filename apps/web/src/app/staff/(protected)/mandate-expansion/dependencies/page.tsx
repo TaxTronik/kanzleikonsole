@@ -64,7 +64,6 @@ export default async function DependenciesPage({
             successMessage="Gespeichert."
             refreshOnSuccess
             key={id}
-            autoComplete="off"
             className="flex flex-wrap gap-3 items-end border-t py-3"
           >
             <input type="hidden" name="instanceId" value={id} />
@@ -146,7 +145,7 @@ export default async function DependenciesPage({
       </ActionForm>
       <h2 className="font-semibold">Bereitschaft – aktueller Stand beim Laden</h2>
       {targets.length === 0 ? (
-        <p>Es sind noch keine Abhängigkeiten angelegt.</p>
+        <p>Kein Schritt, den Sie öffnen dürfen, hängt von einer Vorleistung ab.</p>
       ) : (
         targets.map((id) => {
           const dependencies = data.dependencies.filter((d) => d.successorItemId === id);
@@ -194,24 +193,46 @@ export default async function DependenciesPage({
                   <p>
                     {label(d.predecessorItemId)} · {d.predecessor.doneAt ? 'erledigt' : 'offen'}
                   </p>
-                  <ActionForm
-                    action={changeDependencyAction}
-                    errorDisplay="inline"
-                    successMessage="Gespeichert."
-                    refreshOnSuccess
-                    className="space-y-4"
-                  >
-                    <input type="hidden" name="from" value={d.predecessorItemId} />
-                    <input type="hidden" name="to" value={id} />
-                    <input type="hidden" name="remove" value="true" />
-                    <button className="text-sm underline">Verbindung entfernen</button>
-                  </ActionForm>
+                  <RemoveDependency from={d.predecessorItemId} to={id} />
                 </div>
               ))}
             </section>
           );
         })
       )}
+      {data.anonymizedDependencies.length > 0 && (
+        <section className="card border rounded-lg p-5 space-y-3">
+          <h2 className="font-semibold">Verbindungen zu anonymisierten Mandanten</h2>
+          <p>Solange eine besteht, lässt sich das Jahr des genannten Vorgangs nicht ändern.</p>
+          {data.anonymizedDependencies.map((d) => (
+            <div className="border-t pt-3" key={d.id}>
+              <p>
+                {d.waits
+                  ? `${label(d.successorItemId)} hängt von einem Schritt eines anonymisierten Mandanten ab.`
+                  : `Von ${label(d.predecessorItemId)} hängt ein Schritt eines anonymisierten Mandanten ab.`}
+              </p>
+              <RemoveDependency from={d.predecessorItemId} to={d.successorItemId} />
+            </div>
+          ))}
+        </section>
+      )}
     </div>
+  );
+}
+
+function RemoveDependency({ from, to }: { from: string; to: string }) {
+  return (
+    <ActionForm
+      action={changeDependencyAction}
+      errorDisplay="inline"
+      successMessage="Gespeichert."
+      refreshOnSuccess
+      className="space-y-4"
+    >
+      <input type="hidden" name="from" value={from} />
+      <input type="hidden" name="to" value={to} />
+      <input type="hidden" name="remove" value="true" />
+      <button className="text-sm underline">Verbindung entfernen</button>
+    </ActionForm>
   );
 }

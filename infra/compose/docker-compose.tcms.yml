@@ -9,11 +9,12 @@
 # TCMS-Dienste noch ihre Pflichtwerte, mit ihr bricht jeder Aufruf mit klarer
 # Meldung ab, solange ein Pflichtwert fehlt.
 #
-# Netze (beide `internal: true`: kein Weg ins Internet, keine Host-Ports):
+# Netze (alle `internal: true`: kein Weg ins Internet, keine Host-Ports):
 #   tcms-backend : tcms-db, tcms-migrate, tcms-api — sonst niemand
 #   tcms-frontend: tcms-api, app, worker
-# App und Worker erreichen die TCMS-Datenbank damit nie, tcms-api erreicht die
-# kanzleikonsole-Datenbank, Redis und den Object-Store nie
+#   tcms-portal  : tcms-api, portal
+# Die Konsole erreicht die TCMS-Datenbank damit nie, tcms-api die
+# Datenbank, Redis und den Object-Store der Konsole nie
 # (scripts/tests/tcms-compose.test.mjs prueft beides).
 #
 # Reihenfolge: tcms-db gesund -> tcms-migrate erfolgreich beendet -> tcms-api.
@@ -38,13 +39,17 @@ x-logging: &logging
       max-file: '5'
 
 services:
-  # App und Worker sprechen tcms-api im eigenen Frontend-Netz an. Compose
-  # vereinigt die Liste mit den Netzen aus docker-compose.app.yml; `daten`
-  # (Postgres, Redis, SeaweedFS) steht der Deutlichkeit halber mit da.
+  # App und Worker sprechen tcms-api im Frontend-Netz an, das Portal in einem eigenen, in
+  # dem es app und worker nicht erreicht. Compose vereinigt die Listen mit den Netzen aus
+  # docker-compose.app.yml; `daten` (Postgres, Redis, SeaweedFS) steht der Deutlichkeit
+  # halber mit da.
   app:
     networks:
       daten: {}
       tcms-frontend: {}
+  portal:
+    networks:
+      tcms-portal: {}
   worker:
     networks:
       daten: {}
@@ -162,9 +167,9 @@ services:
         condition: service_healthy
     environment:
       NODE_ENV: production
-      # Komma-Liste; waehrend einer Rotation stehen altes und neues Token darin.
+      # <aufrufer>:<token>, kommagetrennt; waehrend einer Rotation altes und neues.
       TCMS_SERVICE_TOKENS: ${TCMS_SERVICE_TOKENS:?TCMS_SERVICE_TOKENS fehlt - ./taxtronik tcms setup}
-      # kid=SPKI-base64, kommagetrennt; nur oeffentliche Schluessel.
+      # <aufrufer>:<kid>:<ART>[+<ART>...]=<SPKI-base64>, kommagetrennt; nur oeffentliche Schluessel.
       TCMS_ACTOR_PUBLIC_KEYS: ${TCMS_ACTOR_PUBLIC_KEYS:?TCMS_ACTOR_PUBLIC_KEYS fehlt - ./taxtronik tcms setup}
       # Schluessel der Bestaetigungscodes (HMAC, TCMS s8 Hinweis H5) aus der
       # .env (0600) wie die Token-Liste: Komma-Liste, der erste Eintrag
@@ -180,6 +185,7 @@ services:
     networks:
       - tcms-backend
       - tcms-frontend
+      - tcms-portal
     healthcheck:
       # Eingebautes Kommando der Schnittstelle: liest das Token aus der
       # Umgebung, ruft 127.0.0.1:$PORT/v1/health, Exit 0/1, keine Werte.
@@ -199,4 +205,7 @@ networks:
     internal: true
   tcms-frontend:
     name: taxtronik-tcms-frontend
+    internal: true
+  tcms-portal:
+    name: taxtronik-tcms-portal
     internal: true

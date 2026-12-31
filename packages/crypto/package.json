@@ -8,10 +8,13 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./box-v3": "./src/box-v3.ts",
     "./certificate-path": "./src/certificate-path.ts",
     "./crl-fetch": "./src/crl-fetch.ts",
     "./password-hash": "./src/password-hash.ts",
-    "./secret-slots": "./src/secret-slots.ts"
+    "./secret-slots": "./src/secret-slots.ts",
+    "./session-revocation": "./src/session-revocation.ts",
+    "./token-hash": "./src/token-hash.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

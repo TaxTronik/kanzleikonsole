@@ -48,7 +48,7 @@ dbSuite('Status einer DSGVO-Anfrage (PostgreSQL)', () => {
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
-    owner = db.prismaOwner;
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({
         data: { slug: `dsgvo-status-${randomUUID()}`, name: 'DSGVO-Status' },

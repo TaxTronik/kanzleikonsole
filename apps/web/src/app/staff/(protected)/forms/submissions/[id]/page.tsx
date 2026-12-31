@@ -8,12 +8,19 @@ import Link from 'next/link';
 import { ArrowLeft, FileText } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { canAccessClientTx } from '@/server/auth/rbac';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
+import type { DocumentVersionReadiness } from '@taxtronik/db/document-version-ready';
 import type { FormFieldType } from '@prisma/client';
+import {
+  gespeicherteAntworten,
+  type GespeicherteAntwort,
+} from '@/server/forms/gespeicherte-antworten';
 import { readFormSchema } from '@/server/forms/schema-snapshot';
 import { antwortzahlAlsText } from '@/server/forms/zahlen-und-grenzen';
+import { formFileStatesTx } from '@/server/forms/file-states';
 import { FormRevisionHistory } from '@/components/form-revision-history';
+import { ScanState } from '@/components/scan-state';
 import { ReviewForm } from './review-form';
 import { fmtDateShort, fmtDateTimeMedium } from '@/lib/fmt';
 import { FORM_SUBMISSION_STATUS_LABELS } from '@/lib/domain-labels';
@@ -21,11 +28,41 @@ import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { MailDeliveryStatusList } from '@/components/mail-delivery-status';
 import { loadMailDeliveryTx } from '@/server/mail/delivery-status';
 
-function renderValue(type: FormFieldType, value: unknown, fieldOptions: unknown): ReactNode {
+function FileValue({
+  documentId,
+  fileName,
+  state,
+}: {
+  documentId: string;
+  fileName: string;
+  state: DocumentVersionReadiness | undefined;
+}) {
+  if (state && state !== 'ready')
+    return (
+      <span className="inline-flex items-center gap-1">
+        <FileText className="h-3 w-3" /> {fileName} <ScanState state={state} />
+      </span>
+    );
+  return (
+    <a
+      href={`/api/staff/documents/${documentId}/download`}
+      className="inline-flex items-center gap-1 text-brand-700 hover:underline"
+    >
+      <FileText className="h-3 w-3" /> {fileName}
+    </a>
+  );
+}
+
+function renderValue(
+  type: FormFieldType,
+  value: GespeicherteAntwort | undefined,
+  fieldOptions: unknown,
+  fileStates: Record<string, DocumentVersionReadiness>,
+): ReactNode {
   if (value === null || value === undefined || value === '') {
     return <span className="text-disabled">—</span>;
   }
-  if (type === 'CHECKBOX') {
+  if (typeof value === 'boolean') {
     return value ? '✓ Ja' : 'Nein';
   }
   if (typeof value === 'number') return antwortzahlAlsText(type, value);
@@ -33,30 +70,26 @@ function renderValue(type: FormFieldType, value: unknown, fieldOptions: unknown)
     const d = new Date(value);
     if (!Number.isNaN(d.getTime())) return fmtDateShort(d);
   }
-  if (type === 'MULTISELECT' && Array.isArray(value)) {
+  if (Array.isArray(value)) {
     if (value.length === 0) return <span className="text-disabled">—</span>;
     return value.map((v) => labelForOption(fieldOptions, v)).join(', ');
   }
   if (type === 'SELECT' && typeof value === 'string') {
     return labelForOption(fieldOptions, value);
   }
-  if (type === 'FILE' && typeof value === 'object' && value !== null) {
-    const r = value as { documentId?: string; fileName?: string };
-    if (r.documentId) {
-      return (
-        <a
-          href={`/api/staff/documents/${r.documentId}/download`}
-          className="inline-flex items-center gap-1 text-brand-700 hover:underline"
-        >
-          <FileText className="h-3 w-3" /> {r.fileName ?? 'Datei'}
-        </a>
-      );
-    }
+  if (typeof value === 'object') {
+    return (
+      <FileValue
+        documentId={value.documentId}
+        fileName={value.fileName}
+        state={fileStates[value.documentId]}
+      />
+    );
   }
-  if (type === 'TEXTAREA' && typeof value === 'string') {
+  if (type === 'TEXTAREA') {
     return <span className="whitespace-pre-wrap">{value}</span>;
   }
-  return String(value);
+  return value;
 }
 
 function labelForOption(opts: unknown, value: string): string {
@@ -77,7 +110,7 @@ export default async function SubmissionDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const session = await requireStaffPage();
-  await requireModulePage('staff', 'forms');
+  await requireStaffModulePage('forms');
   const { id } = await params;
   notFoundUnlessUuid(id);
   const { tenantId, staffId } = session.user;
@@ -98,21 +131,28 @@ export default async function SubmissionDetailPage({
       if (!row) return null;
       // Zugriffsmodell (vertraulich-Flag / RESTRICTED): Einreichung eines
       // gesperrten Mandanten verhält sich wie nicht vorhanden (kein
-      // Existenz-Leak per direkter URL). RLS trennt nur nach Tenant.
+      // Existenz-Leak per direkter URL).
       if (!(await canAccessClientTx(tx, session, row.clientId))) return null;
       // F-08: Zustellstatus der Mandanten-Mail zum Formular.
       const mail = await loadMailDeliveryTx(tx, {
         resourceType: 'form_submission',
         resourceIds: [row.id],
       });
-      return { sub: row, mailDelivery: mail.get(row.id) };
+      const answers = gespeicherteAntworten(row.answers);
+      const documentIds = Object.values(answers).flatMap((value) =>
+        value && typeof value === 'object' && !Array.isArray(value) ? [value.documentId] : [],
+      );
+      return {
+        sub: row,
+        answers,
+        mailDelivery: mail.get(row.id),
+        fileStates: await formFileStatesTx(tx, row.id, documentIds),
+      };
     },
   );
   if (!data) notFound();
-  const { sub, mailDelivery } = data;
+  const { sub, answers, mailDelivery, fileStates } = data;
   const formSchema = readFormSchema(sub.schemaSnapshot, sub.template);
-
-  const answers = (sub.answers as Record<string, unknown>) ?? {};
 
   return (
     <div className="p-8 max-w-3xl">
@@ -162,7 +202,7 @@ export default async function SubmissionDetailPage({
               <div key={f.id} className="grid grid-cols-3 px-6 py-3 gap-4">
                 <dt className="text-sm text-muted">{f.label}</dt>
                 <dd className="col-span-2 text-sm text-primary">
-                  {renderValue(f.type, answers[f.key], f.options)}
+                  {renderValue(f.type, answers[f.key], f.options, fileStates)}
                 </dd>
               </div>
             );

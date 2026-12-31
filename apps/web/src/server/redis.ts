@@ -6,7 +6,7 @@
 // Dev mit HMR potenzieren sich die Connections; in Produktion verbraucht
 // jeder unnötige Slots auf dem Redis-Server.
 //
-// Zentraler Singleton via `globalThis` — Pendant zu prisma-owner.ts.
+// Zentraler Singleton via `globalThis` — wie die Prisma-Clients in packages/db.
 // =============================================================================
 
 import IORedis from 'ioredis';

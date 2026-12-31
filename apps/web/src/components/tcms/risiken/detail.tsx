@@ -85,7 +85,7 @@ export interface GesetzlicheVertretung {
   id: string;
   name: string;
   funktion: string | null;
-  /** Aktiver Portalzugang (kk-tcms-s11): sonst nicht wählbar, mit Hinweis. */
+  /** Aktiver Portalzugang: sonst nicht wählbar, mit Hinweis. */
   portal: boolean;
 }
 

@@ -1,6 +1,7 @@
 // Fachkatalog: DOC-UPLOAD-JOURNAL-001
-// Review-Finding K-06: Portal-Upload journalisiert die Speicherabsicht vor dem
-// Object-Write und schliesst sie im Mandantenkontext atomar ab.
+// Upload aus dem Portal: Freigabe vor der Ablage und erneut in der Transaktion, die das
+// Dokument ungeprüft einträgt. Ein Journal führt das Portal nicht; den Abschluss belegt
+// apps/worker/src/jobs/__tests__/upload-abschluss-db.test.ts.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest, NextResponse } from 'next/server';
 
@@ -8,9 +9,10 @@ const m = vi.hoisted(() => ({
   portalAuth: vi.fn(),
   withTenantContext: vi.fn(),
   readPortalFeaturesTx: vi.fn(),
-  createDocumentWithVersion: vi.fn(),
+  documentCreate: vi.fn(),
+  versionCreate: vi.fn(),
   evidenceRecord: vi.fn(),
-  emitN8nEvent: vi.fn(),
+  kickJob: vi.fn(),
   log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
 }));
 
@@ -20,18 +22,14 @@ vi.mock('@/server/rate-limit', () => ({
   getClientIp: () => '127.0.0.1',
   checkPortalWriteLimit: async () => ({ ok: true }),
 }));
-vi.mock('@taxtronik/db', () => ({ withTenantContext: m.withTenantContext }));
 vi.mock('@taxtronik/storage', async () => {
   const { storageJournal } = await import('@/server/documents/__tests__/storage-journal-fake');
   return {
     prepareBytesCommitWithTier: storageJournal.prepare,
-    commitPreparedBytes: storageJournal.commit,
+    legeInEingang: storageJournal.legeInEingang,
   };
 });
-vi.mock('@/server/db/prisma-owner', async () => {
-  const { storageJournal } = await import('@/server/documents/__tests__/storage-journal-fake');
-  return { prismaOwner: storageJournal.owner };
-});
+vi.mock('@taxtronik/db/tenant-context', () => ({ withTenantContext: m.withTenantContext }));
 vi.mock('@/server/db/prisma-bytes', () => ({ prismaBytes: (value: Uint8Array) => value }));
 vi.mock('@/server/documents/upload-helpers', () => ({
   parseMultipartUpload: async (req: NextRequest) => {
@@ -40,24 +38,19 @@ vi.mock('@/server/documents/upload-helpers', () => ({
   },
   storageCommitErrorResponse: (error: unknown) =>
     NextResponse.json({ error: (error as Error).message }, { status: 422 }),
-  createDocumentWithVersion: m.createDocumentWithVersion,
 }));
 vi.mock('@/server/settings/portal-features', () => ({
   readPortalFeaturesTx: m.readPortalFeaturesTx,
 }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.evidenceRecord } }));
-vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: m.emitN8nEvent }));
+vi.mock('@/server/mail/kick', () => ({ kickJob: m.kickJob }));
 vi.mock('@/server/logger', () => ({ log: m.log }));
 
 import { POST } from '../commit/route';
-import {
-  processCrash,
-  storageJournal,
-  waitForEvent,
-} from '@/server/documents/__tests__/storage-journal-fake';
+import { storageJournal } from '@/server/documents/__tests__/storage-journal-fake';
 
 const contexts: unknown[] = [];
-const tx = { $executeRaw: storageJournal.executeRaw };
+const tx = { document: { create: m.documentCreate }, documentVersion: { create: m.versionCreate } };
 
 function request(content = 'Beleg vom Mandanten', shownClientId: string | null = 'client-1') {
   const form = new FormData();
@@ -84,11 +77,12 @@ beforeEach(() => {
     contexts.push(ctx);
     return fn(tx);
   });
-  m.createDocumentWithVersion.mockResolvedValue({ document: { id: 'doc-1' } });
+  m.documentCreate.mockResolvedValue({ id: 'doc-1' });
+  m.versionCreate.mockResolvedValue({ id: 'version-1' });
 });
 
-describe('POST /api/portal/documents/commit — Journal-first', () => {
-  it('lehnt ein deaktiviertes Portal-Feature vor Scan, Journal und Object-Write ab', async () => {
+describe('POST /api/portal/documents/commit', () => {
+  it('lehnt ein deaktiviertes Portal-Feature vor der Ablage ab', async () => {
     m.readPortalFeaturesTx.mockResolvedValue({ documentUpload: false });
 
     const response = await POST(request());
@@ -109,11 +103,11 @@ describe('POST /api/portal/documents/commit — Journal-first', () => {
         message: expect.stringContaining('Das Mandantenprofil wurde inzwischen gewechselt.'),
       });
       expect(storageJournal.events).toEqual([]);
-      expect(m.createDocumentWithVersion).not.toHaveBeenCalled();
+      expect(m.documentCreate).not.toHaveBeenCalled();
     },
   );
 
-  it('schliesst die Absicht im Mandantenkontext zusammen mit dem Dokument ab', async () => {
+  it('legt die Datei in den Eingang und trägt das Dokument ungeprüft ein', async () => {
     const response = await POST(request());
 
     expect(response.status).toBe(200);
@@ -122,21 +116,26 @@ describe('POST /api/portal/documents/commit — Journal-first', () => {
       { tenantId: 'tenant-1', actorId: 'contact-1', actorType: 'CLIENT_CONTACT' },
       { tenantId: 'tenant-1', actorId: 'contact-1', actorType: 'CLIENT_CONTACT' },
     ]);
-    // Nachpruefung der Freigabe in der Commit-Transaktion.
+    // Nachprüfung der Freigabe in der Transaktion, die das Dokument anlegt.
     expect(m.readPortalFeaturesTx).toHaveBeenCalledTimes(2);
-    expect(storageJournal.rows).toEqual([
-      expect.objectContaining({
-        source: 'portal.document.commit',
-        intent: true,
-        immutable: false,
-        storageBucket: 'bucket-none',
-        resolution: 'REFERENCED',
-      }),
-    ]);
-    expect(m.emitN8nEvent).toHaveBeenCalledTimes(1);
+    const { key } = storageJournal.eingang[0]!;
+    expect(storageJournal.events).toEqual(['prepare', `eingang:${key}`]);
+    const { data } = m.versionCreate.mock.calls[0]![0] as { data: Record<string, unknown> };
+    expect(data).toMatchObject({ documentId: 'doc-1', versionNo: 1, storageKey: key });
+    // Ergebnis, Fassung im Speicher und Sperre trägt erst der Worker ein.
+    for (const spalte of ['scanStatus', 'scanCompletedAt', 'storageVersionId', 'immutable']) {
+      expect(data).not.toHaveProperty(spalte);
+    }
+    expect(m.kickJob.mock.calls).toEqual([['uploadAbschluss']]);
   });
 
-  it('laesst die Absicht offen, wenn die Freigabe waehrend des Uploads entzogen wird', async () => {
+  it('fragt ClamAV nicht: Auch eine befallene Datei geht ungeprüft an den Worker', async () => {
+    expect((await POST(request('EICAR-Probe'))).status).toBe(200);
+    expect(storageJournal.eingang).toHaveLength(1);
+    expect(m.kickJob.mock.calls).toEqual([['uploadAbschluss']]);
+  });
+
+  it('trägt nichts ein, wenn die Freigabe während des Uploads entzogen wird', async () => {
     m.readPortalFeaturesTx
       .mockResolvedValueOnce({ documentUpload: true })
       .mockResolvedValueOnce({ documentUpload: false });
@@ -144,44 +143,17 @@ describe('POST /api/portal/documents/commit — Journal-first', () => {
     const response = await POST(request());
 
     expect(response.status).toBe(403);
-    expect(m.createDocumentWithVersion).not.toHaveBeenCalled();
-    expect(storageJournal.openIntents()).toEqual([
-      expect.objectContaining({ storageVersionId: storageJournal.objects[0]!.versionId }),
-    ]);
+    expect(m.documentCreate).not.toHaveBeenCalled();
+    expect(m.kickJob).not.toHaveBeenCalled();
   });
 
-  it('meldet einen gescheiterten DB-Commit ohne Rohtext und laesst die Absicht offen', async () => {
-    m.createDocumentWithVersion.mockRejectedValue(new Error('connection reset by 10.0.0.5'));
+  it('meldet einen gescheiterten DB-Commit ohne Rohtext', async () => {
+    m.documentCreate.mockRejectedValue(new Error('connection reset by 10.0.0.5'));
 
     const response = await POST(request());
 
     expect(response.status).toBe(500);
     await expect(response.json()).resolves.toEqual({ error: 'database_commit_failed' });
-    expect(storageJournal.openIntents()).toHaveLength(1);
-    expect(storageJournal.events).not.toContain('compensate');
-  });
-
-  // K-06: Prozessabbruch zwischen Object-Write und DB-Commit (Portal-Familie).
-  it('hinterlaesst nach einem Abbruch zwischen PUT und DB-Commit eine aufloesbare Speicherabsicht', async () => {
-    m.withTenantContext
-      .mockImplementationOnce(async (_ctx: unknown, fn: (value: unknown) => unknown) => fn(tx))
-      .mockImplementationOnce(() => processCrash());
-
-    void POST(request());
-    await waitForEvent('put:');
-
-    const [intent] = storageJournal.openIntents();
-    expect(intent).toMatchObject({
-      tenantId: 'tenant-1',
-      source: 'portal.document.commit',
-      storageVersionId: '',
-      immutable: false,
-    });
-    expect(storageJournal.workerContract(intent!)).toEqual({
-      selectable: true,
-      tenantPrefix: true,
-      objectVersions: 1,
-      retentionGated: true,
-    });
+    expect(m.kickJob).not.toHaveBeenCalled();
   });
 });

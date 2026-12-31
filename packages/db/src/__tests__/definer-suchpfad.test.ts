@@ -97,6 +97,9 @@ describe('Funktionen mit SECURITY DEFINER', () => {
       };
       await sql(`UPDATE mandate_artifact SET kind = 'OFFBOARDING' WHERE id = '${UNVOLLSTAENDIG}'`);
       await sql(`UPDATE client SET anonymized_at = now() WHERE id = '${MANDANT}'`);
+      // Zweite Linie: Die App-Rolle hat das Recht seit 20261230234600 nicht mehr.
+      await sql(`DO $d$ BEGIN EXECUTE
+        format('GRANT TEMPORARY ON DATABASE %I TO taxtronik_app', current_database()); END $d$`);
       await als('fremd', async () => {
         await sql(`CREATE TEMP TABLE client AS
           SELECT '${MANDANT}'::uuid AS id, '${KANZLEI}'::uuid AS tenant_id, NULL::timestamptz AS anonymized_at`);

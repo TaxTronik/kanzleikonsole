@@ -69,16 +69,17 @@ const CANONICAL_ACTION_MODULES = new Map<
     '@/server/actions/datensatz-aktion',
     { wrappers: new Set(['datensatzAktion', 'neuanlageAktion']), factories: new Set() },
   ],
-  // TCMS Stufe 3: Bausteine auf staffAction/portalAction (server/tcms/aktion.ts).
+  // Bausteine der angebundenen Dienste auf staffAction bzw. portalAction; dass sie das
+  // Gate mit ihrem Modul rufen, prüft server-action-authz.test.ts.
+  ['@/server/tcms/aktion', { wrappers: new Set(['tcmsKanzleiAktion']), factories: new Set() }],
   [
-    '@/server/tcms/aktion',
-    { wrappers: new Set(['tcmsKanzleiAktion', 'tcmsPortalAktion']), factories: new Set() },
+    '@/server/tcms/portal-aktion',
+    { wrappers: new Set(['tcmsPortalAktion']), factories: new Set() },
   ],
-  // F6: Bausteine auf staffAction/portalAction (server/fibu/aktion.ts; dass sie
-  // das Gate mit Modul fibu rufen, prüft server-action-authz.test.ts).
+  ['@/server/fibu/aktion', { wrappers: new Set(['fibuKanzleiAktion']), factories: new Set() }],
   [
-    '@/server/fibu/aktion',
-    { wrappers: new Set(['fibuKanzleiAktion', 'fibuPortalAktion']), factories: new Set() },
+    '@/server/fibu/portal-aktion',
+    { wrappers: new Set(['fibuPortalAktion']), factories: new Set() },
   ],
 ]);
 
@@ -534,9 +535,10 @@ describe('Server-Action-Stil (K-02)', () => {
   it('erkennt die fibu-Bausteine nur aus dem kanonischen Modul (F6)', () => {
     const source = parseFixture(`
       'use server';
-      import { fibuKanzleiAktion, fibuPortalAktion as portal } from '@/server/fibu/aktion';
+      import { fibuKanzleiAktion } from '@/server/fibu/aktion';
+      import { fibuPortalAktion as portal } from '@/server/fibu/portal-aktion';
       import { fibuKanzleiAktion as fremd } from './eigene-aktion';
-      import type { fibuPortalAktion } from '@/server/fibu/aktion';
+      import type { fibuPortalAktion } from '@/server/fibu/portal-aktion';
       async function rahmen(spec) { return portal(spec); }
       export async function kanzlei(mandantId) { return fibuKanzleiAktion({ mandantId, aufruf }); }
       export async function viaRahmen() { return rahmen({ aufruf }); }

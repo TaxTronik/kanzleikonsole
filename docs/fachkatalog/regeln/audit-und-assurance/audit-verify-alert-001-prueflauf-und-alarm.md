@@ -43,6 +43,7 @@ code_refs:
   - .forgejo/workflows/ci.yml
   - apps/web/src/app/audit-verify/[token]/page.tsx
   - apps/web/src/app/audit-verify/[token]/observed-tips.ts
+  - apps/web/src/server/audit-access/chain-service.ts
   - apps/web/src/server/audit-access/full-verify.ts
 test_refs:
   - apps/worker/src/jobs/__tests__/audit-verify-check.test.ts
@@ -162,8 +163,7 @@ ihn; die App-Rolle darf ihn lesen, aber nicht anlegen, ändern oder löschen.
 Jede Checkpoint-Zeile trägt eine HMAC-SHA256-Prüfsumme über alle Felder
 einschließlich Kanzlei-Tenant, Art, Positionen, Hashes, Zähler, Befunde und
 Zeitstempel. Der Schlüssel wird per HKDF mit eigenem Info-Label aus dem
-vorhandenen Worker-Geheimnis abgeleitet (`SECRET_BOX_KEY`, ohne dieses
-`AUTH_SECRET`). Jeder Lauf prüft vor der Verwendung Prüfsumme und Zeitstempel
+Worker-Geheimnis `SECRET_BOX_KEY` abgeleitet, nicht aus `AUTH_SECRET`. Jeder Lauf prüft vor der Verwendung Prüfsumme und Zeitstempel
 und gleicht den Checkpoint mit der gespeicherten Kette ab. Ein nicht
 authentischer, abweichender oder von der Vollprüfung nicht bestätigter
 Checkpoint macht den Lauf als Policy-Verstoß negativ und wird verworfen; ohne
@@ -235,7 +235,8 @@ Warnungen an aktive ADMIN/PARTNER laufen über den gemeinsamen Worker-Pfad
 Art und Ressource enthält die Bruchstelle als Ressourcen-ID. Eine ungelesene
 Warnung mit demselben Schlüssel wird aktualisiert, sonst neu angelegt; der
 Ressourcenlink einer bestehenden Warnung wird nie umgeschrieben.
-`actions.ts` startet manuelle Läufe und dokumentiert Recovery-Checkpoints als
+`actions.ts` startet manuelle Läufe mit den Trust-Roots des konfigurierten
+Zeitstempeldienstes (`chain-service.ts`, nur im Personalteil geladen) und dokumentiert Recovery-Checkpoints als
 eigene Audit-Aktionen.
 
 Die Prüfung läuft in Abschnitten von höchstens 5.000 Einträgen beziehungsweise
@@ -353,7 +354,7 @@ Datenbank besitzt, kann authentische, aber falsche Checkpoints schreiben und
 damit Befunde in bereits geprüfter Historie bis zu einer Prüfung ohne
 Checkpoint verbergen; der Abgleich mit der gespeicherten Kette und die
 Ablehnung zukünftiger Zeitstempel begrenzen dies nur. Ein Wechsel von
-`SECRET_BOX_KEY` (ohne dieses von `AUTH_SECRET`) macht bestehende Checkpoints
+`SECRET_BOX_KEY` macht bestehende Checkpoints
 einmalig ungültig: Der nächste Lauf meldet sie als nicht authentisch und prüft
 ab Genesis. Ohne das Geheimnis kann ein Owner nur ältere authentische Zeilen
 wieder einspielen. Ein einzeln wieder eingespielter Vollprüfungsstand fällt

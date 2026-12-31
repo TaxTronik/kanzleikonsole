@@ -47,6 +47,7 @@ import { withTenantContext } from '@taxtronik/db/tenant-context';
 import { einzeilig } from '@taxtronik/fibu-contract';
 import { z } from 'zod';
 import type { StaffPermissionName } from '@/lib/staff-permissions';
+import { isUuid } from '@/lib/uuid';
 import { ActionError } from '@/server/actions/action-error';
 import { audit } from '@/server/actions/audit';
 import { hashStaffPassword } from '@/server/auth/staff-password';
@@ -191,8 +192,6 @@ export interface PrueferkontoAnzeige {
   readonly aktiv: boolean;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * Prüferkonten des Tenants zu den IDs einer Freigabenliste (nur Kontoart
  * FIBU_AUDITOR; eine ID ohne solches Konto fehlt in der Antwort).
@@ -202,9 +201,7 @@ export async function prueferkontenLesenTx(
   tenantId: string,
   ids: Iterable<string>,
 ): Promise<Map<string, PrueferkontoAnzeige>> {
-  const gueltig = [
-    ...new Set([...ids].filter((id) => UUID.test(id)).map((id) => id.toLowerCase())),
-  ];
+  const gueltig = [...new Set([...ids].filter((id) => isUuid(id)).map((id) => id.toLowerCase()))];
   if (gueltig.length === 0) return new Map();
   const konten = await tx.staffUser.findMany({
     where: { tenantId, id: { in: gueltig.slice(0, 1000) }, accountKind: 'FIBU_AUDITOR' },

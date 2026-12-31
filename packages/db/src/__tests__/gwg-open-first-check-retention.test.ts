@@ -84,8 +84,8 @@ async function createNeverEstablishedCase(
     data: {
       documentId: document.id,
       versionNo: 1,
-      storageBucket: 'gwg-retention-test',
-      storageKey: `gwg-retention-test/${document.id}`,
+      storageBucket: 'gwg',
+      storageKey: `tenants/${tenantId}/gwg/${document.id}`,
       storageVersionId: `version-${document.id}`,
       sha256: Buffer.alloc(32, status === 'DRAFT' ? 0x41 : 0x42),
       sizeBytes: 1n,
@@ -121,6 +121,7 @@ describeWithDatabase('GwG-Retention nie etablierter offener Erstprüfungen', () 
           fullName: 'GwG Retention Staff',
           passwordHash: 'x',
           active: true,
+          roles: { create: { role: 'ADMIN' } },
         },
       })
     ).id;

@@ -21,7 +21,8 @@
 // noch Rueckfallebene, wenn die Absicht nicht mehr offen ist.
 //
 // Hier gebunden: Tenant-Transaktion (withTenantContext), Vorbereitung mit
-// Schutzstufe (prepareBytesCommitWithTier) und das Journal der Web-App.
+// Schutzstufe (prepareBytesCommitWithTier) und das Journal der Kanzlei. Uploads
+// aus dem Portal: server/documents/portal-upload.ts.
 // =============================================================================
 
 import {

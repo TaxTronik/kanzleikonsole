@@ -22,7 +22,8 @@
 
 import './umgebung';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
-import { prisma, prismaOwner } from '@taxtronik/db';
+import { prisma } from '@taxtronik/db';
+import { prismaOwner } from '@taxtronik/db/owner-client';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { schreibprotokoll, type Schreibprotokoll } from '@taxtronik/db/testing/schreibprotokoll';
 import { fibuDienstZuruecksetzen } from '@/server/fibu/dienst';
@@ -60,7 +61,7 @@ export interface Zugriffsfall<P extends unknown[] = unknown[], V = unknown> {
 }
 
 /** Übliche Abweisungen: kein Zugriff oder, ohne Hinweis auf den Datensatz, nicht gefunden. */
-const ABWEISUNG =
+export const ABWEISUNG =
   /kein(?:en|e)? (?:Zugriff|Berechtigung|Zugang)|nicht (?:gefunden|verfügbar|vorhanden|berechtigt|zugänglich)|Nur ADMIN|Mandant.* (?:fehlt|ungültig)/i;
 
 interface Ausgang {
@@ -69,7 +70,7 @@ interface Ausgang {
   abgewiesen: string | null;
 }
 
-async function ausgang(ruf: () => Promise<unknown>): Promise<Ausgang> {
+export async function ausgang(ruf: () => Promise<unknown>): Promise<Ausgang> {
   let antwort: unknown;
   try {
     antwort = await ruf();
@@ -110,7 +111,7 @@ function ohneMandantenId(angaben: readonly unknown[], mandantId: string): unknow
 }
 
 /** Angestoßene, nicht abgewartete Arbeit (fireAndForget) zu Ende laufen lassen. */
-const nachlauf = async (): Promise<void> => {
+export const nachlauf = async (): Promise<void> => {
   for (let i = 0; i < 3; i++) await new Promise((weiter) => setTimeout(weiter, 5));
 };
 

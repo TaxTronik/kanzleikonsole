@@ -2,12 +2,7 @@
 
 import { z } from 'zod';
 import { datensatzAktion, neuanlageAktion } from '@/server/actions/datensatz-aktion';
-import {
-  ersteMeldung,
-  formDefault,
-  parseActionInput,
-  parseFormData,
-} from '@/server/actions/form-data';
+import { formDefault, parseActionInput, parseFormData } from '@/server/actions/form-data';
 import type { ActionResult } from '@/server/actions/types';
 import {
   legeOrdnerAnTx,
@@ -20,7 +15,7 @@ const StatusEnum = z.enum(['PREPARED', 'WITH_CLIENT', 'RETURNED', 'COMPLETED']);
 
 const CreateSchema = z.object({
   clientId: z.string().uuid(),
-  label: z.string().min(1).max(200),
+  label: z.string().trim().min(1, 'Bitte eine Bezeichnung angeben.').max(200),
   contents: formDefault('', z.string().max(4000).optional().or(z.literal(''))),
   expectedReturnAt: formDefault('', z.iso.date().optional().or(z.literal(''))),
 });
@@ -30,8 +25,7 @@ export async function createBinderAction(
   formData: FormData,
 ): Promise<ActionResult> {
   return neuanlageAktion(PENDELORDNER, {
-    parse: () =>
-      parseFormData(CreateSchema, formData, { absentAsNull: true, errorMessage: ersteMeldung }),
+    parse: () => parseFormData(CreateSchema, formData, { absentAsNull: true }),
     mandant: ({ clientId }) => clientId,
     anlegen: legeOrdnerAnTx,
   });

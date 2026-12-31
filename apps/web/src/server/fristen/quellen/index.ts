@@ -17,7 +17,7 @@ import type { KontrollbuchQuelle } from './typen';
 import { ungeklaerteFristlage } from './ungeklaerte-fristlage';
 import { wiedervorlagen } from './wiedervorlagen';
 
-export type AnyKontrollbuchQuelle = KontrollbuchQuelle<unknown, unknown, unknown>;
+export type AnyKontrollbuchQuelle = KontrollbuchQuelle<{ id: string }, unknown, unknown>;
 
 /** Alle Fristen eines Bescheids. */
 export const BESCHEIDQUELLEN: readonly AnyKontrollbuchQuelle[] = [

@@ -113,7 +113,7 @@ Referenzen; ein staler Browser darf weiterhin keinen aktiven Upload übergehen.
 
 Ein Mandant lädt im offenen Formular eine falsche PDF hoch und klickt
 „Entfernen“. Die Feldreferenz, das Dokument und der Cleanup-Intent werden
-atomar angepasst; anschließend wird die konkrete Storage-Version gelöscht.
+atomar angepasst; danach löscht der Worker die Datei.
 
 ### Grenzfall
 
@@ -127,11 +127,14 @@ Der native Dateiwähler lässt sich mit der Tastatur fokussieren und auslösen.
 Feldname, Hilfetext und Größenlimit sind ihm programmatisch zugeordnet. Der
 Komponententest prüft diese Zuordnung auch für ein Pflichtdateifeld.
 
-Die Portal-Action sperrt die Submission, validiert Feld, Dokument und Version,
-journalisiert den Storage-Cleanup über eine eng gebundene
-SECURITY-DEFINER-Funktion und löscht danach die Dokumentzeile. Bucket und Key
-werden ausschließlich aus persistierten Daten übernommen. Der Orphan-Worker
-schließt fehlgeschlagene physische Deletes später ab.
+Die Portal-Action sperrt die Submission und validiert Feld, Dokument und Version.
+`app.discard_open_form_upload` prüft sie erneut, journalisiert den Storage-Cleanup und löscht
+Dokument und Version in einem Aufruf; ein eigenes Löschrecht an diesen Tabellen hat das Portal
+nicht. Bucket und Key werden ausschließlich aus persistierten Daten übernommen. Der Orphan-Worker
+löscht die Datei. Verwerfen lässt sich ein Upload auch, solange der Worker ihn noch prüft
+(`DOC-UPLOAD-JOURNAL-001`, 30. Dezember 2026, ungeprüfter Entwurf); der Prüflauf findet dann keine
+offene Zeile mehr. Absenden darf der Mandant das Formular schon vor dem Ergebnis; die Kanzlei sieht
+die Datei bis dahin als ungeprüft.
 
 Für neue Vorgänge stammen FILE-Felddefinition und Validierungsgrenzen aus dem
 unveränderlichen Submission-Snapshot (FORM-SCHEMA-SNAPSHOT-001). Legacy-Vorgänge

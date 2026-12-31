@@ -12,6 +12,7 @@
 // Voraussetzung: Dev-Seed (Portal-Kontakt), MailHog für den Magic-Link.
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
+import { portalUrl } from './helpers/adressen';
 import { loginAsMandant } from './helpers/portal-auth';
 
 test.describe('Statuscodes im Portal (K-T14)', () => {
@@ -20,7 +21,7 @@ test.describe('Statuscodes im Portal (K-T14)', () => {
     request,
   }) => {
     await loginAsMandant(page, request);
-    const start = await page.goto('/portal/dashboard');
+    const start = await page.goto(portalUrl('/portal/dashboard'));
     expect(start?.status(), '/portal/dashboard').toBe(200);
 
     const unbekannt = randomUUID();
@@ -29,7 +30,7 @@ test.describe('Statuscodes im Portal (K-T14)', () => {
       `/portal/requests/${unbekannt}`,
       `/portal/inbox/${unbekannt}`,
     ]) {
-      const antwort = await page.goto(pfad);
+      const antwort = await page.goto(portalUrl(pfad));
       expect(antwort?.status(), pfad).toBe(404);
     }
   });

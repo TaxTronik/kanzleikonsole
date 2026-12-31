@@ -6,7 +6,7 @@ const m = vi.hoisted(() => ({ client: vi.fn() }));
 vi.mock('@/server/auth/client-page-access', () => ({
   requireClientPageAccess: async () => ({ user: { tenantId: 't', staffId: 's' } }),
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: async () => undefined }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: async () => undefined }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: (_ctx: unknown, run: (tx: unknown) => unknown) =>
     run({ client: { findUnique: m.client }, taxScheduleConfig: { findMany: async () => [] } }),

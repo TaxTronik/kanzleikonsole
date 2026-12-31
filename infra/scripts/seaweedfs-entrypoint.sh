@@ -6,15 +6,16 @@ set -eu
 # und uebergibt danach an das originale SeaweedFS-Entrypoint, das auf UID 1000
 # droppt. 0400 + Owner 1000 stellt sicher, dass genau dieser Prozess lesen kann.
 #
-# Vier Zugaenge mit eigenen Rechten (Vorlage; ADR 0005, Nachtrag 2026-12-28):
-# web, worker und init heissen "$S3_ACCESS_KEY-<name>", betrieb "$S3_ACCESS_KEY".
+# Fuenf Zugaenge mit eigenen Rechten (Vorlage; ADR 0005, Nachtrag 2026-12-28):
+# web, portal, worker und init heissen "$S3_ACCESS_KEY-<name>", betrieb "$S3_ACCESS_KEY".
 : "${S3_ACCESS_KEY:?S3_ACCESS_KEY fehlt}"
 : "${S3_SECRET_KEY:?S3_SECRET_KEY fehlt}"
 : "${S3_SECRET_KEY_WEB:?S3_SECRET_KEY_WEB fehlt}"
+: "${S3_SECRET_KEY_PORTAL:?S3_SECRET_KEY_PORTAL fehlt}"
 : "${S3_SECRET_KEY_WORKER:?S3_SECRET_KEY_WORKER fehlt}"
 : "${S3_SECRET_KEY_INIT:?S3_SECRET_KEY_INIT fehlt}"
 
-case "$S3_ACCESS_KEY$S3_SECRET_KEY$S3_SECRET_KEY_WEB$S3_SECRET_KEY_WORKER$S3_SECRET_KEY_INIT" in
+case "$S3_ACCESS_KEY$S3_SECRET_KEY$S3_SECRET_KEY_WEB$S3_SECRET_KEY_PORTAL$S3_SECRET_KEY_WORKER$S3_SECRET_KEY_INIT" in
   *[!A-Za-z0-9._-]*)
     echo "FATAL: S3-Credentials enthalten fuer die Runtime-Konfiguration unzulaessige Zeichen." >&2
     exit 1
@@ -29,6 +30,7 @@ sed \
   -e "s|__S3_ACCESS_KEY__|$S3_ACCESS_KEY|g" \
   -e "s|__S3_SECRET_KEY__|$S3_SECRET_KEY|g" \
   -e "s|__S3_SECRET_KEY_WEB__|$S3_SECRET_KEY_WEB|g" \
+  -e "s|__S3_SECRET_KEY_PORTAL__|$S3_SECRET_KEY_PORTAL|g" \
   -e "s|__S3_SECRET_KEY_WORKER__|$S3_SECRET_KEY_WORKER|g" \
   -e "s|__S3_SECRET_KEY_INIT__|$S3_SECRET_KEY_INIT|g" \
   /etc/seaweedfs/s3.template.json > /run/seaweedfs/s3.json

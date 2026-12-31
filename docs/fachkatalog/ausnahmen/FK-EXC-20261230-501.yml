@@ -1,0 +1,14 @@
+id: FK-EXC-20261230-501
+date: '2026-12-30'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/vertrauliche-analyse-db.test.tsx
+rule_ids:
+  - REMINDER-TICKET-001
+  - RISK-CONFIDENTIAL-ANALYSIS-001
+reason: >-
+  Verkettete Nachfragen legt die Anwendung nicht mehr an (REMINDER-TICKET-001). Der Test erzeugt die
+  weitere Aufgabe mit erzeugten Angaben deshalb als Kopie. Die neutralisierten Angaben und ihre Zahl
+  im Protokoll bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/vertrauliche-analyse-db.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

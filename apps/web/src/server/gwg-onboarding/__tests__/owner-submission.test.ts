@@ -74,7 +74,7 @@ describe('öffentliches GwG-Onboarding – PEP-Snapshot', () => {
     const owner = GwgOnboardingOwnerSchema.parse({ ...validOwner, sharePercent: '1000 %' });
     expect(toBeneficialOwnerSnapshot(owner)).toMatchObject({
       ownershipPct: null,
-      notes: 'Anteil: 1000 %',
+      shareNote: 'Anteil: 1000 %',
     });
   });
 
@@ -84,7 +84,7 @@ describe('öffentliches GwG-Onboarding – PEP-Snapshot', () => {
       const owner = GwgOnboardingOwnerSchema.parse({ ...validOwner, sharePercent });
       expect(toBeneficialOwnerSnapshot(owner)).toMatchObject({
         ownershipPct: null,
-        notes: `Anteil: ${sharePercent}`,
+        shareNote: `Anteil: ${sharePercent}`,
       });
     },
   );

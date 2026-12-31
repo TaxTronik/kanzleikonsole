@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF field_id ON public.client_custom_field_value FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('field_id', 'client_custom_field_def');

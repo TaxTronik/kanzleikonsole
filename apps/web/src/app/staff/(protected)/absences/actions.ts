@@ -18,11 +18,26 @@ import type { ActionResult as BaseActionResult } from '@/server/actions/types';
 
 export type ActionResult = BaseActionResult;
 
-const VacationRequestSchema = z.object({
-  startDate: z.string().date(),
-  endDate: z.string().date(),
-  reason: z.string().max(1000).optional().or(z.literal('')),
-});
+/** ISO-Daten ordnen sich als Text wie im Kalender; derselbe Tag ist erlaubt. */
+const endeAbBeginn = ({
+  startDate,
+  endDate,
+}: {
+  startDate: string;
+  endDate?: string | undefined;
+}) => !endDate || endDate >= startDate;
+const AM_ENDDATUM = {
+  path: ['endDate'],
+  error: 'Das Enddatum darf nicht vor dem Beginn liegen.',
+};
+
+const VacationRequestSchema = z
+  .object({
+    startDate: z.string().date(),
+    endDate: z.string().date(),
+    reason: z.string().max(1000).optional().or(z.literal('')),
+  })
+  .refine(endeAbBeginn, AM_ENDDATUM);
 
 export async function createVacationRequestAction(
   _prev: ActionResult | null,
@@ -73,12 +88,14 @@ export async function cancelVacationAction(
   });
 }
 
-const AbsenceSchema = z.object({
-  kind: z.enum(['SICKNESS', 'OTHER']).default('SICKNESS'),
-  startDate: z.string().date(),
-  endDate: z.string().date().optional().or(z.literal('')),
-  notes: z.string().max(1000).optional().or(z.literal('')),
-});
+const AbsenceSchema = z
+  .object({
+    kind: z.enum(['SICKNESS', 'OTHER']).default('SICKNESS'),
+    startDate: z.string().date(),
+    endDate: z.string().date().optional().or(z.literal('')),
+    notes: z.string().max(1000).optional().or(z.literal('')),
+  })
+  .refine(endeAbBeginn, AM_ENDDATUM);
 
 export async function reportAbsenceAction(
   _prev: ActionResult | null,

@@ -1,4 +1,5 @@
-// Fachkatalog: GWG-REVERIFICATION-VALIDITY-001, CLIENT-MANDATE-LIFECYCLE-001, ACCESS-NOTIFICATION-RECIPIENT-001
+// Fachkatalog: GWG-REVERIFICATION-VALIDITY-001, CLIENT-MANDATE-LIFECYCLE-001, ACCESS-NOTIFICATION-RECIPIENT-001,
+// GWG-ACTIVATION-GATE-001
 // =============================================================================
 // gwg-expiry-check gegen PostgreSQL (App-Rolle):
 //
@@ -49,9 +50,12 @@ vi.mock('../../notify', async (importOriginal) => {
   };
 });
 
-import { prisma, prismaOwner } from '@taxtronik/db';
+import { prisma } from '@taxtronik/db';
+import { prismaOwner } from '@taxtronik/db/owner-client';
 import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
+import { sitzung, wartetAufSperre } from '@taxtronik/db/testing/sperren';
+import { lockGwgCheckLifecycleTx } from '@taxtronik/gwg/check-lifecycle';
 import { processors } from './mocks/bullmq';
 import '../gwg-expiry-check';
 
@@ -127,7 +131,7 @@ dbSuite('gwg-expiry-check: Mandatsende und Hinweis der Stufe 3', () => {
     });
     await owner.client.update({
       where: { id: anonymized.client },
-      data: { anonymizedAt: new Date() },
+      data: { allowActive: false, anonymizedAt: new Date() },
     });
     // Offene Vorwarnung aus der Zeit vor dem Mandatsende.
     await owner.notification.create({
@@ -169,6 +173,32 @@ dbSuite('gwg-expiry-check: Mandatsende und Hinweis der Stufe 3', () => {
         select: { kind: true, resourceId: true, readAt: true },
       }),
     ).toEqual([{ kind: 'GWG_EXPIRY_90D', resourceId: ended.check, readAt: expect.any(Date) }]);
+  });
+
+  // GWG-ACTIVATION-GATE-001: Die neue Prüfung hält den Mandanten, der Ablauf die alte Prüfung.
+  it('wartet auf eine zugleich begonnene neue Prüfung, statt sich mit ihr zu verklemmen', async () => {
+    const { tenant, admin } = await tenantWithAdmin('gwg-neue-pruefung');
+    const { client, check } = await clientWithCheck(tenant, admin, 'neu', soon);
+    await letExpire(check);
+
+    let lauf: ReturnType<typeof run> | undefined;
+    await owner.$transaction(
+      async (tx) => {
+        await lockGwgCheckLifecycleTx(tx, { tenantId: tenant, clientId: client });
+        await tx.gwgCheck.create({ data: { tenantId: tenant, clientId: client } });
+        lauf = run(tenant);
+        lauf.catch(() => undefined);
+        await wartetAufSperre(prisma, await sitzung(tx), lauf);
+        await tx.gwgCheck.update({ where: { id: check }, data: { status: 'EXPIRED' } });
+      },
+      { timeout: 15_000 },
+    );
+
+    // Den Status hat die neue Prüfung schon fortgeschrieben; der Lauf meldet nichts mehr.
+    await expect(lauf).resolves.toMatchObject({ stage3: 0 });
+    await expect(owner.client.findUniqueOrThrow({ where: { id: client } })).resolves.toMatchObject({
+      allowActive: false,
+    });
   });
 
   it('übergeht eine vernichtete Prüfung, die ihren Status behalten hat', async () => {

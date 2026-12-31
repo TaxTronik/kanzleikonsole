@@ -34,9 +34,10 @@ implementation:
     gemeldet. Die technische Annahme ist kein Zugangsnachweis; die fachliche
     Freigabe der Fristen fehlt.
     Stand E3 (ungeprüfter Entwurf) – Eine neue Rückfrage der Mandantin in
-    taxone legt je Person der Betreuung einen Auftrag an
-    (Anlass taxone-rueckfrage, ohne Fragetext und Mandantennamen); vor jedem
-    Versand prüft der Worker Thread, Mandat, Person und Zugriff.
+    taxone legt einen Auftrag ohne Empfänger an; der Worker ersetzt ihn durch
+    einen je Person der Betreuung (Anlass taxone-rueckfrage, ohne Fragetext
+    und Mandantennamen) und prüft vor jedem Versand Thread, Mandat, Person
+    und Zugriff.
     Stand E21 (ungeprüfter Entwurf) – Jede Vorlagen-Mail kennt
     {{tenant.name}} als Namen der Instanz (TENANT-DISPLAY-NAME-001);
     Ersatztexte und unveränderte Standardvorlagen grüßen damit statt mit
@@ -59,6 +60,7 @@ sources:
     primary: false
 code_refs:
   - packages/mail/src/outbox.ts
+  - packages/mail/src/outbox-secrets.ts
   - packages/mail/src/outbox-purposes.ts
   - packages/mail/src/outbox-relevance.ts
   - packages/mail/src/outbox-hint.ts
@@ -71,6 +73,7 @@ code_refs:
   - apps/web/src/server/mail/resend-guards.ts
   - apps/web/src/lib/mail-delivery-status.ts
   - packages/db/prisma/migrations/20261006120000_mail_outbox/migration.sql
+  - packages/db/prisma/migrations/20261231360000_wartezeit_virenpruefung/migration.sql
   - packages/db/prisma/migrations/20261007120000_mail_outbox_skipped/migration.sql
   - packages/db/prisma/migrations/20261007120100_mail_outbox_resend/migration.sql
   - apps/worker/src/jobs/mail-outbox-retention.ts
@@ -106,7 +109,9 @@ code_refs:
   - packages/db/prisma/migrations/20261019150200_tcms_mail_templates/migration.sql
   - packages/db/prisma/migrations/20261021150100_tcms_nachricht_zustellung_angenommen/migration.sql
   - apps/web/src/components/tcms/zustellung.tsx
-  - apps/web/src/server/fibu/taxone/benachrichtigung.ts
+  - apps/worker/src/jobs/taxone-rueckfrage.ts
+  - packages/db/prisma/migrations/20261231200200_versandart_betreuung/migration.sql
+  - packages/db/prisma/migrations/20261231200300_rueckfrage_im_portal/migration.sql
   - apps/web/src/server/fibu/taxone/rueckfragen.ts
   - packages/db/prisma/migrations/20261218120000_instanzname_mail_vorlagen/migration.sql
   - packages/mail/src/request-opened.ts
@@ -120,6 +125,8 @@ test_refs:
   - apps/web/src/server/invoicing/__tests__/rechnungsversand-db.test.tsx
   - apps/worker/src/jobs/__tests__/mail-outbox.test.ts
   - apps/worker/src/jobs/__tests__/mail-outbox-db.test.ts
+  - apps/worker/src/jobs/__tests__/taxone-rueckfrage.test.ts
+  - apps/worker/src/jobs/__tests__/taxone-rueckfrage-db.test.ts
   - apps/web/src/server/mail/__tests__/outbox.test.ts
   - apps/web/src/server/mail/__tests__/resend.test.ts
   - apps/web/src/server/mail/__tests__/resend-actions.test.ts
@@ -149,6 +156,7 @@ test_refs:
   - packages/mail/src/__tests__/smtp-verbindungsaufbau.test.ts
   - packages/mail/src/__tests__/smtp-abbruchstufen.test.ts
   - apps/worker/src/jobs/__tests__/mail-outbox-verbindungsaufbau-db.test.ts
+  - apps/worker/src/jobs/__tests__/mail-outbox-virenpruefung-db.test.ts
   - apps/worker/src/jobs/__tests__/mail-outbox-isolation-db.test.ts
   - apps/worker/src/jobs/__tests__/mail-outbox-deliver.test.ts
   - apps/worker/src/jobs/__tests__/tcms-nachrichten-zustellen.test.ts
@@ -156,10 +164,11 @@ test_refs:
   - apps/web/src/server/workflows/__tests__/execute-step.test.ts
   - apps/web/src/server/workflows/__tests__/schritt-ausfuehrung-db.test.ts
   - apps/web/src/app/staff/(protected)/interactions/__tests__/bescheid-rueckfrage-db.test.ts
-  - apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts
   - packages/mail/src/__tests__/dispatch-instanzname.test.ts
   - apps/web/src/server/backup/__tests__/restore-outgoing-db.test.ts
+  - apps/web/src/server/backup/__tests__/restore-anmeldelinks-db.test.ts
   - apps/web/src/server/backup/__tests__/restore-integrity.test.ts
+  - apps/worker/src/jobs/__tests__/angriff-personal-postausgang-db.test.ts
 feature_refs:
   - docs/anwenderdoku/administration.md
   - docs/anwenderdoku/kalender-fristen-bescheide.md
@@ -231,6 +240,7 @@ n8n-Ereignisse ohne Mail und den Posteingang.
 | vor einem Versuch ist der Mandant anonymisiert oder der Anlass entfallen                                                                                     | `SKIPPED` mit Begründung, Inhalt entfernt, kein SMTP-Kontakt, keine Kanzlei-Benachrichtigung                                                                      | keine überholte Mail                                                                           |
 | der Versanddienst nimmt alle Empfänger an                                                                                                                    | `PROVIDER_ACCEPTED`, Inhalt entfernt                                                                                                                              | nur technische Annahme                                                                         |
 | eindeutig gescheitert (Ablehnung, Auftrag nicht vorbereitbar, SMTP-Konfiguration, keine Verbindung zum Mailserver)                                           | erneuter Versuch mit wachsendem Abstand, nach sechs Versuchen `FAILED` und Kanzlei-Hinweis                                                                        | kein Doppelversand möglich                                                                     |
+| die Virenprüfung des Anhangs läuft noch                                                                                                                      | warten, ohne dass ein Versuch zählt; nach 24 Stunden Wartezeit `FAILED` und Kanzlei-Hinweis                                                                       | ein Ausfall des Scanners soll keine Mail verhindern                                            |
 | Ausgang unklar oder begonnener Versuch nach 30 Minuten nicht abgeschlossen                                                                                   | `UNKNOWN` und Kanzlei-Hinweis, kein automatischer Neuversand                                                                                                      | Doppelversandrisiko                                                                            |
 | Auftrag wartete zum Zeitpunkt einer wiederhergestellten Sicherung                                                                                            | `UNKNOWN` und Kanzlei-Hinweis, kein automatischer Neuversand                                                                                                      | nach der Sicherung ging die Mail womöglich hinaus                                              |
 | nur ein Teil der Kontakte angenommen                                                                                                                         | `PARTIAL_FAILURE` und Kanzlei-Hinweis, kein automatischer Neuversand                                                                                              | Doppelversandrisiko                                                                            |
@@ -286,6 +296,8 @@ Nach einer Wiederherstellung aus einer Sicherung ist jeder Auftrag, der damals
 wartete, im Ausgang unklar. Der Restore stellt ihn auf `UNKNOWN`, bevor der Worker
 wieder läuft; der Inhalt bleibt für „Erneut senden“ erhalten, bei Mitteilungen
 des Tax-CMS nicht. Einen begonnenen Versuch (`SENDING`) meldet der Worker wie sonst.
+Wartende Anmeldelinks, auch begonnene, und angeforderte Bestätigungscodes enden als
+`FAILED`; zu Links, die die Kanzlei bestellt hat, entsteht ein Hinweis.
 Vorgänge, die erst nach der Sicherung entstanden, kennt der Bestand nicht mehr.
 (Nachtrag 22. Dezember 2026, ungeprüfter Entwurf.)
 
@@ -328,8 +340,8 @@ bei 409 entfällt). Das Tax-CMS zeigt der Kanzlei den Zustellstatus an
 Freigabe, Beschreibung und Risikoakzeptanz und bietet die Neuadressierung
 an.
 
-**Bedeutung von „zugestellt“ (Produktentscheidung Rey Koxha, 21.10.2026,
-kk-tcms-s11):** „Zugestellt“ im Tax-CMS heißt, dass der Mailserver des
+**Bedeutung von „zugestellt“ (Produktentscheidung Rey Koxha,
+21.10.2026):** „Zugestellt“ im Tax-CMS heißt, dass der Mailserver des
 Anbieters die E-Mail angenommen hat (Auftrag `PROVIDER_ACCEPTED`) bzw. der
 Hinweis an die Kanzleiperson angelegt ist. Mehr ist ohne Zustellbericht nicht
 feststellbar: Ob die Mail im Postfach ankam oder gelesen wurde, sagt es nicht;
@@ -390,7 +402,8 @@ Die Web-App legt Aufträge über `enqueueDirectMailTx` (eine Adresse) oder
 Tenant-Transaktion des Vorgangs an und stößt den Worker nach dem Commit an; ein
 Minutentakt holt verlorene Anstöße nach. Geheime Variablen wie ein
 Einladungslink liegen nur Secret-Box-verschlüsselt und an Kanzlei und Auftrag
-gebunden vor. Die App-Rolle darf Aufträge nur anlegen und lesen; den einzigen
+gebunden vor; solche Aufträge legt nur `enqueueSecretMailTx`
+(`outbox-secrets.ts`) an. Die App-Rolle darf Aufträge nur anlegen und lesen; den einzigen
 Statuswechsel aus der Web-App, „Erneut senden“, kapselt die Funktion
 `app.mail_outbox_resend` im Kanzleikontext. Sie prüft den Zugriff auf den Mandanten
 des Auftrags seit dem 28. Dezember 2026 selbst; ohne Zugriff bleibt er unverändert.
@@ -410,6 +423,21 @@ Versandversuche, deren Eskalation scheitert. Mit dem Endstatus
 werden Empfänger, Variablen, Anhangsverweise und geheime Variablen entfernt,
 außer bei `FAILED` und `UNKNOWN` innerhalb des Neuversandfensters. Status,
 Zähler, Zeitpunkte und Vorgangsverweis bleiben als Metadaten erhalten.
+
+Ungeprüfter Entwurf (29. Dezember 2026): Der Worker liest den Anhang mit Eigentümerrecht.
+Er versendet ihn nur, wenn das Dokument zum Mandanten des Auftrags gehört und weder
+Lohnunterlage, vertrauliches Kanzleidokument, vertrauliche Analyse noch Übergabeakte ist.
+Sonst scheitert der Auftrag vor jedem SMTP-Kontakt.
+
+Ungeprüfter Entwurf (30. Dezember 2026): Für den Anhang gilt dieselbe Bedingung wie für jeden
+Abruf (DOC-UPLOAD-JOURNAL-001): Die Virenprüfung der gebundenen Fassung ist abgeschlossen und
+sauber. Läuft sie noch, etwa weil der Virenscanner ausfällt, wartet der Auftrag bis zu 24 Stunden;
+das zählt nicht als Versuch. Danach endet er als `FAILED`, und der Hinweis an die Kanzlei nennt die
+offene Prüfung. Gezählt wird die Wartezeit, die der Worker eingeplant hat, nicht die Zeit seit dem
+Einreihen: Steht der Server, läuft auch keine Virenprüfung. Hat sie
+die Datei nicht freigegeben, endet er sofort als `FAILED` mit Hinweis. „Erneut senden“ prüft den
+Anhang erneut, wartet nach abgelaufener Frist aber nicht noch einmal. In keinem Fall geht die Mail
+ohne den Anhang hinaus.
 
 Der tägliche Worker `mail-outbox-retention` löscht diese Metadaten ein
 Kalenderjahr nach dem letzten Statuswechsel, gleich berechnet wie die
@@ -469,7 +497,9 @@ protokolliert eine Ablehnung ohne Text, die Fehlerspalte des Auftrags trägt
 nur die festen Texte des Workers, und der Versand eines Workflow-Schritts
 speichert statt des Textes einen festen Vermerk wie „Versand gescheitert
 (Error, EMESSAGE, SMTP 550).“ Ob die Ablehnung eindeutig war, entscheidet
-weiter allein der SMTP-Antwortcode.
+weiter allein der SMTP-Antwortcode. Den Ausgang verbucht der Systemprozess, auch
+wenn der auslösenden Person der Mandant inzwischen gesperrt ist
+(`WORKFLOW-LIFECYCLE-001`, ungeprüfter Entwurf vom 29. Dezember 2026).
 
 Ungeprüfter Entwurf (22. Dezember 2026): Anforderungs- und Formularschritte
 eines Workflows legen im fachlichen Commit denselben Auftrag `request-opened`
@@ -513,9 +543,13 @@ Mandantenzugriff; bei der GwG-Begrüßung der zugeordnete Berufsträger).
 ### Hinweis an die Betreuung zu einer Rückfrage (Nachtrag 18. Dezember 2026, E3)
 
 Ungeprüfter Entwurf (Freigabe E3.1, Prüfbericht `docs/reviews/2026-12-18-fibu-e3-befunde.md`,
-Befund K-T01). Stellt die Mandantin in taxone eine Frage, legt die Konsole nach dem Thread im
-Postfach in einem Systemkontext je Empfänger einen Auftrag `DIRECT` an
-(`server/fibu/taxone/benachrichtigung.ts`): Anlass `taxone-rueckfrage`, Vorgang
+Befund K-T01). Stellt die Mandantin in taxone eine Frage, meldet das Portal nach dem Thread im
+Postfach nur diesen Thread (`app.portal_inbox_question_mail`). Daraus entsteht ein Auftrag
+`CLIENT_STAFF` ohne Empfänger und Inhalt, höchstens einer je selbst gestellter Frage: Personen,
+Rechte und Adressen der Kanzlei erfährt das Portal nicht. Der Zustelllauf ersetzt ihn durch einen
+Auftrag `DIRECT` je Empfänger (`apps/worker/src/jobs/taxone-rueckfrage.ts`). Gibt es keinen, endet
+er mit Vermerk als `NO_RECIPIENT`; scheitert die Verteilung, bleibt er liegen, und der Lauf gilt als
+gescheitert. Die Aufträge je Empfänger: Anlass `taxone-rueckfrage`, Vorgang
 `portal_inbox_thread`, Vorlage `taxone-rueckfrage-betreuung` mit festem Ersatztext, Variablen nur
 Name der Person und Link auf `/staff/clients/<id>/taxone/fragen` (Adresse der Kanzlei), kein
 Fragetext und kein Mandantenname, auch nicht im Betreff. Empfänger bestimmt
@@ -552,8 +586,8 @@ Kenntnisnahme. Terminänderungen und -absagen lösen nur mit ausdrücklicher
 Auswahl eine Mail aus; ein n8n-Ereignis entsteht dafür nicht. Neue Kanzleien
 erhalten die System-Vorlagen der Terminmitteilungen nicht automatisch und
 versenden den Ersatztext. Die 30-Tage-Frist für den Neuversand,
-die einjährige Löschfrist der Metadaten und die Zahl von sechs Versuchen sind
-nicht fachlich freigegeben. Der Löschlauf schreibt keinen Auditnachweis; Zähler
+die einjährige Löschfrist der Metadaten, die Zahl von sechs Versuchen und die
+Wartezeit von 24 Stunden auf die Virenprüfung sind nicht fachlich freigegeben. Der Löschlauf schreibt keinen Auditnachweis; Zähler
 und Stichtag stehen nur im Worker-Log und Job-Ergebnis. Eine
 Rechtsgrundlage, die eine dieser Mails vorschreibt oder ihren Inhalt bestimmt,
 ist im Katalog nicht belegt. Mitteilungen des Tax-CMS haben keine
@@ -638,7 +672,7 @@ gescheiterter Meldung trotz geänderter Kontaktdaten, 409 als erledigt mit
 inhaltsfreiem Log und keine erneute Meldung, „zugestellt“ erst nach
 `PROVIDER_ACCEPTED` (nie bei wartendem Auftrag), jeden anderen Endstatus und
 den fehlenden Auftrag als „unzustellbar“ mit festem Grund, die Nachführung ohne
-erneuten Abruf (kk-tcms-s11), auch hinter mehr als 50 nicht meldbaren Zeilen; `tcms-zustellung-e2e-db.test.ts` dasselbe Ende zu
+erneuten Abruf, auch hinter mehr als 50 nicht meldbaren Zeilen; `tcms-zustellung-e2e-db.test.ts` dasselbe Ende zu
 Ende mit echter Mail-Outbox und lokaler SMTP-Senke (Annahme, Ablehnung bis
 `FAILED`, Verwerfen vor dem Versand), `tcms-db-regeln.test.ts` die CHECKs der
 Zustandsmaschine einzeln,

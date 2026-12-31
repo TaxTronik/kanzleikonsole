@@ -5,7 +5,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/server/logger', () => ({ log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
-vi.mock('../benachrichtigung', () => ({ benachrichtigeBetreuungTx: vi.fn() }));
 vi.mock('@/server/inbox/access', () => ({ assertActivePortalInboxIdentityTx: vi.fn() }));
 vi.mock('@/server/inbox/portal-mutations', () => ({
   addPortalInboxMessageTx: vi.fn(),

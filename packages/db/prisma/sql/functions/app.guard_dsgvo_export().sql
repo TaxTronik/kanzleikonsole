@@ -39,10 +39,14 @@ BEGIN
     RAISE EXCEPTION 'dsgvo_export: unzulässiger Statuswechsel % -> %', OLD.status, NEW.status
       USING ERRCODE = 'check_violation';
   END IF;
-  -- Nach dem Ende bleibt nur der Vermerk, dass das überholte Paket gelöscht ist.
+  -- Nach dem Ende bleibt der Vermerk, dass das überholte Paket gelöscht ist. Ein Paket aus der
+  -- Zeit vor `staff-private` zieht einmal dorthin um, mit demselben Schlüssel und Inhalt.
   IF OLD.status IN ('DONE', 'FAILED')
      AND app.festschreibung_abweichungen(
-           to_jsonb(OLD), to_jsonb(NEW), ARRAY['updated_at'],
+           to_jsonb(OLD), to_jsonb(NEW),
+           CASE WHEN OLD.storage_bucket = 'general' AND NEW.storage_bucket = 'staff-private'
+             THEN ARRAY['updated_at', 'storage_bucket', 'storage_version_id']
+             ELSE ARRAY['updated_at'] END,
            CASE WHEN OLD.status = 'DONE' THEN ARRAY['object_deleted_at'] ELSE '{}'::text[] END
          ) <> '{}' THEN
     RAISE EXCEPTION 'dsgvo_export: abgeschlossener Auftrag ist unveränderlich'

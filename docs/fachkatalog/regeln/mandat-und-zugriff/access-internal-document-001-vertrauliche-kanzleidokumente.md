@@ -46,6 +46,8 @@ test_refs:
   - packages/db/src/__tests__/document-internal-confidential.test.ts
   - packages/db/src/__tests__/document-title-search-candidates.test.ts
   - apps/web/src/app/staff/(protected)/documents/__tests__/vertraulich-db.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/acknowledge-access.test.ts
+  - apps/web/src/server/actions/__tests__/doppelter-aufruf-db.test.ts
   - apps/web/src/components/document-explorer/__tests__/confidential-marking.test.tsx
   - apps/web/src/server/documents/__tests__/managed-docs.test.ts
   - apps/e2e/tests/31-vertrauliche-dokumente.spec.ts
@@ -115,7 +117,8 @@ Ordners sehen alle. Löscht jemand einen Ordner mit einem ihm verborgenen Dokume
 rückt es wie der übrige Inhalt eine Ebene nach oben und bleibt verborgen.
 
 Wer ein Dokument vor dem Kennzeichnen heruntergeladen hat, behält seine Kopie. Eine
-frühere Kenntnisnahme bleibt gespeichert.
+frühere Kenntnisnahme bleibt gespeichert. Quittiert jemand ein schon quittiertes
+Dokument, bleiben Zeit und Person der ersten Kenntnisnahme.
 
 ## Beispiele
 
@@ -176,4 +179,5 @@ für die Personen der Kanzleien, Hinweise für Admin, Partner und eine Person oh
 Leitungsrolle. Die Suite der Webanwendung ruft Kenntnisnahme, Kennzeichnen, Upload,
 Liste, beide Suchen, Detailseite, Vorschau, Download, neue Fassung, Löschen,
 Wiederherstellen und Verschieben auf. Der Browsertest geht Ablage, Aufheben und erneutes
-Kennzeichnen mit zwei angemeldeten Personen durch. Sie belegen keine fachliche Freigabe.
+Kennzeichnen mit zwei angemeldeten Personen durch. `doppelter-aufruf-db.test.ts` quittiert
+zweimal nacheinander und gleichzeitig. Sie belegen keine fachliche Freigabe.

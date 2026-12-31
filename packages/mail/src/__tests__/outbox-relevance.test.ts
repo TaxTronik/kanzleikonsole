@@ -3,8 +3,8 @@
 // → versenden; Vorgang erledigt, zurückgezogen oder abgesagt → verwerfen mit
 // Begründung. Die Prüfung setzt den Tenant-Filter selbst.
 // TCMS Stufe 4: Mitteilungen des Tax-CMS fail-closed (Gültigkeitsende,
-// bestätigter Empfänger dieses Mandanten mit unveränderter Adresse). Seit
-// kk-tcms-fix5 heißt „bestätigt“ aktiver Portalzugang nach der gemeinsamen
+// bestätigter Empfänger dieses Mandanten mit unveränderter Adresse).
+// „Bestätigt“ heißt aktiver Portalzugang nach der gemeinsamen
 // Regel @taxtronik/db/portal-zugang (wie bei der Einplanung im Worker).
 // taxone (F6): Hinweis an die Betreuung zur Rückfrage fail-closed (offene
 // Rückfrage, aktives Mandat, Empfänger aktive Person der Kanzlei mit Zugriff).
@@ -508,7 +508,7 @@ describe('Mitteilungen des Tax-CMS (TCMS Stufe 4, fail-closed)', () => {
           wanted: true,
         },
       );
-      // kk-tcms-fix5: gelesen werden genau die Felder der gemeinsamen Regel.
+      // Gelesen werden genau die Felder der gemeinsamen Regel.
       expect(h.findFirst['clientContact']).toHaveBeenCalledWith({
         where: { id: KONTAKT, tenantId: TENANT, clientId: CLIENT },
         select: PORTAL_ZUGANG_SELECT,
@@ -568,7 +568,7 @@ describe('Mitteilungen des Tax-CMS (TCMS Stufe 4, fail-closed)', () => {
       TCMS_KONTAKT({ client: { allowActive: false, anonymizedAt: null, mandateEndedAt: null } }),
       'Das Mandat ist nicht mehr aktiv.',
     ],
-    // kk-tcms-fix5: gemeinsame Regel @taxtronik/db/portal-zugang.
+    // Gemeinsame Regel @taxtronik/db/portal-zugang.
     [
       'Mandant anonymisiert',
       TCMS_KONTAKT({ client: { allowActive: true, anonymizedAt: NOW, mandateEndedAt: null } }),
@@ -595,7 +595,7 @@ describe('Mitteilungen des Tax-CMS (TCMS Stufe 4, fail-closed)', () => {
     ).resolves.toEqual({ wanted: false, reason });
   });
 
-  it('kk-tcms-fix5: verwirft eine Adresse ohne zustellbare Form, auch wenn sie dem Auftrag gleicht', async () => {
+  it('verwirft eine Adresse ohne zustellbare Form, auch wenn sie dem Auftrag gleicht', async () => {
     for (const email of [
       'jana.beispiel@talwind',
       'jana.beispiel@talwind.example\nBcc: x@evil.test',

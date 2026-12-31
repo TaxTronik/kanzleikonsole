@@ -3,14 +3,14 @@
 //
 // Schlussprüfung 2026-12-22: Formulare, die die Seite mit dem gespeicherten Stand neu
 // aufbaut, zeigten ihre Meldung nie. Sie bleibt stehen, der Tastaturfokus geht auf
-// sie über, und beim Abschluss des Mandats bleibt auch der Teilerfolg lesbar. Echte
-// Seiten und Actions gegen PostgreSQL (Rolle taxtronik_app); ersetzt sind Sitzung,
-// next/cache, Router, Navigation und Sitzungswiderruf.
+// sie über. Echte Seiten und Actions gegen PostgreSQL (Rolle taxtronik_app); ersetzt sind
+// Sitzung, next/cache, Router und Navigation.
 import { randomUUID } from 'node:crypto';
 import type { ReactElement } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { probesitzungenAnlegen } from '@taxtronik/db/testing/portalanmeldung';
 import {
   createInboxClient,
   createInboxDbFixture,
@@ -21,7 +21,7 @@ import {
 const h = vi.hoisted(() => {
   // jsdom bringt ein eigenes Uint8Array mit; Prisma prüft Bytes gegen das von Node.
   globalThis.Uint8Array = Object.getPrototypeOf(Buffer) as Uint8ArrayConstructor;
-  return { session: null as unknown, widerruf: vi.fn() };
+  return { session: null as unknown };
 });
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -29,7 +29,6 @@ vi.mock('@/server/logger', () => ({
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: async () => h.session }));
-vi.mock('@/server/auth/revocation', () => ({ revokeAllSessions: h.widerruf }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
 vi.mock('next/navigation', async (original) => ({
   ...(await original<typeof import('next/navigation')>()),
@@ -47,7 +46,8 @@ vi.mock('../common', () => ({
   ClientSelect: () => null,
 }));
 
-import { prisma, prismaOwner as owner } from '@taxtronik/db';
+import { prisma } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import { GwgStructurePanel } from '@/components/mandate-expansion/gwg-structure-panel';
 import { handoverPreparationHash } from '@/server/mandate-expansion/offboarding';
@@ -72,7 +72,6 @@ dbSuite('Erfolgsmeldung nach dem Neuaufbau (PostgreSQL)', () => {
     });
     h.session = staffSessionOf(f.tenantId, f.adminId, 'ADMIN');
   });
-  beforeEach(() => void h.widerruf.mockReset().mockResolvedValue(undefined));
   afterEach(cleanup);
   afterAll(async () => {
     if (f) {
@@ -194,7 +193,7 @@ dbSuite('Erfolgsmeldung nach dem Neuaufbau (PostgreSQL)', () => {
     );
   });
 
-  it('Mandatsabschluss: nennt einen nicht bestätigten Token-Widerruf auch nach dem Neuaufbau', async () => {
+  it('Mandatsabschluss: sperrt das Portal und sagt es auch nach dem Neuaufbau', async () => {
     const { clientId, contactId } = await createInboxClient(owner, f.tenantId, f.adminId);
     await vorbereiten(clientId);
     cleanup();
@@ -213,7 +212,7 @@ dbSuite('Erfolgsmeldung nach dem Neuaufbau (PostgreSQL)', () => {
           create: {
             versionNo: 1,
             storageBucket: 'gobd',
-            storageKey: `tenants/${f.tenantId}/${randomUUID()}.pdf`,
+            storageKey: `tenants/${f.tenantId}/none/${randomUUID()}.pdf`,
             sha256: Buffer.alloc(32, 1),
             sizeBytes: 8n,
             createdById: f.adminId,
@@ -246,18 +245,16 @@ dbSuite('Erfolgsmeldung nach dem Neuaufbau (PostgreSQL)', () => {
         },
       }),
     );
-    h.widerruf.mockRejectedValue(new Error('Redis nicht erreichbar'));
+    await owner.$executeRawUnsafe(probesitzungenAnlegen('$1::uuid'), contactId);
     await speichern(
       'Mandat jetzt beenden und Portal sperren',
       offboarding(clientId),
       [],
       /^Ich habe den gespeicherten Prüfstand/,
     );
-    expect(h.widerruf).toHaveBeenCalledWith('portal', contactId);
+    expect(await owner.portalSession.count({ where: { contactId } })).toBe(0);
     expect(screen.getByText(/^Mandat beendet seit /)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Mandat jetzt beenden/ })).toBeNull();
-    expect(screen.getByRole('alert').textContent).toMatch(
-      /Token-Widerrufe konnten nicht bestätigt werden/,
-    );
+    expect(screen.getByText('Mandat beendet, Portal gesperrt.')).toBeTruthy();
   });
 });

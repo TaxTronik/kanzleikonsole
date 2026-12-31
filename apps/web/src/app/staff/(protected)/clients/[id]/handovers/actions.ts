@@ -22,7 +22,7 @@ const StatusEnum = z.enum(['RECEIVED', 'IN_PROGRESS', 'READY', 'PICKED_UP']);
 
 const CreateSchema = z.object({
   clientId: z.string().uuid(),
-  label: z.string().min(1).max(200),
+  label: z.string().trim().min(1, 'Bitte eine Bezeichnung angeben.').max(200),
   contents: formDefault('', z.string().max(4000).optional().or(z.literal(''))),
 });
 
@@ -30,10 +30,7 @@ export async function createHandoverAction(
   _prev: ActionResult | null,
   formData: FormData,
 ): Promise<ActionResult> {
-  const parsed = parseFormData(CreateSchema, formData, {
-    absentAsNull: true,
-    errorMessage: (issues) => issues[0]?.message ?? 'Validierungsfehler.',
-  });
+  const parsed = parseFormData(CreateSchema, formData, { absentAsNull: true });
   if (!parsed.ok) return parsed;
 
   return withHandoversStaff(
@@ -45,7 +42,7 @@ export async function createHandoverAction(
         data: {
           tenantId,
           clientId: parsed.data.clientId,
-          label: parsed.data.label.trim(),
+          label: parsed.data.label,
           contents: parsed.data.contents?.trim() || null,
           createdByStaff: staffId,
         },

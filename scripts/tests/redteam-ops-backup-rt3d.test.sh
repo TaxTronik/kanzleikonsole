@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Angriffsdurchlauf RT3D (kk-tcms-s11 Punkt 6): Zeitplan und Rotation der
+# Angriffsdurchlauf RT3D: Zeitplan und Rotation der
 # TCMS-Sicherung (scripts/ops/backup.sh). Ausgefuehrte Angriffe, kein Befund:
 #   - tcms_backup_cron_line weist Pfade mit ', %, Zeilenumbruch oder Backslash
 #     ab (Crontab-/Shell-Injektion) und zitiert sonst einfach (Leerzeichen,

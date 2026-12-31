@@ -4,11 +4,12 @@
 // Schritte gesperrter Mandanten, an denen eine Person hängt: Die Meldung bei einem
 // Kreis, die Bereitschaftsanzeige und der Hinweis zu einer wieder geöffneten
 // Vorleistung nennen sie mit Mandant und Ansprechpartnern (Entscheidung der Kanzlei),
-// sonst nichts über sie. Echte Seite und Action gegen PostgreSQL (Rolle
+// sonst nichts über sie; die Meldung beim Ändern des Jahres nennt keinen Namen.
+// Echte Seite und Action gegen PostgreSQL (Rolle
 // taxtronik_app); ersetzt sind Sitzung, next/cache, Router und Navigation.
 import { randomUUID } from 'node:crypto';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
@@ -38,7 +39,8 @@ vi.mock('../common', () => ({
   ExpansionNavigation: () => null,
 }));
 
-import { prisma, prismaOwner as owner, withTenantContext } from '@taxtronik/db';
+import { prisma, withTenantContext } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { resolveClientWarningRecipientsTx } from '@taxtronik/db/client-notification-recipients';
 import {
   dependencyCycleErrorTx,
@@ -244,29 +246,131 @@ dbSuite.each([
     expect(await suche(e, a)).toBeNull();
   });
 
-  it('nimmt eine Verbindung ohne Kreis an und lässt danach das Jahr stehen', async () => {
+  it('nimmt eine Verbindung ohne Kreis an', async () => {
     const a = await schritt('Muster GmbH', 'Jahresabschluss');
     const b = await schritt('Beispiel GmbH', 'Steuererklärung');
-    const c = await schritt('Probe Holding GmbH', 'Beteiligungsertrag', { gesperrt: true });
-    const formular = (werte: Record<string, string>) => {
-      const daten = new FormData();
-      for (const [name, wert] of Object.entries(werte)) daten.set(name, wert);
-      return daten;
-    };
-    expect(await changeDependencyAction(null, formular({ from: a, to: b }))).toMatchObject({
-      ok: true,
-    });
+    const formular = new FormData();
+    formular.set('from', a);
+    formular.set('to', b);
+    expect(await changeDependencyAction(null, formular)).toMatchObject({ ok: true });
     expect(await verbindungen()).toBe(1);
-    // Auch wenn die einzige Verbindung zu einem gesperrten Schritt führt.
-    await owner.workflowDependency.deleteMany({ where: { tenantId } });
-    await kette(c, b);
-    const { instanceId } = await owner.workflowItem.findUniqueOrThrow({ where: { id: b } });
-    expect(
-      await assignWorkflowYearAction(
-        null,
-        formular({ instanceId, year: '2024', expectedYear: '2025' }),
-      ),
-    ).toMatchObject({ ok: false, error: expect.stringContaining('alle Verbindungen') });
+  });
+
+  describe('Jahr eines verbundenen Vorgangs', () => {
+    const ENTFERNEN =
+      'Vor einer Änderung des Jahres alle Verbindungen dieses Workflows ausdrücklich entfernen.';
+    const GESPERRT =
+      ' Mindestens eine führt zu einem Schritt eines Mandanten, den Sie nicht öffnen dürfen. Partner oder Admin können sie sehen und entfernen.';
+    const aendereJahr = async (schrittId: string) => {
+      const { instance } = await owner.workflowItem.findUniqueOrThrow({
+        where: { id: schrittId },
+        include: { instance: true },
+      });
+      const formular = new FormData();
+      formular.set('instanceId', instance.id);
+      formular.set('year', '2024');
+      formular.set('expectedYear', String(instance.assessmentYear));
+      return assignWorkflowYearAction(null, formular);
+    };
+
+    it.each([
+      ['abhängigen Schritt', 'ACTIVE', (eigener: string, c: string) => kette(eigener, c)],
+      ['abhängigen Schritt', 'CANCELLED', (eigener: string, c: string) => kette(eigener, c)],
+      ['vorausgesetzten Schritt', 'ACTIVE', (eigener: string, c: string) => kette(c, eigener)],
+    ] as const)(
+      'nennt den gesperrten %s nicht, und die Leitung kann die Verbindung entfernen (Vorgang dort %s)',
+      async (_art, status, verbinde) => {
+        const eigener = await schritt('Muster GmbH', 'Jahresabschluss');
+        const c = await schritt('Probe Holding GmbH', 'Beteiligungsertrag', {
+          gesperrt: true,
+          zustaendig: [await person('Max Mustermann')],
+        });
+        await verbinde(eigener, c);
+        await owner.workflowInstance.updateMany({
+          where: { items: { some: { id: c } } },
+          data: { status },
+        });
+        expect(await aendereJahr(eigener)).toEqual({ ok: false, error: ENTFERNEN + GESPERRT });
+
+        h.session = staffSessionOf(tenantId, adminId, 'ADMIN');
+        expect((await seite()).container.textContent).toContain('Probe Holding GmbH');
+        const entfernen = screen.getByRole('button', { name: 'Verbindung entfernen' });
+        await act(async () => void fireEvent.click(entfernen));
+        await waitFor(async () => expect(await verbindungen()).toBe(0));
+        h.session = staffSessionOf(tenantId, bearbeiterinId, 'EMPLOYEE');
+        expect(await aendereJahr(eigener)).toMatchObject({ ok: true });
+      },
+    );
+
+    it.each([
+      ['hängt', (eigener: string, c: string) => kette(c, eigener)],
+      ['Von', (eigener: string, c: string) => kette(eigener, c)],
+    ] as const)(
+      'hält ein anonymisierter Mandant nicht für immer fest: Die Leitung entfernt die Verbindung (%s …)',
+      async (richtung, verbinde) => {
+        const eigener = await schritt('Muster GmbH', 'Jahresabschluss');
+        const c = await schritt('Paul Probe', 'Beteiligungsertrag', { gesperrt: true });
+        await verbinde(eigener, c);
+        // Name und Titel bleiben hier stehen: Die Seite darf sie auch dann nicht zeigen.
+        await owner.client.updateMany({
+          where: { tenantId, name: 'Paul Probe' },
+          data: { anonymizedAt: new Date(), allowActive: false },
+        });
+        expect(await aendereJahr(eigener)).toEqual({ ok: false, error: ENTFERNEN + GESPERRT });
+        await seite();
+        expect(screen.queryByRole('button', { name: 'Verbindung entfernen' })).toBeNull();
+        cleanup();
+
+        h.session = staffSessionOf(tenantId, adminId, 'ADMIN');
+        const { container } = await seite();
+        expect(container.textContent).not.toMatch(/Paul Probe|Beteiligungsertrag/);
+        const entfernen = screen.getByRole('button', { name: 'Verbindung entfernen' });
+        expect(entfernen.closest('div')!.textContent).toMatch(
+          richtung === 'hängt'
+            ? /^Muster GmbH · .* · Jahresabschluss hängt von einem Schritt eines anonymisierten Mandanten ab\./
+            : /^Von Muster GmbH · .* · Jahresabschluss hängt ein Schritt eines anonymisierten Mandanten ab\./,
+        );
+        await act(async () => void fireEvent.click(entfernen));
+        await waitFor(async () => expect(await verbindungen()).toBe(0));
+        h.session = staffSessionOf(tenantId, bearbeiterinId, 'EMPLOYEE');
+        expect(await aendereJahr(eigener)).toMatchObject({ ok: true });
+      },
+    );
+
+    it('verweist nur an die Leitung, wenn eine Verbindung gesperrt ist', async () => {
+      const eigener = await schritt('Muster GmbH', 'Jahresabschluss');
+      const offen = await schritt('Beispiel GmbH', 'Steuererklärung');
+      const c = await schritt('Probe Holding GmbH', 'Beteiligungsertrag', { gesperrt: true });
+      await kette(eigener, offen);
+      expect(await aendereJahr(eigener)).toEqual({ ok: false, error: ENTFERNEN });
+      await kette(eigener, c);
+      // Verbirgt die Datenbank auch die Verbindung selbst, zählt sie erst, wenn keine andere bleibt.
+      expect(await aendereJahr(eigener)).toEqual({
+        ok: false,
+        error: grenze ? ENTFERNEN : ENTFERNEN + GESPERRT,
+      });
+    });
+
+    it('sagt zum Vorgang eines gesperrten Mandanten nichts', async () => {
+      const eigener = await schritt('Muster GmbH', 'Jahresabschluss');
+      const c = await schritt('Probe Holding GmbH', 'Beteiligungsertrag', { gesperrt: true });
+      const d = await schritt('Probe KG', 'Feststellung', { gesperrt: true });
+      await kette(eigener, c, d);
+      expect(JSON.stringify(await aendereJahr(c))).not.toMatch(/Verbindung|Probe|Muster/);
+      const uebersicht = (await seite()).container.textContent;
+      expect(uebersicht).toContain('Kein Schritt, den Sie öffnen dürfen, hängt von einer');
+      expect(uebersicht).not.toContain('Probe');
+      const { instanceId } = await owner.workflowItem.findUniqueOrThrow({ where: { id: c } });
+      const verbunden = (actorId: string, actorType: 'STAFF' | 'CLIENT_CONTACT') =>
+        withTenantContext(
+          { tenantId, actorId, actorType },
+          (tx) =>
+            tx.$queryRaw`SELECT app.workflow_instance_linked(${instanceId}::uuid) AS verbunden`,
+        );
+      expect(await verbunden(bearbeiterinId, 'STAFF')).toEqual([{ verbunden: false }]);
+      expect(await verbunden(adminId, 'STAFF')).toEqual([{ verbunden: true }]);
+      expect(await verbunden(adminId, 'CLIENT_CONTACT')).toEqual([{ verbunden: false }]);
+    });
   });
 
   it('nennt nur zugängliche Schritte und die unmittelbare Vorleistung eines solchen', async () => {
@@ -344,6 +448,67 @@ dbSuite.each([
     expect(container.textContent).not.toMatch(/Probe Stiftung|· erledigt/);
     // Zur Auswahl steht der gesperrte Schritt nicht.
     expect(screen.queryByRole('option', { name: /Probe/ })).toBeNull();
+  });
+
+  // Name, Titel und Zuständige bleiben hier stehen: Keine Stelle darf sie danach zeigen.
+  const anonymisieren = (name: string) =>
+    owner.client.updateMany({
+      where: { tenantId, name },
+      data: { anonymizedAt: new Date(), allowActive: false },
+    });
+  const ANGABEN = /Paul Probe|Beteiligungsertrag|Max Mustermann|Ansprechpartner/;
+
+  it.each(['EMPLOYEE', 'ADMIN'] as const)(
+    'sagt zu einem anonymisierten Mandanten nur das, auch nicht den Ansprechpartner (%s)',
+    async (rolle) => {
+      const zustaendig = await person('Max Mustermann');
+      const a = await schritt('Muster GmbH', 'Jahresabschluss');
+      const b = await schritt('Beispiel GmbH', 'Steuererklärung', { bearbeitet: bearbeiterinId });
+      const x = await schritt('Paul Probe', 'Beteiligungsertrag', {
+        gesperrt: true,
+        zustaendig: [zustaendig],
+        bearbeitet: zustaendig,
+      });
+      await kette(a, x, b);
+      await anonymisieren('Paul Probe');
+
+      // Hinweis zur wieder geöffneten Vorleistung; er geht an die Bearbeiterin von b.
+      for (const doneAt of [new Date(), null])
+        await alsPerson(adminId, (tx) =>
+          tx.workflowItem.update({ where: { id: x }, data: { doneAt } }),
+        );
+      const [hinweis] = await alsPerson(bearbeiterinId, (tx) =>
+        readLatestNotificationsTx(tx, bearbeiterinId, 10),
+      );
+      expect(hinweis!.body).toBe(
+        'Wieder geöffnet: Anonymisierter Mandant. Bitte die Bereitschaft der abhängigen Workflows erneut prüfen.',
+      );
+
+      h.session = staffSessionOf(tenantId, rolle === 'ADMIN' ? adminId : bearbeiterinId, rolle);
+      // Meldung bei einem Kreis über ihn, auf derselben Seite wie die Bereitschaftsanzeige.
+      expect(await verbinden(b, a)).toMatch(/und zwar über Anonymisierter Mandant\.$/);
+      const zeilen = [...document.querySelectorAll('p')].map((p) => p.textContent!);
+      expect(zeilen.filter((text) => text.endsWith('nicht einsehbar'))).toEqual([
+        'Anonymisierter Mandant · nicht einsehbar',
+      ]);
+      expect(document.body.innerHTML).not.toMatch(ANGABEN);
+      // Nur die Leitung darf die Akte öffnen und sieht die Verbindung auch von der anderen Seite.
+      expect(screen.queryAllByRole('button', { name: 'Verbindung entfernen' })).toHaveLength(
+        rolle === 'ADMIN' ? 2 : 0,
+      );
+    },
+  );
+
+  it('kommt mit zwei verbundenen anonymisierten Mandanten zurecht', async () => {
+    const x = await schritt('Paul Probe', 'Beteiligungsertrag', { gesperrt: true });
+    const y = await schritt('Otto Probe', 'Zuwendung');
+    await kette(x, y, await schritt('Muster GmbH', 'Jahresabschluss'));
+    for (const name of ['Paul Probe', 'Otto Probe']) await anonymisieren(name);
+    h.session = staffSessionOf(tenantId, adminId, 'ADMIN');
+    expect((await seite()).container.innerHTML).not.toMatch(/Otto Probe|Zuwendung|Ansprechpartner/);
+    expect(document.body.innerHTML).not.toMatch(ANGABEN);
+    // Lösen lässt sich die Verbindung zum eigenen Schritt, nicht die zwischen beiden.
+    expect(screen.getAllByRole('button', { name: 'Verbindung entfernen' })).toHaveLength(1);
   });
 
   it('nennt im Hinweis die wieder geöffnete Vorleistung, nur für die adressierte Person', async () => {

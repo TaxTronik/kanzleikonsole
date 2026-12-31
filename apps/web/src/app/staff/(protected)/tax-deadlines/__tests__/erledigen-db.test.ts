@@ -9,7 +9,6 @@
 import { randomUUID } from 'node:crypto';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
-import { mandantengrenze } from '@taxtronik/db/testing/mandantengrenze';
 
 const h = vi.hoisted(() => ({ session: null as unknown }));
 
@@ -26,7 +25,7 @@ vi.mock('@/server/container', async () => {
   return { evidenceService: new EvidenceService(new LocalTimestampAdapter()) };
 });
 
-import { prismaOwner as owner } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import type { ActionResult } from '@/server/actions/types';
 import {
   markDeadlineDoneAction,
@@ -149,12 +148,7 @@ dbSuite('Erledigen neben Tageslauf und Umplanung', () => {
   });
 });
 
-dbSuite.each([
-  ['heutige Sicht', false],
-  ['gesperrte Mandanten verborgen', true],
-] as const)('Auswahl mit einem unzugänglichen Termin (%s)', (_name, verborgen) => {
-  if (verborgen) mandantengrenze('client', 'client_responsibility', 'tax_deadline');
-
+dbSuite('Auswahl mit einem unzugänglichen Termin', () => {
   let tenantId: string;
   let offen: string;
   let gesperrt: string;
@@ -224,9 +218,7 @@ dbSuite.each([
 
       expect(ergebnis).toMatchObject({
         ok: false,
-        error: verborgen
-          ? 'Nicht alle ausgewählten Termine wurden gefunden. Bitte die Seite neu laden.'
-          : expect.stringContaining('Kein Zugriff'),
+        error: 'Nicht alle ausgewählten Termine wurden gefunden. Bitte die Seite neu laden.',
       });
       for (const id of [eigener, fremder]) {
         expect(await stand(id)).toEqual({ status: 'PLANNED', autoRequestSuppressedAt: null });

@@ -38,7 +38,7 @@ describe('Empfangsbestätigung — RESTRICTED-Gate', () => {
           title: 'Beleg',
           clientId: CLIENT_ID,
         }),
-        update: vi.fn().mockResolvedValue({}),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
     };
     m.withStaff.mockImplementation(async (fn: (arg: unknown, ctx: unknown) => unknown) => {
@@ -59,7 +59,7 @@ describe('Empfangsbestätigung — RESTRICTED-Gate', () => {
     expect(result).toEqual({ ok: true });
     expect(m.assertClientAccessTx).toHaveBeenCalledWith(tx, expect.any(Object), CLIENT_ID);
     expect(m.assertClientAccessTx.mock.invocationCallOrder[0]).toBeLessThan(
-      tx.document.update.mock.invocationCallOrder[0]!,
+      tx.document.updateMany.mock.invocationCallOrder[0]!,
     );
   });
 
@@ -71,7 +71,7 @@ describe('Empfangsbestätigung — RESTRICTED-Gate', () => {
           title: 'Beleg',
           clientId: CLIENT_ID,
         }),
-        update: vi.fn(),
+        updateMany: vi.fn(),
       },
     };
     m.assertClientAccessTx.mockRejectedValueOnce(new Error('Kein Zugriff.'));
@@ -94,7 +94,7 @@ describe('Empfangsbestätigung — RESTRICTED-Gate', () => {
       acknowledged: true,
     });
     expect(result.ok).toBe(false);
-    expect(tx.document.update).not.toHaveBeenCalled();
+    expect(tx.document.updateMany).not.toHaveBeenCalled();
     expect(m.revalidatePath).not.toHaveBeenCalled();
   });
 
@@ -109,7 +109,7 @@ describe('Empfangsbestätigung — RESTRICTED-Gate', () => {
           title: 'Beleg',
           clientId: CLIENT_ID,
         }),
-        update: vi.fn().mockResolvedValue({}),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
     };
     m.withStaff.mockImplementation(async (fn: (arg: unknown, ctx: unknown) => unknown) => ({

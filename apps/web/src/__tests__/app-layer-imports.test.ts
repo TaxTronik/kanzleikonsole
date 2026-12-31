@@ -14,7 +14,7 @@ import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ESLint } from 'eslint';
 import { describe, expect, it } from 'vitest';
-import { APP_LAYER_ALLOWLIST, STAFF_PORTAL_ALLOWLIST } from '../../../../eslint.config.mjs';
+import { APP_LAYER_ALLOWLIST } from '../../../../eslint.config.mjs';
 
 const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 const eslint = new ESLint({ cwd: ROOT });
@@ -110,9 +110,7 @@ describe('Schichtgrenze components/ und server/ → app/', () => {
         portal,
       ),
     ).resolves.toEqual([]);
-    // K-08: keine Ausnahme mehr; die frühere Ausnahmedatei (neue Planung)
-    // bezieht den Plan-Assistenten aus components/bwa und hält die Regel ein.
-    expect(STAFF_PORTAL_ALLOWLIST).toEqual([]);
+    // K-08: Die neue Planung bezieht den Plan-Assistenten aus components/bwa.
     const newPlanPage = 'apps/web/src/app/staff/(protected)/clients/[id]/bwa/plans/new/page.tsx';
     await expect(
       verstoesse(newPlanPage, readFileSync(join(ROOT, newPlanPage), 'utf8')),
@@ -128,7 +126,7 @@ describe('Schichtgrenze components/ und server/ → app/', () => {
   it('hält katalog-gepinnte UI nicht mehr per Ausnahme in app/ und server/ (K-08)', async () => {
     // Früher per Ausnahme erlaubt, weil der Fachkatalog den Pfad festhielt; die
     // Dateien liegen jetzt unter components/ und die Ausnahmen sind entfernt.
-    const ausnahmen = [...APP_LAYER_ALLOWLIST, ...STAFF_PORTAL_ALLOWLIST].flatMap((e) => e.files);
+    const ausnahmen = APP_LAYER_ALLOWLIST.flatMap((e) => e.files);
     for (const file of [
       'apps/web/src/components/quick-request-dialog.tsx',
       'apps/web/src/components/bwa/bwa-dashboard.tsx',
@@ -146,7 +144,7 @@ describe('Schichtgrenze components/ und server/ → app/', () => {
   });
 
   it('führt keine veralteten Ausnahmen', () => {
-    for (const { files, modules } of [...APP_LAYER_ALLOWLIST, ...STAFF_PORTAL_ALLOWLIST]) {
+    for (const { files, modules } of APP_LAYER_ALLOWLIST) {
       const quellen = files.map((file) => readFileSync(join(ROOT, file), 'utf8'));
       for (const modul of modules) {
         // Jedes erlaubte Modul wird von mindestens einer Datei des Eintrags genutzt …

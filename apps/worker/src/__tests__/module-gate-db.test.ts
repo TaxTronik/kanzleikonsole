@@ -22,8 +22,8 @@ import {
   type Owner,
 } from './app-role-db';
 
-vi.mock('@taxtronik/db', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@taxtronik/db')>();
+vi.mock('@taxtronik/db/owner-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@taxtronik/db/owner-client')>();
   const { guardOwnerClient } = await import('./app-role-db');
   return { ...actual, prismaOwner: guardOwnerClient(actual.prismaOwner, []) };
 });
@@ -42,7 +42,11 @@ dbSuite('S-01 module gate via the app role', () => {
   let tenantC = '';
 
   beforeAll(async () => {
-    owner = (await vi.importActual<typeof import('@taxtronik/db')>('@taxtronik/db')).prismaOwner;
+    owner = (
+      await vi.importActual<typeof import('@taxtronik/db/owner-client')>(
+        '@taxtronik/db/owner-client',
+      )
+    ).prismaOwner;
     expect(await assertAppRoleConnection(prisma)).toBe('taxtronik_app');
     tenantA = await createTenantFixture(owner, 'module-gate-a');
     tenantB = await createTenantFixture(owner, 'module-gate-b');

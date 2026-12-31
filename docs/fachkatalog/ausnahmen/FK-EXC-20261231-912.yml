@@ -1,0 +1,15 @@
+id: FK-EXC-20261231-912
+date: '2026-12-31'
+paths:
+  - scripts/ops/compose.sh
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+  - FIBU-DIENST-001
+  - TCMS-DIENST-001
+reason: >-
+  Aufrufe mit einem Teil der Compose-Dateien unterdrücken die Meldung über verwaiste Container, die
+  zum Entfernen der laufenden Anwendungen riet. Dienste, Netze, Zugangsdaten und Startbedingungen
+  bleiben unverändert. Den Aufruf prüft scripts/tests/ops-lib.test.sh. Keine fachliche Freigabe.
+tests:
+  - scripts/tests/netztrennung-compose.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

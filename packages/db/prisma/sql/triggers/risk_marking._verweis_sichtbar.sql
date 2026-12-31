@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF analysis_id, reminder_id, verantwortlich_id ON public.risk_marking FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('analysis_id', 'risk_analysis', 'reminder_id', 'client_reminder', 'verantwortlich_id', 'staff_user');

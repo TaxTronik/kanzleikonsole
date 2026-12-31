@@ -6,6 +6,7 @@ import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import { evidenceService } from '@/server/container';
 import { createDocumentWithVersion } from '@/server/documents/upload-helpers';
+import { assertDocumentReleaseTx } from '@/server/gwg/document-release';
 import { readUploadFile } from '@/server/documents/upload-file';
 import {
   JournaledUploadError,
@@ -32,6 +33,7 @@ import { toStornoPosition } from '@/server/invoicing/storno';
 import { claimInvoiceDraftForSend } from '@/server/invoicing/send-claim';
 import { claimInvoicePayment } from '@/server/invoicing/payment-claim';
 import { announceIssuedInvoice, enqueueInvoiceMailsTx } from '@/server/invoicing/sent-mail';
+import { shareInvoiceDocumentTx } from '@/server/invoicing/document-share';
 import { discardNeverSentDraftArchiveTx } from '@/server/invoicing/draft-archive';
 import { lockInvoiceArchiveTx } from '@/server/invoicing/archive-lock';
 import { readModules, type InvoiceMode } from '@/server/settings/modules';
@@ -286,17 +288,8 @@ async function finalizeInvoiceSendTx(
       throw new ActionError('Originalrechnung zum Korrekturbeleg wurde nicht gefunden.');
     }
   }
-  if (updated.documentId) {
-    await tx.document.updateMany({
-      where: { id: updated.documentId, sharedWithClientAt: null },
-      data: { sharedWithClientAt: new Date(), sharedByStaff: opts.staffId },
-    });
-  }
-  if (updated.xrechnungDocumentId) {
-    await tx.document.updateMany({
-      where: { id: updated.xrechnungDocumentId, sharedWithClientAt: null },
-      data: { sharedWithClientAt: new Date(), sharedByStaff: opts.staffId },
-    });
+  for (const documentId of [updated.documentId, updated.xrechnungDocumentId]) {
+    if (documentId) await shareInvoiceDocumentTx(tx, documentId, opts.staffId);
   }
   await evidenceService.record(tx, {
     tenantId: opts.tenantId,
@@ -785,6 +778,8 @@ async function checkExternalInvoiceTx(
   await assertClientAccessTx(tx, session, data.clientId);
   const cli = await tx.client.findUnique({ where: { id: data.clientId }, select: { id: true } });
   if (!cli) throw new ActionError('Mandant nicht gefunden.');
+  // GWG-ACTIVATION-GATE-001: vor dem unlöschbaren Object-Write.
+  await assertDocumentReleaseTx(tx, { clientId: data.clientId, classification: 'GOBD_INVOICE' });
   if (await isInvoiceNumberTakenTx(tx, data.number)) {
     throw new ActionError('Rechnungsnummer bereits vergeben.');
   }

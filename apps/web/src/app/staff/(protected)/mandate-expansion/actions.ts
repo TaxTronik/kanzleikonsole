@@ -4,7 +4,6 @@ import { withStaff, staffAction, type ActionResult } from '@/server/actions/staf
 import { formDefault, formEmpty, formFlag, parseFormData } from '@/server/actions/form-data';
 import { withTenantContext } from '@taxtronik/db';
 import { revalidatePath } from 'next/cache';
-import { revokeAllSessions } from '@/server/auth/revocation';
 import { saveStructureTx, changeDependencyTx } from '@/server/mandate-expansion/service';
 import { prepareOffboardingTx, finishOffboardingTx } from '@/server/mandate-expansion/offboarding';
 import { recordVdbStateTx } from '@/server/mandate-expansion/vdb';
@@ -135,20 +134,8 @@ export async function finishOffboardingAction(
       const result = await withTenantContext(guard.ctx, (tx) =>
         finishOffboardingTx(tx, guard.session, data.id, data.expectedHash),
       );
-      // Persistent mandate-state checks already block every portal request. Redis also invalidates old tokens after any later reopening.
-      const revoked = await Promise.allSettled(
-        result.contactIds.map((id) => revokeAllSessions('portal', id)),
-      );
-      // Auch bei einem unbestätigten Token-Widerruf ist das Mandat beendet: die
-      // Pfade werden vor der Teilerfolgs-Meldung revalidiert.
       revalidatePath('/staff/mandate-expansion/offboarding');
       revalidatePath(`/staff/clients/${result.clientId}`);
-      if (revoked.some((r) => r.status === 'rejected'))
-        return {
-          ok: false,
-          error:
-            'Mandat wurde beendet und Portalzugriff ist gesperrt. Einzelne zusätzliche Token-Widerrufe konnten nicht bestätigt werden; vor Wiederaufnahme administrativ prüfen.',
-        };
     },
   });
 }

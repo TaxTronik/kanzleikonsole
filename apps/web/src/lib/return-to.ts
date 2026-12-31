@@ -1,8 +1,8 @@
 // Rücksprungziel nach der Anmeldung (V-4), eine Regel für Kanzlei und Portal.
-// Eigenes Modul ohne Abhängigkeiten: Proxy, Anmeldeseiten, Actions, Routen und
-// geschützte Seiten prüfen das Ziel hier.
+// Proxy, Anmeldeseiten, Actions, Routen und geschützte Seiten prüfen das Ziel hier.
+import { istInterneAdresse, type Oberflaeche } from '@taxtronik/db/interne-adresse';
 
-export type LoginSurface = 'staff' | 'portal';
+export type LoginSurface = Oberflaeche;
 
 export const DEFAULT_RETURN_TO: Record<LoginSurface, string> = {
   staff: '/staff/dashboard',
@@ -22,14 +22,11 @@ const RESOLVE_BASE = 'https://return-to.invalid';
  * `/staff/..//host` sonst die Oberfläche verließe.
  */
 export function safeReturnTo(surface: LoginSurface, raw: unknown): string {
-  const prefix = `/${surface}/`;
-  if (typeof raw !== 'string' || !raw.startsWith(prefix) || raw.includes('\\')) {
+  if (typeof raw !== 'string' || !raw.startsWith(`/${surface}/`)) {
     return DEFAULT_RETURN_TO[surface];
   }
   // Ein Pfad mit führendem Schrägstrich lässt sich immer auflösen.
-  const url = new URL(raw, RESOLVE_BASE);
-  if (url.origin !== RESOLVE_BASE || !url.pathname.startsWith(prefix)) {
-    return DEFAULT_RETURN_TO[surface];
-  }
-  return `${url.pathname}${url.search}${url.hash}`;
+  const { pathname, search, hash } = new URL(raw, RESOLVE_BASE);
+  const target = `${pathname}${search}${hash}`;
+  return istInterneAdresse(surface, target) ? target : DEFAULT_RETURN_TO[surface];
 }

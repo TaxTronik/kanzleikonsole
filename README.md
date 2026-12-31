@@ -34,7 +34,7 @@ Architektur: [docs/architecture.md](docs/architecture.md).
 | Web/App     | Next.js 16 App Router, React 19, TypeScript                                                    |
 | Auth        | Auth.js v5; Staff mit Passwort + TOTP oder nur FIDO2-Hardwareschlüsseln; Portal mit Magic-Link |
 | Datenbank   | Postgres 18, Prisma, Row-Level Security                                                        |
-| Storage     | SeaweedFS S3-API, Object-Lock, ClamAV-Scan vor Commit                                          |
+| Storage     | SeaweedFS S3-API, Object-Lock, ClamAV-Scan vor der ersten Nutzung                              |
 | Jobs        | BullMQ Worker, Redis                                                                           |
 | Workflows   | BullMQ für Kernkontrollen; n8n optional für Kommunikation/Integrationen                        |
 | Risk / TCMS | optionales on-prem Signal (`/v1/*`, historische `RISK_LAYER_*`-Namen)                          |
@@ -239,6 +239,10 @@ für spätere Deployments:
 # optional getrennt: ./taxtronik config && ./taxtronik deploy
 ```
 
+Beim ersten Mal gehört davor ein Klon auf dem Stand des Release (`git checkout vX.Y.Z`), danach
+unter anderem das Eigentümerkonto von n8n; beides steht in der
+[Erstinstallation](docs/operations/initial-deploy.md).
+
 Der Assistent bietet eine gesunde Standardmethode für bestehende Server mit
 vorhandenem Reverse-Proxy und einen bewusst streng gesperrten 1-Klick-Weg mit
 Traefik/Let's Encrypt für **komplett leere** Linux-/Docker-Maschinen. Er fragt
@@ -272,8 +276,8 @@ Im Normalfall danach:
 
 Mutierende Restores haben bewusst keinen impliziten `DATABASE_URL`-Fallback.
 Ein In-place-Produktionsrestore ist nur über den expliziten
-`--production-target`-Pfad im DR-Runbook möglich; dieser stoppt App, Worker und
-n8n und lässt sie bis zur Prüfung des über `--release-version` gebundenen
+`--production-target`-Pfad im DR-Runbook möglich; dieser stoppt Kanzlei, Portal,
+Worker und n8n und lässt sie bis zur Prüfung des über `--release-version` gebundenen
 Release-Vertrags gestoppt.
 
 ### Builds über Forgejo CI
@@ -334,15 +338,10 @@ externe SeaweedFS-Replikation erforderlich.
 `./taxtronik update` macht bewusst kein `git reset --hard`. Wenn lokale
 Änderungen oder ein nicht-fast-forward Stand existieren, bricht das Kommando ab.
 
-Hinweis zum nächsten Update: Durch die Umstellung der Session-Cookie-Namen auf
-`__Host-`/`__Secure-`-Präfixe werden einmalig alle aktiven Sessions invalidiert
-(Re-Login nötig), und Betreiber mit einer früher kopierten nginx-Config sollten
-dort die duplizierten Security-`add_header`-Zeilen entfernen (siehe
-`infra/nginx/taxtronik.conf.example` — sonst überschreibt nginx die
-token-spezifische `no-referrer`-Referrer-Policy der App). Ebenso die beiden
-Zeilen `proxy_set_header Upgrade` und `proxy_set_header Connection` im Block
-`location /api/`: Sie verwerfen dort `Host` und `X-Forwarded-For`, sodass die
-App vom Client gefälschte Werte erhält.
+**Update von `v0.2.1` oder einem Stand von `main` ohne eigenen Dienst `portal`:** Das
+Mandantenportal wird ein eigener Dienst und braucht eine eigene Domain (`PORTAL_PUBLIC_URL`);
+`SECRET_BOX_KEY` ist Pflicht. Vorarbeit, Reihenfolge und die Folgen vergessener Schritte stehen in
+[Einmaliger Umstieg von v0.2.1](docs/operations/release.md#24-einmaliger-umstieg-von-v021).
 
 Wichtige `.env`-Werte für ein Multi-Domain-Deploy:
 
@@ -359,21 +358,21 @@ NEXTAUTH_URL=https://kanzlei.example.de
 WEBAUTHN_HARDWARE_AAGUID_ALLOWLIST=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
 # Bei jeder Änderung der Hardware-Policy/Allowlist monoton erhöhen
 WEBAUTHN_HARDWARE_POLICY_REVISION=1
+# Pflicht, eigener Host
 PORTAL_PUBLIC_URL=https://mandanten.example.de
-STAFF_COOKIE_DOMAIN=kanzlei.example.de
-PORTAL_COOKIE_DOMAIN=mandanten.example.de
 NEXTAUTH_TRUST_HOST=true
 TRUST_PROXY_REQUIRED=true
 
 POSTGRES_PASSWORD=...
 TAXTRONIK_APP_PASSWORD=...
 AUTH_SECRET=...
+# Pflicht. Bei der Erstinstallation erzeugt, später nie: docs/operations/secret-rotation.md
+SECRET_BOX_KEY=...
 N8N_ENCRYPTION_KEY=...
-N8N_RUNNERS_AUTH_TOKEN=...
 S3_SECRET_KEY=...
-S3_SECRET_KEY_WEB=...
-S3_SECRET_KEY_WORKER=...
-S3_SECRET_KEY_INIT=...
+# Die Zugänge der einzelnen Dienste (TAXTRONIK_*_PASSWORD, PORTAL_AUTH_SECRET,
+# REDIS_PASSWORD*, S3_SECRET_KEY_*, N8N_RUNNERS_AUTH_TOKEN) erzeugt die Operator-CLI;
+# die vollständige Liste steht in .env.example.
 
 # Ausschließlich für die befristete Migration alter /api/n8n/*-Callbacks:
 N8N_LEGACY_CALLBACKS_ENABLED=false
@@ -419,7 +418,8 @@ SMTP_FROM="TaxTronik <noreply@example.de>"
 ```
 
 Mailhog ist ausschließlich Teil des lokalen Dev-Stacks. In Produktion müssen
-`SMTP_HOST`, `SMTP_PORT` und `SMTP_FROM` auf ein echtes SMTP-Relay zeigen;
+`SMTP_HOST`, `SMTP_PORT` und `SMTP_FROM` auf ein echtes SMTP-Relay zeigen, das
+STARTTLS (587) oder SSL/TLS (465) spricht;
 `./taxtronik doctor` blockt `mailhog` sowie `localhost:1025`/`127.0.0.1:1025`.
 
 ### n8n-Integration
@@ -452,7 +452,8 @@ das pro Tenant gespeicherte Outbound-HMAC-Secret sind davon unabhängige
 Zugangsdaten. Die globalen Legacy-Callbacks `/api/n8n/*` liefern standardmäßig
 vor jeder Authentifizierung `404`. Nur für eine befristete Bestandsmigration
 werden sie mit `N8N_LEGACY_CALLBACKS_ENABLED=true` und einem mindestens
-32 Zeichen langen `N8N_HMAC_SECRET` freigeschaltet. Beim
+32 Zeichen langen `N8N_HMAC_SECRET` freigeschaltet. Rechercheergebnisse
+nimmt auch dann nur `/api/integrations/n8n/v1/research-result` an. Beim
 Workflow-Import materialisiert TaxTronik App-Basis, Key-ID und
 Mail-Nicht-Geheimnisse interaktiv; Bearer-, HMAC- und SMTP-Secrets bleiben
 n8n-Credentials. Die App-Basis wird getrennt als **TaxTronik-Adresse aus
@@ -468,19 +469,19 @@ Betrieb und Fehlerdiagnose:
 [Day-2 Operations](docs/operations/day-2-operations.md#n8n).
 
 Reverse Proxy und TLS liegen vor der App. Die Compose-Ports sind auf localhost
-gebunden; der Object-Store bleibt intern. Das nginx-Beispiel enthält den
-Single-Host-Default, Hinweise für `/api/integrations/n8n/v1/*` und
-Legacy-`/api/n8n/*`, den eigenen n8n-UI-VHost und
-ein Staff-/Portal-Split-Setup:
+gebunden; der Object-Store bleibt intern. Kanzlei (Port 3000) und
+Mandantenportal (Port 3001) sind zwei Dienste aus demselben Image und brauchen in
+Produktion je eine eigene Domain. Das nginx-Beispiel enthält beide VHosts,
+Hinweise für `/api/integrations/n8n/v1/*` und Legacy-`/api/n8n/*` und den eigenen
+n8n-UI-VHost:
 [infra/nginx/taxtronik.conf.example](infra/nginx/taxtronik.conf.example)
 
-Für getrennte Staff-/Mandanten-Domains:
-
-- `NEXTAUTH_URL` zeigt auf die Staff-/Kanzlei-URL.
+- `NEXTAUTH_URL` zeigt auf die Kanzlei-URL.
 - `PORTAL_PUBLIC_URL` zeigt auf die Mandantenportal-URL und wird für
-  Mandanten-Magic-Links, PoA- und GwG-Onboarding-Links genutzt.
-- `STAFF_COOKIE_DOMAIN` und `PORTAL_COOKIE_DOMAIN` sind Subdomain-spezifisch,
-  nie die Parent-Domain.
+  Mandanten-Magic-Links, PoA- und GwG-Onboarding-Links genutzt. Gleiche Hosts
+  lehnen `./taxtronik doctor` und der Start ab.
+- `STAFF_COOKIE_DOMAIN` und `PORTAL_COOKIE_DOMAIN` bleiben leer oder nennen genau
+  den eigenen Host, nie die Parent-Domain.
 - n8n ruft neue App-Endpunkte unter `/api/integrations/n8n/v1/*` mit
   tenantgebundenem, scoped Callback-Credential auf; TaxTronik materialisiert
   die intern oder per Proxy erreichbare App-Basis beim Import in die
@@ -543,9 +544,9 @@ Hinweise:
 - RLS-Cross-Tenant-Tests skippen lokal ohne DB-URLs, schlagen in CI aber fehl,
   wenn `DATABASE_URL` oder `DATABASE_APP_URL` fehlt.
 - `pnpm verify:chain` prüft die Audit-Hash-Chain.
-- `pnpm verify:client-access` vergleicht je Person, was die Datenbank zeigt, mit der
-  Zugriffsregel der Anwendung (siehe `docs/operations/day-2-operations.md`,
-  Abschnitt „Zugriff je Person prüfen“).
+- `./taxtronik werkzeug client-access` prüft in einer Installation, ob jede Person genau die
+  vorgesehenen Zeilen sieht, und sagt, was sonst zu tun ist (siehe
+  `docs/operations/day-2-operations.md`, Abschnitt „Zugriff je Person prüfen“).
 - Der CI-Job `restore` fährt einen echten Backup→Restore-Roundtrip
   (`runner --out-file` → `restore --file`) und prüft Zeilenzahlen sowie die
   Audit-Hash-Chain auf der wiederhergestellten DB. Lokal:
@@ -558,7 +559,7 @@ Hinweise:
 
 ```text
 apps/
-  web/       Next.js UI, API-Routen, Server Actions, Backup/Restore
+  web/       Next.js für Kanzlei und Mandantenportal (zwei Prozesse aus einem Image)
   worker/    BullMQ Worker für Reminder, Audit, n8n-Outbox, Backup und Wartung
   e2e/       Playwright-Tests
 
@@ -568,6 +569,9 @@ packages/
   db/          Prisma-Schema, Migrationen, RLS/Tenant-Kontext
   elster/      ERiC-/ELSTER-Integrationsgrenzen und Adapterlogik
   evidence/    Audit-Hash-Chain, Archive, Verify-CLI
+  fibu-client/, tcms-client/  Signierter Transport zu fibu und Tax-CMS
+  fibu-contract/, tcms-contract/, tcms-domain/, taxone-core/, taxone-ui/
+               Vendorte Kopien aus den Repositories der Dienste; Änderungen nur dort
   gwg/         GwG-Regeln mit tx-Signatur (Check-Lebenszyklus, Aufbewahrung, Ablauf) für Web + Worker
   http-utils/  Safe Fetch, SSRF-Guards, Netzwerk-Utilities
   lesedienst/  Auswertung fremder Dateien (XLSX, PDF, DOCX, Mail) als eigener Dienst
@@ -580,6 +584,7 @@ packages/
 
 infra/
   compose/  Docker-Compose Basis, Dev- und App-Overrides
+  clamav/   Konfiguration des Virenscanners
   docker/   Dockerfiles für Web und Worker
   n8n/      Versionierte Workflow-Exports
   nginx/    Reverse-Proxy-Beispiel

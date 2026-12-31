@@ -1,11 +1,11 @@
-// Fachkatalog: MAIL-OUTBOX-001, WORKFLOW-LIFECYCLE-001
+// Fachkatalog: MAIL-OUTBOX-001, WORKFLOW-LIFECYCLE-001, ACCESS-CLIENT-MODE-001
 //
 // Workflow-Schritte anstoßen gegen PostgreSQL mit der App-Rolle: je Schrittart
 // die Zustände „offen“, „angestoßen“, „unklar“ und „erledigt“ samt Übergängen.
 // Mails an Mandanten gehen höchstens einmal hinaus, solange niemand einen
 // erneuten Versand ausdrücklich bestätigt. Ersetzt sind nur SMTP, Worker-Anstoß
 // und n8n.
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import type { AuditEventInput } from '@taxtronik/evidence';
@@ -56,6 +56,13 @@ dbSuite('Workflow-Schritt anstoßen gegen PostgreSQL', () => {
 
   const anstossen = (itemId: string, extra: { resendUncertain?: boolean } = {}) =>
     executeWorkflowStep({ tenantId: f.tenantId, staffId: f.staffId, itemId, ...extra });
+  /** Was die Übergabe an n8n antwortet: Das Ereignis steht in der Outbox. */
+  const uebergeben = async () => {
+    const { id } = await f.owner.n8nOutbox.create({
+      data: { tenantId: f.tenantId, event: 'test', payload: {} },
+    });
+    return { status: 'PENDING', eventId: id };
+  };
   const auftraege = (resourceId: string) =>
     f.owner.mailOutbox.findMany({ where: { tenantId: f.tenantId, resourceId } });
   const alleAuftraege = () => f.owner.mailOutbox.count({ where: { tenantId: f.tenantId } });
@@ -490,6 +497,83 @@ dbSuite('Workflow-Schritt anstoßen gegen PostgreSQL', () => {
     });
   });
 
+  // ACCESS-CLIENT-MODE-001: Über den Zugriff entscheidet das Anstoßen. Entfällt er, während
+  // die Mail oder das Ereignis unterwegs ist, bleibt der Ausgang trotzdem richtig verbucht.
+  describe('Zugriff entfällt während der Ausführung', () => {
+    const alsKollege = (itemId: string) =>
+      executeWorkflowStep({ tenantId: f.tenantId, staffId: f.kollegeId, itemId });
+    const vertraulich = (wert: boolean) =>
+      f.owner.client.update({ where: { id: f.clientId }, data: { vertraulich: wert } });
+    const mail = { subject: 'Unterlagen', bodyMd: 'Bitte einreichen.' };
+    afterEach(() => vertraulich(false));
+
+    it('angenommen: die Mail gilt als versendet, der Schritt als erledigt', async () => {
+      const { id } = await f.schritt('CLIENT_EMAIL', mail);
+      m.sendMail.mockImplementationOnce(() => vertraulich(true));
+
+      await expect(alsKollege(id)).resolves.toEqual({ ok: true, itemMarkedDone: true });
+
+      expect(await empfaenger(id)).toMatchObject([{ claimedAt: null, sentAt: expect.any(Date) }]);
+      expect(await f.item(id)).toMatchObject({
+        doneAt: expect.any(Date),
+        doneByStaff: f.kollegeId,
+      });
+      expect(
+        await f.owner.auditLog.findMany({
+          where: { tenantId: f.tenantId, resourceId: id },
+          select: { action: true, actorType: true, actorId: true },
+        }),
+      ).toEqual([{ action: 'workflow.item.execute', actorType: 'STAFF', actorId: f.kollegeId }]);
+      // Ein neuer Anstoß verlangt den Zugriff wieder.
+      await expect(alsKollege(id)).resolves.toEqual({
+        ok: false,
+        error: 'Workflow-Schritt nicht gefunden.',
+      });
+    });
+
+    it('abgelehnt: nicht als versendet gemeldet, der Schritt ist wieder frei', async () => {
+      const { id } = await f.schritt('CLIENT_EMAIL', mail);
+      m.sendMail.mockImplementationOnce(async () => {
+        await vertraulich(true);
+        throw abgelehnt();
+      });
+
+      await expect(alsKollege(id)).resolves.toEqual({
+        ok: false,
+        error: expect.stringMatching(/^E-Mail an 1 von 1 Adressen nicht angenommen\./),
+      });
+
+      expect(await empfaenger(id)).toMatchObject([
+        { claimedAt: null, sentAt: null, lastError: expect.any(String) },
+      ]);
+      expect(await f.item(id)).toMatchObject({ startedAt: null, doneAt: null });
+    });
+
+    it('n8n: der Ausgang steht am Handoff, der Schritt ist erledigt oder wieder frei', async () => {
+      const { id } = await f.schritt('N8N_TRIGGER', {}, { n8nEvent: 'test' });
+      m.emit.mockImplementationOnce(async () => {
+        await vertraulich(true);
+        return { status: 'WRITE_FAILED', error: 'nicht erreichbar' };
+      });
+      await expect(alsKollege(id)).resolves.toEqual({ ok: false, error: 'nicht erreichbar' });
+      const handoff = () => f.owner.workflowN8nDispatch.findUnique({ where: { itemId: id } });
+      expect(await f.item(id)).toMatchObject({ startedAt: null, doneAt: null });
+      expect(await handoff()).toMatchObject({ attemptCount: 1, lastError: 'nicht erreichbar' });
+
+      await vertraulich(false);
+      m.emit.mockImplementationOnce(async () => {
+        await vertraulich(true);
+        return uebergeben();
+      });
+      await expect(alsKollege(id)).resolves.toEqual({ ok: true, itemMarkedDone: true });
+      expect(await f.item(id)).toMatchObject({
+        doneAt: expect.any(Date),
+        doneByStaff: f.kollegeId,
+      });
+      expect(await handoff()).toMatchObject({ enqueuedAt: expect.any(Date), lastError: null });
+    });
+  });
+
   describe('Aufgabe, Upload und n8n', () => {
     const handoff = (itemId: string) =>
       f.owner.workflowN8nDispatch.findUniqueOrThrow({ where: { itemId } });
@@ -517,7 +601,7 @@ dbSuite('Workflow-Schritt anstoßen gegen PostgreSQL', () => {
       await expect(anstossen(id)).resolves.toMatchObject({ ok: false });
       expect(await f.item(id)).toMatchObject({ startedAt: null, doneAt: null });
 
-      m.emit.mockResolvedValueOnce({ status: 'PENDING', eventId: crypto.randomUUID() });
+      m.emit.mockImplementationOnce(uebergeben);
       await expect(anstossen(id)).resolves.toEqual({ ok: true, itemMarkedDone: true });
       const { id: dispatchId, enqueuedAt } = await handoff(id);
       expect(enqueuedAt).toBeInstanceOf(Date);
@@ -541,7 +625,7 @@ dbSuite('Workflow-Schritt anstoßen gegen PostgreSQL', () => {
         data: { settledStatus: 'SKIPPED', settledAt: new Date() },
       });
 
-      m.emit.mockResolvedValueOnce({ status: 'PENDING', eventId: crypto.randomUUID() });
+      m.emit.mockImplementationOnce(uebergeben);
       await expect(anstossen(id)).resolves.toMatchObject({ ok: true });
       expect(await handoff(id)).toMatchObject({
         settledStatus: null,

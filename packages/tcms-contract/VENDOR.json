@@ -3,16 +3,16 @@
   "quelle": {
     "repo": "tcms",
     "pfad": "packages/contract/src",
-    "commit": "07b3cae44197f5158767921950a148e3adcefbc9"
+    "commit": "2c7771fc269e844516232543866f551a989cb524"
   },
   "dateien": [
     {
       "pfad": "akteur-jws.ts",
-      "sha256": "e147283b4a01fadd3efd23cb84697075d59f5f1d9ef8abca32730465c26f3ad2"
+      "sha256": "8257c2ce5e6a2407697b93426ec670c4bd20b03bf7f516b1819c0b02efabafd8"
     },
     {
       "pfad": "akteur.ts",
-      "sha256": "8e095a2da35b7523f5885d03cbe17c3ed8fbcce4e51e27ea02a86cca7397e96a"
+      "sha256": "d99a68d577ed219ded03e2c8734b648b5d72495afba63a54cc1e6190587c3315"
     },
     {
       "pfad": "basis.ts",
@@ -52,7 +52,7 @@
     },
     {
       "pfad": "fehler-basis.ts",
-      "sha256": "13d2e8826ccde8213c4b0328194153ad216aaf2a47a97783861ff41a91c1ea6b"
+      "sha256": "884797389e7b683cca4394b10c9bc244a97b1d095d916c8f58aed9c03ff025a9"
     },
     {
       "pfad": "fehler.ts",
@@ -72,7 +72,7 @@
     },
     {
       "pfad": "signatur.ts",
-      "sha256": "52bbe718a65de5cc7de91ae19f72367fafa04836eea23517efbaaf569f440744"
+      "sha256": "4d6394905fe95d42b305a3744f0ac4f7bb084248660fdd69e01a61ad92104d06"
     },
     {
       "pfad": "zeichen.ts",

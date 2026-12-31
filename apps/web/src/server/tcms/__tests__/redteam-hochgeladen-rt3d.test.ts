@@ -1,6 +1,6 @@
 // =============================================================================
-// Angriffsdurchlauf RT3D (kk-tcms-s11 Punkt 5): n8n-Ereignis document.uploaded
-// für Tax-CMS-Uploads. Kein Befund: das Ereignis trägt nur die Schlüssel der
+// Angriffsdurchlauf RT3D: n8n-Ereignis document.uploaded
+// für Tax-CMS-Uploads der Kanzlei. Kein Befund: das Ereignis trägt nur die Schlüssel der
 // Upload-Routen plus die Quelle – nie Titel/Dateiname, Inhalt oder Texte des
 // Tax-CMS – und dedupliziert je Dokument. Dass ein gescheiterter Upload nichts
 // sendet (emit erst nach dem Commit, außerhalb des try/catch), belegt
@@ -31,7 +31,6 @@ describe('RT3D: document.uploaded (Tax-CMS)', () => {
       mandantId: 'm-1',
       dokumentId: 'd-1',
       classification: 'GENERAL',
-      quelle: 'tcms-meldung',
     });
     expect(emit).toHaveBeenCalledTimes(1);
     const [ereignis, payload, opts] = emit.mock.calls[0]!;
@@ -46,7 +45,7 @@ describe('RT3D: document.uploaded (Tax-CMS)', () => {
       documentId: 'd-1',
       classification: 'GENERAL',
       isGobd: false,
-      source: 'tcms-meldung',
+      source: 'tcms-nachweis',
     });
     const text = JSON.stringify({ payload, opts });
     for (const verboten of [
@@ -62,18 +61,5 @@ describe('RT3D: document.uploaded (Tax-CMS)', () => {
     }
     // Dedupe je Dokument (keine Doppel-Ereignisse bei Wiederholung).
     expect(opts).toMatchObject({ tenantId: 't-1', dedupeKey: 'document.uploaded:d-1' });
-  });
-
-  it('die Quelle unterscheidet Nachweis und Meldung', async () => {
-    emit.mockClear();
-    await tcmsDokumentHochgeladen({
-      tenantId: 't-1',
-      mandantId: 'm-1',
-      dokumentId: 'd-2',
-      classification: 'GENERAL',
-      quelle: 'tcms-nachweis',
-    });
-    expect(emit.mock.calls[0]![1]).toMatchObject({ source: 'tcms-nachweis' });
-    expect(emit.mock.calls[0]![2]).toMatchObject({ dedupeKey: 'document.uploaded:d-2' });
   });
 });

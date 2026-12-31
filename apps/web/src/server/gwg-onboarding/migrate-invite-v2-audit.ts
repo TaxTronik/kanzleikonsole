@@ -1,8 +1,10 @@
 // Run after the SQL migration and before reopening application writers:
 // pnpm --filter @taxtronik/web exec tsx --env-file-if-exists=../../.env src/server/gwg-onboarding/migrate-invite-v2-audit.ts --apply
 // Without --apply this only reports pending marker counts. No mail is sent.
+// Wählt das ENV-Profil mit der Owner-Verbindung; muss der erste Import bleiben (K-09).
+import '@taxtronik/config/profiles/cli-betrieb';
 import { z } from 'zod';
-import { prismaOwner } from '@/server/db/prisma-owner';
+import { prismaOwner } from '@taxtronik/db/owner-client';
 import { evidenceService } from '@/server/container';
 
 const KEY = 'migration.gwg_invite_v2';

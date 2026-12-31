@@ -1,7 +1,7 @@
 // =============================================================================
 // Mandantengerichteter Mail-Versand aus dem Worker.
 //
-// Pendant zu apps/web/src/server/mail/dispatch.ts + integrations.ts:
+// Pendant zu apps/web/src/server/mail/dispatch.ts und ../n8n/mail-integration.ts:
 // re-exportiert die Versand-Funktionen von @taxtronik/mail. K-10: Logger und
 // Worker-n8n-Emitter registriert der Worker-Eintritt (index.ts) explizit über
 // registerWorkerMailIntegrations() — der Import hat keine Seiteneffekte mehr.

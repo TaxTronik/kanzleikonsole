@@ -14,9 +14,6 @@ vi.mock('@taxtronik/db', () => ({
   withTenantContext: (_ctx: unknown, run: (tx: unknown) => unknown) =>
     run({ request, requestResponse }),
 }));
-vi.mock('@/server/request-creation-options', () => ({
-  readRequestCreationOptionsTx: async () => ({ requestTemplates: [], requestFormTemplates: [] }),
-}));
 vi.mock('@/app/staff/(protected)/clients/[id]/requests/actions', () => ({
   createQuickRequestAction: vi.fn(),
 }));
@@ -76,7 +73,7 @@ describe('Anforderungsliste', () => {
     expect(request.findMany).toHaveBeenLastCalledWith(
       expect.objectContaining({
         skip: 0,
-        where: { client: { responsibilities: { some: { staffId: 'staff' } } } },
+        where: { AND: [{}, { client: { responsibilities: { some: { staffId: 'staff' } } } }] },
       }),
     );
     expect(html).toContain('Keine Anforderungen gefunden.');

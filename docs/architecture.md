@@ -12,7 +12,8 @@ Feature-Stand und Release-Prozess stehen in `README.md`, `FEATURES.md` und
         └───────────────┬────────────────────────────────┘
                         │ HTTPS
         ┌───────────────▼────────────────────────────────┐
-        │  app  (Next.js 16 — UI + API + Server Actions) │
+        │  app     Kanzlei          (Next.js 16)         │
+        │  portal  Mandantenportal  (dasselbe Image)     │
         └─┬──────┬──────┬──────────┬─────────┬───────────┘
           │      │      │          │         │
        Postgres  Redis  SeaweedFS ClamAV    n8n          Risk-Layer
@@ -32,26 +33,38 @@ Feature-Stand und Release-Prozess stehen in `README.md`, `FEATURES.md` und
         │  - Infrastruktur-Health und Ops-Alarme         │
         └────────────────────────────────────────────────┘
 
-        (Virus-Scan läuft SYNCHRON beim Upload-Commit in der App —
+        (Virus-Scan läuft SYNCHRON beim Upload-Commit in Kanzlei und Portal —
         packages/storage — nicht als Worker-Job.)
 ```
+
+### Kanzlei und Portal
+
+Kanzlei (`app`) und Mandantenportal (`portal`) sind zwei Prozesse aus einem Image, je
+unter eigener Domain. `TAXTRONIK_PROZESS` wählt die Rolle; Seiten, Routen und
+Server-Actions des anderen Prozesses gibt es nicht. Das Portal hat eine eigene
+Datenbankrolle und eigene Zugänge zu Redis, S3, fibu und Tax-CMS. n8n erreicht es nicht;
+Mail, Zeitstempel und Webhooks erledigt der Worker. Begründung und Grenzen:
+[ADR 0027](adr/0027-portal-eigener-prozess.md); Einrichtung:
+[Kanzlei- und Portaladresse trennen](operations/subdomain-trennung.md).
 
 ### Container-Netze
 
 Der Compose-Stack trennt die Dienste nach dem, was sie erreichen müssen:
 
-| Netz (Docker-Name)                                                 | Mitglieder                                                                       | Zweck                                                                               | Internet |
-| ------------------------------------------------------------------ | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------- |
-| `daten` (`taxtronik-daten`)                                        | `postgres`, `redis`, `seaweedfs`, `app`, `worker`, `migrate`, Werkzeug-Container | Daten der Konsole; Redis und S3-API mit je einem Zugang für App, Worker und Betrieb | nein     |
-| `n8n` (`taxtronik-n8n`)                                            | `n8n`, `postgres`, `app`, `worker`                                               | n8n mit seiner Datenbank, Events und Callbacks                                      | nein     |
-| `dienste` (`taxtronik-dienste`)                                    | `clamav`, `risk-layer`, `eric-bridge`, `app`, `worker`, Werkzeug-Container       | Virenscan, Signal und ELSTER                                                        | nein     |
-| `n8n-runner` (`taxtronik-n8n-runner`)                              | `n8n`, `n8n-runner`                                                              | Code-Nodes                                                                          | nein     |
-| `lesedienst` (`taxtronik-lesedienst`)                              | `lesedienst`, `app`, `worker`                                                    | fremde Dateien auswerten, ohne Zugangsdaten                                         | nein     |
-| `proxy` (`taxtronik-proxy`)                                        | `traefik` bzw. eigener Proxy im Container, `app`, `n8n`                          | öffentlicher Eingang; Weg nach außen für `app` und `n8n`                            | ja       |
-| `worker-ausgang`, `clamav-ausgang`, `eric-ausgang` (`taxtronik-…`) | je ein Dienst                                                                    | Mail, Zeitstempel und Listen; Virensignaturen; ELSTER                               | ja       |
+| Netz (Docker-Name)                                                         | Mitglieder                                                                            | Zweck                                                                                                    | Internet |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | -------- |
+| `daten` (`taxtronik-daten`)                                                | `postgres`, `redis`, `seaweedfs`, `app`, `worker`, `migrate`, Werkzeug-Container      | Daten der Konsole; Redis und S3-API mit je einem Zugang für Kanzlei, Worker und Betrieb                  | nein     |
+| `intern-n8n` (`taxtronik-intern-n8n`)                                      | `n8n`, `postgres`, `app`, `worker`                                                    | n8n mit seiner Datenbank, Events und Callbacks                                                           | nein     |
+| `intern-dienste` (`taxtronik-intern-dienste`)                              | `clamav`, `risk-layer`, `eric-bridge`, `app`, `worker`, Werkzeug-Container            | Virenscan, Signal und ELSTER                                                                             | nein     |
+| `n8n-runner` (`taxtronik-n8n-runner`)                                      | `n8n`, `n8n-runner`                                                                   | Code-Nodes                                                                                               | nein     |
+| `lesedienst` (`taxtronik-lesedienst`)                                      | `lesedienst`, `app`, `worker`                                                         | fremde Dateien auswerten, ohne Zugangsdaten                                                              | nein     |
+| `portal-daten`, `portal-redis`, `portal-lesedienst` (`taxtronik-portal-…`) | `portal` und je `postgres` mit `seaweedfs`, `redis-portal` mit `worker`, `lesedienst` | was das Mandantenportal braucht; Kanzlei, Redis der Kanzlei, ClamAV, Signal und ELSTER erreicht es nicht | nein     |
+| `proxy` (`taxtronik-proxy`)                                                | `traefik` bzw. eigener Proxy im Container, `app`, `n8n`                               | öffentlicher Eingang; Weg nach außen für `app` und `n8n`                                                 | ja       |
+| `portal-proxy` (`taxtronik-portal-proxy`)                                  | `traefik` bzw. eigener Proxy im Container, `portal`                                   | öffentlicher Eingang des Mandantenportals                                                                | ja       |
+| `worker-ausgang`, `clamav-ausgang`, `eric-ausgang` (`taxtronik-…`)         | je ein Dienst                                                                         | Mail, Zeitstempel und Listen; Virensignaturen; ELSTER                                                    | ja       |
 
 Fremde Dateien wertet nur der `lesedienst` aus, ein eigener Dienst aus dem Worker-Image
-mit einem Prozess je Datei; App und Worker enthalten diese Parser nicht. Begründung und
+mit einem Prozess je Datei; Kanzlei, Portal und Worker enthalten diese Parser nicht. Begründung und
 Grenzen: [ADR 0024](adr/0024-lesedienst-fuer-fremde-dateien.md).
 
 Tax-CMS und fibu bringen eigene Netze mit. Jeder Dienst nennt seine Netze
@@ -76,11 +89,11 @@ Schritt `tcms-migrate` und eine eigene Datenbank `tcms-db` in zwei internen
 Netzen:
 
 ```
-  app, worker ──tcms-frontend (internal)── tcms-api ──tcms-backend (internal)── tcms-db
-                                                          └── tcms-migrate (einmalig)
+  app, portal, worker ──tcms-frontend (internal)── tcms-api ──tcms-backend (internal)── tcms-db
+                                                                  └── tcms-migrate (einmalig)
 ```
 
-App und Worker erreichen die TCMS-Datenbank nie; jede Anfrage trägt ein
+Kanzlei, Portal und Worker erreichen die TCMS-Datenbank nie; jede Anfrage trägt ein
 Dienst-Token und eine Ed25519-Akteursbestätigung. Die Images sind per Digest an
 den signierten Release-Stand gebunden. Betrieb:
 [docs/operations/tcms-betrieb.md](operations/tcms-betrieb.md).
@@ -88,9 +101,10 @@ den signierten Release-Stand gebunden. Betrieb:
 ## Kern-Prinzipien
 
 1. **Identitätstrennung Mitarbeiter vs Mandant** — zwei separate Tabellen,
-   zwei Auth.js-Instanzen und getrennte Cookie-Namen. Die Cookies verwenden
-   aus Sicherheitsgründen `Path=/`; die jeweilige Auth-Surface liest nur ihren
-   eigenen Cookie. Siehe ADR 0003 und 0010.
+   zwei Auth.js-Instanzen, zwei Prozesse unter eigener Domain mit je eigenem
+   Sitzungsschlüssel und getrennte Cookie-Namen. Die Cookies verwenden aus
+   Sicherheitsgründen `Path=/`; die jeweilige Auth-Surface liest nur ihren
+   eigenen Cookie. Siehe ADR 0003, 0010 und 0027.
 
 2. **Doppelte Verteidigung Mandanten-Trennung** — App-Level-Filter UND
    Postgres-RLS. Siehe ADR 0002.
@@ -162,7 +176,7 @@ Siehe README.md für die vollständige Folder-Übersicht.
 | GoBD Aufbewahrungsfrist                        | `document.retention_until` plus Object-Lock-Retention pro Schutzstufe                                                                                                                                                            |
 | DSGVO Löschung, Auskunft und Zugriffstrennung  | Retention-/Anonymisierungsjobs, Kontakt-Datenexport und RLS-/App-Level-Tenant-Gates; siehe `docs/compliance/dsgvo-konzept.md`                                                                                                    |
 | GwG Identifizierungspflicht                    | `gwg_check`-Tabelle + GwG-Onboarding-Wizard (Selbst-Identifizierung des Mandanten); Transparenzregister-Auszug als Dokumenttyp `TRANSPARENZREGISTER_AUSZUG` manuell ablegbar (kein Excel-Import, kein Registerabruf)             |
-| GwG Risikoanalyse                              | `gwg_risk_score`, regelbasierte Engine, Gewichtungen pro Kanzlei                                                                                                                                                                 |
+| GwG Risikoanalyse                              | `gwg_check` (`risk_score`, `risk_level`), regelbasierte Engine, Gewichtungen pro Kanzlei                                                                                                                                         |
 | GwG Vorgangs-Block                             | DB-Trigger auf `client.allow_active = false` plus App-Guard                                                                                                                                                                      |
 | GwG Vernichtungspflicht (§ 8 Abs. 4)           | Review-Queue `/staff/admin/gwg-retention` für Datei-Belege + DB-Aufzeichnungen, tägliche `GWG_DELETION_DUE`-Notification (siehe `docs/compliance/gwg.md`)                                                                        |
 | Elektronische Vollmachten                      | Magic-Link + E-Mail-Code, explizite Inhaltsbestätigung und gebundener Versand-Snapshot (ADR-0009); keine Produktzusage als AES/QES, qualifizierter Anbieter nicht implementiert                                                  |

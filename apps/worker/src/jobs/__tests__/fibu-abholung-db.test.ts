@@ -38,6 +38,7 @@ import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:c
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, expect, it, vi, type Mock } from 'vitest';
+import { withSystemContext } from '@taxtronik/db/tenant-context';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 vi.mock('../../logger', () => ({
@@ -162,7 +163,13 @@ class FakeFibu {
   private pruefe(req: IncomingMessage, body: Buffer): Record<string, unknown> | null {
     if (req.headers.authorization !== `Bearer ${this.token}`) return null;
     const geprueft = pruefeAkteur(String(req.headers[AKTEUR_HEADER] ?? ''), {
-      schluessel: new Map([['kk-test', this.schluessel.publicKey]]),
+      schluessel: new Map([
+        [
+          'kk-test',
+          { aufrufer: 'kanzlei', arten: ['SYSTEM'], schluessel: this.schluessel.publicKey },
+        ],
+      ]),
+      aufrufer: 'kanzlei',
       jetzt: new Date(),
       anfrage: { methode: req.method ?? '', pfad: req.url ?? '', bodySha256: bodySha256(body) },
     });
@@ -327,9 +334,9 @@ dbSuite('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
   let fortsetzung = new Map<string, string>();
   let gesendet: GesendeteStaende = new Map();
 
-  /** Object Store als Attrappe (Vorbereiten, Schreiben); Journal und Freigabe echt (Owner). */
+  /** Object Store als Attrappe (Vorbereiten, Schreiben); Journal und Freigabe echt. */
   function speicher(): AbholSpeicher {
-    const echt = konsolenSpeicher(prismaOwner, log, async ({ prepared: p }) => {
+    const echt = konsolenSpeicher(withSystemContext, log, async ({ prepared: p }) => {
       if (schreibFehler) throw schreibFehler;
       return {
         targetBucket: p.targetBucket,
@@ -350,7 +357,7 @@ dbSuite('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
         return {
           tier: 'GOBD',
           tenantId: t,
-          targetBucket: 'gobd-test',
+          targetBucket: 'gobd',
           targetKey: `tenants/${t}/gobd/2026/12/${randomUUID()}.bin`,
           sha256: createHash('sha256').update(bytes).digest(),
           sizeBytes: BigInt(bytes.byteLength),

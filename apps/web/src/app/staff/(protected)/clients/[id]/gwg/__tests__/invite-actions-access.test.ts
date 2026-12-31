@@ -17,7 +17,7 @@ const m = vi.hoisted(() => {
     evidenceRecord: vi.fn(),
     revalidatePath: vi.fn(),
     emitN8nEvent: vi.fn(),
-    enqueueDirectMailTx: vi.fn(),
+    enqueueSecretMailTx: vi.fn(),
     kickMailOutboxDelivery: vi.fn(),
   };
 });
@@ -30,9 +30,9 @@ vi.mock('@/server/logger', () => ({
 vi.mock('@taxtronik/db', () => ({ withTenantContext: m.withTenantContext }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.evidenceRecord } }));
 vi.mock('@/server/mail/outbox', () => ({
-  enqueueDirectMailTx: m.enqueueDirectMailTx,
   kickMailOutboxDelivery: m.kickMailOutboxDelivery,
 }));
+vi.mock('@taxtronik/mail/outbox-secrets', () => ({ enqueueSecretMailTx: m.enqueueSecretMailTx }));
 vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: m.emitN8nEvent }));
 vi.mock('@/server/gwg-onboarding/service', () => ({
   generateInviteToken: () => ({ raw: 'raw-token', hash: 'token-hash' }),
@@ -104,7 +104,7 @@ describe('GwG-Einladungen — mandanteninterne Zugriffskontrolle', () => {
     expect(m.assertClientInTenant).not.toHaveBeenCalled();
     expect(m.prepareBinding).not.toHaveBeenCalled();
     expect(tx.gwgOnboardingInvite.create).not.toHaveBeenCalled();
-    expect(m.enqueueDirectMailTx).not.toHaveBeenCalled();
+    expect(m.enqueueSecretMailTx).not.toHaveBeenCalled();
     expect(m.kickMailOutboxDelivery).not.toHaveBeenCalled();
   });
 
@@ -214,7 +214,7 @@ describe('GwG-Einladungen — mandanteninterne Zugriffskontrolle', () => {
       resolveOutbox = resolve;
     });
     m.emitN8nEvent.mockReturnValue(outboxPending);
-    m.enqueueDirectMailTx.mockResolvedValue('outbox-1');
+    m.enqueueSecretMailTx.mockResolvedValue('outbox-1');
     m.prepareBinding.mockResolvedValue({
       ok: true,
       gwgCheckId: null,
@@ -244,7 +244,7 @@ describe('GwG-Einladungen — mandanteninterne Zugriffskontrolle', () => {
     expect(settled).toBe(false);
     // F-08: Der Versandauftrag entsteht in derselben Transaktion wie die
     // Einladung; der Link mit Token steht nur in den geheimen Variablen.
-    expect(m.enqueueDirectMailTx).toHaveBeenCalledWith(
+    expect(m.enqueueSecretMailTx).toHaveBeenCalledWith(
       tx,
       {
         tenantId: 'tenant-1',
@@ -265,7 +265,7 @@ describe('GwG-Einladungen — mandanteninterne Zugriffskontrolle', () => {
         secretVars: { link: 'https://portal.example.test/gwg-onboarding?token=raw-token' },
       }),
     );
-    expect(m.enqueueDirectMailTx.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(m.enqueueSecretMailTx.mock.invocationCallOrder[0]).toBeLessThan(
       m.emitN8nEvent.mock.invocationCallOrder[0]!,
     );
 

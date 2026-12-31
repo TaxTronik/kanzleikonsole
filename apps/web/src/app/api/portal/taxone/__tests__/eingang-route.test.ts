@@ -135,7 +135,6 @@ beforeEach(() => {
   m.annehmen.mockResolvedValue({
     angenommen: ['rechnung.pdf'],
     abgewiesen: [],
-    nichtBeauftragt: [],
     kontoauszug: false,
   });
 });
@@ -158,7 +157,7 @@ describe('POST /api/portal/taxone/[mandantId]/eingang', () => {
     expect(status).toBe(202);
     expect(body).toEqual({
       ok: false,
-      error: expect.stringContaining('ist angekommen. Die Auswertung läuft noch'),
+      error: expect.stringContaining('ist angekommen. Virenprüfung und Auswertung laufen noch'),
     });
   });
 
@@ -166,7 +165,6 @@ describe('POST /api/portal/taxone/[mandantId]/eingang', () => {
     const auszug = {
       angenommen: ['a.csv'],
       abgewiesen: [],
-      nichtBeauftragt: [],
       kontoauszug: true,
     };
     m.annehmen.mockResolvedValue(auszug);
@@ -318,12 +316,11 @@ describe('POST /api/portal/taxone/[mandantId]/eingang', () => {
     m.annehmen.mockResolvedValue({
       angenommen: [],
       abgewiesen: [
-        { fileName: 'virus.pdf', reason: 'Die Prüfung auf Schadsoftware hat angeschlagen.' },
+        { fileName: 'kaputt.pdf', reason: 'Die Datei konnte nicht gespeichert werden.' },
       ],
-      nichtBeauftragt: [],
     });
     const { status, body } = await antwort(await senden(hochladen([pdf()])));
     expect(status).toBe(422);
-    expect(String(body.error)).toContain('„virus.pdf"');
+    expect(String(body.error)).toContain('„kaputt.pdf"');
   });
 });

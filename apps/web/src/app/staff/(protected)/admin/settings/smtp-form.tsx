@@ -257,7 +257,9 @@ export function SmtpForm({ initial, revision, envFallback, defaultTestTo }: Prop
             checked={secure}
             onChange={(e) => setSecure(e.target.checked)}
           />
-          <span>SSL/TLS bei Verbindung (Port 465). Andernfalls STARTTLS opportunistisch.</span>
+          <span>
+            SSL/TLS ab der Verbindung (Port 465). Sonst ist STARTTLS Pflicht, außer auf Port 25.
+          </span>
         </label>
 
         <div className="grid grid-cols-2 gap-3">

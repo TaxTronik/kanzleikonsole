@@ -11,54 +11,38 @@
 // =============================================================================
 
 import { describe, it, expect } from 'vitest';
-import { resolveAppDatasourceUrl } from '../client';
+import { resolveAppDatasourceUrl, type AppDatasourceEnv } from '../app-client';
 
 const APP_URL = 'postgresql://taxtronik_app:pw@db:5432/taxtronik?schema=public';
 const OWNER_URL = 'postgresql://taxtronik:pw@db:5432/taxtronik?schema=public';
 
+/** Umgebung, die auch die Owner-Verbindung kennt; der App-Client darf sie nicht lesen. */
+const mitOwner = (env: AppDatasourceEnv): AppDatasourceEnv =>
+  Object.assign({ DATABASE_URL: OWNER_URL }, env);
+
 describe('resolveAppDatasourceUrl — fail-closed RLS-Backstop', () => {
   it('Produktion ohne DATABASE_APP_URL: wirft (kein Owner-Fallback)', () => {
-    expect(() =>
-      resolveAppDatasourceUrl({ NODE_ENV: 'production', DATABASE_URL: OWNER_URL }),
-    ).toThrow(/DATABASE_APP_URL/);
+    expect(() => resolveAppDatasourceUrl(mitOwner({ NODE_ENV: 'production' }))).toThrow(
+      /DATABASE_APP_URL/,
+    );
   });
 
   it('Produktion ohne beide URLs: wirft ebenfalls', () => {
     expect(() => resolveAppDatasourceUrl({ NODE_ENV: 'production' })).toThrow(/DATABASE_APP_URL/);
   });
 
-  it('Produktion mit DATABASE_APP_URL: nutzt die App-URL, NIE die Owner-URL', () => {
-    const url = resolveAppDatasourceUrl({
-      NODE_ENV: 'production',
-      DATABASE_APP_URL: APP_URL,
-      DATABASE_URL: OWNER_URL,
-    });
-    expect(url).toBe(APP_URL);
-    expect(url).not.toBe(OWNER_URL);
-  });
+  it.each(['development', 'test', undefined])(
+    'NODE_ENV=%s ohne DATABASE_APP_URL: kein Rückfall auf die Owner-URL',
+    (nodeEnv) => {
+      expect(resolveAppDatasourceUrl(mitOwner({ NODE_ENV: nodeEnv }))).toBeUndefined();
+    },
+  );
 
-  it('Entwicklung ohne DATABASE_APP_URL: Owner-Fallback erlaubt (lokaler Komfort)', () => {
-    const url = resolveAppDatasourceUrl({ NODE_ENV: 'development', DATABASE_URL: OWNER_URL });
-    expect(url).toBe(OWNER_URL);
-  });
-
-  it('Test/CI ohne DATABASE_APP_URL: kein Wurf, Fallback auf vorhandene URL', () => {
-    expect(() =>
-      resolveAppDatasourceUrl({ NODE_ENV: 'test', DATABASE_URL: OWNER_URL }),
-    ).not.toThrow();
-  });
-
-  it('Ohne NODE_ENV (undefined): kein Production-Zwang', () => {
-    const url = resolveAppDatasourceUrl({ DATABASE_APP_URL: APP_URL });
-    expect(url).toBe(APP_URL);
-  });
-
-  it('Bevorzugt immer DATABASE_APP_URL vor DATABASE_URL', () => {
-    const url = resolveAppDatasourceUrl({
-      NODE_ENV: 'development',
-      DATABASE_APP_URL: APP_URL,
-      DATABASE_URL: OWNER_URL,
-    });
-    expect(url).toBe(APP_URL);
-  });
+  it.each(['production', 'development', 'test', undefined])(
+    'NODE_ENV=%s mit beiden URLs: nutzt die App-URL',
+    (nodeEnv) => {
+      const env = mitOwner({ NODE_ENV: nodeEnv, DATABASE_APP_URL: APP_URL });
+      expect(resolveAppDatasourceUrl(env)).toBe(APP_URL);
+    },
+  );
 });

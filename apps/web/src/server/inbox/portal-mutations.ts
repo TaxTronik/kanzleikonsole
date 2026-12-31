@@ -68,7 +68,7 @@ async function consumeUploadBatchTx(
 
   const locked = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT "id"
-      FROM "portal_inbox_upload_batch"
+      FROM public.portal_inbox_upload_batch
      WHERE "id" = ${input.batchId}::uuid
        AND "tenant_id" = ${actor.tenantId}::uuid
        AND "client_id" = ${actor.clientId}::uuid
@@ -99,9 +99,7 @@ async function consumeUploadBatchTx(
           mimeType: true,
           originalName: true,
           position: true,
-          messageId: true,
           scanStatus: true,
-          decision: true,
         },
       },
     },
@@ -114,43 +112,32 @@ async function consumeUploadBatchTx(
   if (total > BigInt(INBOX_MAX_TOTAL_BYTES)) {
     throw new ActionError('Der Uploadentwurf überschreitet die Gesamtgröße.');
   }
-  if (
-    batch.attachments.some(
-      (item) =>
-        item.messageId !== null ||
-        item.scanStatus !== 'CLEAN' ||
-        item.decision !== 'PENDING_REVIEW',
-    )
-  ) {
-    throw new ActionError('Mindestens eine Anlage ist noch nicht sicher übertragbar.');
+  // Die Nachricht geht auch während der Virenprüfung ab; bis zum Ergebnis ist die Datei gesperrt.
+  const blocked = batch.attachments.find((item) => item.scanStatus === 'BLOCKED');
+  if (blocked) {
+    throw new ActionError(
+      `„${blocked.originalName}“ hat die Virenprüfung nicht bestanden. Bitte wählen Sie die Dateien ohne sie neu aus.`,
+      'CONFLICT',
+    );
   }
 
   const bound = await tx.portalInboxAttachment.updateMany({
-    where: {
-      batchId: batch.id,
-      tenantId: actor.tenantId,
-      clientId: actor.clientId,
-      messageId: null,
-      scanStatus: 'CLEAN',
-      decision: 'PENDING_REVIEW',
-    },
+    where: { id: { in: batch.attachments.map(({ id }) => id) }, messageId: null },
     data: { messageId: input.messageId },
   });
   if (bound.count !== batch.attachments.length) {
     throw new ActionError('Der Uploadentwurf wurde gleichzeitig geändert.');
   }
 
-  const consumed = await tx.portalInboxUploadBatch.updateMany({
-    where: { id: batch.id, status: 'OPEN' },
+  await tx.portalInboxUploadBatch.update({
+    where: { id: batch.id },
     data: {
       status: 'CONSUMED',
       consumedAt: new Date(),
       manifestSha256: prismaBytes(manifestHash(batch.attachments)),
     },
+    select: { id: true },
   });
-  if (consumed.count !== 1) {
-    throw new ActionError('Der Uploadentwurf wurde bereits verwendet.');
-  }
   return batch.attachments.length;
 }
 
@@ -246,32 +233,24 @@ async function recordSubmissionBindingTx(
   });
 }
 
-async function lockClientMutationTx(
-  tx: TxClient,
-  actor: PortalInboxActor,
-  clientMutationId: string,
-): Promise<void> {
-  // Serialisiert echte Parallel-Doppelclicks vor dem Idempotenz-Lookup. Ohne
-  // diesen Lock könnte der zweite Request erst am Unique-Constraint scheitern,
-  // statt den bereits gespeicherten Erfolg zuverlässig zurückzugeben.
-  const lockKey = [
-    'portal-inbox-client-mutation',
-    actor.tenantId,
-    actor.clientId,
-    actor.contactId,
-    clientMutationId,
-  ].join(':');
-  await tx.$executeRaw`
-    SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))
+/**
+ * Führt Schreibvorgänge desselben Kontakts nacheinander aus. Bei einem parallelen Doppelklick
+ * liefert der zweite Aufruf so den gespeicherten Erfolg, statt am eindeutigen Schlüssel zu
+ * scheitern; ebenso zählt er die offenen Uploads richtig. Freie Sperren (pg_advisory_*) hat der
+ * Portalprozess nicht: Mit ihnen hielte er die Prüfkette der Kanzlei an.
+ */
+async function lockContactTx(tx: TxClient, actor: PortalInboxActor): Promise<void> {
+  await tx.$queryRaw`
+    SELECT id FROM public.client_contact WHERE id = ${actor.contactId}::uuid FOR NO KEY UPDATE
   `;
 }
 
 /**
  * Macht bei erreichtem Limit Platz für den neuen Entwurf. Nach dem Neuladen
  * kennt die Seite ihren Entwurf nicht mehr; drei verlassene sperrten Anlagen
- * sonst bis zum Ablauf. Verworfen wird der älteste ohne laufenden Upload.
+ * sonst bis zum Ablauf. Verworfen wird der älteste.
  */
-async function discardAbandonedBatchTx(tx: TxClient, actor: PortalInboxActor) {
+async function discardAbandonedBatchTx(tx: TxClient, actor: PortalInboxActor): Promise<void> {
   const open = await tx.portalInboxUploadBatch.findMany({
     where: {
       tenantId: actor.tenantId,
@@ -281,16 +260,10 @@ async function discardAbandonedBatchTx(tx: TxClient, actor: PortalInboxActor) {
       expiresAt: { gt: new Date() },
     },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    select: { id: true, attachments: { where: { scanStatus: 'PENDING' }, select: { id: true } } },
+    select: { id: true },
   });
-  if (open.length < INBOX_MAX_OPEN_BATCHES) return [];
-  const abandoned = open.find((batch) => batch.attachments.length === 0);
-  if (!abandoned) {
-    throw new ActionError(
-      'Es sind bereits drei Uploads offen. Nicht abgesendete Uploads verfallen nach 24 Stunden.',
-    );
-  }
-  return (await discardPortalInboxUploadBatchTx(tx, actor, abandoned.id)).attachments;
+  if (open.length < INBOX_MAX_OPEN_BATCHES) return;
+  await discardPortalInboxUploadBatchTx(tx, actor, open[0]!.id);
 }
 
 export async function createPortalInboxUploadBatchTx(
@@ -299,12 +272,8 @@ export async function createPortalInboxUploadBatchTx(
   input: { purpose: 'NEW_THREAD' | 'REPLY'; targetThreadId?: string | null },
 ) {
   await assertActivePortalInboxIdentityTx(tx, { ...actor, requireUpload: true });
-  await tx.$executeRaw`
-    SELECT pg_advisory_xact_lock(
-      hashtextextended(${'portal-inbox-open-batches:' + actor.contactId}, 0)
-    )
-  `;
-  const discardedAttachments = await discardAbandonedBatchTx(tx, actor);
+  await lockContactTx(tx, actor);
+  await discardAbandonedBatchTx(tx, actor);
 
   const targetThreadId = input.targetThreadId ?? null;
   if (input.purpose === 'NEW_THREAD' && targetThreadId) {
@@ -334,7 +303,7 @@ export async function createPortalInboxUploadBatchTx(
       // Die Frist (24 h) setzt die Datenbank ab Transaktionsbeginn. Eine in der
       // App berechnete läge immer etwas später und scheiterte am Trigger.
     },
-    select: { id: true, expiresAt: true },
+    select: { id: true },
   });
   await evidenceService.record(tx, {
     tenantId: actor.tenantId,
@@ -345,21 +314,24 @@ export async function createPortalInboxUploadBatchTx(
     resourceId: batch.id,
     after: { purpose: input.purpose, targetThreadId },
   });
-  return { ...batch, discardedAttachments };
+  return tx.portalInboxUploadBatch.findUniqueOrThrow({
+    where: { id: batch.id },
+    select: { id: true, expiresAt: true },
+  });
 }
 
 export async function discardPortalInboxUploadBatchTx(
   tx: TxClient,
   actor: PortalInboxActor,
   batchId: string,
-) {
+): Promise<void> {
   await assertActivePortalInboxIdentityTx(tx, { ...actor, requireUpload: true });
   // Unter RLS liefert FOR UPDATE nur Zeilen, die der Kontakt noch ändern darf,
   // hier also nur offene Entwürfe. Kein Treffer heißt deshalb „nicht mehr offen
   // oder nicht vorhanden“; was davon gilt, entscheidet erst das Lesen danach.
   const locked = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT "id"
-      FROM "portal_inbox_upload_batch"
+      FROM public.portal_inbox_upload_batch
      WHERE "id" = ${batchId}::uuid
        AND "tenant_id" = ${actor.tenantId}::uuid
        AND "client_id" = ${actor.clientId}::uuid
@@ -375,36 +347,24 @@ export async function discardPortalInboxUploadBatchTx(
     },
     select: {
       status: true,
-      attachments: {
-        select: {
-          id: true,
-          storageBucket: true,
-          storageKey: true,
-          storageVersionId: true,
-          sha256: true,
-          sizeBytes: true,
-          mimeType: true,
-          scanStatus: true,
-        },
-      },
+      attachments: { select: { id: true } },
     },
   });
   if (!batch) throw new ActionError('Uploadentwurf nicht verfügbar.');
   // Schon verworfen (Wiederholung) oder abgelaufen: Es bleibt nichts zu tun.
   if (batch.status === 'DISCARDED' || batch.status === 'EXPIRED') {
-    return { discarded: false, attachments: [] };
+    return;
   }
   if (batch.status !== 'OPEN' || !locked[0]) {
     throw new ActionError('Der Uploadentwurf wurde bereits verwendet.');
-  }
-  if (batch.attachments.some((attachment) => attachment.scanStatus === 'PENDING')) {
-    throw new ActionError('Ein Upload wird noch abgeschlossen. Bitte versuchen Sie es erneut.');
   }
 
   await tx.portalInboxUploadBatch.update({
     where: { id: batchId },
     data: { status: 'DISCARDED', discardedAt: new Date() },
+    select: { id: true },
   });
+  // Die Dateien verworfener Entwürfe löscht der Worker (portal-inbox-cleanup).
   await evidenceService.record(tx, {
     tenantId: actor.tenantId,
     actorType: 'CLIENT_CONTACT',
@@ -414,7 +374,6 @@ export async function discardPortalInboxUploadBatchTx(
     resourceId: batchId,
     after: { attachmentCount: batch.attachments.length },
   });
-  return { discarded: true, attachments: batch.attachments };
 }
 
 export async function createPortalInboxThreadTx(
@@ -434,7 +393,7 @@ export async function createPortalInboxThreadTx(
   },
 ) {
   await assertActivePortalInboxIdentityTx(tx, { ...actor, requireUpload: Boolean(input.batchId) });
-  await lockClientMutationTx(tx, actor, input.clientMutationId);
+  await lockContactTx(tx, actor);
   const existing = await findIdempotentClientMessageTx(tx, actor, input.clientMutationId);
   if (existing) {
     if (
@@ -474,7 +433,7 @@ export async function createPortalInboxThreadTx(
       body: input.body,
       clientMutationId: input.clientMutationId,
     },
-    select: { id: true, createdAt: true },
+    select: { id: true },
   });
   const attachmentCount = await consumeUploadBatchTx(tx, actor, {
     batchId: input.batchId,
@@ -485,7 +444,7 @@ export async function createPortalInboxThreadTx(
   // Der AFTER-INSERT-Trigger projiziert Zeit und Aufmerksamkeit atomar aus
   // der unveränderlichen Nachricht. Portal-Kontakte erhalten bewusst keine
   // allgemeine UPDATE-Policy auf Thread-Metadaten.
-  await advancePortalInboxReadTx(tx, actor, thread.id, message.createdAt);
+  await readUpToOwnMessageTx(tx, actor, thread.id, message.id);
   await notifyStaffAboutClientMessageTx(tx, actor, thread.id);
   await evidenceService.record(tx, {
     tenantId: actor.tenantId,
@@ -516,7 +475,7 @@ export async function addPortalInboxMessageTx(
   },
 ) {
   await assertActivePortalInboxIdentityTx(tx, { ...actor, requireUpload: Boolean(input.batchId) });
-  await lockClientMutationTx(tx, actor, input.clientMutationId);
+  await lockContactTx(tx, actor);
   const existing = await findIdempotentClientMessageTx(tx, actor, input.clientMutationId);
   if (existing) {
     if (
@@ -563,7 +522,7 @@ export async function addPortalInboxMessageTx(
       body: input.body,
       clientMutationId: input.clientMutationId,
     },
-    select: { id: true, createdAt: true },
+    select: { id: true },
   });
   const attachmentCount = await consumeUploadBatchTx(tx, actor, {
     batchId: input.batchId,
@@ -573,7 +532,7 @@ export async function addPortalInboxMessageTx(
   });
   await recordSubmissionBindingTx(tx, actor, message.id, input.batchId, attachmentCount);
   // Zeit und Aufmerksamkeit stammen atomar aus dem Message-Insert-Trigger.
-  await advancePortalInboxReadTx(tx, actor, thread.id, message.createdAt);
+  await readUpToOwnMessageTx(tx, actor, thread.id, message.id);
   await notifyStaffAboutClientMessageTx(tx, actor, thread.id);
   await evidenceService.record(tx, {
     tenantId: actor.tenantId,
@@ -589,6 +548,20 @@ export async function addPortalInboxMessageTx(
     },
   });
   return { threadId: thread.id, messageId: message.id, idempotent: false };
+}
+
+/** Die eigene Nachricht gilt als gelesen; ihre Zeit setzt die Datenbank. */
+async function readUpToOwnMessageTx(
+  tx: TxClient,
+  actor: PortalInboxActor,
+  threadId: string,
+  messageId: string,
+): Promise<void> {
+  const { createdAt } = await tx.portalInboxMessage.findUniqueOrThrow({
+    where: { id: messageId },
+    select: { createdAt: true },
+  });
+  await advancePortalInboxReadTx(tx, actor, threadId, createdAt);
 }
 
 export async function markPortalInboxThreadReadTx(

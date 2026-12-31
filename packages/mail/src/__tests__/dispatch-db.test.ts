@@ -37,8 +37,8 @@ vi.mock('../send', () => ({
 vi.mock('../dispatch-settings', () => ({ readMailDispatch: async () => ({ mode: 'APP' }) }));
 vi.mock('../logger', () => ({ mailLog: () => ({ error: vi.fn(), warn: vi.fn() }) }));
 // Jeder Zugriff auf den Owner-Client wird protokolliert und wirft.
-vi.mock('@taxtronik/db', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@taxtronik/db')>();
+vi.mock('@taxtronik/db/owner-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@taxtronik/db/owner-client')>();
   const prismaOwner = new Proxy(
     {},
     {
@@ -58,7 +58,7 @@ import { notifyClientContacts, sendTemplateMail } from '../dispatch';
 const { withSystemContext } = db;
 
 dbSuite('S-01 mail dispatch reads via the app role', () => {
-  let owner: typeof import('@taxtronik/db').prismaOwner;
+  let owner: typeof import('@taxtronik/db/owner-client').prismaOwner;
   const a = { tenant: '', main: '', second: '' };
   const b = { tenant: '', client: '', contact: '' };
   const shared = `s01-mail-${randomUUID()}@example.test`;
@@ -106,8 +106,8 @@ dbSuite('S-01 mail dispatch reads via the app role', () => {
         data: {
           documentId: evidence.id,
           versionNo: 1,
-          storageBucket: 'gwg-test',
-          storageKey: `gwg-test/${evidence.id}/v1`,
+          storageBucket: 'gwg',
+          storageKey: `tenants/${tenantId}/gwg/${evidence.id}/v1`,
           sha256: Buffer.alloc(32, 0x7a),
           sizeBytes: 1n,
           immutable: false,
@@ -172,7 +172,11 @@ dbSuite('S-01 mail dispatch reads via the app role', () => {
   }
 
   beforeAll(async () => {
-    owner = (await vi.importActual<typeof import('@taxtronik/db')>('@taxtronik/db')).prismaOwner;
+    owner = (
+      await vi.importActual<typeof import('@taxtronik/db/owner-client')>(
+        '@taxtronik/db/owner-client',
+      )
+    ).prismaOwner;
     const tenantA = await tenantWithStaff('a');
     a.tenant = tenantA.tenantId;
     a.main = await activeClient(a.tenant, tenantA.staffId, 'Mandant Haupt');

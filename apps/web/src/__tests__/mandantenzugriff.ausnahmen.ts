@@ -36,37 +36,14 @@ export const OHNE_PRUEFUNG: readonly Ausnahme[] = [
       'app/api/n8n/overdue-requests/route.ts::GET',
       'app/api/n8n/request-detail/[id]/route.ts::GET',
       'app/api/n8n/request-inbound/route.ts::POST',
-      'app/api/n8n/research-result/route.ts::POST',
     ],
   },
   {
     grund:
-      'Kalender-Abo ohne Sitzung: `verifyIcalToken` prüft den signierten Token und liefert Tenant und Kontakt; die Termine hängen am Mandanten dieses Kontakts.',
-    einstiege: ['app/api/portal/ical/[token]/route.ts::GET'],
-  },
-  {
-    grund:
-      'Öffentlicher GwG-Fragebogen ohne Sitzung: Der Magic-Link-Token (Hash, Ablauf, Status) bestimmt Einladung und Mandant; `clientId` kommt nie aus der Eingabe.',
-    einstiege: aus(
-      'app/gwg-onboarding/actions.ts',
-      'discardOnboardingUploadAction',
-      'loadOnboardingIdentitySourceAction',
-      'saveOnboardingDraftAction',
-      'submitOnboardingAction',
-      'uploadIdImageAction',
-    ),
-  },
-  {
-    grund:
-      'Öffentlicher Signaturablauf ohne Sitzung: Der Token (Hash, Ablauf, Status) bestimmt die Vollmacht, dazu Ratenbegrenzung und Einmalcode.',
+      'Einmalzugang des Arbeitnehmers ohne Sitzung: Der Hash des Zugangs (`requireGuestHash`, `app.payroll_guest_read`) bestimmt den Vorgang; der Mandant kommt nie aus der Eingabe.',
     einstiege: [
-      'app/poa/sign/document/route.ts::GET',
-      ...aus(
-        'app/staff/(protected)/poa/sign-actions.ts',
-        'loadPoaForSigning',
-        'requestSigningOtpAction',
-        'signPoaAction',
-      ),
+      'app/payroll/employee/actions.ts::uploadEmployeeAction',
+      'app/payroll/employee/attachments/[id]/route.ts::GET',
     ],
   },
   {
@@ -117,7 +94,9 @@ export const OHNE_PRUEFUNG: readonly Ausnahme[] = [
   {
     grund:
       'Eigene Anzeigeeinstellung; den Ansprechpartner berührt nur der Portalzweig desselben Bausteins.',
-    einstiege: ['server/actions/accessible-display.ts::saveStaffAccessibleDisplayOptionsAction'],
+    einstiege: [
+      'server/actions/accessible-display-staff.ts::saveStaffAccessibleDisplayOptionsAction',
+    ],
   },
   {
     grund: 'Eigene Hinweiseinstellung am Personalkonto (`staffId` der Sitzung), kein Mandant.',
@@ -139,14 +118,6 @@ export const OHNE_PRUEFUNG: readonly Ausnahme[] = [
 
 /** Route-Handler ohne Sitzung, Token oder Signatur ihres Bereichs. */
 export const OHNE_ANMELDUNG: readonly Ausnahme[] = [
-  {
-    grund:
-      'Auth.js-Handler: `server/auth/authjs-route.ts` lässt nur Abmeldung, CSRF und Provider-Rückruf durch.',
-    einstiege: [
-      ...aus('app/api/auth/portal/[...nextauth]/route.ts', 'GET', 'POST'),
-      ...aus('app/api/auth/staff/[...nextauth]/route.ts', 'GET', 'POST'),
-    ],
-  },
   {
     grund: 'Prozess-Liveness ohne Daten.',
     einstiege: [

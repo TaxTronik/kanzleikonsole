@@ -40,6 +40,7 @@ import { JOB_QUEUES } from '@taxtronik/config/job-queues';
 import { withSystemContext, type TxClient } from '@taxtronik/db';
 import { LesedienstFehler, zaehlePdfSeiten } from '@taxtronik/lesedienst';
 import { fetchVerifiedObjectBytes, StoredObjectError } from '@taxtronik/storage';
+import { isMissingObject } from '@taxtronik/storage/errors';
 import { createWorker } from '../worker-factory';
 import { connection } from '../queues';
 import { prismaOwner } from '../prisma-owner';
@@ -137,7 +138,7 @@ async function settleCandidate(
   return updated === 1;
 }
 
-type Outcome = 'counted' | 'unreadable' | 'integrity' | 'skipped' | 'failed';
+type Outcome = 'counted' | 'unreadable' | 'integrity' | 'unavailable' | 'skipped' | 'failed';
 
 function logFields(tenantId: string, candidate: Candidate) {
   return {
@@ -156,7 +157,7 @@ function errorMessage(error: unknown): string | null {
 async function readCandidateBytes(
   tenantId: string,
   candidate: Candidate,
-): Promise<Buffer | 'integrity' | 'failed'> {
+): Promise<Buffer | 'integrity' | 'unavailable' | 'failed'> {
   try {
     return await fetchVerifiedObjectBytes(
       {
@@ -176,6 +177,13 @@ async function readCandidateBytes(
       );
       return 'integrity';
     }
+    if (isMissingObject(error)) {
+      log.error(
+        logFields(tenantId, candidate),
+        'pdf-page-count-backfill: gespeichertes Objekt fehlt',
+      );
+      return 'unavailable';
+    }
     log.warn(
       { ...logFields(tenantId, candidate), err: errorMessage(error) },
       'pdf-page-count-backfill: Objekt nicht lesbar, nächster Lauf versucht es erneut',
@@ -184,13 +192,17 @@ async function readCandidateBytes(
   }
 }
 
-/** Seitenzahl bzw. `null` (nicht lesbar, Hashabweichung) oder `failed` (kein Urteil). */
+/** Seitenzahl bzw. `null` (nicht lesbar, Hashabweichung) oder ein Ausgang ohne Urteil. */
 async function countCandidate(
   tenantId: string,
   candidate: Candidate,
-): Promise<{ outcome: 'counted' | 'unreadable' | 'integrity'; pages: number | null } | 'failed'> {
+): Promise<
+  | { outcome: 'counted' | 'unreadable' | 'integrity'; pages: number | null }
+  | 'unavailable'
+  | 'failed'
+> {
   const bytes = await readCandidateBytes(tenantId, candidate);
-  if (bytes === 'failed') return 'failed';
+  if (bytes === 'failed' || bytes === 'unavailable') return bytes;
   if (bytes === 'integrity') return { outcome: 'integrity', pages: null };
   try {
     return { outcome: 'counted', pages: await zaehlePdfSeiten(bytes) };
@@ -207,7 +219,7 @@ async function countCandidate(
 
 async function processCandidate(tenantId: string, candidate: Candidate): Promise<Outcome> {
   const result = await countCandidate(tenantId, candidate);
-  if (result === 'failed') return 'failed';
+  if (typeof result === 'string') return result;
   try {
     return (await settleCandidate(tenantId, candidate, result.pages)) ? result.outcome : 'skipped';
   } catch (error) {
@@ -229,6 +241,8 @@ export interface PdfPageCountBackfillResult {
   unreadable: number;
   /** Objekt weicht von Länge/SHA-256 der Version ab: als geprüft markiert. */
   integrity: number;
+  /** Objekt fehlt: bleibt offen und hält die übrigen nicht auf. */
+  unavailable: number;
   /** Version zwischenzeitlich geändert, gezählt oder gesperrt: nichts gespeichert. */
   skipped: number;
   /** Speicher- oder Lesedienstfehler: bleibt für den nächsten Lauf offen. */
@@ -243,7 +257,7 @@ export interface PdfPageCountBackfillResult {
 
 type Totals = Pick<
   PdfPageCountBackfillResult,
-  'examined' | 'counted' | 'unreadable' | 'integrity' | 'skipped' | 'failed'
+  'examined' | 'counted' | 'unreadable' | 'integrity' | 'unavailable' | 'skipped' | 'failed'
 >;
 type TenantStop = 'done' | 'budget' | 'aborted';
 
@@ -290,6 +304,7 @@ export async function runPdfPageCountBackfill(
     counted: 0,
     unreadable: 0,
     integrity: 0,
+    unavailable: 0,
     skipped: 0,
     failed: 0,
   };

@@ -4,12 +4,13 @@
 // leerer Pflichttext wird abgewiesen.
 import { cleanLine, cleanText } from '@taxtronik/mail/foreign-text';
 import { z } from 'zod';
+import { FORMULARGRENZEN } from '@/lib/anfragegrenzen';
 
 /**
- * Höchstgröße eines schreibenden Callbacks. Die Legacy-Routen lesen den Inhalt, bevor die
- * Signatur geprüft ist; Next selbst lässt bis PROXY_BODY_LIMIT_BYTES durch.
+ * Höchstgröße eines schreibenden Callbacks, wie jeder Inhalt ohne Dateien. Die Legacy-Routen lesen
+ * den Inhalt, bevor die Signatur geprüft ist.
  */
-export const N8N_CALLBACK_MAX_BODY_BYTES = 10 * 1024 * 1024;
+export const N8N_CALLBACK_MAX_BODY_BYTES = FORMULARGRENZEN.zeichen;
 
 const foreignText = (max: number) =>
   z

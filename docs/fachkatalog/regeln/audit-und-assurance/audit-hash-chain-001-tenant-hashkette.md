@@ -60,7 +60,9 @@ code_refs:
   - apps/web/src/app/staff/(protected)/admin/audit/local-hash-card.tsx
   - apps/web/src/app/staff/(protected)/admin/audit/audit-access-card.tsx
   - apps/web/src/components/copy-field.tsx
+  - packages/evidence/src/recorder.ts
   - packages/evidence/src/service.ts
+  - apps/web/src/server/container.ts
   - packages/evidence/src/chain.ts
   - packages/evidence/src/canonical-json.ts
   - apps/web/src/server/audit/query.ts
@@ -69,6 +71,9 @@ code_refs:
   - apps/web/src/server/inbox/attachment-delivery.ts
   - apps/web/src/server/inbox/client-notification.ts
   - apps/web/src/server/auth/webauthn.ts
+  - apps/web/src/server/auth/webauthn-login.ts
+  - apps/web/src/server/auth/login-audit.ts
+  - apps/web/src/server/auth/staff-login.ts
   - apps/web/src/server/auth/admin-break-glass.ts
   - apps/web/scripts/reset-admin-password.ts
   - apps/web/src/app/staff/(protected)/profile/actions.ts
@@ -81,8 +86,23 @@ code_refs:
   - apps/web/src/server/risk/prompt-templates.ts
   - apps/web/src/server/audit/labels.ts
   - packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql
-  - packages/db/prisma/sql/functions/app.audit_chain_head(uuid).sql
+  - packages/db/prisma/sql/functions/app.audit_record(uuid,public.audit_actor_type,uuid,text,text,text,jsonb,jsonb,inet,text).sql
+  - packages/db/prisma/sql/functions/app.audit_append(uuid,public.audit_actor_type,uuid,text,text,text,jsonb,jsonb,inet,text,timestamptz).sql
+  - packages/db/prisma/migrations/20261229200400_protokoll_lesen/migration.sql
+  - packages/db/prisma/migrations/20261231220200_vollmacht_unterschrift_im_portal/migration.sql
+  - packages/db/prisma/migrations/20261231210100_pruefkette_in_der_datenbank/migration.sql
+  - packages/db/prisma/sql/functions/app.audit_append_guest(text,text,text,jsonb,jsonb,inet,text).sql
+  - packages/db/prisma/sql/functions/app.audit_canonical_json(jsonb).sql
+  - packages/db/prisma/migrations/20261230234800_protokoll_ziehungen_speicherjournal/migration.sql
+  - packages/db/prisma/migrations/20261231325000_form_der_portalangaben/migration.sql
+  - packages/db/prisma/rollback/20261230234800_protokoll_ziehungen_speicherjournal.sql
+  - packages/db/src/database-error.ts
+  - apps/web/src/server/actions/to-action-error.ts
+  - packages/evidence/src/testing/gestellte-uhr.ts
 test_refs:
+  - packages/db/src/__tests__/personal-und-kanzlei-rls.test.ts
+  - packages/db/src/__tests__/portalangaben-form.test.ts
+  - apps/web/src/app/api/staff/admin/audit/export/__tests__/export-lange-eintraege-db.test.ts
   - apps/web/src/server/settings/__tests__/settings-atomicity-db.test.ts
   - scripts/tests/db-suites-ci.test.mjs
   - apps/web/src/app/staff/(protected)/admin/settings/__tests__/smtp-passwort-db.test.ts
@@ -111,10 +131,19 @@ test_refs:
   - apps/web/src/app/staff/(protected)/profile/__tests__/actions.test.ts
   - apps/web/src/app/staff/(protected)/admin/users/__tests__/account-actions.test.ts
   - apps/web/src/server/auth/__tests__/webauthn.test.ts
+  - apps/web/src/server/auth/__tests__/anmeldung-personal-db.test.ts
   - apps/web/src/server/auth/__tests__/admin-break-glass.test.ts
   - apps/web/src/server/actions/__tests__/audit.test.ts
   - apps/web/src/server/risk/__tests__/prompt-templates-db.test.ts
-  - packages/evidence/src/__tests__/audit-chain-head-db.test.ts
+  - packages/evidence/src/__tests__/audit-record-db.test.ts
+  - apps/web/src/server/poa/__tests__/signing-link-db.test.ts
+  - packages/evidence/src/__tests__/kette-in-der-datenbank-db.test.ts
+  - packages/evidence/src/__tests__/portal-eintrag-groesse-db.test.ts
+  - packages/db/src/__tests__/angriff-portal-sperren.test.ts
+  - packages/db/src/__tests__/angriff-personal-protokoll.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-vorgaenge.test.ts
+  - packages/db/src/__tests__/database-error-classification.test.ts
+  - apps/web/src/app/staff/(protected)/fristen/__tests__/tagesabschluss-ueberholt-db.test.ts
 feature_refs:
   - docs/development/module/audit-protokollierung.md
   - docs/adr/0004-evidence-chain-mit-rfc3161.md
@@ -142,7 +171,7 @@ verwenden dieselbe Hash-Abbildung.
 ## Wann gilt die Regel?
 
 Die Regel gilt, wenn ein fachlicher oder administrativer Schreibpfad den
-`EvidenceService.record()` innerhalb seiner Datenbanktransaktion aufruft. Sie
+`AuditRecorder.record()` innerhalb seiner Datenbanktransaktion aufruft. Sie
 beschreibt die Integrität der so aufgezeichneten Ereignisse. Sie beweist nicht,
 dass jeder denkbare Schreibpfad bereits ein Audit-Ereignis erzeugt.
 
@@ -153,7 +182,7 @@ dass jeder denkbare Schreibpfad bereits ein Audit-Ereignis erzeugt.
 - Aktionskennung
 - Ressourcentyp und Ressourcen-ID
 - optionaler Vorher- und Nachherzustand
-- Ereigniszeitpunkt oder der vom Service gesetzte aktuelle Zeitpunkt
+- Ereigniszeitpunkt: die Uhr der Datenbank beim Eintrag
 - letzter Kettenwert desselben Kanzlei-Tenants
 
 ## Entscheidungslogik
@@ -166,7 +195,9 @@ dass jeder denkbare Schreibpfad bereits ein Audit-Ereignis erzeugt.
 | Schreiber mit festem, veraltetem Snapshot          | am eindeutigen Kettenindex abweisen und Transaktion wiederholen  |
 | Objekt enthält unterschiedlich sortierte Schlüssel | Schlüssel kanonisch sortieren und identisch serialisieren        |
 | Nicht endliche Zahl oder nicht unterstützter Wert  | Kanonisierung ablehnen statt einen mehrdeutigen Hash zu erzeugen |
+| Ereigniszeitpunkt weicht mehr als eine Minute ab   | Ereignis und auslösende Aktion abweisen                          |
 | Schreiber sieht das Kettenende nicht               | Ereignis und auslösende Aktion abweisen, nie neu beginnen        |
+| Eintrag über 8 MiB, aus dem Portal über 64 KiB     | Ereignis und auslösende Aktion abweisen                          |
 | Nachrechnung weicht ab                             | Kettenprüfung als fehlerhaft melden                              |
 | Audit-ID kleiner als 1                             | als eingeschobene Zeile melden; IDs vergibt nur die Sequenz ab 1 |
 
@@ -242,7 +273,7 @@ zusätzlich zur gesonderten inhaltlichen Kettenprüfung erforderlich
 (`ACCESS-TENANT-RLS-001`).
 
 Der Advisory Lock allein ordnet nur Schreiber unter READ COMMITTED: Dort liest
-`record()` nach dem Lock die aktuelle Spitze. Unter REPEATABLE READ und
+`app.audit_append` nach dem Lock die aktuelle Spitze. Unter REPEATABLE READ und
 SERIALIZABLE steht der Snapshot seit dem ersten Statement der Transaktion fest.
 Der eindeutige Index `audit_log_tenant_id_prev_hash_key` auf
 `(tenant_id, prev_hash)` erzwingt deshalb in der Datenbank genau einen
@@ -255,12 +286,70 @@ der Rollout einer Jahresabschluss-Kampagne. Die Migration bricht ab, wenn ein
 Tenant bereits zwei Einträge mit demselben Vorgänger enthält; das Vorgehen
 steht in `docs/operations/audit-kette-verzweigt.md`.
 
-`service.ts` setzt Zeitpunkt und Vorgänger unter dem Tenant-Lock und schreibt
-den Audit-Datensatz. Das Kettenende liest er über `app.audit_chain_head` (Nachtrag 28. Dezember 2026, ungeprüfter Entwurf): Ein Portalkontakt braucht dafür kein Leserecht auf
-fremde Ereignisse, er erhält nur die letzte ID und deren Hash, nur für die eigene Kanzlei.
-Die Funktion liefert immer genau eine Zeile, bei leerer Kette mit leeren Werten. Fehlt die
-Zeile, bricht `record()` ab. Zuvor hätte eine verborgene Kette wie eine leere ausgesehen; den
-Neubeginn mit dem Genesis-Wert hätte nur der eindeutige Kettenindex abgewiesen. `canonical-json.ts` normalisiert den Ereignisinhalt;
+Ungeprüfter Entwurf (29. Dezember 2026): Scheitern alle drei Versuche, meldet die Anwendung, dass
+gleichzeitig ein anderer Vorgang gespeichert hat und die Aktion zu wiederholen ist; beide Exporte
+antworten mit 409. Ein vergebener Platz in der Kette gilt nirgends als bereits vorhandener
+Eintrag. Vorher erschien der Tagesabschluss dann als schon dokumentiert.
+
+Ungeprüfter Entwurf (30. Dezember 2026): Nur die Datenbank hängt an. `recorder.ts` nennt
+`app.audit_record` das Ereignis; die Funktion sperrt die Kette der Kanzlei, liest den Vorgänger,
+setzt die Zeit nach der Uhr der Datenbank und bildet den Hash. Keine Anwendungsrolle hat ein
+Schreibrecht an `audit_log` oder seiner Sequenz. Verankern und Nachrechnen stehen in
+`service.ts`; `chain.ts` rechnet dasselbe Format unabhängig von der Datenbank nach. Ein Nachtrag
+trägt die Zeit seines Eintrags und nennt die des Vorgangs in den Angaben.
+
+Personal und Kontakte tragen nur unter der eigenen Kennung und für die eigene Kanzlei ein,
+Einträge für andere schreibt der Systemprozess. Anmeldung, Wartung und Worker mit
+Eigentümerverbindung schreiben auch ohne Kontext.
+Wiederherstellung und Übernahme alter Einträge schreiben die Tabelle selbst; ob dort der Hash zum
+Inhalt passt, prüft erst die Verifikation. Lesen darf in der Datenbank
+das aktive Personal das ganze Protokoll seiner Kanzlei, damit Mandantenakte, Vorgangsverlauf und
+Aktivitäten vollständig bleiben. Kontakte und Prüferkonten lesen nur Einträge unter der
+eigenen Kennung. Siegel liest nur der Systemprozess, Anker, Prüf-Checkpoints und
+Archivübersicht nur die Leitung und, wo er sie braucht, der Systemprozess.
+
+Ungeprüfter Entwurf (29. Dezember 2026): Als `taxtronik_portal` schreibt eine Verbindung nur
+Einträge des angemeldeten Kontakts in seiner Kanzlei. `STAFF`, `SYSTEM`, eine fremde Kennung
+oder keine Angabe weist die Datenbank ab; ein Gast ohne Sitzung kann nichts eintragen. Lesen
+kann die Rolle nur eigene Einträge, ohne deren Hashwerte, IP-Adresse und Vorzustand. Zeit,
+Vorgänger und Hash bestimmt sie nicht (30. Dezember 2026).
+
+Jeder Eintrag hält die Kette seiner Kanzlei bis zum Ende der Transaktion. Transaktionen des Portals reihen sich vor der Kette auf einer eigenen
+Sperre auf; es steht also höchstens eine vor der Kanzlei, auch wenn viele zugleich eintragen.
+Lässt ein übernommener Portalprozess seine Transaktion offen, brechen Vorgänge der Kanzlei nach fünf
+Sekunden mit einer Meldung ab, bis das Portal angehalten ist (`ACCESS-TENANT-RLS-001`). Einträge
+gehen dabei nicht verloren: Ohne Eintrag gelingt der Vorgang nicht.
+
+Ein Eintrag lässt sich nie entfernen, und jede Prüfung liest ihn. Zu große lehnt die Datenbank
+deshalb ab: Einen Text über rund 537 Millionen Zeichen kann der Prüfer nicht lesen, und die Prüfung
+endete an dieser Kanzlei dauerhaft. Der größte echte Eintrag, eine Stichprobe mit 50.000 Kennungen,
+hat rund 2 MB. Einträge des Portals haben wenige Kilobyte; ihre engere Grenze hält auch viele
+Einträge hintereinander lesbar. Der CSV-Export liest die Zustände nur dort, wo er sie zeigt, und nur
+aus Einträgen des Personals.
+
+Ungeprüfter Entwurf (30. Dezember 2026): Ereignis, Art und Kennung des Gegenstands dürfen höchstens
+500 Zeichen haben, gleich wer schreibt; einen längeren Eintrag weist die Datenbank ab. Den
+User-Agent kürzt sie auf 500 Zeichen, weil ihn der Browser bestimmt und ein langer Wert keinen
+Vorgang verhindern soll. Liste und CSV-Export zeigen diese Felder in jeder Zeile. Ohne Grenze
+machten Einträge aus dem Portal beide unbrauchbar, und entfernen lassen sie sich nicht.
+
+Ungeprüfter Entwurf (30. Dezember 2026): Vor- und Nachzustand eines Eintrags dürfen höchstens
+100 Ebenen unter dem äußeren Objekt haben, gleich wer schreibt. Nachrechnung und Detailseite gehen
+sie Ebene für Ebene durch; ein Eintrag mit 6.000 Ebenen ließ `verify:chain` und den Prüflauf für
+die ganze Kanzlei abbrechen, ohne den Eintrag zu nennen. Die Anwendung schreibt höchstens zehn
+Ebenen (`20261231325000_form_der_portalangaben`, `portalangaben-form.test.ts`).
+
+Ungeprüfter Entwurf (29. Dezember 2026): Die Unterschrift einer Vollmacht über den Link schreibt
+ihren Eintrag in der Datenbank (`app.audit_append`), weil der Portalprozess ohne Sitzung nichts
+eintragen kann. Es ist dieselbe Funktion, über die auch `record()` schreibt. Aufrufen kann sie nur eine
+andere Funktion der Datenbank. `signing-link-db.test.ts` rechnet einen solchen Eintrag mit `verifyChain` nach.
+
+Ungeprüfter Entwurf (29. Dezember 2026): Die Schritte der GwG-Selbstauskunft schreibt die Datenbank
+selbst an die Kette (`app.audit_append_guest`). Aufrufen lässt sich die Funktion nur aus anderen
+Datenbankfunktionen; der Gast bestimmt weder Ereignis noch Hash.
+`kette-in-der-datenbank-db.test.ts` hängt Einträge beider Wege abwechselnd an und prüft die Kette.
+
+`canonical-json.ts` normalisiert den Ereignisinhalt;
 `chain.ts` berechnet Genesis- und Folgewerte. Die Verifikation rekonstruiert
 dieselbe Ereignisform aus den gespeicherten Spalten. `verifyChain` rechnet die
 Kette ab Genesis nach. Der tägliche Prüflauf rechnet mit derselben Abbildung
@@ -312,6 +401,13 @@ bekannten Hardware-Credential schreiben ein generisches tenantgebundenes
 `auth.login.failure`, ohne Credential-ID, AAGUID, E-Mail oder internes
 Prüfdetail. Bei unbekanntem Credential ist kein Tenant belastbar bestimmbar und
 es entsteht bewusst kein Ereignis.
+
+Die Ereignisse der Personalanmeldung (`auth.login.*`, `auth.backup_code.consume`,
+`auth.totp.enroll`, `auth.password_hash.renew`) schreibt die App-Rolle im Kontext des
+Kontos; Akteur ist das Konto selbst. Die Abweisung eines Sicherheitsschlüssels schreibt sie
+dagegen im SYSTEM-Kontext der Kanzlei, weil sie auch deaktivierte Konten betrifft; Akteur
+des Eintrags bleibt das Konto. Fehlversuchszähler und Sperre stehen in einer eigenen
+Transaktion davor: Scheitert der Prüfeintrag, bleibt die Sperre bestehen.
 
 Die reguläre administrative Passwort- und TOTP-Rücksetzung widerruft unter
 den gemeinsamen Actor-/Target-Kontolocks auch aktive, derzeit ruhende
@@ -393,6 +489,10 @@ hängen. Eine so verzweigte Kette wird nicht automatisch bereinigt; vorhandene
 Ereignisse und Hashes bleiben unverändert. Ob ein Bestand betroffen ist, zeigt
 die Migration beim Upgrade. Ein Reparaturverfahren enthält das Produkt nicht.
 
+Ereignisse zu vertraulichen Mandanten verbirgt die Datenbank dem übrigen Personal nicht: Ein
+Eintrag nennt seinen Mandanten nicht in einer eigenen Spalte. Das filtert die Anwendung
+(`ACCESS-CLIENT-MODE-001`).
+
 ## Fachliche Prüffragen
 
 - Wie ist mit einem Bestand umzugehen, dessen Kette vor der Migration
@@ -414,6 +514,9 @@ Spitze mit dem vorab festgehaltenen SHA-256. Ein zweiter Restore verwirft den
 um ein Hexzeichen abweichenden Erwartungswert. Ein leeres Audit-Log enthält
 keine Ereignisfolge, deren Wiederherstellung sich so nachweisen ließe.
 
+Tests mit gestellter Uhr schreiben Vergangenes über `mitGestellterUhr` als Eigentümerrolle; von
+der Anwendung nimmt die Datenbank nur ihre eigene Zeit an.
+
 `chain-tampering-db.test.ts` führt Manipulationen an einer verankerten und
 versiegelten Kette in PostgreSQL aus: Lücken, vertauschte Reihenfolge,
 geänderte Inhalte mit und ohne neu berechnete Kette, Zeilen einer fremden
@@ -430,8 +533,12 @@ Mal und beide Ereignisse stehen in einer Folge. Unter READ COMMITTED genügt ein
 Versuch. Vor der Korrektur ergab dieselbe Probe je einen doppelten Vorgänger
 und eine fehlerhafte Kettenprüfung.
 
-`audit-chain-head-db.test.ts` lässt einen Portalkontakt, der fremde Ereignisse nicht lesen darf,
-an die Kette der Kanzlei anschließen und prüft Ausführungsrechte, fremde Kanzlei und leere Kette.
+`audit-record-db.test.ts` lässt einen Portalkontakt, der fremde Ereignisse nicht lesen darf, gleichzeitig
+mit der Kanzlei an deren Kette anhängen und rechnet sie danach nach. Einträge als Personal, System, anderer
+Kontakt oder für eine andere Kanzlei weist die Datenbank ab, ebenso jeden Versuch, Zeile, Zeit,
+Vorgänger oder Nummer selbst zu bestimmen. `kette-in-der-datenbank-db.test.ts` vergleicht die
+Schreibweise der Datenbank an zufälligen Inhalten mit der von `canonical-json.ts`.
+`personal-und-kanzlei-rls.test.ts` prüft, wer Einträge liest und unter welcher Kennung anlegt.
 
 Die Service- und Hash-Ketten-Tests prüfen Vorgängerbindung, Tenant-Serialisierung
 und Brucherkennung. Der Walker-Test belegt, dass Vollprüfung und
@@ -459,6 +566,11 @@ Archivsegment gegen feste Vektoren. `test_pruefkette_format.py` rechnet dieselbe
 Vektoren in Python nach, ohne Code des Produkts und nach der Formatbeschreibung
 geschrieben. Damit fällt eine unbeabsichtigte Formatänderung auf. Den Text der
 Beschreibung liest kein Test.
+
+`anmeldung-personal-db.test.ts` meldet ein Konto ohne Leitung, die Leitung und ein
+Prüferkonto mit der App-Rolle gegen PostgreSQL an und vergleicht je Fall (Erfolg,
+Fehlversuch, Sperre, Backup-Code, Sicherheitsschlüssel, deaktiviertes Konto) die Einträge
+samt Akteur; am Ende rechnet `verifyChain` die Kette der Kanzlei nach.
 
 `admin-break-glass.test.ts` belegt, dass der ADMIN-Owner-Reset das Audit vor
 der Credential-Ausgabe schreibt, erst danach committen darf und bei einem

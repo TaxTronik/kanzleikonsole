@@ -2,11 +2,15 @@
 # Beispiel-NGINX-Konfiguration für taxtronik
 #
 # Annahmen:
-#   - taxtronik-app läuft auf 127.0.0.1:3000 (Default seit P-4)
+#   - Kanzlei (taxtronik-app) läuft auf 127.0.0.1:3000 (APP_BIND_PORT)
+#   - Mandantenportal (taxtronik-portal) läuft auf 127.0.0.1:3001 (PORTAL_BIND_PORT)
 #   - optional: n8n-UI läuft auf 127.0.0.1:5678
-#   - TLS-Zertifikat in /etc/letsencrypt/live/<domain>/...
-#   - Single-Host-Setup (kein Multi-Subdomain) — für Subdomain-Trennung siehe
-#     docs/operations/subdomain-trennung.md
+#   - TLS-Zertifikate in /etc/letsencrypt/live/<domain>/...
+#
+# Kanzlei und Mandantenportal sind zwei Prozesse mit zwei Adressen (NEXTAUTH_URL
+# und PORTAL_PUBLIC_URL). Jeder antwortet auf Pfade des anderen mit 404; Pfadlisten
+# braucht der Proxy dafür nicht. Einrichtung, Umstieg von einem Webdienst und die
+# Caddy-Variante: docs/operations/subdomain-trennung.md
 #
 # Diese Datei beantwortet die Findings aus dem Pen-Test-Skelett:
 #  - H-2: korrektes X-Forwarded-For (Client-supplied Header wird gestrippt)
@@ -16,8 +20,16 @@
 #  - V-2: Rate-Limit auf /api/health gegen DoS-Polling
 # =============================================================================
 
-upstream taxtronik_app {
+upstream taxtronik_kanzlei {
     server 127.0.0.1:3000;
+    keepalive 32;
+}
+
+upstream taxtronik_portal {
+    server 127.0.0.1:3001;
+    # Nur für den Umstieg von einem Webdienst auf zwei: Bis das Portal läuft,
+    # bedient der bisherige Prozess auch diese Adresse. Danach entfernen.
+    # server 127.0.0.1:3000 backup;
     keepalive 32;
 }
 
@@ -32,14 +44,52 @@ upstream taxtronik_n8n {
 
 # -----------------------------------------------------------------------------
 # Rate-Limit-Zones — vor dem virtual host definiert.
+# Wer den Schlüssel einer Zone ändert, gibt ihr einen neuen Namen: Der laufende nginx lehnt
+# sonst das Neuladen ab und behält die alte Konfiguration, während `nginx -t` Erfolg meldet.
 # -----------------------------------------------------------------------------
-limit_req_zone $binary_remote_addr zone=taxtronik_health:1m rate=20r/s;
-limit_req_zone $binary_remote_addr zone=taxtronik_login:1m rate=5r/s;
-limit_req_zone $binary_remote_addr zone=taxtronik_api:10m rate=50r/s;
-limit_conn_zone $binary_remote_addr zone=taxtronik_upload_per_ip:10m;
-# Konstanter VHost-Key: schützt den einzelnen 2-GiB-App-Container zusätzlich
-# vor vielen parallelen Quell-IPs.
-limit_conn_zone $server_name zone=taxtronik_upload_global:1m;
+# Absender: bei IPv6 das /64 wie in der App (apps/web/src/server/rate-limit/ip-key.ts).
+# Einem Anschluss gehört das ganze Netz; je Adresse gezählt, umginge er jede Grenze.
+map $binary_remote_addr $taxtronik_absender {
+    default                      $binary_remote_addr;
+    "~(?s)^(?<netz>.{8}).{8}\z"  $netz;
+}
+limit_req_zone $taxtronik_absender zone=taxtronik_absender_health:1m rate=20r/s;
+limit_req_zone $taxtronik_absender zone=taxtronik_absender_login:1m rate=5r/s;
+limit_req_zone $taxtronik_absender zone=taxtronik_absender_api:10m rate=50r/s;
+# Alles andere, wie im verwalteten Traefik: Wer auflegt, hat nichts mehr offen und käme an
+# limit_conn vorbei, belegt den Webprozess aber mit neuen Verbindungen.
+limit_req_zone $taxtronik_absender zone=taxtronik_takt:10m rate=200r/s;
+
+# Große Anfragen (ab 1.000.000 Byte) und solche ohne Längenangabe zählen als Upload, gleich
+# an welchem Pfad: Formularaktionen nimmt jede Seite an. Dieselbe Regel wie im verwalteten
+# Traefik (scripts/ops/traefik.sh). Ein leerer Schlüssel zählt nicht mit.
+map "$request_method:$http_content_length" $taxtronik_upload {
+    default               0;
+    "~:[0-9]{7,}$"        1;
+    "~^(POST|PUT|PATCH):$" 1;
+}
+map $taxtronik_upload $taxtronik_upload_absender {
+    default "";
+    1       $taxtronik_absender;
+}
+limit_conn_zone $taxtronik_upload_absender zone=taxtronik_absender_upload:10m;
+
+# Was ein Absender je VHost zugleich offen haben darf, wie im verwalteten Traefik: Eine Seite
+# kostet den Webprozess rund 20 ms, und er bearbeitet eine nach der anderen. Die Skripte einer
+# Seite lädt der Browser alle auf einmal; sie zählen deshalb getrennt, Downloads ebenso:
+# Hängen sie am Object Store, laufen die Seiten weiter. $uri ist der aufgelöste Pfad,
+# `/_next/static/../` führt also nicht an der Grenze vorbei.
+map $uri $taxtronik_skripte {
+    default             "";
+    "~^/_next/static/"  "$taxtronik_absender$server_name";
+}
+map $uri $taxtronik_anfragen {
+    default             "$taxtronik_absender$server_name";
+    "~^/_next/static/"  "";
+    "~^/api/"           "api $taxtronik_absender$server_name";
+}
+limit_conn_zone $taxtronik_skripte zone=taxtronik_skripte:10m;
+limit_conn_zone $taxtronik_anfragen zone=taxtronik_anfragen:10m;
 
 # -----------------------------------------------------------------------------
 # HTTP → HTTPS-Redirect
@@ -60,8 +110,24 @@ server {
     }
 }
 
+server {
+    listen 80;
+    listen [::]:80;
+    server_name mandanten.example.com;
+
+    # ACME-Challenge für Let's Encrypt durchlassen
+    location /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+    }
+
+    location / {
+        # Kein client-kontrolliertes $host in Redirects verwenden.
+        return 301 https://$server_name$request_uri;
+    }
+}
+
 # -----------------------------------------------------------------------------
-# Haupt-Vhost (HTTPS)
+# Kanzlei (HTTPS)
 # -----------------------------------------------------------------------------
 server {
     listen 443 ssl http2;
@@ -87,6 +153,14 @@ server {
     # Vorab-Buffer für Form-Submits klein halten, damit kleine Requests
     # nicht auf die Disk gehen.
     client_body_buffer_size 16k;
+    # Die App hält jeden Inhalt im Speicher. nginx sammelt ihn vorher auf der Platte
+    # (proxy_request_buffering), je Absender höchstens zwei Uploads zugleich.
+    # Ein location-Block mit eigenem limit_conn hebt alle drei Grenzen auf.
+    limit_conn taxtronik_absender_upload 2;
+    limit_conn taxtronik_anfragen 30;
+    limit_conn taxtronik_skripte 100;
+    # Gilt in location-Blöcken ohne eigenes limit_req.
+    limit_req zone=taxtronik_takt burst=1000 nodelay;
 
     # ---- H-2/R-2: X-Forwarded-For sauber befüllen ----
     # client-supplied XFF-Header IGNORIEREN — Node-App liest x-forwarded-for
@@ -118,71 +192,49 @@ server {
     # ---- Security-Header: setzt die APP, nicht der Reverse-Proxy ----
     # Sämtliche Security-Header (HSTS, X-Frame-Options, X-Content-Type-Options,
     # Referrer-Policy, Permissions-Policy, CSP) kommen aus der App
-    # (apps/web/next.config.mjs) und werden hier nur durchgereicht. KEINE
+    # (apps/web/next.config.mjs) und werden in beiden VHosts nur durchgereicht. KEINE
     # add_header-Duplikate setzen: nginx ADDIERT zu den Upstream-Headern,
     # der Browser sieht dann zwei Werte und nimmt bei Referrer-Policy den
     # LETZTEN — die App setzt für Token-URLs (/portal/login/verify, /poa/sign,
-    # /gwg-onboarding) gezielt `Referrer-Policy: no-referrer`, ein hier
-    # gesetztes add_header Referrer-Policy würde das überschreiben und die
+    # /gwg-onboarding, /audit-verify) gezielt strengere Werte, ein hier
+    # gesetztes add_header Referrer-Policy würde sie überschreiben und die
     # Tokens via Referer leaken. Hier nur ergänzen, wenn die App-Header in
     # next.config.mjs entfernt werden — Achtung: dann pfad-spezifische
-    # Policies (no-referrer auf Token-URLs) per location-Block nachbauen.
+    # Policies (Token-URLs) per location-Block nachbauen.
 
     # ---- V-2: Rate-Limit auf /api/health gegen DoS-Polling ----
     location = /api/health {
-        limit_req zone=taxtronik_health burst=10 nodelay;
-        proxy_pass http://taxtronik_app;
+        limit_req zone=taxtronik_absender_health burst=10 nodelay;
+        proxy_pass http://taxtronik_kanzlei;
     }
 
     # ---- Login-Endpoints stärker raten ----
     # Sowohl der no-JS-Passwortpfad als auch Next-Server-Actions posten auf
-    # Login-Routen. Die kleine harte Body-Grenze greift vor dem 26-MiB-
-    # App-Limit und verhindert, dass Next den Login-Body erst gross puffert.
+    # Login-Routen. Nur Entlastung: Next nimmt die Anmeldung auch an jeder anderen
+    # Seite an. Umfang und Zahl der Versuche begrenzt deshalb die App selbst.
     location ~ ^/staff/login(?:/password)?$ {
         client_max_body_size 64k;
-        limit_req zone=taxtronik_login burst=10 nodelay;
-        proxy_pass http://taxtronik_app;
-    }
-
-    location ~ ^/api/auth/(staff|portal)/callback/ {
-        limit_req zone=taxtronik_login burst=10 nodelay;
-        proxy_pass http://taxtronik_app;
-    }
-
-    # Magic-Link-Anforderung und -Bestätigung (Server-Actions auf den Seiten).
-    # Der Proxy kennt die Client-IP auch dann, wenn die App ohne
-    # TRUST_PROXY_REQUIRED nur pro E-Mail und global drosseln kann (S-03).
-    location ~ ^/portal/login(?:/verify)?$ {
-        client_max_body_size 64k;
-        limit_req zone=taxtronik_login burst=10 nodelay;
-        proxy_pass http://taxtronik_app;
+        limit_req zone=taxtronik_absender_login burst=10 nodelay;
+        proxy_pass http://taxtronik_kanzlei;
     }
 
     # ---- Allgemeine API-Endpoints ----
-    # n8n -> App: signierte Inbound-API. Im getrennten Staff-/Portal-Setup gehört
-    # dieser Pfad auf den Staff/API-VHost oder eine interne App-URL; das
-    # Mandantenportal braucht /api/n8n/* nicht. Die App prüft HMAC + Replay-Nonce.
+    # n8n -> App: signierte Inbound-API. Die App prüft HMAC + Replay-Nonce.
     location ^~ /api/n8n/ {
-        limit_req zone=taxtronik_api burst=20 nodelay;
-        proxy_pass http://taxtronik_app;
+        limit_req zone=taxtronik_absender_api burst=20 nodelay;
+        proxy_pass http://taxtronik_kanzlei;
         proxy_read_timeout 120s;
     }
 
-    # Multipart wird in der App derzeit gepuffert. Begrenze deshalb parallel
-    # aktive Uploads pro Quell-IP und über den gesamten VHost. nginx puffert den
-    # Request-Body standardmäßig vor dem Proxying auf Disk; maximal sechs
-    # 25-MiB-Dateien gelangen gleichzeitig in den Node-Prozess.
-    location ~ ^/api/(staff/documents(?:/[^/]+/new-version)?|portal/documents)/commit$ {
-        limit_conn taxtronik_upload_per_ip 2;
-        limit_conn taxtronik_upload_global 6;
-        limit_req zone=taxtronik_api burst=6 nodelay;
-        proxy_pass http://taxtronik_app;
+    location ~ ^/api/staff/documents(?:/[^/]+/new-version)?/commit$ {
+        limit_req zone=taxtronik_absender_api burst=6 nodelay;
+        proxy_pass http://taxtronik_kanzlei;
         proxy_read_timeout 300s;
     }
 
     location /api/ {
-        limit_req zone=taxtronik_api burst=20 nodelay;
-        proxy_pass http://taxtronik_app;
+        limit_req zone=taxtronik_absender_api burst=20 nodelay;
+        proxy_pass http://taxtronik_kanzlei;
         proxy_read_timeout 300s;
     }
 
@@ -191,11 +243,88 @@ server {
     # Hier laufen auch Formularaktionen; einzelne warten selbst bis zu 60 s auf einen
     # Dienst. Mit gleichem Limit bricht nginx zuerst ab, und der Ausgang bleibt offen.
     location / {
-        proxy_pass http://taxtronik_app;
+        proxy_pass http://taxtronik_kanzlei;
         proxy_read_timeout 300s;
     }
 
     # ---- Server-Identification raus ----
+    server_tokens off;
+}
+
+# -----------------------------------------------------------------------------
+# Mandantenportal (HTTPS)
+# -----------------------------------------------------------------------------
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name mandanten.example.com;
+
+    # ---- TLS, Body-Limit und Header wie im VHost der Kanzlei (Gründe dort) ----
+    ssl_certificate     /etc/letsencrypt/live/mandanten.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/mandanten.example.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+    ssl_stapling on;
+    ssl_stapling_verify on;
+    resolver 1.1.1.1 9.9.9.9 valid=60s;
+
+    client_max_body_size 26M;
+    client_body_buffer_size 16k;
+    limit_conn taxtronik_absender_upload 2;
+    limit_conn taxtronik_anfragen 30;
+    limit_conn taxtronik_skripte 100;
+    limit_req zone=taxtronik_takt burst=1000 nodelay;
+
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Real-IP       $remote_addr;
+    proxy_set_header Host $server_name;
+    proxy_set_header X-Forwarded-Host $server_name;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+
+    location = /api/health {
+        limit_req zone=taxtronik_absender_health burst=10 nodelay;
+        proxy_pass http://taxtronik_portal;
+    }
+
+    # Anmeldelink-Anforderung und -Bestätigung (Server-Actions auf den Seiten).
+    # Der Proxy kennt die Client-IP auch dann, wenn die App ohne
+    # TRUST_PROXY_REQUIRED nur pro E-Mail und global drosseln kann (S-03).
+    location ~ ^/portal/login(?:/verify)?$ {
+        client_max_body_size 64k;
+        limit_req zone=taxtronik_absender_login burst=10 nodelay;
+        proxy_pass http://taxtronik_portal;
+    }
+
+    location = /api/portal/documents/commit {
+        limit_req zone=taxtronik_absender_api burst=6 nodelay;
+        proxy_pass http://taxtronik_portal;
+        proxy_read_timeout 300s;
+    }
+
+    location /api/ {
+        limit_req zone=taxtronik_absender_api burst=20 nodelay;
+        proxy_pass http://taxtronik_portal;
+        proxy_read_timeout 300s;
+    }
+
+    # Versendete Prüflinks der Audit-Kette nennen diese Adresse. Berechnet werden
+    # sie aus dem Protokoll der ganzen Kanzlei, also im Kanzleiprozess.
+    location ^~ /audit-verify/ {
+        proxy_pass http://taxtronik_kanzlei;
+        proxy_read_timeout 300s;
+    }
+
+    location / {
+        proxy_pass http://taxtronik_portal;
+        proxy_read_timeout 300s;
+    }
+
     server_tokens off;
 }
 
@@ -226,28 +355,15 @@ server {
 #     proxy_set_header Upgrade $http_upgrade;
 #     proxy_set_header Connection "upgrade";
 #
+#     # Bis n8n einen Eigentümer hat, wird es der erste Aufrufer dieser Einrichtung, ohne Zugang.
+#     # Das Konto entsteht deshalb nur über den Server: ssh -L 5678:127.0.0.1:5678 <server>, dann
+#     # http://localhost:5678/setup.
+#     location ~* ^/rest/owner/setup {
+#         return 403;
+#     }
+#
 #     location / {
 #         proxy_pass http://taxtronik_n8n;
 #         proxy_read_timeout 3600s;
 #     }
 # }
-
-# -----------------------------------------------------------------------------
-# Optional: getrennte Staff- und Mandantenportal-VHosts
-# -----------------------------------------------------------------------------
-# Für produktive Kanzleien ist meist sinnvoll:
-#   NEXTAUTH_URL=https://staff.kanzlei.example.de
-#   PORTAL_PUBLIC_URL=https://portal.kanzlei.example.de
-#   STAFF_COOKIE_DOMAIN=staff.kanzlei.example.de
-#   PORTAL_COOKIE_DOMAIN=portal.kanzlei.example.de
-#
-# Staff/API-VHost: /staff/*, /api/staff/*, /api/auth/staff/*, /api/n8n/*,
-#                 /api/integrations/n8n/v1/* und
-#                 /api/health/client-ip (Client-IP-Prüfung beim Deploy).
-# Portal-VHost:   /portal/*, /api/portal/*, /api/auth/portal/*, /poa/sign,
-#                 /gwg-onboarding und /payroll/employee.
-# Beide:          /, /api/health, /audit-verify/*, /.well-known/security.txt und
-#                 gemeinsame Assets (_next/*, /identity-assets/*, icon.svg).
-#
-# Vollständige Pfadliste und Caddy-Variante:
-# docs/operations/subdomain-trennung.md

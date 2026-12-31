@@ -1,8 +1,7 @@
 'use client';
 
-// Abschluss des Mandats. Er nimmt die eigene Vorbereitung von der Seite, auch wenn
-// danach einzelne Token-Widerrufe unbestätigt sind. Diese Komponente bleibt deshalb
-// ohne Vorbereitung eingehängt und zeigt das Ergebnis weiter.
+// Abschluss des Mandats. Er nimmt die eigene Vorbereitung von der Seite. Diese Komponente
+// bleibt deshalb ohne Vorbereitung eingehängt und zeigt das Ergebnis weiter.
 
 import { useState } from 'react';
 import { useActionForm } from '@/components/action-form';
@@ -22,11 +21,7 @@ export function OffboardingFinish({ draft }: { draft: { id: string; hash: string
     <section className="card p-5 space-y-4">
       <h2 className="font-semibold">3. Gesondert abschließen</h2>
       {result && !result.ok ? (
-        <FormErrorSummary
-          {...(draft ? {} : { title: 'Das Mandat ist beendet.' })}
-          error={result.error}
-          fieldErrors={result.fieldErrors}
-        />
+        <FormErrorSummary error={result.error} fieldErrors={result.fieldErrors} />
       ) : null}
       {result?.ok ? (
         <SavedMessageLine shown className="text-sm text-green-700 dark:text-green-400">

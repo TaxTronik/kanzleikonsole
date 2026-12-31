@@ -4,7 +4,7 @@
 // und Kontakte nur des Mandanten; Personen aus Formularen nur mit Zugriff auf
 // den Mandanten (OPEN/RESTRICTED/vertraulich) bzw. als Kontakt genau dieses
 // Mandanten; Stammdaten des Ankers aus Mandant und verifizierter GwG-Prüfung.
-// kk-tcms-s11 Punkt 4: Empfänger einer Freigabe nur mit aktivem Portalzugang
+// Empfänger einer Freigabe nur mit aktivem Portalzugang
 // (aktiv, Mandant zugelassen und Mandat nicht beendet, zustellbare Adresse,
 // mindestens einmal angemeldet); Rollen bleiben davon unberührt.
 import { randomUUID } from 'node:crypto';
@@ -132,7 +132,7 @@ dbSuite('TCMS-Daten der kanzleikonsole (TCMS Stufe 3)', () => {
     await neuerKontakt('inaktiv', tenantId, 'offen', false);
     await neuerKontakt('andererMandant', tenantId, 'vertraulich');
     await neuerKontakt('fremd', fremderTenant, 'fremd');
-    // kk-tcms-s11: zugelassener Mandant mit Kontakten in jedem Zustand des Portalzugangs.
+    // Zugelassener Mandant mit Kontakten in jedem Zustand des Portalzugangs.
     const zugelassen = async (key: string) => {
       await neu(key, tenantId);
       await createVerifiedLegalEntityGwgFixture(owner as never, {
@@ -256,8 +256,10 @@ dbSuite('TCMS-Daten der kanzleikonsole (TCMS Stufe 3)', () => {
       }
       // Zugeordnete Hauptbearbeitung am vertraulichen Mandanten: zulässig.
       await expect(
-        imTenant(tenantId, (tx) =>
-          kanzleiPersonenFuerMandantTx(tx, bezug('vertraulich'), [staff.zugeordnet!]),
+        imTenant(
+          tenantId,
+          (tx) => kanzleiPersonenFuerMandantTx(tx, bezug('vertraulich'), [staff.zugeordnet!]),
+          staff.zugeordnet!,
         ),
       ).resolves.toEqual([{ id: staff.zugeordnet, name: 'Person zugeordnet' }]);
       await expect(
@@ -292,7 +294,7 @@ dbSuite('TCMS-Daten der kanzleikonsole (TCMS Stufe 3)', () => {
       expect(kontakte.every((k) => !k.portal)).toBe(true);
     });
 
-    it('kk-tcms-s11: Portalzugang je Kontakt (Anzeige und Menge für Auswahllisten)', async () => {
+    it('Portalzugang je Kontakt (Anzeige und Menge für Auswahllisten)', async () => {
       const kontakte = await imTenant(tenantId, (tx) =>
         kontakteDesMandantenTx(tx, bezug('portal')),
       );
@@ -327,7 +329,7 @@ dbSuite('TCMS-Daten der kanzleikonsole (TCMS Stufe 3)', () => {
       }
     });
 
-    it('kk-tcms-s11: Empfänger einer Freigabe nur mit aktivem Portalzugang', async () => {
+    it('Empfänger einer Freigabe nur mit aktivem Portalzugang', async () => {
       await expect(
         imTenant(tenantId, (tx) =>
           freigabeEmpfaengerTx(tx, bezug('portal'), kontakt.mitZugang!.toUpperCase(), {

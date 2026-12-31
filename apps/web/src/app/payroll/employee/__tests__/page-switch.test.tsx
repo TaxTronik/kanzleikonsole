@@ -75,9 +75,7 @@ it('übernimmt nach einem Vorgangswechsel keine Angaben des vorherigen', async (
   expect(sent(h.save)).toMatchObject({ id: B, firstName: 'Max', insuranceKind: 'STATUTORY' });
   expect(sent(h.save)).not.toHaveProperty('confirmed');
   await send('Anlage sicher hochladen');
-  expect(sent(h.upload)).toMatchObject({ id: B, resumeId: '' });
-  await send('Vorhandenes Journal abschließen');
-  expect(sent(h.upload)).toMatchObject({ id: B, resumeId: 'offen' });
+  expect(sent(h.upload)).toMatchObject({ id: B });
 });
 
 it('überschreibt mit offenen Eingaben keine Angaben aus einem anderen Fenster', async () => {
@@ -93,11 +91,10 @@ it('überschreibt mit offenen Eingaben keine Angaben aus einem anderen Fenster',
   expect(sent(h.save)).toMatchObject({ revision: '3', firstName: 'Anna M.' });
 });
 
-it('beschriftet die Dateiauswahl für neue und begonnene Anlagen', async () => {
-  const { container } = render(await page(intake(A, {})));
-  expect(screen.getAllByLabelText('Datei auswählen')).toEqual([
-    ...container.querySelectorAll('input[type="file"]'),
-  ]);
+it('zeigt eine Anlage bis zum Ergebnis der Virenprüfung ohne Abruf', async () => {
+  render(await page(intake(A, {})));
+  expect(screen.getByText('Virenprüfung läuft')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: 'nachweis.pdf' })).toBeNull();
 });
 
 it('verlangt Abgabe und Bestätigung je gespeichertem Stand neu', async () => {

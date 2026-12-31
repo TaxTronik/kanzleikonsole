@@ -11,9 +11,10 @@
 //    schlösse stillschweigend „grün" ab, ohne je einen Audit-Eintrag geprüft
 //    zu haben. Compliance-blocker.
 //
-// Diese Datei spiegelt das Pattern aus apps/web/src/server/db/prisma-owner.ts,
-// damit auch Package-interne Tools (CLI) den Owner-Client ohne web-Import
-// nutzen können.
+// Der Client entsteht beim Import und verlangt `DATABASE_URL`. Deshalb steht er
+// nur unter `@taxtronik/db/owner-client` und nicht im Barrel. Worker und
+// Host-Werkzeuge importieren ihn; welche Laufzeitmodule des Webs ihn noch
+// erreichen, hält apps/web/src/app/__tests__/prisma-client-guard.test.ts fest.
 //
 // S-01 (ADR 0002): In den Containern app und worker ist `DATABASE_URL` die
 // Rolle `taxtronik_owner` — BYPASSRLS, aber kein Superuser. Sie darf nur

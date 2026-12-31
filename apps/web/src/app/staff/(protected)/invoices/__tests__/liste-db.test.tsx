@@ -12,7 +12,7 @@ import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-f
 
 const h = vi.hoisted(() => ({ session: vi.fn() }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: h.session }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: async () => ({}) }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: async () => ({}) }));
 vi.mock('@/server/auth/staff', () => ({
   staffAuth: async () => null,
   fibuAuditorAuth: async () => null,
@@ -29,7 +29,7 @@ dbSuite('Rechnungsliste (PostgreSQL)', () => {
 
   beforeAll(async () => {
     const db = await import('@taxtronik/db');
-    owner = db.prismaOwner;
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     app = db.prisma;
     const suffix = randomUUID();
     const tenantId = (

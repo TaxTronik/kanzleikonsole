@@ -13,13 +13,8 @@ const audit = vi.hoisted(() => ({ record: vi.fn() }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: audit.record } }));
 
-import {
-  prisma,
-  prismaOwner as owner,
-  withTenantContext,
-  type TenantContext,
-  type TxClient,
-} from '@taxtronik/db';
+import { prisma, withTenantContext, type TenantContext, type TxClient } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import { toActionError } from '@/server/actions/to-action-error';
 import { startManualGwgCaptureTx } from '@/server/gwg-onboarding/manual-capture';

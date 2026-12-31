@@ -58,7 +58,8 @@ export default async function ClientDetailPage({
   const { tenantId, staffId } = session.user;
   const settingsCtx = { tenantId, actorId: staffId, actorType: 'STAFF' as const };
 
-  // Module stammen aus den request-scoped Layout-Einstellungen (meist schon geladen).
+  // Module, Anordnung und Zugriffsmodell stammen aus den Einstellungen, die der Guard
+  // für diese Anfrage schon geladen hat.
   const modules = await readModules(settingsCtx);
   // P-07/K-04: Die Blockdaten laufen in eigener Tenant-Transaktion (mit eigenem
   // Zugriffs-Backstop) parallel zum Kopf, ein Promise je Block; jeder Block
@@ -78,7 +79,7 @@ export default async function ClientDetailPage({
     <div className="client-cockpit min-w-0 p-4 sm:p-8">
       <RecordClientVisit tenantId={tenantId} staffId={staffId} id={client.id} />
       <ClientCockpitHeader header={header.data} />
-      <ClientOnboardingBanner client={client} />
+      <ClientOnboardingBanner client={client} counts={header.data.onboardingCounts} />
       <ClientCockpitNav
         client={client}
         clientNav={resolveClientNavigation(modules, id, {

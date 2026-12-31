@@ -8,8 +8,8 @@ import 'server-only';
 // Dokumentauslieferung der Konsole (server/documents/delivery.ts: Mandant,
 // Freigabe im Portal, Scan-Stand, SHA-256 beim Streamen, Abrufnachweis);
 // Bytes, die nur fibu hat, holt `fibuRouteDatei` (Länge und SHA-256 geprüft)
-// und `fibuDateiAntwort` gibt sie mit den Kopfzeilen aus server/fibu/route.ts
-// aus (Content-Disposition, nosniff, no-store).
+// und `fibuDateiAntwort` gibt sie mit den Kopfzeilen aus
+// server/fibu/routenabruf.ts aus (Content-Disposition, nosniff, no-store).
 //
 //   Belegdateien (PDF, XML, XRechnung)  erst fibu; antwortet fibu mit 404,
 //     weil die Abholung bestätigt und der Inhalt dort entfernt ist (fibu
@@ -35,7 +35,8 @@ import { loadDocumentPreview } from '@/server/storage/document-preview';
 import { storageFailureResponse } from '@/server/storage/storage-failure';
 import { prismaBytes } from '@/server/db/prisma-bytes';
 import { checkPortalReadLimit } from '@/server/rate-limit';
-import { FIBU_ROUTE_KOPF, type FibuPortalRoute } from '../route';
+import { FIBU_ROUTE_KOPF } from '../routenabruf';
+import type { FibuPortalRoute } from '../portal-route';
 
 type AbholungKlasse = (typeof ABHOLUNG_KLASSEN)[number];
 

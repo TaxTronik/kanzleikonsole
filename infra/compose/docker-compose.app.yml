@@ -1,5 +1,5 @@
 # =============================================================================
-# Override für App-Services (Iter. 2+): app, worker, lesedienst, n8n
+# Override für App-Services (Iter. 2+): app, portal, worker, lesedienst, n8n
 #
 # Wird zusätzlich zur Basis-Compose geladen:
 #   docker compose -f docker-compose.yml -f docker-compose.app.yml up -d
@@ -23,6 +23,8 @@ x-logging: &logging
       max-file: '5'
 
 services:
+  # Webprozess der Kanzlei. Das Mandantenportal läuft als eigener Dienst `portal` aus
+  # demselben Image (docs/adr/0027).
   app:
     <<: [*hardening, *logging]
     # Image-Prefix parametrisiert: Default `taxtronik` (lokaler Build via
@@ -33,8 +35,15 @@ services:
     # Build-/Dev-Modus bleibt der Suffix leer.
     image: ${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/web:${TAXTRONIK_VERSION:-dev}${TAXTRONIK_WEB_DIGEST_SUFFIX:-}
     container_name: taxtronik-app
+    # Node beachtet SIGTERM als erster Prozess im Container erst mit eigener Behandlung,
+    # also nicht, solange der Start auf die Datenbank wartet: `docker stop` lief in die Frist.
+    init: true
     restart: unless-stopped
     mem_limit: ${APP_MEM_LIMIT:-2g}
+    # Was ein langsamer Empfänger noch nicht abgeholt hat, hält der Kernel im Speicher des
+    # Containers: ohne Angabe bis zu 4 MB je Antwort.
+    sysctls: &leitung
+      net.ipv4.tcp_wmem: 4096 16384 262144
     # Laufende Requests beim Update/Restart sauber abschließen lassen (Default
     # 10 s ist für SSR-/Export-Requests knapp).
     stop_grace_period: 30s
@@ -62,6 +71,7 @@ services:
         condition: service_completed_successfully
     environment:
       NODE_ENV: production
+      TAXTRONIK_PROZESS: kanzlei
       # Der Proxy soll eine ungenutzte Verbindung zuerst aus seinem Pool nehmen.
       # Das nginx-Beispiel nutzt 60 s, der Traefik-Standardtransport 90 s.
       KEEP_ALIVE_TIMEOUT: ${KEEP_ALIVE_TIMEOUT:-95000}
@@ -70,11 +80,8 @@ services:
       # für jede Stelle, die doch server-lokale Zeit nutzt (z. B. DOS-Timestamps
       # im ZIP-Writer). Ohne TZ läuft Node in UTC.
       TZ: Europe/Berlin
-      # S-01: Owner-Client (Login, Auth, Callbacks vor dem Tenant-Kontext) als
-      # taxtronik_owner: BYPASSRLS, aber kein Superuser — nur Daten lesen/
-      # schreiben, keine DDL, kein COPY ... PROGRAM, Audit-Trigger bleiben aktiv.
-      # Der Superuser taxtronik bleibt migrate und dem Operator vorbehalten.
-      DATABASE_URL: postgresql://taxtronik_owner:${TAXTRONIK_OWNER_PASSWORD:?TAXTRONIK_OWNER_PASSWORD nicht gesetzt - ./taxtronik doctor --fix}@postgres:5432/taxtronik?schema=public
+      # Nur die Anwendungsrolle (RLS). Die Verbindung mit BYPASSRLS hat allein der
+      # Worker; das ENV-Profil lehnt DATABASE_URL hier ab.
       DATABASE_APP_URL: postgresql://taxtronik_app:${TAXTRONIK_APP_PASSWORD}@postgres:5432/taxtronik?schema=public
       REDIS_URL: redis://web:${REDIS_PASSWORD_WEB:?REDIS_PASSWORD_WEB nicht gesetzt - ./taxtronik doctor --fix}@redis:6379
       AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET nicht gesetzt}
@@ -84,12 +91,11 @@ services:
       WEBAUTHN_HARDWARE_POLICY_REVISION: ${WEBAUTHN_HARDWARE_POLICY_REVISION:-1}
       # Auth.js-Pflicht: true; der Reverse-Proxy muss Host-Header kanonisch pinnen.
       NEXTAUTH_TRUST_HOST: ${NEXTAUTH_TRUST_HOST:?NEXTAUTH_TRUST_HOST muss explizit true sein}
-      # Mandanten-facing Links (Magic-Link, GwG, Portal-Forms). Leer →
-      # Fallback auf NEXTAUTH_URL.
-      PORTAL_PUBLIC_URL: ${PORTAL_PUBLIC_URL:-}
-      # Cookie-Trennung Staff/Portal (S12). Leer → Single-Host-Deploy (Warnung).
+      # Links für Mandanten (Anmeldung, GwG, Formulare). Daran erkennt die Kanzlei
+      # auch die Adresse des Portals und bedient dort nur den Prüflink.
+      PORTAL_PUBLIC_URL: ${PORTAL_PUBLIC_URL:?PORTAL_PUBLIC_URL nicht gesetzt - das Portal braucht eine eigene Domain (docs/operations/subdomain-trennung.md)}
+      # Leer: Das Cookie gilt nur für den Host aus NEXTAUTH_URL (S12).
       STAFF_COOKIE_DOMAIN: ${STAFF_COOKIE_DOMAIN:-}
-      PORTAL_COOKIE_DOMAIN: ${PORTAL_COOKIE_DOMAIN:-}
       # R2/H2: bewusstes Opt-in. Nur true setzen, wenn der vorgeschaltete Proxy
       # client-supplied Forwarded-Header verwirft und selbst neu setzt.
       TRUST_PROXY_REQUIRED: ${TRUST_PROXY_REQUIRED:?TRUST_PROXY_REQUIRED muss explizit true oder false sein}
@@ -169,14 +175,11 @@ services:
       # Zusätzliche TSA-Trust-Anchors liegen in einem festen read-only Mount.
       # Der Wert muss einen Containerpfad unter /etc/taxtronik/tsa-roots nennen.
       TSA_TRUSTED_ROOTS_FILE: ${TSA_TRUSTED_ROOTS_FILE:-}
-      # Optionaler dedizierter Secret-Box-Key (Rotation). Leer → Fallback
-      # AUTH_SECRET; ein später gesetzter Wert darf nicht still ignoriert werden.
-      SECRET_BOX_KEY: ${SECRET_BOX_KEY:-}
-      # P-06: Pool-Obergrenzen je Pool. App-Pool = Request-Transaktionen (RLS),
-      # Owner-Pool (taxtronik_owner) = Auth/Login. Summe aller Dienste prüft `./taxtronik doctor`
-      # gegen POSTGRES_MAX_CONNECTIONS (Richtwerte: docs/operations/day-2-operations.md).
+      # Wurzel der Secret-Box, unabhängig von AUTH_SECRET.
+      SECRET_BOX_KEY: ${SECRET_BOX_KEY:?SECRET_BOX_KEY nicht gesetzt - docs/operations/secret-rotation.md}
+      # P-06: Obergrenze des Pools. Summe aller Dienste prüft `./taxtronik doctor` gegen
+      # POSTGRES_MAX_CONNECTIONS (Richtwerte: docs/operations/day-2-operations.md).
       DATABASE_APP_POOL_MAX: ${APP_DB_POOL_MAX:-20}
-      DATABASE_OWNER_POOL_MAX: ${APP_DB_OWNER_POOL_MAX:-5}
       # S-08: Schlüsselbund der Secret-Box (erster Eintrag verschlüsselt).
       # App und Worker müssen denselben Stand sehen.
       SECRET_BOX_KEYRING: ${SECRET_BOX_KEYRING:-}
@@ -191,13 +194,13 @@ services:
       # P-4: An 127.0.0.1 binden — Reverse-Proxy auf dem Host (nginx/caddy/
       # traefik) terminiert TLS und reicht auf 127.0.0.1:${APP_BIND_PORT:-3000}
       # durch. Falls Port 3000 schon belegt ist, in der .env überschreiben:
-      #   APP_BIND_PORT=3001
+      #   APP_BIND_PORT=3100
       # NEXTAUTH_URL bleibt dabei unverändert (zeigt auf die public Subdomain).
       - '${APP_BIND:-127.0.0.1}:${APP_BIND_PORT:-3000}:3000'
     networks:
       daten: {}
-      n8n: {}
-      dienste: {}
+      intern-n8n: {}
+      intern-dienste: {}
       lesedienst: {}
       proxy: {}
     volumes:
@@ -206,6 +209,81 @@ services:
       # backup-run ein; lokale Kopien schreibt ./taxtronik backup auf dem Host.
       - ${TSA_TRUSTED_ROOTS_HOST_DIR:-./tsa-roots}:/etc/taxtronik/tsa-roots:ro
       - ${ELSTER_NOTICE_HOST_DIR:-./elster-notice}:/etc/taxtronik/elster-notice:ro
+
+  # ===========================================================================
+  # Mandantenportal (docs/adr/0027): dasselbe Image wie `app`, eigene Rolle und
+  # eigene Zugänge. Was unten fehlt, fehlt mit Absicht: keine Verbindung mit
+  # BYPASSRLS, keine Secret-Box, kein SMTP, n8n, ELSTER, Zeitstempeldienst, ClamAV und
+  # keine Lizenz. Das ENV-Profil `portal` bricht den Start ab, wenn davon etwas gesetzt ist.
+  # Beide Webdienste werden immer zusammen gewechselt (scripts/ops/deploy.sh).
+  # ===========================================================================
+  portal:
+    <<: [*hardening, *logging]
+    image: ${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/web:${TAXTRONIK_VERSION:-dev}${TAXTRONIK_WEB_DIGEST_SUFFIX:-}
+    container_name: taxtronik-portal
+    init: true
+    restart: unless-stopped
+    mem_limit: ${PORTAL_MEM_LIMIT:-1g}
+    sysctls: *leitung
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis-portal:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+      # Ohne ihn starten Web und Worker trotzdem; fremde Dateien bleiben ungelesen.
+      lesedienst:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      TAXTRONIK_PROZESS: portal
+      KEEP_ALIVE_TIMEOUT: ${KEEP_ALIVE_TIMEOUT:-95000}
+      TZ: Europe/Berlin
+      APP_VERSION: ${TAXTRONIK_VERSION:-dev}
+      # Rolle ohne Rechte an den Tabellen der Kanzlei (docs/adr/0027).
+      DATABASE_APP_URL: postgresql://taxtronik_portal:${TAXTRONIK_PORTAL_PASSWORD:?TAXTRONIK_PORTAL_PASSWORD nicht gesetzt - ./taxtronik doctor --fix}@postgres:5432/taxtronik?schema=public
+      DATABASE_APP_POOL_MAX: ${PORTAL_DB_POOL_MAX:-10}
+      REDIS_URL: redis://portal:${REDIS_PASSWORD_PORTAL:?REDIS_PASSWORD_PORTAL nicht gesetzt - ./taxtronik doctor --fix}@redis-portal:6379
+      # Eigener Schlüssel: Mit dem der Kanzlei ließen sich deren Sitzungen fälschen.
+      AUTH_SECRET: ${PORTAL_AUTH_SECRET:?PORTAL_AUTH_SECRET nicht gesetzt - ./taxtronik doctor --fix}
+      # Auth.js und die Cookies des Portals rechnen mit der Adresse des Portals.
+      NEXTAUTH_URL: ${PORTAL_PUBLIC_URL:?PORTAL_PUBLIC_URL nicht gesetzt - das Portal braucht eine eigene Domain (docs/operations/subdomain-trennung.md)}
+      PORTAL_PUBLIC_URL: ${PORTAL_PUBLIC_URL:?PORTAL_PUBLIC_URL nicht gesetzt}
+      PORTAL_COOKIE_DOMAIN: ${PORTAL_COOKIE_DOMAIN:-}
+      NEXTAUTH_TRUST_HOST: ${NEXTAUTH_TRUST_HOST:?NEXTAUTH_TRUST_HOST muss explizit true sein}
+      TRUST_PROXY_REQUIRED: ${TRUST_PROXY_REQUIRED:?TRUST_PROXY_REQUIRED muss explizit true oder false sein}
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
+      # Eigener Zugang: nur die Buckets der Dokumente, die das Portal ablegt und zeigt
+      # (infra/scripts/seaweedfs-s3.template.json).
+      S3_ENDPOINT: http://seaweedfs:8333
+      S3_REGION: us-east-1
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}-portal
+      S3_SECRET_KEY: ${S3_SECRET_KEY_PORTAL:?S3_SECRET_KEY_PORTAL nicht gesetzt - ./taxtronik doctor --fix}
+      S3_BUCKET_GWG: gwg
+      LESEDIENST_URL: http://lesedienst:3400
+      # Tax-CMS: eigener Zugang, der nur Mandantenkontakte bestätigen darf
+      # (docs/operations/tcms-betrieb.md). Den für fibu trägt docker-compose.fibu-anbindung.yml.
+      TCMS_DEPLOYMENT: ${TCMS_DEPLOYMENT:-disabled}
+      TCMS_URL: ${TCMS_URL:-}
+      TCMS_SERVICE_TOKEN: ${TCMS_PORTAL_SERVICE_TOKEN:-}
+      TCMS_ACTOR_PRIVATE_KEY: ${TCMS_PORTAL_ACTOR_PRIVATE_KEY:-}
+      TCMS_ACTOR_KEY_ID: ${TCMS_PORTAL_ACTOR_KEY_ID:-}
+    ports:
+      # Wie bei app nur an 127.0.0.1; der Reverse-Proxy leitet die Portaladresse hierher.
+      - '${APP_BIND:-127.0.0.1}:${PORTAL_BIND_PORT:-3001}:3000'
+    # Kein Netz mit app, dem Redis der Kanzlei oder Diensten, die das Portal nicht nutzt.
+    networks:
+      portal-daten: {}
+      portal-redis: {}
+      portal-lesedienst: {}
+      portal-proxy: {}
 
   backup-dir-init:
     <<: [*hardening, *logging]
@@ -236,6 +314,7 @@ services:
     <<: [*hardening, *logging]
     image: ${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/worker:${TAXTRONIK_VERSION:-dev}${TAXTRONIK_WORKER_DIGEST_SUFFIX:-}
     container_name: taxtronik-worker
+    init: true
     restart: unless-stopped
     mem_limit: ${WORKER_MEM_LIMIT:-2g}
     # Lange Jobs (backup-drill/pg_restore, evidence-seal, CPU-risk-analyse-llm,
@@ -282,11 +361,10 @@ services:
       # der Produktiv-DB); verbindet zur Wartungs-DB postgres.
       DATABASE_DRILL_URL: postgresql://taxtronik_drill:${TAXTRONIK_DRILL_PASSWORD:?TAXTRONIK_DRILL_PASSWORD nicht gesetzt - ./taxtronik doctor --fix}@postgres:5432/postgres?schema=public
       # Mandanten-Links in Worker-Mails (z. B. Anforderungen aus Steuerfristen)
-      # zeigen wie im app-Service auf PORTAL_PUBLIC_URL; leer → Fallback auf
-      # NEXTAUTH_URL (Single-Host-Deploy). Web-Auth-Werte (NEXTAUTH_TRUST_HOST,
-      # TRUST_PROXY_*, Cookie-Domains) prüft der Worker nicht (ENV-Profil
-      # „worker“, packages/config/src/env-schema.ts).
-      PORTAL_PUBLIC_URL: ${PORTAL_PUBLIC_URL:-}
+      # zeigen wie im app-Service auf PORTAL_PUBLIC_URL. Web-Auth-Werte
+      # (NEXTAUTH_TRUST_HOST, TRUST_PROXY_*, Cookie-Domains) prüft der Worker nicht
+      # (ENV-Profil „worker“, packages/config/src/env-schema.ts).
+      PORTAL_PUBLIC_URL: ${PORTAL_PUBLIC_URL:?PORTAL_PUBLIC_URL nicht gesetzt}
       NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:3000}
       AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET nicht gesetzt}
       # Nur Legacy-Fallback: normalisierte Connections besitzen ihr eigenes,
@@ -297,6 +375,9 @@ services:
       # SSRF-Guard-Allowlist (Worker stellt n8n-Outbox zu → safeFetch zu n8n).
       INTERNAL_FETCH_HOSTS: ${INTERNAL_FETCH_HOSTS:-n8n,seaweedfs,clamav,postgres,redis}
       REDIS_URL: redis://worker:${REDIS_PASSWORD_WORKER:?REDIS_PASSWORD_WORKER nicht gesetzt - ./taxtronik doctor --fix}@redis:6379
+      # Anstöße des Portals abholen, sonst nichts. Bewusst ohne depends_on: Fällt dieses
+      # Redis aus, läuft der Worker weiter.
+      REDIS_PORTAL_URL: redis://worker:${REDIS_PASSWORD_PORTAL_WORKER:?REDIS_PASSWORD_PORTAL_WORKER nicht gesetzt - ./taxtronik doctor --fix}@redis-portal:6379
       # Object-Store nur intern erreichbar — App streamt Up-/Downloads selbst.
       S3_ENDPOINT: http://seaweedfs:8333
       S3_REGION: us-east-1
@@ -329,7 +410,7 @@ services:
       # LocalTimestampAdapter, obwohl Prod eine externe TSA verlangt.
       TIMESTAMP_AUTHORITY_URL: ${TIMESTAMP_AUTHORITY_URL:-}
       TSA_TRUSTED_ROOTS_FILE: ${TSA_TRUSTED_ROOTS_FILE:-}
-      SECRET_BOX_KEY: ${SECRET_BOX_KEY:-}
+      SECRET_BOX_KEY: ${SECRET_BOX_KEY:?SECRET_BOX_KEY nicht gesetzt - docs/operations/secret-rotation.md}
       # Audit-Archivierung (Job audit-rotate). Leer = Vorgabe aus
       # packages/config/src/env-schema.ts (5000 Einträge, 90 Tage, SOFT).
       AUDIT_ARCHIVE_BATCH: ${AUDIT_ARCHIVE_BATCH:-}
@@ -364,14 +445,12 @@ services:
       TCMS_SERVICE_TOKEN: ${TCMS_SERVICE_TOKEN:-}
       TCMS_ACTOR_PRIVATE_KEY: ${TCMS_ACTOR_PRIVATE_KEY:-}
       TCMS_ACTOR_KEY_ID: ${TCMS_ACTOR_KEY_ID:-}
-      # ELSTER / eric-bridge — opt-in, siehe app-Service.
-      ELSTER_BRIDGE_URL: ${ELSTER_BRIDGE_URL:-}
-      ELSTER_BRIDGE_TOKEN: ${ELSTER_BRIDGE_TOKEN:-}
     networks:
       daten: {}
-      n8n: {}
-      dienste: {}
+      intern-n8n: {}
+      intern-dienste: {}
       lesedienst: {}
+      portal-redis: {}
       # Mail, Zeitstempel, FIDO-Metadaten, Sanktionslisten, Nachrichten (ADR 0019).
       worker-ausgang: {}
     volumes:
@@ -390,16 +469,17 @@ services:
     <<: [*hardening, *logging]
     image: ${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/worker:${TAXTRONIK_VERSION:-dev}${TAXTRONIK_WORKER_DIGEST_SUFFIX:-}
     container_name: taxtronik-lesedienst
+    init: true
     restart: unless-stopped
-    # Zwei Leserprozesse mit höchstens je 768 MB und der Dienst selbst
-    # (packages/lesedienst/src/protokoll.ts). Ohne Swap, sonst bremst eine Datei
+    # Drei Leserprozesse mit höchstens je 768 MB und der Dienst selbst
+    # (packages/lesedienst/src/protokoll.ts), davon höchstens zwei je Netz. Ohne Swap, sonst bremst eine Datei
     # an der Speichergrenze den ganzen Host.
-    mem_limit: 2g
-    memswap_limit: 2g
-    # Höchstens ein Kern je Leserprozess. `cpus: 2` ließe den Dienst auf einem Host
-    # mit einem Kern nicht starten.
+    mem_limit: 2560m
+    memswap_limit: 2560m
+    # Höchstens ein Kern je Leserprozess. `cpus: 3` ließe den Dienst auf einem Host
+    # mit weniger Kernen nicht starten.
     cpu_period: 100000
-    cpu_quota: 200000
+    cpu_quota: 300000
     pids_limit: 128
     read_only: true
     tmpfs:
@@ -409,6 +489,7 @@ services:
     command: ['node', '--enable-source-maps', 'dist/lesedienst.js']
     networks:
       lesedienst: {}
+      portal-lesedienst: {}
     healthcheck:
       # Ersetzt den HEALTHCHECK des Images: Den Heartbeat schreibt nur der Worker.
       test:
@@ -529,7 +610,7 @@ services:
     # Bewusst nicht in `daten`: Workflows sollen weder Object-Store noch
     # Redis erreichen.
     networks:
-      n8n: {}
+      intern-n8n: {}
       n8n-runner: {}
       proxy: {}
     ports:
@@ -587,7 +668,7 @@ services:
   #
   # Netzinterne Analyse-Engine (deterministisch + Embedding + optional LLM).
   # NICHT nach außen exponiert: kein Host-Port, nur app und worker sprechen sie
-  # im Netz `dienste` an — mit Bearer-Token (RISK_LAYER_TOKEN). Daten
+  # im Netz `intern-dienste` an — mit Bearer-Token (RISK_LAYER_TOKEN). Daten
   # bleiben on-prem (konsistent mit der Ablehnung externer LLMs).
   #
   # Opt-in: startet nur mit dem Profil. Stack ohne Engine:
@@ -664,7 +745,7 @@ services:
       HF_HUB_OFFLINE: '1'
       TRANSFORMERS_OFFLINE: '1'
     networks:
-      dienste: {}
+      intern-dienste: {}
     volumes:
       # Nur veränderlicher Operatorstate bleibt außerhalb des Release-Images.
       - risk_layer_definitionen:/app/definitionen
@@ -694,7 +775,7 @@ services:
   #
   # Kapselt die native ERiC-Bibliothek als eigenen Debian-Dienst (glibc-Pflicht;
   # app/worker laufen auf Alpine/musl). NICHT nach außen exponiert: kein
-  # Host-Port, nur app/worker sprechen ihn im Netz `dienste` an — mit
+  # Host-Port, nur app/worker sprechen ihn im Netz `intern-dienste` an — mit
   # Bearer-Token (ELSTER_BRIDGE_TOKEN).
   #
   # Die ERiC-Distribution ist vertraulich (ELSTER-Lizenzvereinbarung § 14) und
@@ -707,8 +788,8 @@ services:
   # taxtronik/eric-bridge:<version> .` im Bridge-Checkout, oder Pull aus der
   # privaten Registry via ERIC_BRIDGE_IMAGE.
   #
-  # Opt-in: startet nur mit dem Profil. Stack MIT ELSTER-Modul:
-  #   docker compose --profile elster -f docker-compose.yml -f docker-compose.app.yml up -d
+  # Opt-in: startet nur mit dem Profil:
+  #   ./taxtronik compose --profile elster up -d eric-bridge
   # Zusätzlich in der .env: ELSTER_BRIDGE_URL=http://eric-bridge:8085,
   # ELSTER_BRIDGE_TOKEN, ERIC_HERSTELLER_ID, ERIC_DIST_DIR, ERIC_CERT_FILE.
   # ===========================================================================
@@ -732,7 +813,7 @@ services:
       # Ohne sie bleibt /v1/abfrage bzw. /v1/kontoabfrage deaktiviert (503).
       ERIC_HERSTELLER_ID: ${ERIC_HERSTELLER_ID:-}
     networks:
-      dienste: {}
+      intern-dienste: {}
       # Annahmeserver der Finanzverwaltung.
       eric-ausgang: {}
     volumes:
@@ -766,15 +847,19 @@ volumes:
   risk_layer_embedding_cache:
   eric_logs:
 
-# daten, n8n und dienste definiert die Basisdatei.
+# daten, intern-n8n, intern-dienste, portal-daten und portal-redis definiert die Basisdatei.
 networks:
   # Reverse-Proxy im Container (verwaltetes Traefik oder ein eigener) erreicht
   # hier app:3000 und n8n:5678, sonst nichts. Nicht `internal`: Nur so gelten die
-  # Host-Ports von app und n8n; beide erreichen darüber auch das Internet.
+  # Host-Ports von app und n8n; beide erreichen darüber auch das Internet. Ohne festen
+  # Bridge-Namen: Bestehende Installationen haben das Netz schon so (docker-compose.yml).
   proxy:
     name: taxtronik-proxy
+  # Eigenes Netz statt `proxy`, damit das Portal n8n nicht erreicht.
+  portal-proxy:
+    name: taxtronik-portal-proxy
     driver_opts:
-      com.docker.network.bridge.name: kk-proxy
+      com.docker.network.bridge.name: kk-portal
   worker-ausgang:
     name: taxtronik-worker-ausgang
     driver_opts:
@@ -790,4 +875,8 @@ networks:
   # Nur app, worker und lesedienst; ohne Weg ins Internet.
   lesedienst:
     name: taxtronik-lesedienst
+    internal: true
+  # Lesedienst und portal, damit das Portal app und worker dort nicht erreicht.
+  portal-lesedienst:
+    name: taxtronik-portal-lesedienst
     internal: true

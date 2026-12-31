@@ -51,7 +51,8 @@ dbSuite('Abruf-Historie des Steuerkontos (PostgreSQL)', () => {
   let registrationId = '';
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     const suffix = randomUUID();
     tenantId = (
       await owner.tenant.create({ data: { slug: `elster-${suffix}`, name: 'Kanzlei Beispiel' } })

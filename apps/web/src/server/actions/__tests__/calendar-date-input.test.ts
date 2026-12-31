@@ -3,6 +3,7 @@
 // Fachkatalog: WORKFLOW-LIFECYCLE-001
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBinderAction } from '@/app/staff/(protected)/clients/[id]/binders/actions';
+import { createHandoverAction } from '@/app/staff/(protected)/clients/[id]/handovers/actions';
 import {
   cloneReminderAction,
   createReminderAction,
@@ -41,10 +42,7 @@ const cases: [string, (day: string) => Promise<{ ok: boolean }>][] = [
       return createReminderAction(null, form);
     },
   ],
-  [
-    'kopierte Wiedervorlage',
-    (day) => cloneReminderAction({ id, alsNachfrage: true, dueDate: day }),
-  ],
+  ['kopierte Wiedervorlage', (day) => cloneReminderAction({ id, dueDate: day })],
   ['Telefonnotiz als Wiedervorlage', (day) => phoneNoteToReminderAction({ id, dueDate: day })],
   [
     'Pendelordner',
@@ -82,4 +80,20 @@ describe('Kalendertage aus manueller Eingabe', () => {
     await run('2024-02-29');
     expect(gatedOperation).toHaveBeenCalledOnce();
   });
+});
+
+it.each([
+  ['Pendelordner', createBinderAction],
+  ['Anlieferung', createHandoverAction],
+])('%s: eine Bezeichnung nur aus Leerzeichen wird am Feld abgelehnt', async (_title, anlegen) => {
+  gatedOperation.mockReset();
+  const form = new FormData();
+  form.set('clientId', id);
+  form.set('label', '   ');
+  expect(await anlegen(null, form)).toMatchObject({
+    ok: false,
+    error: 'Bitte prüfen Sie die markierten Angaben.',
+    fieldErrors: { label: ['Bitte eine Bezeichnung angeben.'] },
+  });
+  expect(gatedOperation).not.toHaveBeenCalled();
 });

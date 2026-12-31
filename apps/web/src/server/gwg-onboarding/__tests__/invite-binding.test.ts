@@ -5,23 +5,22 @@ import { prepareGwgInviteBindingTx } from '../invite-binding';
 function txWith(check: Record<string, unknown> | null, mandateRunning = true) {
   return {
     $executeRaw: vi.fn().mockResolvedValue(0),
+    // Den Stand rechnet die Datenbank (`einladung-bindung-db.test.ts`).
+    $queryRaw: vi.fn(async (_: TemplateStringsArray, stand: { sql: string; values: unknown[] }) => [
+      { revision: `${stand.sql} ${stand.values.join()}` },
+    ]),
     gwgCheck: { findFirst: vi.fn().mockResolvedValue(check) },
+    tenantSetting: {
+      findUnique: vi.fn().mockResolvedValue({
+        value: {
+          responsibleBody: 'Musterkanzlei',
+          supervisoryAuthority: 'Musteraufsicht',
+          privacyContact: 'datenschutz@example.test',
+        },
+      }),
+    },
     client: {
-      findFirst: vi.fn().mockResolvedValue(
-        mandateRunning
-          ? {
-              id: 'client-1',
-              tenantId: 'tenant-1',
-              kind: 'PERSGES',
-              name: 'Binding GbR',
-              street: null,
-              postalCode: null,
-              city: null,
-              countryIso: 'DE',
-              vatId: null,
-            }
-          : null,
-      ),
+      findFirst: vi.fn().mockResolvedValue(mandateRunning ? { id: 'client-1' } : null),
     },
   } as unknown as TxClient;
 }
@@ -68,7 +67,7 @@ describe('GwG-Invite-Binding', () => {
       ok: true,
       gwgCheckId: null,
       boundCheckRevision: null,
-      boundClientRevision: expect.stringMatching(/^[a-f0-9]{64}$/),
+      boundClientRevision: 'app.gwg_invite_client_revision(?::uuid) client-1',
     });
 
     await expect(
@@ -86,10 +85,12 @@ describe('GwG-Invite-Binding', () => {
       clientId: 'client-1',
       bindLatestDraft: true,
     });
-    expect(result).toMatchObject({ ok: true, gwgCheckId: 'check-1' });
-    if (!result.ok) return;
-    expect(result.boundCheckRevision).toMatch(/^[a-f0-9]{64}$/);
-    expect(result.boundClientRevision).toBeNull();
+    expect(result).toEqual({
+      ok: true,
+      gwgCheckId: 'check-1',
+      boundCheckRevision: 'app.gwg_invite_check_revision(?::uuid) check-1',
+      boundClientRevision: null,
+    });
   });
 
   // CLIENT-MANDATE-LIFECYCLE-001: Direkte und Onboarding-Einladung teilen diesen Vertrag.

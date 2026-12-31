@@ -9,7 +9,7 @@ Auftrag: Wartbarkeit verbessern, Komplexität abbauen, Leistung und Sicherheit e
 - **Der größte Laufzeitgewinn ist eine SQL-Umformung:** 10.000 Posteingangsverläufe zählen dauert in PGlite 10,8 s, danach 9 ms.
 - **Das System wird sicherer und besser prüfbar, aber nicht kleiner.** Der eigene Produktivcode schrumpft geschätzt um weniger als 1 %.
 - Eine offene Lücke mit Zugriff auf fremde Mandanten- oder Kanzleidaten wurde nicht gefunden.
-- **Umgesetzt war zum Zeitpunkt dieser Prüfung nichts.** Für Schritt 1.1 lag ein geprüfter Patch bei. Nachtrag vom 28. Dezember: [Etappe 1](2026-12-28-umbau-etappe-1.md) ist umgesetzt, die CI-Läufe stehen aus.
+- **Umgesetzt war zum Zeitpunkt dieser Prüfung nichts.** Für Schritt 1.1 lag ein geprüfter Patch bei. Nachtrag vom 28. Dezember: [Etappe 1](2026-12-28-umbau-etappe-1.md) ist umgesetzt, die CI-Läufe stehen aus. Nachtrag vom 31. Dezember: Auch die Etappen 2 bis 6 sind umgesetzt, soweit unten abgehakt. Alle CI-Jobs sind lokal grün, ein Lauf in Forgejo steht aus. Stand, Entscheidungen und offene Punkte nennt der [Abschlussbericht](2026-12-30-umbau-abschluss.md).
 
 ## Umfang
 
@@ -54,18 +54,18 @@ Vorschlag für ein ADR: Rust aus Leistungsgründen nur, wenn eine Stelle nach de
 
 Diese Punkte wurden zusätzlich direkt am Code nachgelesen.
 
-- [ ] **SP-01: Prüferkonten in der Datenbankfunktion nicht ausgeschlossen** (`packages/db/prisma/sql/functions/app.notification_staff_can_access_client(uuid,uuid,uuid).sql`).
-      ACCESS-CLIENT-MODE-001 schließt `FIBU_AUDITOR` immer aus. Die Funktion prüft `account_kind` nicht, 18 Policies nutzen sie. Ursache: F6 hat nur die Abfragen in TypeScript und zwei andere SQL-Funktionen umgestellt. Der Code sperrt Prüferkonten; ein ausnutzbarer Weg ist nicht bekannt. Behebung: 3.1.
-- [ ] **SP-02: Belegverweise versendeter Rechnungen in der Datenbank änderbar** (`app.invoice_protect_update()`).
-      Der Trigger vergleicht 20 Spalten, aber nicht `id`, `document_id` und `xrechnung_document_id`. Ursache: Er führt gesperrte Spalten auf, neue und vergessene bleiben offen (B6). `archive.ts` setzt die Verweise auch nach dem Versand; die zulässigen Wege sind vorher zu klären. Regel: INV-LIFECYCLE-FREEZE-001. Behebung: 3.6.
+- [x] **SP-01: Prüferkonten in der Datenbankfunktion nicht ausgeschlossen** (`packages/db/prisma/sql/functions/app.notification_staff_can_access_client(uuid,uuid,uuid).sql`).
+      ACCESS-CLIENT-MODE-001 schließt `FIBU_AUDITOR` immer aus. Die Funktion prüft `account_kind` nicht, 18 Policies nutzen sie. Ursache: F6 hat nur die Abfragen in TypeScript und zwei andere SQL-Funktionen umgestellt. Der Code sperrt Prüferkonten; ein ausnutzbarer Weg ist nicht bekannt. Behebung: 3.1, umgesetzt am 29. Dezember ([Nachweis](2026-12-29-umbau-etappe-3.md#31-schnelle-policies-und-prüferkonten-b2-sp-01)).
+- [x] **SP-02: Belegverweise versendeter Rechnungen in der Datenbank änderbar** (`app.invoice_protect_update()`).
+      Der Trigger vergleicht 20 Spalten, aber nicht `id`, `document_id` und `xrechnung_document_id`. Ursache: Er führt gesperrte Spalten auf, neue und vergessene bleiben offen (B6). `archive.ts` setzt die Verweise auch nach dem Versand; die zulässigen Wege sind vorher zu klären. Regel: INV-LIFECYCLE-FREEZE-001. Behebung: 3.6, umgesetzt am 29. Dezember ([Nachweis](2026-12-29-umbau-etappe-3.md#36-festschreibung-b6-sp-02-sp-08-sp-09)).
 - [x] **SP-03: Format der Prüfkette falsch beschrieben** (`packages/evidence/src/canonical-json.ts:7`).
       Der Dateikopf sagt „alphabetisch sortiert“. Tatsächlich stehen ganzzahlige Schlüssel zuerst und numerisch: `9` kommt vor `10`. Die Hashes sind in sich stimmig, ein Nachbau nach dieser Beschreibung wäre es nicht. Behebung: 1.6, umgesetzt am 28. Dezember ([Nachweis](2026-12-28-umbau-etappe-1.md#16-format-der-prüfkette-sp-03)).
-- [ ] **SP-04: fibu prüft Zeitstempel ohne die Korrektur N95** (vorläufig). 7 von 33 Prüfertests der Konsole scheitern mit der fibu-Fassung. Behebung: 6.1.
-- [ ] **SP-05: Vertragskopie von tcms veraltet.** tcms ist 141 Commits weiter, 24 davon ändern den Vertrag. Sechs Antworten passen nicht mehr zum strikten Lesen. Behebung: 1.9, umgesetzt am 28. Dezember ([Nachweis](2026-12-28-umbau-etappe-1.md#19-vertrag-und-domain-von-tcms-sp-05)); offen sind der CI-Job mit Docker und das gemeinsame Ausrollen.
+- [x] **SP-04: fibu prüft Zeitstempel ohne die Korrektur N95** (vorläufig). 7 von 33 Prüfertests der Konsole scheitern mit der fibu-Fassung. Behebung: 6.1, umgesetzt am 29. Dezember ([Nachweis](2026-12-29-umbau-etappe-6.md#61-kopien-zwischen-den-repositories-sp-04-d2)).
+- [ ] **SP-05: Vertragskopie von tcms veraltet.** tcms ist 141 Commits weiter, 24 davon ändern den Vertrag. Sechs Antworten passen nicht mehr zum strikten Lesen. Behebung: 1.9, umgesetzt am 28. Dezember ([Nachweis](2026-12-28-umbau-etappe-1.md#19-vertrag-und-domain-von-tcms-sp-05)); der CI-Job mit Docker ist lokal gelaufen ([Nachweis](2026-12-29-umbau-etappe-6.md#62-vertragsstand-in-health-d1)). Offen ist das gemeinsame Ausrollen.
 - [x] **SP-06: Webprozess hat Admin-Rechte am Objektspeicher und Schreibzugriff auf das Sicherungsverzeichnis** (`infra/scripts/seaweedfs-s3.template.json`, `infra/compose/docker-compose.app.yml:199`). Im Anfragepfad braucht er beides nicht. Behebung: 1.2 und 2.4. Der Schreibzugriff entfiel mit 1.2 ([Nachweis](2026-12-28-umbau-etappe-1.md#12-sicherungsverzeichnis-s1-sp-06)), die Admin-Rechte mit 2.4 ([Nachweis](2026-12-28-umbau-etappe-2.md#24-zugänge-zum-objektspeicher-s1-sp-06)).
 - [x] **SP-07: Die App-Rolle hat alle Rechte am Migrationsprotokoll** (`_prisma_migrations`). Ergänzt am 28. Dezember, behoben mit 2.3 ([Nachweis](2026-12-28-umbau-etappe-2.md#23-schutzklassen-b8-b6-b4)).
-- [ ] **SP-08: Freigegebene GwG-Prüfung in der Datenbank weitgehend änderbar.** Ergänzt am 28. Dezember ([Befund](2026-12-28-umbau-etappe-2.md#23-schutzklassen-b8-b6-b4)). Behebung: 3.6.
-- [ ] **SP-09: Angaben der beschäftigten Person nach der Kanzleiprüfung in der Datenbank änderbar.** Ergänzt am 28. Dezember ([Befund](2026-12-28-umbau-etappe-2.md#23-schutzklassen-b8-b6-b4)). Behebung: 3.6.
+- [x] **SP-08: Freigegebene GwG-Prüfung in der Datenbank weitgehend änderbar.** Ergänzt am 28. Dezember ([Befund](2026-12-28-umbau-etappe-2.md#23-schutzklassen-b8-b6-b4)), behoben mit 3.6 ([Nachweis](2026-12-29-umbau-etappe-3.md#36-festschreibung-b6-sp-02-sp-08-sp-09)).
+- [x] **SP-09: Angaben der beschäftigten Person nach der Kanzleiprüfung in der Datenbank änderbar.** Ergänzt am 28. Dezember ([Befund](2026-12-28-umbau-etappe-2.md#23-schutzklassen-b8-b6-b4)), behoben mit 3.6 ([Nachweis](2026-12-29-umbau-etappe-3.md#36-festschreibung-b6-sp-02-sp-08-sp-09)).
 - [x] **SP-10: Drei fibu-Aktionen schrieben ohne Mandantenprüfung, wenn die Mandanten-ID fehlte.** Ergänzt am 28. Dezember, behoben mit 2.2 ([Nachweis](2026-12-28-umbau-etappe-2.md#22-zugriffstest-je-action-t1)).
 
 ## Umbauplan
@@ -104,50 +104,60 @@ Umgesetzt am 28. Dezember 2026, Nachweise und offene Punkte in der [Checkliste](
 
 Beim Update laufen die Migrationen vor dem Start der neuen App (`_deploy_core`). Die alte App arbeitet also kurz mit dem neuen Schema. Sperrende Policies kommen deshalb erst ein Release nach den Änderungen, die sie voraussetzen. Zu jeder liegt eine getestete Rücknahme-Migration bereit.
 
-- [ ] **3.0 Release vom heutigen Stand.** Das letzte Tag ist `v0.2.1` mit 159 Migrationen, heute sind es 353.
-- [ ] **3.1 Schnelle Policies (B2) und SP-01.** Zuerst `portal_inbox_thread` und `client_interaction`, danach die übrigen. Ein Gate meldet Zugriffsfunktionen, die je Zeile laufen. Braucht nur 3.0. Regeln: ACCESS-CLIENT-MODE-001, ACCESS-NOTIFICATION-RECIPIENT-001. Dieselbe Ursache wie M104 der Vollprüfung; deren Regressionstest erneut ausführen.
-- [ ] **3.2 Paar-Trigger durch zusammengesetzte Fremdschlüssel ersetzen (B5).** `time_entry.client_id` hat noch keinen Fremdschlüssel: verwaiste Zeilen zählen und die Löschregel entscheiden. Regel: ACCESS-TENANT-RLS-001.
-- [ ] **3.3 Portalseite sperren (S3, B1), in zwei Releases.** 34 von 56 Tabellen zeigen einem Kontakt in der Datenbank heute auch fremde Mandanten. Der Anwendungscode filtert sie. Nach der Messung aus 2.3 sind es 100 von 162 Tabellen; je geschlossener Tabelle den Eintrag in `schutzklassen.ts` streichen.
-- [ ] **3.4 Kanzleiseite vorbereiten.** Ausnahmen als benannte Funktionen; der geprüfte Mandant steht in der Transaktion. Alte und neue Sicht je Person in der Installation selbst vergleichen, Ausgabe nur in Zahlen und Kennungen.
-- [ ] **3.5 Kanzleiseite sperren**, ein Release später, je Tabelle eine Migration. Risiko hoch: Fristen könnten still fehlen. In der Probe wurden 37 von 1.209 Tests rot; sie sind nicht alle einzeln bewertet.
-- [ ] **3.6 Festschreibung schließen (SP-02, SP-08, SP-09)** und die anderen Funktionen aus B6 gleich behandeln. Je geschlossene Lücke den Eintrag in `festschreibungsfaelle.ts` streichen.
+Nachtrag vom 30. Dezember 2026: 3.1 bis 3.3 und 3.6 sind umgesetzt, 3.4 und 3.5 bis auf die genannten Punkte. Nachweise und offene Punkte stehen in der [Checkliste](2026-12-29-umbau-etappe-3.md). Abweichend vom Absatz oben kommen alle Änderungen in einem Update, weil es kein Release dazwischen gab. 3.5 begann außerdem, ohne dass die [Entscheidung](#entscheidungen) über die Ausnahmen vorlag. Kanzlei, Portal, Worker und n8n [stehen deshalb während der Migrationen](2026-12-29-umbau-etappe-3.md#beim-ausrollen-beachten); das Update hält sie selbst an. Die Befunde aus drei Runden [Nachprüfung](2026-12-29-umbau-etappe-3.md#nachtrag-vom-30-dezember-2026) sind behoben, 14 Verweise ohne Mandantenbindung sind dokumentiert; das Portal kann keinen davon nutzen. Auch die Punkte der [Schlussprüfung](2026-12-29-umbau-etappe-6.md#schlussprüfung) sind behoben. Geprüfter Stand der abgehakten Schritte ist der [Endstand](2026-12-29-umbau-etappe-6.md#läufe-der-ci-jobs).
+
+- [ ] **3.0 Release vom heutigen Stand.** Das letzte Tag ist `v0.2.1` mit 159 Migrationen, heute sind es 353. Nachtrag: nicht erfolgt; nach den Etappen 2, 3 und 5 sind es 460.
+- [x] **3.1 Schnelle Policies (B2) und SP-01.** Zuerst `portal_inbox_thread` und `client_interaction`, danach die übrigen. Ein Gate meldet Zugriffsfunktionen, die je Zeile laufen. Regeln: ACCESS-CLIENT-MODE-001 und ACCESS-NOTIFICATION-RECIPIENT-001. Dieselbe Ursache wie M104 der Vollprüfung; deren Regressionstest ist erneut ausgeführt ([Nachweis](2026-12-29-umbau-etappe-3.md#31-schnelle-policies-und-prüferkonten-b2-sp-01)).
+- [x] **3.2 Paar-Trigger durch zusammengesetzte Fremdschlüssel ersetzen (B5).** `time_entry.client_id` hat jetzt einen Fremdschlüssel; Zeilen ohne passenden Mandanten nennt die Migration mit Spalte und Anzahl und bricht dann ab. Löschregel, noch zu bestätigen: Die Anwendung kann Mandanten nicht löschen. Regel: ACCESS-TENANT-RLS-001 ([Nachweis](2026-12-29-umbau-etappe-3.md#32-fremdschlüssel-statt-trigger-b5)).
+- [x] **3.3 Portalseite sperren (S3, B1), in zwei Releases.** 34 von 56 Tabellen zeigen einem Kontakt in der Datenbank heute auch fremde Mandanten. Der Anwendungscode filtert sie. Nach der Messung aus 2.3 sind es 100 von 162 Tabellen; je geschlossener Tabelle den Eintrag in `schutzklassen.ts` streichen. Nachtrag: in einem Release umgesetzt, die Messung zeigt keine Tabelle mehr mit fremden Mandanten, die Liste der Abweichungen ist leer ([Nachweis](2026-12-29-umbau-etappe-3.md#33-portalseite-s3-b1)). Die [Angriffsbefunde als Portalkontakt](2026-12-29-umbau-etappe-3.md#als-portalkontakt) sind bis auf die dort offen geführten Punkte behoben.
+- [ ] **3.4 Kanzleiseite vorbereiten.** Ausnahmen als benannte Funktionen; der geprüfte Mandant steht in der Transaktion. Alte und neue Sicht je Person in der Installation selbst vergleichen, Ausgabe nur in Zahlen und Kennungen. Nachtrag: Die Funktionen und das Vergleichswerkzeug sind umgesetzt. Offen ist der Lauf an echten Daten; auf dem Server gibt es dafür `./taxtronik werkzeug client-access`. Der Mandant in der Transaktion entfällt, die Policies leiten den Zugriff aus der Person ab ([Stand](2026-12-29-umbau-etappe-3.md#34-kanzleiseite-vorbereiten)).
+- [ ] **3.5 Kanzleiseite sperren.** Nachtrag: umgesetzt in zwölf Migrationen, die 32 roten von 2.286 Web-Datenbanktests und acht spätere sind einzeln bewertet. Im Vergleich an einem gefüllten Testbestand [fehlte keine Frist](2026-12-29-umbau-etappe-3.md#vergleich-der-sichtbarkeit). Die [Angriffsbefunde als nicht zuständige Person](2026-12-29-umbau-etappe-3.md#als-nicht-zuständige-person) sind bis auf die dort offen geführten Punkte behoben, die Laufzeitschwelle ist eingehalten. Offen ist der Vergleich an echten Daten ([Stand](2026-12-29-umbau-etappe-3.md#35-kanzleiseite-sperren-b1-b8)).
+- [x] **3.6 Festschreibung schließen (SP-02, SP-08, SP-09)** und die anderen Funktionen aus B6 gleich behandeln. Je geschlossene Lücke ist der Eintrag in `festschreibungsfaelle.ts` gestrichen ([Nachweis](2026-12-29-umbau-etappe-3.md#36-festschreibung-b6-sp-02-sp-08-sp-09)).
 
 **Abbruch:** PostgreSQL 18 zeigt keinen klaren Gewinn, im Vergleich fehlt eine Frist, oder die Datenbankzeit der Mandantenakte steigt um mehr als 20 % (gesetzte Schwelle).
+
+Nachtrag vom 30. Dezember 2026: Keine der drei Bedingungen ist eingetreten. PostgreSQL 18 zeigt den Gewinn, im Vergleich an einem gefüllten Testbestand fehlte keine Frist; der Vergleich an echten Daten steht aus. Die Datenbankzeit der Mandantenakte lag zuerst 47 bis 105 % höher, nach dem Zusammenfassen von Abfragen im letzten Lauf höchstens 13 % ([Messung](2026-12-29-umbau-etappe-3.md#35-kanzleiseite-sperren-b1-b8)).
 
 ### Etappe 4: Formularzustand und eine Form für Actions
 
 Eigene Zuordnung, nicht gegengeprüft: 119 der 519 Funde aus Vollprüfung und Behebung betreffen den Formular- und Seitenzustand, die nach Anzahl größte Klasse. Bei hohen und mittleren Funden führt die Fachlogik.
 
-- [ ] **4.1 Formularzustand der GwG-Prüfung zusammenführen**, zuerst `identity-document-review.tsx`. Tests mit zwei gleichzeitigen Bearbeitern; alle Regressionstests des Bereichs erneut ausführen.
-- [ ] **4.2 Guard für begrenzte Listen (W7):** Gesamtzahl, Weiterblättern oder begründete Ausnahme.
-- [ ] **4.3 Aktionsfabrik erproben (W2, W4)** an reminders, absences, binders und phone-notes. Mandantenbezug und Protokoll sind Pflichtangaben, ihr Fehlen ist ein Typfehler. Vorher den Zugriffstest aus 2.2 für diese Bereiche ergänzen.
-- [ ] **4.4 Nur dort ausrollen, wo mehrere Actions denselben Datensatz bearbeiten.** Entfällt, wenn in 4.3 mehr als ein Viertel der Actions Sonderoptionen braucht.
-- [ ] **4.5 Modulgrenzen in der vorhandenen `eslint.config.mjs` (W1):** rund 26 Kanten. Kein Paketschnitt.
+Umgesetzt am 29. und 30. Dezember 2026, Nachweise und offene Punkte in der [Checkliste](2026-12-29-umbau-etappe-4.md). Ein Lauf in Forgejo steht aus. Geprüfter Stand der abgehakten Schritte ist der [Endstand](2026-12-29-umbau-etappe-6.md#läufe-der-ci-jobs).
+
+- [x] **4.1 Formularzustand der GwG-Prüfung zusammenführen**, zuerst `identity-document-review.tsx`. Tests mit zwei gleichzeitigen Bearbeitern; alle Regressionstests des Bereichs erneut ausführen. Umgesetzt für die sechs Masken mit gespeichertem Stand und die Entscheidung über die Prüfung; die [Bedienprobe](2026-12-30-bedienproben-umbau.md) in Chromium und Firefox ist erfolgt, Safari steht aus ([Nachweis](2026-12-29-umbau-etappe-4.md#41-formularzustand-der-gwg-prüfung)).
+- [x] **4.2 Guard für begrenzte Listen (W7):** Gesamtzahl, Weiterblättern oder begründete Ausnahme. Umgesetzt mit 21 begründeten Ausnahmen; die übrigen Tabellen aus W7 sind nicht auf gemeinsame Bausteine umgestellt ([Nachweis](2026-12-29-umbau-etappe-4.md#42-guard-für-begrenzte-listen-w7)).
+- [x] **4.3 Aktionsfabrik erproben (W2, W4)** an reminders, absences, binders und phone-notes. Mandantenbezug und Protokoll sind Pflichtangaben, ihr Fehlen ist ein Typfehler. Vorher den Zugriffstest aus 2.2 für diese Bereiche ergänzen. Umgesetzt für 25 von 26 Actions ([Nachweis](2026-12-29-umbau-etappe-4.md#43-baustein-für-aktionen-auf-einem-datensatz-w2-w4)).
+- [ ] **4.4 Nur dort ausrollen, wo mehrere Actions denselben Datensatz bearbeiten.** Entfällt, wenn in 4.3 mehr als ein Viertel der Actions Sonderoptionen braucht. Entfällt nach diesem Kriterium: 12 von 26 Actions brauchen Sonderoptionen. Die Bestätigung der Zählweise steht aus ([Nachweis](2026-12-29-umbau-etappe-4.md#44-ausrollen-auf-weitere-actions)).
+- [x] **4.5 Modulgrenzen in der vorhandenen `eslint.config.mjs` (W1):** rund 26 Kanten. Kein Paketschnitt. Umgesetzt als 14 Schichten ohne Ausnahmen ([Nachweis](2026-12-29-umbau-etappe-4.md#45-modulgrenzen-w1)).
 
 ### Etappe 5: Portal und fremde Dateien abtrennen
 
-- [ ] **5.1 Verbindung mit BYPASSRLS aus dem Webprozess entfernen (S2).** Erst eng begrenzte SQL-Funktionen ausliefern, ein Release später die Verbindung entfernen. ADR 0002 ergänzen.
-- [ ] **5.2 Portal als eigener Prozess** aus demselben Image, mit eigener Datenbankrolle und eigenem Sitzungsgeheimnis. Vorher: öffentliche Token-Wege (GwG, Vollmacht, Lohn, iCal, n8n) einem Prozess zuordnen, `SECRET_BOX_KEY` zur Pflicht machen und den abgeleiteten iCal-Schlüssel als eigenes Geheimnis übergeben. Erst ausliefern, wenn das Portal ohne BYPASSRLS und ohne den Akteurstyp SYSTEM auskommt.
-- [ ] **5.3 Redis-Zugang je Dienst, Filter für ausgehenden Verkehr, `pids_limit`.**
-- [ ] **5.4 Lesedienst (S4):** Parser ohne Geheimnisse und ohne Internet, als weiterer Einstieg im Worker-Image. Zuerst XLSX. Fällt er aus, gilt die Datei als ungeprüft.
-- [ ] **5.5 argon2id aus `node:crypto`, in zwei Releases.** Ein Vergleich kostet damit 31 bis 62 ms statt 337 bis 471 ms CPU. Parameter sind eine Sicherheitsentscheidung.
-- [ ] **5.6 FIDO-Attestation vereinfachen (S7)**, nur nach ausdrücklicher Entscheidung.
+Nachtrag vom 30. Dezember 2026: 5.1, 5.2, 5.4 und 5.5 sind umgesetzt, 5.3 bis auf den Filter. 5.6 wartet auf die [Entscheidung](#entscheidungen). Eine [Prüfung gegen Angriffe](2026-12-29-umbau-etappe-5.md#prüfung-gegen-angriffe) hat den Aufbau des Portals geändert; offen ist, dass gegen Verbindungsfluten eines Absenders nur eine Firewallregel hilft, die der Betreiber einrichtet. Nachweise und offene Punkte stehen in der [Checkliste](2026-12-29-umbau-etappe-5.md). Abweichend vom Plan kommen auch 5.1 und 5.5 in einem Release, weil es dazwischen keines gab. Geprüfter Stand der abgehakten Schritte ist der [Endstand](2026-12-29-umbau-etappe-6.md#läufe-der-ci-jobs).
+
+- [x] **5.1 Verbindung mit BYPASSRLS aus dem Webprozess entfernen (S2).** Eng begrenzte SQL-Funktionen und die Entfernung kommen in einem Release. ADR 0002 ist ergänzt ([Nachweis](2026-12-29-umbau-etappe-5.md#51-keine-verbindung-mit-bypassrls-im-webprozess-s2)).
+- [x] **5.2 Portal als eigener Prozess** aus demselben Image, mit eigener Datenbankrolle und eigenem Sitzungsgeheimnis. Die öffentlichen Token-Wege sind einem Prozess zugeordnet, `SECRET_BOX_KEY` ist Pflicht, das Portal kommt ohne BYPASSRLS und ohne den Akteurstyp SYSTEM aus. Über den Plan hinaus führt die Datenbank die Portalsitzung, das Portal liest über Sichten, hat ein eigenes Redis und legt Dateien nur in einem Eingang ab ([Nachweis](2026-12-29-umbau-etappe-5.md#52-portal-als-eigener-prozess-s2)). Abweichung: Der Schlüssel des Kalenderabos ist vom Sitzungsgeheimnis des Portals abgeleitet statt eigenständig. Der Umstieg ist samt Rückweg an Installationen geprüft, von `main` ([Prüfliste](2026-12-31-umstieg-und-rueckweg.md)) und von `v0.2.1` ([Nachweis](2026-12-29-umbau-etappe-6.md#umstieg-und-rückweg-an-installationen)).
+- [ ] **5.3 Redis-Zugang je Dienst, Filter für ausgehenden Verkehr, `pids_limit`.** Umgesetzt bis auf den Filter: Die Netze sind getrennt, Zieladressen werden nicht gefiltert. Das Portal nutzt statt eines Zugangs zum gemeinsamen Redis ein eigenes ([Nachweis](2026-12-29-umbau-etappe-5.md#53-redis-zugang-ausgehender-verkehr-prozessgrenzen)). Ob das genügt, ist zu entscheiden.
+- [x] **5.4 Lesedienst (S4):** Parser ohne Geheimnisse und ohne Internet, als weiterer Einstieg im Worker-Image. Fällt er aus, gilt die Datei als nicht gelesen ([Nachweis](2026-12-29-umbau-etappe-5.md#54-lesedienst-für-fremde-dateien-s4)). Die Grenzen sind noch zu bestätigen.
+- [x] **5.5 argon2id aus `node:crypto`**, in einem statt zwei Releases ([Nachweis](2026-12-29-umbau-etappe-5.md#55-passwort-hashes-mit-argon2id)). Die Parameter sind eine Sicherheitsentscheidung und noch zu bestätigen.
+- [ ] **5.6 FIDO-Attestation vereinfachen (S7)**, nur nach ausdrücklicher Entscheidung. Nicht umgesetzt ([Stand](2026-12-29-umbau-etappe-5.md#56-fido-attestation-vereinfachen-s7)).
 
 ### Etappe 6: Dienste und Betriebs-CLI
 
 6.5 und der tcms-Teil von 6.2 sind vom fibu-PR unabhängig. Der Rest beginnt danach mit neuer Messung.
 
-- [ ] **6.1 Zeitstempelprüfer nach fibu übernehmen (SP-04)** und einen Lauf einrichten, der veraltete Kopien meldet (D2).
-- [ ] **6.2 Vertragsstand in `health` nennen und vergleichen (D1).** Das strikte Lesen bleibt.
-- [ ] **6.3 Ein gemeinsamer Dienst-Client für tcms und fibu (D4, W5).** Geschätzt 1.000 bis 1.400 Zeilen weniger.
-- [ ] **6.4 Ein gemeinsames Ops-Modul (D7, T4).** Geschätzt 800 bis 1.000 Zeilen weniger.
-- [ ] **6.5 Host-Werkzeuge in einem Einmal-Container (T3).** Keine npm-Pakete mehr auf dem Produktivserver.
-- [ ] **6.6 Betriebs-CLI schrittweise in TypeScript (T5)**, zuerst `.env` und Rotation.
-- [ ] **6.7 Erzeugte Katalogdatei nicht mehr einchecken (T8), taxone in Sichten und Kern teilen (D3).**
+Nachtrag vom 31. Dezember 2026: 6.1 bis 6.6 sind umgesetzt, 6.7 bis auf den Schnitt von taxone. Nachweise und offene Punkte stehen in der [Checkliste](2026-12-29-umbau-etappe-6.md). Geprüfter Stand der abgehakten Schritte ist der [Endstand](2026-12-29-umbau-etappe-6.md#läufe-der-ci-jobs).
+
+- [x] **6.1 Zeitstempelprüfer nach fibu übernehmen (SP-04)** und einen Lauf einrichten, der veraltete Kopien meldet (D2) ([Nachweis](2026-12-29-umbau-etappe-6.md#61-kopien-zwischen-den-repositories-sp-04-d2)). Offen: erster Lauf auf dem Runner; die Kopie von `scripts/fachkatalog` in fibu ist seit 6.7 wieder veraltet.
+- [x] **6.2 Vertragsstand in `health` nennen und vergleichen (D1).** Das strikte Lesen bleibt ([Nachweis](2026-12-29-umbau-etappe-6.md#62-vertragsstand-in-health-d1)).
+- [x] **6.3 Ein gemeinsamer Dienst-Client für tcms und fibu (D4, W5).** 1.068 Zeilen weniger, geschätzt waren 1.000 bis 1.400 ([Nachweis](2026-12-29-umbau-etappe-6.md#63-ein-client-und-ein-web-rahmen-d4-w5)).
+- [x] **6.4 Ein gemeinsames Ops-Modul (D7, T4).** In diesem Schritt 981 Zeilen weniger, geschätzt waren 800 bis 1.000; über den ganzen Umbau ist das Modul gewachsen ([Nachweis](2026-12-29-umbau-etappe-6.md#64-gemeinsames-betriebsmodul-d7-t4)).
+- [x] **6.5 Host-Werkzeuge in einem Einmal-Container (T3).** Keine npm-Pakete mehr auf dem Produktivserver ([Nachweis](2026-12-29-umbau-etappe-6.md#65-werkzeuge-im-einmal-container-t3)). Das Update von `main` ist am Endstand gelaufen, die Erstinstallation am Stand `e8a397f36`.
+- [x] **6.6 Betriebs-CLI schrittweise in TypeScript (T5)**, zuerst `.env` und Rotation ([Nachweis](2026-12-29-umbau-etappe-6.md#66-betriebs-cli-in-typescript-t5)). Weitere Teile sind nicht begonnen.
+- [ ] **6.7 Erzeugte Katalogdatei nicht mehr einchecken (T8), taxone in Sichten und Kern teilen (D3).** T8 ist umgesetzt ([Nachweis](2026-12-29-umbau-etappe-6.md#67-fachkatalog-t8-und-taxone-d3)). D3 ist offen und braucht das taxone-Repository.
 
 ## Bewusst nicht vorgesehen
 
-- **Monorepo für Konsole, fibu, tcms und taxone:** erst nach 6.1 bis 6.3 neu bewerten. ADR 0016 ist jung, die Lizenz von tcms ungeklärt.
+- **Monorepo für Konsole, fibu, tcms und taxone:** erst nach 6.1 bis 6.3 neu bewerten. Diese Schritte sind seit dem 29. Dezember umgesetzt, die Bewertung steht aus. ADR 0016 ist jung, die Lizenz von tcms ungeklärt.
 - **`apps/web` in Pakete schneiden:** bringt in der Simulation 158 auf 125 s Prüfzeit und verschiebt rund 133.000 Zeilen.
 - **Prisma ersetzen, Trigger abbauen, Policies generieren:** kein messbarer Gewinn oder Verlust der letzten Schutzgrenze (B9, B8).
 - **Unbekannte Felder in Dienstantworten verwerfen:** Ein neues Sperrfeld ginge unbemerkt verloren (D1).
@@ -156,11 +166,11 @@ Eigene Zuordnung, nicht gegengeprüft: 119 der 519 Funde aus Vollprüfung und Be
 
 ## Entscheidungen
 
-- [ ] Welche Vorgänge dürfen die Mandantengrenze der Datenbank überschreiten? Offen sind Dublettenprüfung, laufender Timer, TCMS-Zuständigkeit, Prüfer-Download und Fristenkontrolle. Vorschlag: je Fall eine benannte Funktion mit dem kleinsten nötigen Ergebnis. Ohne Entscheidung beginnt 3.5 nicht.
-- [ ] Portal als eigener Prozess? Vorschlag: ja, unter der Bedingung in 5.2.
-- [ ] Wo liegt die Sicherungskopie, die kein Container löschen kann? Vorschlag: Der Host oder ein externer Speicher holt sie verschlüsselt ab.
-- [ ] Wird der Nachweis des FIDO-Schlüsselmodells gebraucht? Falls nicht, entfallen 2.068 Zeilen.
-- [ ] Muss der Host ganz ohne Node auskommen? Vorschlag: nein.
+- [ ] Welche Vorgänge dürfen die Mandantengrenze der Datenbank überschreiten? Nachtrag vom 29. Dezember 2026: nach dem Vorschlag umgesetzt, bevor die Entscheidung vorlag. Dublettenprüfung, laufender Timer, Tax-CMS-Zuständigkeit und Prüfer-Download haben eine benannte Funktion mit dem kleinsten nötigen Ergebnis. Die Fristenkontrolle braucht keine: Den kanzleiweiten Tagesabschluss schreibt nur die Leitung. Die [Bestätigung](2026-12-29-umbau-etappe-3.md#entscheidungen-der-kanzlei) fehlt.
+- [ ] Portal als eigener Prozess? Vorschlag: ja, unter der Bedingung in 5.2. So umgesetzt, die Bedingung ist erfüllt, Bestätigung offen ([ADR 0027](../adr/0027-portal-eigener-prozess.md)). Weitere Punkte zum Portal stehen im [Bericht](2026-12-29-umbau-etappe-5.md#entscheidungen-der-kanzlei).
+- [ ] Wo liegt die Sicherungskopie, die kein Container löschen kann? Vorschlag: Der Host oder ein externer Speicher holt sie verschlüsselt ab. Unverändert offen ([C1](2026-12-30-umbau-entscheidungen.md#c-technik-und-betrieb)).
+- [ ] Wird der Nachweis des FIDO-Schlüsselmodells gebraucht? Falls nicht, entfallen 2.068 Zeilen (nach dem Umbau rund 2.040). Unverändert offen, 5.6 hängt daran.
+- [ ] Muss der Host ganz ohne Node auskommen? Vorschlag: nein. So umgesetzt, Bestätigung offen ([ADR 0026](../adr/0026-betriebs-cli-in-typescript.md)).
 
 ## Nachweis zu Schritt 1.1
 
@@ -179,8 +189,8 @@ Der Patch ändert am Produktcode nur Typen; dazu kommt ein Testhelfer samt einer
 - [x] ESLint vollständig, alle Guards aus `pnpm lint` und Prettier bestanden.
 - [x] Unit-Tests mit und ohne Patch gleich: web 11.465, mail 279, worker 737 bestanden. Zwei Worker-Tests scheitern in beiden Ständen, weil die Kopie BullMQ 5 statt 6 enthält.
 - [x] Der Web-Build ohne Testdateien entspricht dem Kontext des Images nach `.dockerignore`. Das Limit von 4096 MB im Dockerfile reicht heute, die Reserve beträgt rund 10 %.
-- [ ] DB-Tests, E2E und Forgejo-Lauf mit dem Patch.
-- [ ] Unit-Tests mit den Paketversionen aus dem Lockfile.
+- [ ] DB-Tests, E2E und Forgejo-Lauf mit dem Patch. Nachtrag vom 31. Dezember: DB-Tests und E2E sind am Endstand grün ([Läufe](2026-12-29-umbau-etappe-6.md#läufe-der-ci-jobs)), der Lauf in Forgejo steht aus.
+- [x] Unit-Tests mit den Paketversionen aus dem Lockfile. Nachtrag vom 31. Dezember: Job `unit-tests` am Stand `e8a397f36` grün, mit Installation aus dem Lockfile ([Läufe](2026-12-29-umbau-etappe-6.md#läufe-der-ci-jobs)).
 
 ## Grenzen
 

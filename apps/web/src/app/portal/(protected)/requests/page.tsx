@@ -75,14 +75,14 @@ async function PortalRequestsPage({ searchParams }: { searchParams: Promise<Sear
       }
       const whereSql = Prisma.join(conditions, ' AND ');
       const [countRow] = await tx.$queryRaw<Array<{ count: bigint }>>(
-        Prisma.sql`SELECT COUNT(*)::bigint AS count FROM public.request r WHERE ${whereSql}`,
+        Prisma.sql`SELECT COUNT(*)::bigint AS count FROM request r WHERE ${whereSql}`,
       );
       const count = Number(countRow?.count ?? 0n);
       const safePage = clampPortalListPage(requestedPage, count);
       const rows = await tx.$queryRaw<Array<{ id: string }>>(
         Prisma.sql`
           SELECT r.id
-          FROM public.request r
+          FROM request r
           WHERE ${whereSql}
           ORDER BY r.status ASC, r.due_at ASC NULLS LAST, r.created_at DESC, r.id ASC
           LIMIT ${PORTAL_LIST_PAGE_SIZE}
@@ -91,7 +91,10 @@ async function PortalRequestsPage({ searchParams }: { searchParams: Promise<Sear
       );
       const ids = rows.map((row) => row.id);
       const hydrated = ids.length
-        ? await tx.request.findMany({ where: { clientId, id: { in: ids } } })
+        ? await tx.request.findMany({
+            where: { clientId, id: { in: ids } },
+            select: { id: true, title: true, status: true, priority: true, dueAt: true },
+          })
         : [];
       const responses = await tx.requestResponse.groupBy({
         by: ['requestId'],

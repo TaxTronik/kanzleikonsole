@@ -36,6 +36,21 @@ export const AKTEUR_MAX_BYTES = 4096;
 export const AKTEUR_ARTEN = ['KANZLEI', 'MANDANT', 'SYSTEM'] as const;
 export type AkteurArt = (typeof AKTEUR_ARTEN)[number];
 
+/**
+ * Akteursarten, die ein Schlüssel nur allein bestätigen darf (ADR 0001 §3.5):
+ * Der Schlüssel des Portals bestätigt Mandantenkontakte und sonst niemanden.
+ */
+export const ARTEN_NUR_ALLEIN = ['MANDANT'] as const satisfies readonly AkteurArt[];
+
+/**
+ * Endpunkte ohne Akteursbestätigung (`health`) stehen nur Aufrufern offen, deren
+ * Schlüssel eine dieser Arten bestätigen darf (ADR 0001 §3.5), also nicht dem Portal.
+ */
+export const ARTEN_OHNE_BESTAETIGUNG = [
+  'KANZLEI',
+  'SYSTEM',
+] as const satisfies readonly AkteurArt[];
+
 const uuid = z.uuid();
 /** Nil-UUID: als Tenant nie gültig (wie `pruefeTenantId` in `@tcms/db`). */
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';

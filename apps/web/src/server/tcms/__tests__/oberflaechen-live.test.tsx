@@ -173,7 +173,6 @@ async function rendern(seite: ReactNode | Promise<ReactNode>) {
         contactId: DEMO.jana,
         clientId: DEMO.talwind,
         sessionIssuedAt: 0,
-        sessionOriginContactId: DEMO.jana,
       },
       expires: inEinerStunde(),
     };

@@ -1,0 +1,1 @@
+CREATE TRIGGER client_portal_sessions AFTER UPDATE OF allow_active, mandate_ended_at, anonymized_at ON public.client FOR EACH ROW WHEN (((old.allow_active AND (NOT new.allow_active)) OR ((old.mandate_ended_at IS NULL) AND (new.mandate_ended_at IS NOT NULL)) OR ((old.anonymized_at IS NULL) AND (new.anonymized_at IS NOT NULL)))) EXECUTE FUNCTION app.end_portal_sessions();

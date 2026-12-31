@@ -6,7 +6,8 @@
 // Maschinell gelten hier:
 // - Nur der Zugang der Einrichtung trägt Admin; alle übrigen Rechte nennen ihren
 //   Bucket.
-// - Der Webdienst hat kein Recht am Bucket der Sicherungen.
+// - Die Webdienste haben kein Recht am Bucket der Sicherungen, das Portal auch keins
+//   an den internen Dateien der Kanzlei.
 // - Kein Dienst außer SeaweedFS selbst erhält den Schlüssel eines anderen.
 // Dass SeaweedFS die Rechte durchsetzt, belegt packages/storage/scripts/
 // s3-zugaenge.ts am laufenden Speicher (CI-Job deploy-readiness).
@@ -46,46 +47,89 @@ const umgebung = ({ environment = {} }) =>
       )
     : environment;
 
-const NAMEN = ['betrieb', 'init', 'web', 'worker'];
-const zugaenge = Object.fromEntries(
-  JSON.parse(readFileSync(VORLAGE, 'utf8')).identities.map((i) => [i.name, i]),
+const NAMEN = ['betrieb', 'init', 'portal', 'web', 'worker'];
+const vorlage = JSON.parse(readFileSync(VORLAGE, 'utf8'));
+const zugaenge = Object.fromEntries(vorlage.identities.map((i) => [i.name, i]));
+const regeln = Object.fromEntries(
+  vorlage.policies.map(({ name, content }) => [name, JSON.parse(content).Statement]),
 );
+/** Rechte eines Dienstes an einem Bucket, je Recht mit dem Schlüsselbereich dahinter; `!` verbietet. */
 const rechteAn = (name, bucket) =>
-  zugaenge[name].actions
-    .filter((recht) => recht.endsWith(`:${bucket}`))
-    .map((recht) => recht.split(':')[0])
-    .sort();
+  [
+    ...zugaenge[name].actions
+      .filter((recht) => recht.endsWith(`:${bucket}`))
+      .map((recht) => recht.split(':')[0]),
+    ...(zugaenge[name].policyNames ?? []).flatMap((regel) =>
+      regeln[regel].flatMap(({ Effect, Action, Resource }) => {
+        assert.match(Effect, /^(Allow|Deny)$/);
+        const vor = Effect === 'Deny' ? '!' : '';
+        return Resource.map((ziel) => ziel.replace('arn:aws:s3:::', ''))
+          .filter((ziel) => ziel === bucket || ziel.startsWith(`${bucket}/`))
+          .flatMap((ziel) =>
+            Action.map((recht) => vor + recht.replace('s3:', '') + ziel.slice(bucket.length)),
+          );
+      }),
+    ),
+  ].sort();
 
 const ABLAGE = ['List', 'Read', 'Write'];
 const FRISTEN = ['GetObjectRetention', 'PutObjectRetention'];
 const GESPERRT = [...ABLAGE, ...FRISTEN].sort();
 const mit = (...rechte) => [...GESPERRT, ...rechte].sort();
+const auf = (bereich, ...rechte) => rechte.map((recht) => `${recht}${bereich}`);
+const LESEN = ['GetObject', 'GetObjectVersion'];
+const LOESCHEN = ['DeleteObject', 'DeleteObjectVersion'];
+const WEB = [...auf('/*', ...LESEN, 'PutObject'), 'ListBucket', 'ListBucketVersions'];
 
-test('vier Zugänge, nur die Einrichtung verwaltet Buckets', () => {
+test('fünf Zugänge, nur die Einrichtung verwaltet Buckets', () => {
   assert.deepEqual(Object.keys(zugaenge).sort(), NAMEN);
   assert.deepEqual(zugaenge.init.actions, ['Admin']);
-  for (const name of ['betrieb', 'web', 'worker']) {
+  assert.deepEqual(Object.keys(regeln).sort(), ['portal', 'web']);
+  for (const name of ['betrieb', 'worker']) {
     for (const recht of zugaenge[name].actions) {
-      assert.match(recht, /^[A-Za-z]+:(gobd|gwg|general|staff-private|backups)$/, name);
+      assert.match(recht, /^[A-Za-z]+:(gobd|gwg|general|staff-private|eingang|backups)$/, name);
       assert.doesNotMatch(recht, /^Admin/, name);
     }
+  }
+  for (const name of ['portal', 'web']) {
+    assert.deepEqual(zugaenge[name].policyNames, [name]);
+    assert.deepEqual(zugaenge[name].actions, []);
+    assert.doesNotMatch(JSON.stringify(regeln[name]), /s3:\*|NotAction|NotResource/);
   }
 });
 
 test('Rechte je Bucket', () => {
   const soll = {
+    // Nichts in der Kanzlei löscht im Bucket für GoBD-Unterlagen.
     web: {
-      gobd: GESPERRT,
-      gwg: mit('BypassGovernanceRetention'),
-      general: ABLAGE,
-      'staff-private': ABLAGE,
+      gobd: [...WEB, ...auf('/*', ...FRISTEN)].sort(),
+      gwg: [...WEB, ...auf('/*', ...FRISTEN, ...LOESCHEN, 'BypassGovernanceRetention')].sort(),
+      general: [...WEB, ...auf('/*', ...LOESCHEN)].sort(),
+      'staff-private': [...WEB, ...auf('/*', ...LOESCHEN)].sort(),
+      eingang: [],
+      backups: [],
+    },
+    // Einzelne Dateien im Bereich der Dokumente lesen, neue nur im Eingang ablegen. Dort
+    // nichts, was SeaweedFS in keiner Liste nennt: Der Worker räumte es nie weg.
+    portal: {
+      gobd: auf('/tenants/*/gobd/*', ...LESEN),
+      gwg: auf('/tenants/*/gwg/*', ...LESEN),
+      general: auf('/tenants/*', ...LESEN),
+      'staff-private': [],
+      eingang: [
+        '!CreateMultipartUpload/*',
+        '!PutObject/*.versions/*',
+        '!PutObject/*/.*',
+        'PutObject/tenants/*',
+      ],
       backups: [],
     },
     worker: {
       gobd: GESPERRT,
-      gwg: GESPERRT,
+      gwg: mit('BypassGovernanceRetention'),
       general: ABLAGE,
       'staff-private': ABLAGE,
+      eingang: ABLAGE,
       backups: ABLAGE,
     },
     betrieb: {
@@ -93,6 +137,7 @@ test('Rechte je Bucket', () => {
       gwg: mit('BypassGovernanceRetention', 'GetBucketObjectLockConfiguration'),
       general: ABLAGE,
       'staff-private': ABLAGE,
+      eingang: ABLAGE,
       backups: ABLAGE,
     },
   };
@@ -113,6 +158,7 @@ test('jeder Zugang hat eigene Zugangsdaten, und der Entrypoint setzt sie alle ei
   assert.deepEqual(daten, {
     init: '__S3_ACCESS_KEY__-init __S3_SECRET_KEY_INIT__',
     web: '__S3_ACCESS_KEY__-web __S3_SECRET_KEY_WEB__',
+    portal: '__S3_ACCESS_KEY__-portal __S3_SECRET_KEY_PORTAL__',
     worker: '__S3_ACCESS_KEY__-worker __S3_SECRET_KEY_WORKER__',
     betrieb: '__S3_ACCESS_KEY__ __S3_SECRET_KEY__',
   });
@@ -147,6 +193,7 @@ test('jeder Dienst erhält nur seinen eigenen Zugang', () => {
       S3_ACCESS_KEY: 'S3_ACCESS_KEY',
       S3_SECRET_KEY: 'S3_SECRET_KEY',
       S3_SECRET_KEY_WEB: 'S3_SECRET_KEY_WEB',
+      S3_SECRET_KEY_PORTAL: 'S3_SECRET_KEY_PORTAL',
       S3_SECRET_KEY_WORKER: 'S3_SECRET_KEY_WORKER',
       S3_SECRET_KEY_INIT: 'S3_SECRET_KEY_INIT',
     },
@@ -155,6 +202,7 @@ test('jeder Dienst erhält nur seinen eigenen Zugang', () => {
       AWS_SECRET_ACCESS_KEY: 'S3_SECRET_KEY_INIT',
     },
     app: { S3_ACCESS_KEY: 'S3_ACCESS_KEY-web', S3_SECRET_KEY: 'S3_SECRET_KEY_WEB' },
+    portal: { S3_ACCESS_KEY: 'S3_ACCESS_KEY-portal', S3_SECRET_KEY: 'S3_SECRET_KEY_PORTAL' },
     worker: { S3_ACCESS_KEY: 'S3_ACCESS_KEY-worker', S3_SECRET_KEY: 'S3_SECRET_KEY_WORKER' },
     // Einmal-Container der Operator-CLI (ADR 0018): Zugang des Betriebs.
     werkzeug: { S3_ACCESS_KEY: 'S3_ACCESS_KEY', S3_SECRET_KEY: 'S3_SECRET_KEY' },

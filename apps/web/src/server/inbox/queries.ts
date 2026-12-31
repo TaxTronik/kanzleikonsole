@@ -1,8 +1,10 @@
 import type { Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
-import { clampListPage, listPageCount, searchTerm } from '@/lib/list-page';
+import { cappedTotal } from '@/lib/list-cap';
+import { clampListPage, listPageCount, searchTerm, totalOfFirstRows } from '@/lib/list-page';
 import type { StaffSession } from '@/server/auth/staff';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
+import { withClientAccess } from '@/server/auth/client-access-filter';
 import { portalStaffNamesTx } from '@/server/portal/staff';
 import {
   assertActivePortalInboxIdentityTx,
@@ -250,25 +252,96 @@ const STAFF_LIST_SELECT = {
   assignedStaff: { select: { fullName: true } },
 } satisfies Prisma.PortalInboxThreadSelect;
 
-async function pendingAttachmentCountsTx(
+/** Anlagen, über die die Kanzlei noch entscheidet, je Vorgang. */
+export async function pendingAttachmentCountsTx(
   tx: TxClient,
   tenantId: string,
-  threadIds: string[],
+  threads: ReadonlyArray<{ id: string; clientId: string }>,
 ): Promise<Map<string, number>> {
-  const pending = new Map<string, number>();
-  if (threadIds.length === 0) return pending;
-  const attachments = await tx.portalInboxAttachment.findMany({
-    where: {
-      tenantId,
-      decision: 'PENDING_REVIEW',
-      message: { threadId: { in: threadIds } },
-    },
-    select: { message: { select: { threadId: true } } },
+  if (threads.length === 0) return new Map();
+  // Anlage, Nachricht und Vorgang haben denselben Mandanten; damit greift der Index.
+  const rows = await tx.$queryRaw<Array<{ threadId: string; anzahl: number }>>`
+    SELECT message.thread_id AS "threadId", count(*)::int AS anzahl
+      FROM portal_inbox_attachment attachment
+      JOIN portal_inbox_message message
+        ON message.tenant_id = attachment.tenant_id
+       AND message.client_id = attachment.client_id
+       AND message.id = attachment.message_id
+     WHERE attachment.tenant_id = ${tenantId}::uuid
+       AND attachment.client_id = ANY (${[...new Set(threads.map((thread) => thread.clientId))]}::uuid[])
+       AND attachment.decision = 'PENDING_REVIEW'
+       AND message.thread_id = ANY (${threads.map((thread) => thread.id)}::uuid[])
+     GROUP BY message.thread_id`;
+  return new Map(rows.map((row) => [row.threadId, row.anzahl]));
+}
+
+type StaffListRow = Prisma.PortalInboxThreadGetPayload<{ select: typeof STAFF_LIST_SELECT }>;
+type StaffListPage = { rows: StaffListRow[]; total: number; page: number };
+
+const STAFF_LIST_ORDER = [
+  { lastMessageAt: 'desc' },
+  { id: 'desc' },
+] satisfies Prisma.PortalInboxThreadOrderByWithRelationInput[];
+
+/** Mehr zugewiesene Vorgänge zählt und blättert die Datenbank. */
+export const INBOX_OWN_THREADS_LIMIT = 1000;
+
+/**
+ * Seite der eigenen Vorgänge. Zählung und Seite brauchten denselben Filter über die Mandanten;
+ * hier wählt eine Abfrage alle passenden Vorgänge aus, die zweite lädt die gezeigten über ihre
+ * ID. `null`, wenn es mehr als die Grenze sind.
+ */
+async function staffPageOfOwnThreadsTx(
+  tx: TxClient,
+  tenantId: string,
+  where: Prisma.PortalInboxThreadWhereInput,
+  requested: number | undefined,
+): Promise<StaffListPage | null> {
+  const matching = await tx.portalInboxThread.findMany({
+    where,
+    orderBy: STAFF_LIST_ORDER,
+    take: INBOX_OWN_THREADS_LIMIT + 1,
+    select: { id: true },
   });
-  for (const attachment of attachments) {
-    pending.set(attachment.message!.threadId, (pending.get(attachment.message!.threadId) ?? 0) + 1);
+  const total = matching.length;
+  if (total > INBOX_OWN_THREADS_LIMIT) return null;
+  const page = clampListPage(requested, total, INBOX_STAFF_PAGE_SIZE);
+  const ids = matching
+    .slice((page - 1) * INBOX_STAFF_PAGE_SIZE, page * INBOX_STAFF_PAGE_SIZE)
+    .map((thread) => thread.id);
+  const rows =
+    ids.length === 0
+      ? []
+      : await tx.portalInboxThread.findMany({
+          where: { tenantId, id: { in: ids } },
+          orderBy: STAFF_LIST_ORDER,
+          select: STAFF_LIST_SELECT,
+        });
+  return { rows, total, page };
+}
+
+/** Seite einer beliebig langen Liste; gezählt wird nur, wenn die erste nicht alles zeigt. */
+async function staffPageOfThreadsTx(
+  tx: TxClient,
+  where: Prisma.PortalInboxThreadWhereInput,
+  requested: number | undefined,
+): Promise<StaffListPage> {
+  const load = (page: number) =>
+    tx.portalInboxThread.findMany({
+      where,
+      orderBy: STAFF_LIST_ORDER,
+      skip: (page - 1) * INBOX_STAFF_PAGE_SIZE,
+      take: INBOX_STAFF_PAGE_SIZE,
+      select: STAFF_LIST_SELECT,
+    });
+  const count = () => tx.portalInboxThread.count({ where });
+  if (clampListPage(requested, Infinity, INBOX_STAFF_PAGE_SIZE) === 1) {
+    const rows = await load(1);
+    return { rows, total: await totalOfFirstRows(rows, INBOX_STAFF_PAGE_SIZE, count), page: 1 };
   }
-  return pending;
+  const total = await count();
+  const page = clampListPage(requested, total, INBOX_STAFF_PAGE_SIZE);
+  return { rows: await load(page), total, page };
 }
 
 export async function listStaffInboxThreadsTx(
@@ -281,44 +354,31 @@ export async function listStaffInboxThreadsTx(
   const clientAccess = await accessibleClientsWhereFor(tx, session);
   const scope = filters.scope ?? 'mine';
   const query = normalizeQuery(filters.query);
-  const where: Prisma.PortalInboxThreadWhereInput = {
-    tenantId,
-    ...filteredWhere(filters, 'staff'),
-    ...(scope === 'mine'
-      ? { assignedStaffId: staffId }
-      : scope === 'team'
-        ? { assignedStaffId: null }
-        : {}),
-    client: {
-      AND: [
-        clientAccess,
-        { tenantId, allowActive: true, anonymizedAt: null, mandateEndedAt: null },
-      ],
+  const where = withClientAccess<Prisma.PortalInboxThreadWhereInput>(
+    {
+      tenantId,
+      ...filteredWhere(filters, 'staff'),
+      ...(scope === 'mine'
+        ? { assignedStaffId: staffId }
+        : scope === 'team'
+          ? { assignedStaffId: null }
+          : {}),
     },
-  };
+    clientAccess,
+    { tenantId, allowActive: true, anonymizedAt: null, mandateEndedAt: null },
+  );
   if (query) return searchStaffInboxThreadsTx(tx, tenantId, where, query, { ...filters, scope });
 
-  const total = await tx.portalInboxThread.count({ where });
-  const totalPages = listPageCount(total, INBOX_STAFF_PAGE_SIZE);
-  const page = clampListPage(filters.page, total, INBOX_STAFF_PAGE_SIZE);
-  const rows = await tx.portalInboxThread.findMany({
-    where,
-    orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
-    skip: (page - 1) * INBOX_STAFF_PAGE_SIZE,
-    take: INBOX_STAFF_PAGE_SIZE,
-    select: STAFF_LIST_SELECT,
-  });
-  const pending = await pendingAttachmentCountsTx(
-    tx,
-    tenantId,
-    rows.map((row) => row.id),
-  );
+  const { rows, total, page } =
+    (scope === 'mine' && (await staffPageOfOwnThreadsTx(tx, tenantId, where, filters.page))) ||
+    (await staffPageOfThreadsTx(tx, where, filters.page));
+  const pending = await pendingAttachmentCountsTx(tx, tenantId, rows);
   return {
     items: rows.map((row) => listItem(row, pending.get(row.id) ?? 0)),
     page,
     pageSize: INBOX_STAFF_PAGE_SIZE,
     total,
-    totalPages,
+    totalPages: listPageCount(total, INBOX_STAFF_PAGE_SIZE),
   };
 }
 
@@ -359,11 +419,7 @@ async function searchStaffInboxThreadsTx(
     : visible;
   const rows = remaining.slice(0, INBOX_STAFF_PAGE_SIZE);
   const last = rows.at(-1);
-  const pending = await pendingAttachmentCountsTx(
-    tx,
-    tenantId,
-    rows.map((row) => row.id),
-  );
+  const pending = await pendingAttachmentCountsTx(tx, tenantId, rows);
   return {
     items: rows.map((row) => listItem(row, pending.get(row.id) ?? 0)),
     page: 1,
@@ -378,6 +434,11 @@ async function searchStaffInboxThreadsTx(
     },
   };
 }
+
+const isWithheldDecision = (
+  decision: string,
+): decision is Exclude<InboxAttachmentView['decision'], 'ACCEPTED'> =>
+  ['PENDING_REVIEW', 'REJECTED', 'BLOCKED'].includes(decision);
 
 function attachmentView(
   attachment: {
@@ -468,6 +529,8 @@ async function hydrateMessagesTx(
   }));
 }
 
+const DETAIL_MESSAGES_CAP = 500;
+
 const DETAIL_SELECT = {
   id: true,
   clientId: true,
@@ -480,8 +543,20 @@ const DETAIL_SELECT = {
   resolvedAt: true,
   client: { select: { name: true } },
   createdByContact: { select: { fullName: true } },
-  messages: {
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+} satisfies Prisma.PortalInboxThreadSelect;
+
+async function detailFromRowTx(
+  tx: TxClient,
+  row: Prisma.PortalInboxThreadGetPayload<{ select: typeof DETAIL_SELECT }> & {
+    assignedStaff?: { fullName: string } | null;
+  },
+  surface: 'portal' | 'staff',
+): Promise<InboxThreadDetail> {
+  const where = { threadId: row.id };
+  const messages = await tx.portalInboxMessage.findMany({
+    where,
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: DETAIL_MESSAGES_CAP,
     select: {
       id: true,
       authorType: true,
@@ -502,22 +577,42 @@ const DETAIL_SELECT = {
         },
       },
     },
-  },
-} satisfies Prisma.PortalInboxThreadSelect;
-
-async function detailFromRowTx(
-  tx: TxClient,
-  row: Prisma.PortalInboxThreadGetPayload<{ select: typeof DETAIL_SELECT }> & {
-    assignedStaff?: { fullName: string } | null;
-  },
-  surface: 'portal' | 'staff',
-): Promise<InboxThreadDetail> {
+  });
   return {
     ...listItem(row),
     createdByContactName: row.createdByContact.fullName,
     resolvedAt: row.resolvedAt,
-    messages: await hydrateMessagesTx(tx, row.messages, surface),
+    messageCount: await cappedTotal(messages, DETAIL_MESSAGES_CAP, () =>
+      tx.portalInboxMessage.count({ where }),
+    ),
+    messages: await hydrateMessagesTx(tx, messages.reverse(), surface),
   };
+}
+
+/**
+ * DOC-PORTAL-SHARING-001: Den Abruf einer übernommenen Anlage weist der Server ab,
+ * sobald die Kanzlei die Freigabe des Dokuments zurücknimmt. Dann steht auch kein Link.
+ */
+async function removeWithdrawnDownloadsTx(tx: TxClient, detail: InboxThreadDetail): Promise<void> {
+  const accepted = detail.messages
+    .flatMap((message) => message.attachments)
+    .filter((attachment) => attachment.decision === 'ACCEPTED');
+  const ids = accepted.flatMap((attachment) => attachment.acceptedDocumentId ?? []);
+  const documents = ids.length
+    ? await tx.document.findMany({
+        where: {
+          id: { in: ids },
+          clientId: detail.clientId,
+          deletedAt: null,
+          sharedWithClientAt: { not: null },
+        },
+        select: { id: true },
+      })
+    : [];
+  const shared = new Set(documents.map((document) => document.id));
+  for (const attachment of accepted) {
+    if (!shared.has(attachment.acceptedDocumentId ?? '')) attachment.downloadHref = null;
+  }
 }
 
 export async function getPortalInboxThreadTx(
@@ -532,6 +627,7 @@ export async function getPortalInboxThreadTx(
   });
   if (!row) return null;
   const detail = await detailFromRowTx(tx, row, 'portal');
+  await removeWithdrawnDownloadsTx(tx, detail);
   const receipts = await tx.$queryRaw<
     Array<{
       attachmentId: string;
@@ -541,8 +637,7 @@ export async function getPortalInboxThreadTx(
       sizeBytes: bigint;
       decision: string;
       rejectionReason: string | null;
-      decidedAt: Date | null;
-      downloadAllowed: boolean;
+      scanStatus: 'PENDING' | 'CLEAN' | 'BLOCKED';
     }>
   >`
     SELECT
@@ -553,8 +648,7 @@ export async function getPortalInboxThreadTx(
       "size_bytes" AS "sizeBytes",
       "decision"::text AS "decision",
       "rejection_reason" AS "rejectionReason",
-      "decided_at" AS "decidedAt",
-      "download_allowed" AS "downloadAllowed"
+      "scan_status"::text AS "scanStatus"
     FROM app.portal_inbox_attachment_receipts(
       ${actor.tenantId}::uuid,
       ${threadId}::uuid
@@ -562,23 +656,16 @@ export async function getPortalInboxThreadTx(
   `;
   const messageById = new Map(detail.messages.map((message) => [message.id, message]));
   for (const receipt of receipts) {
-    // Die SECURITY-DEFINER-Projektion ist die einzige Quelle fuer neutrale
-    // REJECTED-Metadaten. BLOCKED wird DB-seitig nie ausgegeben; unbekannte
-    // Werte werden zusaetzlich fail-closed verworfen.
-    if (receipt.decision !== 'REJECTED' || receipt.downloadAllowed) continue;
+    // Was die Abfrage oben nicht sah, kennt nur diese Projektion: ungeprüfte, abgewiesene und
+    // abgelehnte Dateien, dazu solche, deren Prüfung seither fertig wurde. Unbekannte
+    // Entscheidungen bleiben verborgen.
+    if (!isWithheldDecision(receipt.decision)) continue;
     const message = messageById.get(receipt.messageId);
     if (!message || message.attachments.some((item) => item.id === receipt.attachmentId)) continue;
-    message.attachments.push({
-      id: receipt.attachmentId,
-      originalName: receipt.originalName,
-      mimeType: receipt.mimeType,
-      sizeBytes: receipt.sizeBytes.toString(),
-      scanStatus: 'CLEAN',
-      decision: 'REJECTED',
-      acceptedDocumentId: null,
-      rejectionReason: receipt.rejectionReason,
-      downloadHref: null,
-    });
+    const { attachmentId: id, decision } = receipt;
+    message.attachments.push(
+      attachmentView({ ...receipt, id, decision, acceptedDocumentId: null }, 'portal'),
+    );
   }
   return detail;
 }

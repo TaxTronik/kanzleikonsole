@@ -4,14 +4,16 @@
 // KEINE Demodaten (kein Testmandant, kein Portal-Kontakt, keine Anforderung).
 // Läuft bewusst auch — und gerade — mit NODE_ENV=production.
 //
-// Aufruf (auf dem Server, nach Migrationen):
+// Aufruf auf dem Server über die CLI, solange es keine Mitarbeiter gibt:
 //   TENANT_NAME="Kanzlei Beispiel" ADMIN_EMAIL="admin@kanzlei-beispiel.de" \
-//     pnpm --filter @taxtronik/db provision
+//     ./taxtronik deploy
+// Aus einem Checkout nach den Migrationen: pnpm --filter @taxtronik/db provision
 //
 // Optional:
 //   TENANT_SLUG     (Default: 'default' — Login-Feld „Kanzlei")
 //   ADMIN_PASSWORD  (min. 12 Zeichen; sonst zufällig generiert)
 //   ADMIN_CREDENTIALS_PATH (Default: .admin-credentials.txt im Aufruf-Root)
+//   ADMIN_CREDENTIALS_ANZEIGE (Ort in der Meldung, wenn der Aufrufer die Datei verschiebt)
 //
 // Schutz: Hat der Tenant bereits Mitarbeiter, bricht das Skript ab — eine
 // laufende Installation wird nie still verändert (kein Passwort-Reset, keine
@@ -21,7 +23,12 @@
 import { PrismaClient } from '../src/prisma-client';
 import { hashPassword } from '@taxtronik/crypto/password-hash';
 import { createPostgresAdapter, requireDatabaseUrl } from '../src/prisma-adapter';
-import { ensureDefaultDocumentTypes, generateAdminPassword, writeAdminCredentials } from './lib';
+import {
+  displayedCredentialsPath,
+  ensureDefaultDocumentTypes,
+  generateAdminPassword,
+  writeAdminCredentials,
+} from './lib';
 
 const prisma = new PrismaClient({
   adapter: createPostgresAdapter(requireDatabaseUrl(process.env['DATABASE_URL'], 'DATABASE_URL')),
@@ -87,7 +94,7 @@ async function main() {
   });
   console.log(`[provision] Admin-Konto angelegt: ${admin.email}`);
 
-  const credPath = writeAdminCredentials(adminEmail, adminPassword);
+  const credPath = displayedCredentialsPath(writeAdminCredentials(adminEmail, adminPassword));
   if (!explicitPassword) {
     console.log('');
     console.log('  ============================================================');

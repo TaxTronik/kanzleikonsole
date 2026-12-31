@@ -1,6 +1,6 @@
 # ADR 0010 — Session-Strategie (JWT) und Cookie-Scope
 
-**Status**: Aktualisiert und akzeptiert
+**Status**: Aktualisiert und akzeptiert; [Nachtrag vom 30. Dezember 2026](#nachtrag-2026-12-30-portalsitzungen-in-der-datenbank): Vorschlag
 **Datum**: 2026-05-13 · aktualisiert 2026-09-03
 **Kontext**: Security-Review S11 (JWT-Sessions ohne Revocation) und S12
 (Cookies mit `path: '/'` statt `/staff`/`/portal`) hat die aktuelle
@@ -116,3 +116,35 @@ findet, die durch Path-Scoping verhindert worden wäre. Bisher keine bekannt.
   Pfade, weil NextAuth eigene API-Routes hat. Workaround: Cookie-Pfad auf
   gemeinsamen Prefix beider Auth-Endpoints — nicht möglich, sie liegen
   unter `/api/auth/staff/*` und `/api/auth/portal/*`.
+
+## Nachtrag 2026-12-30: Portalsitzungen in der Datenbank
+
+**Status:** Vorschlag. Der Text darüber ist die geltende Entscheidung; der Nachtrag beschreibt,
+was der Umbau nach [ADR 0027](0027-portal-eigener-prozess.md) daran ändert. Für die Kanzlei
+bleibt es bei JWT, Redis-Widerruf und `authRevision`.
+
+**Sitzung des Portals.** Das Token ist nur noch die Hülle: Es enthält das Geheimnis einer
+Sitzung, die die Datenbank führt (Tabelle `portal_session`). Wem die Sitzung gehört und ob sie
+gilt, fragt jede Transaktion dort ab. Damit ist auch ein übernommener Portalprozess auf die
+Sitzungen begrenzt, die er sieht.
+
+**Widerruf im Portal.** Abmelden löscht die Sitzungen des Kontakts auf allen Geräten. Ein
+Trigger löscht sie, wenn die Kanzlei den Kontakt sperrt, seine Adresse oder seinen Mandanten
+ändert, das Mandat beendet oder anonymisiert, in derselben Transaktion wie die Änderung. Redis
+ist daran nicht beteiligt; eine beendete Sitzung lebt nicht wieder auf. Ein Profilwechsel ändert
+die Zeile, nicht das Cookie.
+
+**Schlüssel und Domains.** Kanzlei und Portal verschlüsseln ihre Sitzungen mit verschiedenen
+Schlüsseln (`AUTH_SECRET`, `PORTAL_AUTH_SECRET`); ein Cookie der einen Oberfläche ist für die
+andere unlesbar. Getrennte Domains sind in Produktion Pflicht statt empfohlen. Die Cookies gelten
+dann ohne weitere Angabe nur für ihren Host; `STAFF_COOKIE_DOMAIN` und `PORTAL_COOKIE_DOMAIN`
+bleiben leer oder nennen genau diesen Host.
+
+**Kosten.** Je Transaktion eine Abfrage: gemessen bei 2.300 Mandanten 0,35 statt 0,25 ms für die
+leere Transaktion, 1,5 statt 1,1 ms für eine Dokumentliste und 6,6 statt 4,9 ms für zehn
+Einzelabfragen, jeweils einschließlich der Sichten aus ADR 0027.
+
+**Verworfen.** _Sitzungen in der Datenbank auch für die Kanzlei:_ Der Prozess hält dort ohnehin
+die Rechte des Personals; Widerruf und `authRevision` wirken bereits je Request. Braucht sie
+Sitzungen je Gerät, einzelne Widerrufe oder einen Widerruf ohne Redis, liegt eine Tabelle wie im
+Portal nahe.

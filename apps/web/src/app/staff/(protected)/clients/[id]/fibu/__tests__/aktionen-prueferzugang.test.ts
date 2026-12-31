@@ -77,8 +77,8 @@ vi.mock('@/server/fibu/dienst', async (original) => ({
 vi.mock('@/server/fibu/akteur', async (original) => ({
   ...(await original<typeof import('@/server/fibu/akteur')>()),
   kanzleiAkteurTx: m.kanzleiAkteurTx,
-  erneuteAnmeldungTx: m.erneuteAnmeldungTx,
 }));
+vi.mock('@/server/fibu/erneute-anmeldung', () => ({ erneuteAnmeldungTx: m.erneuteAnmeldungTx }));
 
 import { FibuNichtBerechtigt } from '@taxtronik/fibu-client';
 import { PasswordHashPoolSaturatedError } from '@/server/auth/password-hash-pool';

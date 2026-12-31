@@ -27,9 +27,8 @@ vi.mock('@/server/rate-limit', () => ({
   getClientIp: h.ip,
   checkIpOrGlobalLimit: h.limit,
 }));
-vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: {} }));
+vi.mock('@taxtronik/db/owner-client', () => ({ prismaOwner: {} }));
 vi.mock('@taxtronik/config', () => ({ env: { AUTH_SECRET: 'test-secret', NODE_ENV: 'test' } }));
-vi.mock('@/server/auth/revocation', () => ({ isTokenRevoked: vi.fn() }));
 vi.mock('@/server/logger', () => ({ log: { warn: vi.fn() } }));
 vi.mock('next-auth', () => ({
   default: (config: typeof h.config) => {
@@ -42,19 +41,13 @@ import { confirmMagicLinkAction, verifyMagicLinkAction } from '@/app/portal/(aut
 import VerifyMagicLinkPage from '@/app/portal/(auth)/login/verify/page';
 import '../portal';
 
-const contact = {
-  id: 'contact-1',
-  tenantId: 'tenant-1',
-  clientId: 'client-1',
-  fullName: 'Portal Contact',
-  email: 'portal@example.test',
-};
+const contact = { id: 'contact-1', fullName: 'Portal Contact' };
 
 beforeEach(() => {
   vi.clearAllMocks();
   h.ip.mockReturnValue('203.0.113.12');
   h.limit.mockResolvedValue({ ok: true, remaining: 9, retryAfter: 0 });
-  h.verify.mockResolvedValue({ contact });
+  h.verify.mockResolvedValue('geheimnis-der-sitzung');
   h.writeSession.mockResolvedValue(undefined);
   h.inspect.mockResolvedValue({
     profiles: [{ contactId: contact.id, contactName: contact.fullName, clientName: 'Mandat A' }],
@@ -70,7 +63,7 @@ describe('ACCESS-TENANT-RLS-001: public magic-link ingress', () => {
     expect(h.limit.mock.calls).toEqual([
       ['portal-authorize', '203.0.113.12', { max: 10, windowSec: 600 }],
     ]);
-    expect(h.writeSession).toHaveBeenCalledExactlyOnceWith(contact);
+    expect(h.writeSession).toHaveBeenCalledExactlyOnceWith('geheimnis-der-sitzung');
     expect(h.verify).toHaveBeenCalledExactlyOnceWith('token', contact.id);
   });
 

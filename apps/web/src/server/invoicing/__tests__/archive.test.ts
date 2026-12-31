@@ -17,9 +17,9 @@ vi.mock('@taxtronik/storage', async () => {
     fetchVerifiedObjectBytes: vi.fn(async () => Buffer.from('archived-pdf')),
   };
 });
-vi.mock('@/server/db/prisma-owner', async () => {
+vi.mock('@taxtronik/db/tenant-context', async () => {
   const { storageJournal } = await import('@/server/documents/__tests__/storage-journal-fake');
-  return { prismaOwner: storageJournal.owner };
+  return storageJournal.tenantContext;
 });
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 vi.mock('@/server/db/prisma-bytes', () => ({ prismaBytes: (b: unknown) => b }));

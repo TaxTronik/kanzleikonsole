@@ -120,7 +120,7 @@ export function codeFehlerText(
 }
 
 // ---------------------------------------------------------------------------
-// Ereignismeldung mit offenem Ausgang (kk-tcms-s10nach, TCMS s10)
+// Ereignismeldung mit offenem Ausgang (TCMS s10)
 // ---------------------------------------------------------------------------
 
 /**

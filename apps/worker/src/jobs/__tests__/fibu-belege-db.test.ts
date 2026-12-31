@@ -174,7 +174,13 @@ class FakeFibu {
   private pruefe(req: IncomingMessage, body: Buffer): Record<string, unknown> | null {
     if (req.headers.authorization !== `Bearer ${this.token}`) return null;
     const geprueft = pruefeAkteur(String(req.headers[AKTEUR_HEADER] ?? ''), {
-      schluessel: new Map([['kk-test', this.schluessel.publicKey]]),
+      schluessel: new Map([
+        [
+          'kk-test',
+          { aufrufer: 'kanzlei', arten: ['SYSTEM'], schluessel: this.schluessel.publicKey },
+        ],
+      ]),
+      aufrufer: 'kanzlei',
       jetzt: new Date(),
       anfrage: { methode: req.method ?? '', pfad: req.url ?? '', bodySha256: bodySha256(body) },
     });
@@ -390,7 +396,7 @@ dbSuite('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       data: {
         documentId: d.id,
         versionNo: 1,
-        storageBucket: 'none-test',
+        storageBucket: 'general',
         storageKey: key,
         storageVersionId: `v-${randomUUID()}`,
         sha256: createHash('sha256').update(bytes).digest(),
@@ -540,7 +546,7 @@ dbSuite('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
         data: {
           documentId: d.dokumentId,
           versionNo: 2,
-          storageBucket: 'none-test',
+          storageBucket: 'general',
           storageKey: `tenants/${tenantId}/none/${randomUUID()}.bin`,
           sha256: Buffer.alloc(32, 1),
           sizeBytes: 1n,
@@ -563,12 +569,14 @@ dbSuite('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
   // DOC-VERSION-IMMUTABILITY-001: Der Typ des Dokuments stammt aus der ersten Fassung.
   it('P16: sendet den Dateityp der übergebenen Version, nicht den des Dokuments', async () => {
     const d = await dokument();
+    const key = `tenants/${tenantId}/none/${randomUUID()}.bin`;
+    objekte.set(key, d.bytes);
     await prismaOwner.documentVersion.create({
       data: {
         documentId: d.dokumentId,
         versionNo: 2,
-        storageBucket: 'none-test',
-        storageKey: `${d.key}-2`,
+        storageBucket: 'general',
+        storageKey: key,
         sha256: createHash('sha256').update(d.bytes).digest(),
         sizeBytes: BigInt(d.bytes.byteLength),
         mimeType: 'image/png',
@@ -577,7 +585,6 @@ dbSuite('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
         createdById: kontaktId,
       },
     });
-    objekte.set(`${d.key}-2`, d.bytes);
     const zweite = await prismaOwner.documentVersion.findFirstOrThrow({
       where: { documentId: d.dokumentId, versionNo: 2 },
       select: { id: true },
@@ -760,7 +767,7 @@ dbSuite('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       data: {
         documentId: d.dokumentId,
         versionNo: 2,
-        storageBucket: 'none-test',
+        storageBucket: 'general',
         storageKey: `tenants/${tenantId}/none/${randomUUID()}.bin`,
         sha256: Buffer.alloc(32, 2),
         sizeBytes: 1n,
@@ -846,7 +853,7 @@ dbSuite('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
           data: {
             documentId: d.dokumentId,
             versionNo: 2,
-            storageBucket: 'none-test',
+            storageBucket: 'general',
             storageKey: `tenants/${tenantId}/none/${randomUUID()}.bin`,
             sha256: Buffer.alloc(32, 3),
             sizeBytes: 1n,

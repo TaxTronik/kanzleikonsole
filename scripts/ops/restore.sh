@@ -224,7 +224,7 @@ check_restore_source_before_stop() {
 
 assert_restore_writers_stopped() {
   local container running
-  for container in taxtronik-app taxtronik-worker taxtronik-n8n; do
+  for container in taxtronik-app taxtronik-portal taxtronik-worker taxtronik-n8n; do
     running="$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null || true)"
     [[ "$running" != "true" ]] || die "Produktions-Restore verweigert: $container laeuft weiterhin."
   done
@@ -252,13 +252,16 @@ cmd_restore() {
   fi
 
   if [[ "$RESTORE_PRODUCTION_TARGET" == "1" ]]; then
-    # Prueft Release-Vertrag, .env und Compose-Dateien wie `compose stop`. Fiele ein
-    # Fehler erst dort auf, sperrte die Startsperre schon das deploy, das ihn behebt.
+    # Alles, woran `compose stop` scheitern koennte, vorher pruefen: Danach sperrte die
+    # Startsperre schon das deploy, das den Fehler behebt.
+    if images_from_registry && [[ ! -f "$STATE" ]]; then
+      die "Produktions-Restore verweigert: $STATE mit verifiziertem Last-Good-Vertrag fehlt. Erst deploy/update ausfuehren. Betriebszustand unveraendert."
+    fi
     compose config --quiet || die "Compose-Konfiguration ungueltig; Betriebszustand unveraendert, kein Dienst gestoppt."
     check_restore_source_before_stop "$@"
     begin_database_restore_authorization "$RESTORE_RELEASE_VERSION"
-    warn "PRODUKTIONS-RESTORE: App, Worker und n8n werden jetzt quiesziert und bleiben auch nach Erfolg/Fehler gestoppt."
-    compose stop app worker n8n || die "Schreibdienste konnten vor dem Produktions-Restore nicht vollstaendig gestoppt werden."
+    warn "PRODUKTIONS-RESTORE: Webdienste, Worker und n8n werden jetzt quiesziert und bleiben auch nach Erfolg/Fehler gestoppt."
+    stop_schreibdienste || die "Schreibdienste konnten vor dem Produktions-Restore nicht vollstaendig gestoppt werden."
     assert_restore_writers_stopped
     export TAXTRONIK_PRODUCTION_RESTORE_QUIESCED=1
   fi
@@ -278,14 +281,14 @@ cmd_restore() {
   run_restore "$@" || {
     restore_rc=$?
     if [[ "$RESTORE_PRODUCTION_TARGET" == "1" ]]; then
-      warn "Produktions-Restore fehlgeschlagen (Exit $restore_rc). App, Worker und n8n bleiben zur sicheren Diagnose gestoppt."
+      warn "Produktions-Restore fehlgeschlagen (Exit $restore_rc). Kanzlei, Portal, Worker und n8n bleiben zur sicheren Diagnose gestoppt."
     fi
     return "$restore_rc"
   }
   if [[ "$RESTORE_PRODUCTION_TARGET" == "1" ]]; then
     authorize_database_restore_release "$RESTORE_RELEASE_VERSION"
     dienstlauf_freigeben
-    warn "Produktions-Restore fertig. App, Worker und n8n bleiben absichtlich gestoppt; passenden Release-Vertrag pruefen und erst danach starten."
+    warn "Produktions-Restore fertig. Kanzlei, Portal, Worker und n8n bleiben absichtlich gestoppt; passenden Release-Vertrag pruefen und erst danach starten."
   else
     dienstlauf_freigeben
     info "Restore in explizites Ziel fertig."
@@ -551,7 +554,7 @@ cmd_tcms_restore() {
 }
 
 # ./taxtronik tcms backup [--zeitplan]: --zeitplan ist der taegliche Lauf aus
-# der crontab (kk-tcms-s11): Dump in backups/tcms-zeitplan/, danach Rotation
+# der crontab: Dump in backups/tcms-zeitplan/, danach Rotation
 # dort (neueste TCMS_BACKUP_KEEP behalten). Ohne Option wie bisher unter
 # backups/, ohne Rotation. Der lokale Dump entsteht vor jedem Zugriff auf den
 # Bucket, und rotiert wird auch nach gescheitertem Dump oder Upload: Der Lauf

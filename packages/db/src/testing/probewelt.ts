@@ -12,6 +12,7 @@
 import { createHash } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { ohneSchutztrigger } from './admin-verbindung';
+import { probesitzungenAnlegen } from './portalanmeldung';
 
 /**
  * `fremd`, `kontaktFremd`: dieselbe Kanzlei, aber zuständig für den anderen Mandanten.
@@ -68,7 +69,10 @@ export const uuid = (...teile: string[]): string =>
     .replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, '$1-$2-4$3-8$4-$5');
 const kanzlei = (welt: Welt): string =>
   uuid(welt === 'andereKanzlei' ? 'andereKanzlei' : 'kanzlei', 'tenant');
+export const speicherort = (welt: Welt, tabelle: string, bereich = 'none'): string =>
+  `tenants/${kanzlei(welt)}/${bereich}/2026/01/${uuid(welt, tabelle, 'datei')}.bin`;
 export const LEITUNG = uuid('vertraulich', 'leitung');
+export const feedUrl = (welt: Welt): string => `https://${welt.toLowerCase()}.example.test/rss.xml`;
 
 type Abweichend = Readonly<Record<string, string | null>>;
 
@@ -104,6 +108,7 @@ const WERTE: Record<string, (welt: Welt) => string | null> = {
   'client.vertraulich': (welt) => String(welt === 'vertraulich'),
   'client.allow_active': () => 'true',
   'client_contact.active': () => 'true',
+  'client_reminder.created_by_staff': (welt) => uuid(welt, 'staff_user'),
   'client_responsibility.role': () => 'HAUPTBEARBEITER',
   'staff_user.active': () => 'true',
   'tenant_setting.key': () => 'portal.features',
@@ -116,8 +121,43 @@ const WERTE: Record<string, (welt: Welt) => string | null> = {
   'notification.resource_type': () => 'client',
   'notification.resource_id': (welt) => uuid(welt, 'client'),
   'mandate_artifact.kind': () => 'STRUCTURE',
+  // Aus dem eigenen Feed darf die Person Steuernachrichten anlegen.
+  'rss_feed.url': feedUrl,
   // Kontakte ändern nur eigene Planungen (server/bwa/plans.ts, assertPlanWritableBy).
   'bwa_plan.created_by_type': () => 'CLIENT_CONTACT',
+  // Was ein Kontakt selbst anlegt, trägt seine Kennung.
+  'bwa_plan.created_by': (welt) => uuid(welt, 'client_contact'),
+  'bwa_plan.updated_by_type': () => 'CLIENT_CONTACT',
+  'bwa_plan.updated_by': (welt) => uuid(welt, 'client_contact'),
+  'bwa_plan_line.axis': () => 'REVENUE',
+  'client_consent.signed_by_contact': (welt) => uuid(welt, 'client_contact'),
+  'client_consent.signed_by_name': (welt) => `Kontakt Muster ${welt}`,
+  'client_contact.full_name': (welt) => `Kontakt Muster ${welt}`,
+  'client_consent.source': () => 'PORTAL',
+  'client_consent.created_by': () => null,
+  'client_master_change_request.decided_by': () => null,
+  'document_version.created_by_id': (welt) => uuid(welt, 'client_contact'),
+  // Ein Kontakt legt Dateien nur unter dem Präfix seiner Kanzlei ab und trägt sie ungeprüft ein.
+  'document_version.storage_bucket': () => 'gobd',
+  'document_version.storage_key': (welt) => speicherort(welt, 'document_version', 'gobd'),
+  'document_version.storage_version_id': () => null,
+  'document_version.scan_status': () => 'PENDING',
+  'document_version.scan_completed_at': () => null,
+  'portal_inbox_attachment.storage_bucket': () => 'general',
+  'portal_inbox_attachment.storage_key': (welt) => speicherort(welt, 'portal_inbox_attachment'),
+  'payroll_attachment.storage_bucket': () => 'general',
+  'payroll_attachment.storage_key': (welt) => speicherort(welt, 'payroll_attachment'),
+  'fibu_document_reference.created_by': (welt) => uuid(welt, 'client_contact'),
+  'fibu_document_reference.von_art': () => 'MANDANT',
+  'fibu_document_reference.von_id': (welt) => uuid(welt, 'client_contact'),
+  'request_response.author_type': () => 'CLIENT_CONTACT',
+  'request_response.author_id': (welt) => uuid(welt, 'client_contact'),
+  'tcms_document_reference.created_by': (welt) => uuid(welt, 'client_contact'),
+  // Im Portal sichtbarer Zustand.
+  'invoice.status': () => 'SENT',
+  'power_of_attorney.signer_contact_id': (welt) => uuid(welt, 'client_contact'),
+  'power_of_attorney.status': () => 'SENT',
+  'tax_filing.shared_with_client': () => 'true',
   // Ein Einzelrecht, das nur die Anwendung prüft (schutzklassen.ts, NUR_MIT_EINZELRECHT).
   'staff_permission.permission': () => 'INVOICE_SEND',
 };
@@ -297,6 +337,12 @@ export async function bestandAnlegen(tx: Prisma.TransactionClient): Promise<Map<
     }
   }
   for (const befehl of kontenAnlegen(tabellen)) await sql(befehl);
+  // Angemeldet ist auch der gesperrte Kontakt: Die Probe misst, was die Policies allein leisten.
+  const kontakte = Object.values(KONTEXT).filter(([, , art]) => art === 'CLIENT_CONTACT');
+  await sql(probesitzungenAnlegen(kontakte.map(([, id]) => text(id)).join(', ')));
+  // Die Zeilen tragen eigene Nummern; ein neuer Protokolleintrag schließt an die höchste an.
+  await sql(`SELECT setval('audit_log_id_seq', greatest(last_value, (SELECT max(id) FROM audit_log)))
+               FROM audit_log_id_seq`);
   return tabellen;
 }
 

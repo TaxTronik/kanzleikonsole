@@ -18,12 +18,16 @@ function kontext(vorhanden: number): RenderCtx {
     id: `zeile-${i}`,
     subject: `Wiedervorlage ${i}`,
     dueDate: new Date('2027-01-04T00:00:00.000Z'),
+    createdAt: new Date('2026-12-01T09:00:00.000Z'),
     name: `Workflow ${i}`,
     startedAt: new Date('2026-12-01T09:00:00.000Z'),
     startedByStaff: 'staff-a',
     client: MANDANT,
   }));
-  const findMany = vi.fn(async ({ take }: { take: number }) => zeilen.slice(0, take));
+  // Alle Zeilen sind zugewiesen, keine ist ohne Zuweisung selbst angelegt.
+  const findMany = vi.fn(async ({ take, where }: { take: number; where: object }) =>
+    'createdByStaff' in where ? [] : zeilen.slice(0, take),
+  );
   return {
     tx: {
       clientReminder: { findMany },

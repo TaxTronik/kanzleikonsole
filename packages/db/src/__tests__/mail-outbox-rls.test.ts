@@ -209,19 +209,18 @@ describeWithDatabase('Mail-Outbox gegen PostgreSQL (F-08)', () => {
   });
 
   it('weist fremde Tenants und Cross-Tenant-Mandanten ab', async () => {
-    // Eine fremde Kanzlei weist die Isolation-Policy ab, den fremden Mandanten der
-    // eigenen Kanzlei der Fremdschlüssel über (tenant_id, client_id).
-    const fremdeKanzlei = {
+    // Beides lehnt die Policy ab: Der Mandant einer fremden Kanzlei besteht für die Person nicht.
+    const abgelehnt = {
       sqlState: '42501',
       meldung: 'new row violates row-level security policy for table "mail_outbox"',
     };
     await dbAbgewiesen(
       asStaff(tenantA, (tx) => tx.mailOutbox.create({ data: outboxData(tenantB, clientB) })),
-      fremdeKanzlei,
+      abgelehnt,
     );
     await dbAbgewiesen(
       asStaff(tenantA, (tx) => tx.mailOutbox.create({ data: outboxData(tenantA, clientB) })),
-      { sqlState: '23503', constraint: 'mail_outbox_client_fkey' },
+      abgelehnt,
     );
     await dbAbgewiesen(
       asStaff(
@@ -233,7 +232,7 @@ describeWithDatabase('Mail-Outbox gegen PostgreSQL (F-08)', () => {
             VALUES (${tenantB}::uuid, ${clientA}::uuid, 'DIRECT', 'handover-ready', 'client',
                     ${clientA}::uuid, '/staff/clients', '{}'::jsonb)`,
       ),
-      fremdeKanzlei,
+      abgelehnt,
     );
     expect(await owner.mailOutbox.count({ where: { clientId: clientB } })).toBe(0);
   });

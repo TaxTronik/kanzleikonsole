@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // =============================================================================
-// Anlegen / Klonen / Nachfassen — mehrere Zuständige, optionaler Mandant.
+// Anlegen / Klonen — mehrere Zuständige, optionaler Mandant.
 // =============================================================================
 
 vi.mock('@/server/actions/staff-action', () => {
@@ -29,7 +29,6 @@ import {
   addReminderNoteTx as addNote,
   cloneReminderTx as clone,
   createReminderTx as create,
-  nachfrageTitel,
   notifyReminderAttachmentTx,
   setReminderAssigneesTx,
 } from '../service';
@@ -59,7 +58,6 @@ interface CreateData {
   clientId: string | null;
   subject: string;
   priority: string;
-  predecessorId: string | null;
   body?: string;
   assignees?: { create: Array<{ staffId: string }> };
 }
@@ -268,58 +266,32 @@ describe('createReminderTx', () => {
 });
 
 describe('cloneReminderTx', () => {
-  it('übernimmt beim Klonen Inhalt und Zuständige, ohne Verkettung', async () => {
+  it('übernimmt beim Klonen Inhalt und Zuständige', async () => {
     const tx = makeTx();
     await cloneReminderTx(
       tx as never,
       'quelle-1',
       { tenantId: TENANT, staffId: ICH },
-      { alsNachfrage: false, dueDate: new Date('2026-10-01') },
+      { dueDate: new Date('2026-10-01') },
     );
 
     const data = letzteCreateData(tx.clientReminder.create);
     expect(data.subject).toBe('Recherche Kassenführung');
     expect(data.priority).toBe('HIGH');
     expect(data.assignees?.create).toEqual([{ staffId: A }, { staffId: B }]);
-    expect(data.predecessorId).toBeNull();
+    expect(data).not.toHaveProperty('predecessorId');
   });
 
-  it('verkettet beim Nachfassen und benennt die Folgestufe', async () => {
+  it('nimmt andere Zuständige und Frist an', async () => {
     const tx = makeTx();
     await cloneReminderTx(
       tx as never,
       'quelle-1',
       { tenantId: TENANT, staffId: ICH },
-      { alsNachfrage: true, dueDate: new Date('2026-10-01') },
-    );
-
-    const data = letzteCreateData(tx.clientReminder.create);
-    expect(data.predecessorId).toBe('quelle-1');
-    expect(data.subject).toBe('Nachfrage zu: Recherche Kassenführung');
-  });
-
-  it('erlaubt beim Nachfassen andere Zuständige und Frist', async () => {
-    const tx = makeTx();
-    await cloneReminderTx(
-      tx as never,
-      'quelle-1',
-      { tenantId: TENANT, staffId: ICH },
-      { alsNachfrage: true, dueDate: new Date('2026-10-01'), assigneeStaffIds: [A] },
+      { dueDate: new Date('2026-10-01'), assigneeStaffIds: [A] },
     );
 
     expect(letzteCreateData(tx.clientReminder.create).assignees?.create).toEqual([{ staffId: A }]);
-  });
-});
-
-describe('nachfrageTitel', () => {
-  it('zählt statt zu schachteln', () => {
-    // „Nachfrage zu: Nachfrage zu: Nachfrage zu: …" waere unlesbar.
-    const eins = nachfrageTitel('Recherche X');
-    const zwei = nachfrageTitel(eins);
-    const drei = nachfrageTitel(zwei);
-    expect(eins).toBe('Nachfrage zu: Recherche X');
-    expect(zwei).toBe('Nachfrage 2 zu: Recherche X');
-    expect(drei).toBe('Nachfrage 3 zu: Recherche X');
   });
 });
 
@@ -400,7 +372,7 @@ describe('REMINDER-TICKET-001 — Verweise und Archivgrenze', () => {
     expect(notifyMock).not.toHaveBeenCalled();
   });
 
-  it('ein neuer verknüpfter Auftrag aus dem Archiv erhält eine eigene Nummer und keine alte Folgestufenmeldung', async () => {
+  it('ein neuer verknüpfter Auftrag aus dem Archiv erhält eine eigene Nummer ohne Meldung', async () => {
     const tx = makeTx();
     tx.clientReminder.findUnique.mockResolvedValue({
       ...(await tx.clientReminder.findUnique()),
@@ -411,13 +383,12 @@ describe('REMINDER-TICKET-001 — Verweise und Archivgrenze', () => {
       'quelle-1',
       { tenantId: TENANT, staffId: ICH },
       {
-        alsNachfrage: false,
         alsVerknuepftesTicket: true,
         dueDate: new Date('2026-10-01'),
         assigneeStaffIds: [ICH],
       },
     );
-    expect(letzteCreateData(tx.clientReminder.create).predecessorId).toBeNull();
+    expect(letzteCreateData(tx.clientReminder.create)).not.toHaveProperty('predecessorId');
     expect(tx.clientReminderReference.createMany).toHaveBeenCalledWith({
       data: [{ tenantId: TENANT, sourceReminderId: 'neu-1', targetReminderId: 'quelle-1' }],
       skipDuplicates: true,
@@ -534,7 +505,7 @@ describe('setReminderAssigneesTx', () => {
   });
 });
 
-describe('Rückkanal: Wortmeldung und Nachfassen', () => {
+describe('Rückkanal: Wortmeldung und Anhang', () => {
   it('Wortmeldung informiert alle Beteiligten ausser der schreibenden Person', async () => {
     // Der gemeldete Fall: die Mitarbeiterin fragt nach — und die delegierende
     // Person erfuhr nichts davon, bis sie zufaellig vorbeischaute.
@@ -585,25 +556,6 @@ describe('Rückkanal: Wortmeldung und Nachfassen', () => {
     expect(meldungen[0]!.resourceId).toBe('doc-1');
   });
 
-  it('Nachfassen informiert die Beteiligten der Ursprungsstufe — ohne Doppelmeldung', async () => {
-    // A fasst nach und bleibt selbst zustaendig: B (bisher zustaendig) und ICH
-    // (delegierend) muessen es erfahren; A selbst nicht, und die neuen
-    // Zustaendigen bekommen bereits CLIENT_REMINDER_ASSIGNED.
-    const tx = makeTx();
-    await cloneReminderTx(
-      tx as never,
-      'quelle-1',
-      { tenantId: TENANT, staffId: A },
-      { alsNachfrage: true, dueDate: new Date('2026-10-01'), assigneeStaffIds: [A] },
-    );
-
-    const followups = notifyMock.mock.calls
-      .map((c) => c[1] as { staffId: string; kind: string; body: string })
-      .filter((m) => m.kind === 'CLIENT_REMINDER_FOLLOWUP');
-    expect(followups.map((m) => m.staffId).sort()).toEqual([B, ICH].sort());
-    expect(followups[0]!.body).toMatch(/ · fällig 1\.10\.2026$/);
-  });
-
   it('OPEN→RESTRICTED: alte Beteiligte ohne aktuellen Zugriff erhalten keine neue Wortmeldung', async () => {
     const tx = makeTx();
     // ICH schreibt; nur B ist nach dem Moduswechsel noch verantwortlich.
@@ -638,22 +590,9 @@ describe('Rückkanal: Wortmeldung und Nachfassen', () => {
     ]);
   });
 
-  it('Klonen (ohne Nachfrage) erzeugt keine Followup-Meldung', async () => {
-    const tx = makeTx();
-    await cloneReminderTx(
-      tx as never,
-      'quelle-1',
-      { tenantId: TENANT, staffId: ICH },
-      { alsNachfrage: false, dueDate: new Date('2026-10-01') },
-    );
-
-    const kinds = notifyMock.mock.calls.map((c) => (c[1] as { kind: string }).kind);
-    expect(kinds).not.toContain('CLIENT_REMINDER_FOLLOWUP');
-  });
-
-  it('Nachfassen auf ERLEDIGTER Stufe braucht kein Wiederöffnen', async () => {
+  it('Klonen einer ERLEDIGTEN Aufgabe braucht kein Wiederöffnen', async () => {
     // Genau der gemeldete Zwang: die Quelle darf erledigt bleiben — die
-    // Folgestufe ist eine eigene, offene Aufgabe.
+    // Kopie ist eine eigene, offene Aufgabe.
     const tx = makeTx();
     tx.clientReminder.findUnique = vi.fn(async () => ({
       clientId: 'client-1',
@@ -669,7 +608,7 @@ describe('Rückkanal: Wortmeldung und Nachfassen', () => {
       tx as never,
       'quelle-1',
       { tenantId: TENANT, staffId: ICH },
-      { alsNachfrage: true, dueDate: new Date('2026-10-01') },
+      { dueDate: new Date('2026-10-01') },
     );
     expect(neu.id).toBe('neu-1');
     // Kein update auf der Quelle — sie bleibt erledigt.

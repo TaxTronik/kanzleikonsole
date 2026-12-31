@@ -48,8 +48,8 @@ _doctor_obsolete_unsigned_opt_out() {
 }
 
 # B-05 (c): Liegt das konfigurierte Worker-Image lokal vor, zeigt doctor die
-# Befunde seiner Konfigurationspruefung (dasselbe Schema, mit dem web und
-# worker starten; run_app_env_check). Sonst genuegt eine INFO-Zeile, denn
+# Befunde seiner Konfigurationspruefung (dasselbe Schema, mit dem die
+# Dienste starten; run_app_env_check). Sonst genuegt eine INFO-Zeile, denn
 # deploy/update pruefen im Ziel-Image vor Backup und Migration. Das interne
 # Konfigurations-Gate von deploy/update startet hier keinen Container: Dort
 # folgt die Pruefung mit dem Ziel-Image ohnehin.
@@ -68,7 +68,7 @@ _doctor_app_env_schema() {
   # Subshell: ein `die` des Compose-Wrappers wird zur FEHLT-Zeile statt doctor zu beenden.
   output="$( (run_app_env_check) 2>&1 )" || status=$?
   while IFS= read -r line; do
-    if [[ "$line" =~ ^\ \ (FEHLT|WARN|OK)\ +(SCHEMA_(WEB|WORKER))\ +(.*)$ ]]; then
+    if [[ "$line" =~ ^\ \ (FEHLT|WARN|OK)\ +(SCHEMA_(WEB|PORTAL|WORKER))\ +(.*)$ ]]; then
       row_status="${BASH_REMATCH[1]}"; key="${BASH_REMATCH[2]}"; detail="${BASH_REMATCH[4]}"
       _dr_row "$row_status" "$key" "$detail"
       case "$row_status" in
@@ -214,8 +214,8 @@ _doctor_tcms() { _doctor_dienst tcms; }
 _DOCTOR_ERRS=0; _DOCTOR_WARNS=0
 _dr_row()    { printf '  %-8s %-22s %s\n' "$1" "$2" "$3"; }
 # Secret-Zeile: leer ist FEHLT (--fix generiert), zu kurz SCHWACH. Die
-# App-Secrets mit 32-Zeichen-Pflicht im Schema (AUTH_SECRET, SECRET_BOX_KEY,
-# S3_SECRET_KEY, N8N_HMAC_SECRET) rufen mit short=FEHLT auf: Damit startet
+# App-Secrets mit 32-Zeichen-Pflicht im Schema (AUTH_SECRET, PORTAL_AUTH_SECRET,
+# SECRET_BOX_KEY, S3_SECRET_KEY, N8N_HMAC_SECRET) rufen mit short=FEHLT auf: Damit startet
 # die App in Produktion nicht (B4). Weder doctor --fix noch deploy/update
 # rotieren ein vorhandenes, zu kurzes Secret automatisch.
 _dr_secret() {
@@ -244,19 +244,33 @@ _doctor_n8n_hmac_secret() {
   fi
 }
 
-# Vier S3-Zugaenge (ADR 0005, Nachtrag 2026-12-28). Mit einem gemeinsamen
-# Schluessel koennte sich der Webdienst als Betrieb oder Init anmelden, denn die
-# Zugangsnamen sind ableitbar.
-_doctor_s3_secrets() {
-  _dr_eigene_schluessel S3_SECRET_KEYS S3_SECRET_KEY S3_SECRET_KEY_WEB S3_SECRET_KEY_WORKER S3_SECRET_KEY_INIT
+# Zwei Sitzungsschluessel (ADR 0027). Mit demselben Wert koennte der Portalprozess
+# Sitzungen der Kanzlei ausstellen. Gilt auch fuer jeden anderen Zweck: Der Portal-
+# container kennt PORTAL_AUTH_SECRET.
+_doctor_auth_secrets() {
+  local name
+  _dr_eigene_schluessel AUTH_SECRETS AUTH_SECRET PORTAL_AUTH_SECRET
+  [[ -n "${PORTAL_AUTH_SECRET:-}" ]] || return 0
+  for name in SECRET_BOX_KEY N8N_HMAC_SECRET N8N_ENCRYPTION_KEY; do
+    [[ "$PORTAL_AUTH_SECRET" == "${!name:-}" ]] || continue
+    _dr_row "FEHLT" "AUTH_SECRETS" "PORTAL_AUTH_SECRET ist identisch mit $name; der Portalcontainer erhielte damit ein Geheimnis der Kanzlei"
+    _DOCTOR_ERRS=$((_DOCTOR_ERRS+1))
+  done
 }
 
-# Drei Redis-Zugaenge (ADR 0019), aus demselben Grund mit eigenen Passwoertern.
-# Sie stehen in REDIS_URL und im sed-Aufruf des Entrypoints: nur Zeichen, die
-# ./taxtronik doctor --fix erzeugt.
+# Fuenf S3-Zugaenge (ADR 0005, Nachtrag 2026-12-28; ADR 0027). Mit einem
+# gemeinsamen Schluessel koennte sich ein Webdienst als Betrieb oder Init
+# anmelden, denn die Zugangsnamen sind ableitbar.
+_doctor_s3_secrets() {
+  _dr_eigene_schluessel S3_SECRET_KEYS S3_SECRET_KEY S3_SECRET_KEY_WEB S3_SECRET_KEY_PORTAL S3_SECRET_KEY_WORKER S3_SECRET_KEY_INIT
+}
+
+# Zugaenge der beiden Redis (ADR 0019, 0027), aus demselben Grund mit eigenen
+# Passwoertern. Sie stehen in REDIS_URL und im sed-Aufruf des Entrypoints: nur
+# Zeichen, die ./taxtronik doctor --fix erzeugt.
 _doctor_redis_secrets() {
-  _dr_eigene_schluessel REDIS_PASSWORDS REDIS_PASSWORD REDIS_PASSWORD_WEB REDIS_PASSWORD_WORKER
-  [[ "${REDIS_PASSWORD:-}${REDIS_PASSWORD_WEB:-}${REDIS_PASSWORD_WORKER:-}" =~ ^[A-Za-z0-9._-]*$ ]] || {
+  _dr_eigene_schluessel REDIS_PASSWORDS REDIS_PASSWORD REDIS_PASSWORD_WEB REDIS_PASSWORD_WORKER REDIS_PASSWORD_PORTAL REDIS_PASSWORD_PORTAL_WORKER
+  [[ "${REDIS_PASSWORD:-}${REDIS_PASSWORD_WEB:-}${REDIS_PASSWORD_PORTAL:-}${REDIS_PASSWORD_WORKER:-}${REDIS_PASSWORD_PORTAL_WORKER:-}" =~ ^[A-Za-z0-9._-]*$ ]] || {
     _dr_row "FEHLT" "REDIS_PASSWORDS" "nur A-Z, a-z, 0-9, Punkt, Unterstrich und Bindestrich erlaubt"
     _DOCTOR_ERRS=$((_DOCTOR_ERRS+1))
   }
@@ -278,11 +292,11 @@ _dr_eigene_schluessel() {
   done
 }
 
-# B4: Die App verlangt in Produktion HTTPS fuer NEXTAUTH_URL und eine gesetzte
-# PORTAL_PUBLIC_URL. Ein leeres NEXTAUTH_URL ersetzt Compose durch
+# B4: Die App verlangt in Produktion HTTPS fuer NEXTAUTH_URL und PORTAL_PUBLIC_URL,
+# beide mit eigenem Host (domaintrennung_problem). Ein leeres NEXTAUTH_URL ersetzt Compose durch
 # http://localhost:3000.
 _doctor_public_urls() {
-  local staff_url="${NEXTAUTH_URL:-}" portal_url="${PORTAL_PUBLIC_URL:-}"
+  local staff_url="${NEXTAUTH_URL:-}" portal_url="${PORTAL_PUBLIC_URL:-}" problem
   if [[ -z "$staff_url" ]] && operator_is_production; then
     _dr_row "FEHLT" "NEXTAUTH_URL" "leer: Compose setzt http://localhost:3000, die App verlangt in Produktion HTTPS"
     _DOCTOR_ERRS=$((_DOCTOR_ERRS+1))
@@ -295,13 +309,25 @@ _doctor_public_urls() {
   else
     _dr_row "OK" "NEXTAUTH_URL" "$staff_url"
   fi
-  if [[ -z "$portal_url" ]]; then
-    _dr_row "WARN" "PORTAL_PUBLIC_URL" "leer (Single-Host: ok)"; _DOCTOR_WARNS=$((_DOCTOR_WARNS+1))
+  problem="$(domaintrennung_problem "$staff_url" "$portal_url")"
+  if [[ -n "$problem" ]]; then
+    _dr_row "FEHLT" "PORTAL_PUBLIC_URL" "$problem (docs/operations/subdomain-trennung.md)"; _DOCTOR_ERRS=$((_DOCTOR_ERRS+1))
   elif [[ "${portal_url,,}" != https://* ]] && operator_is_production; then
     _dr_row "FEHLT" "PORTAL_PUBLIC_URL" "=$portal_url: in Produktion ist HTTPS Pflicht"; _DOCTOR_ERRS=$((_DOCTOR_ERRS+1))
   else
     _dr_row "OK" "PORTAL_PUBLIC_URL" "$portal_url"
   fi
+}
+
+# Das verwaltete Traefik nimmt nur IPv4 an (docker-compose.traefik.yml). Mit AAAA-Record versuchen
+# es Browser zuerst ueber IPv6: Die Seite laedt langsam oder gar nicht, von manchen Anschluessen aus.
+# `getent` nennt ohne AAAA-Record die IPv4-Adressen in der Form ::ffff:192.0.2.1.
+_doctor_nur_ipv4() {
+  local name="$1" host="$2"
+  timeout 5 getent ahostsv6 "$host" 2>/dev/null | awk '$1 !~ /^::ffff:/ { da = 1 } END { exit !da }' ||
+    return 0
+  _dr_row "WARN" "$name" "$host hat einen AAAA-Record, Traefik nimmt nur IPv4 an: Record entfernen (docs/operations/initial-deploy.md)"
+  _DOCTOR_WARNS=$((_DOCTOR_WARNS+1))
 }
 
 smtp_points_to_dev_mailhog() {
@@ -333,9 +359,43 @@ _doctor_n8n_volume_key() {
   fi
 }
 
-# P-06: Summe der Verbindungs-Pools aller Dienste gegen max_connections. Pro
-# Prozess gibt es einen App-Pool (DATABASE_APP_URL) und einen Owner-Pool
-# (DATABASE_URL); Defaults wie in infra/compose/docker-compose.app.yml. n8n nutzt
+# Bis n8n einen Eigentuemer hat, macht sich der erste Aufrufer von /rest/owner/setup dazu und
+# liest alle Workflows. Traefik und die nginx-Vorlage sperren den Pfad, ein anderer eigener
+# Proxy oder eine freigegebene LAN-Adresse nicht. n8n nennt den Stand in seinen oeffentlichen
+# Einstellungen; antwortet es nicht, bleibt er offen.
+_doctor_n8n_eigentuemer() {
+  if _doctor_nur_konfiguration; then return 0; fi
+  command -v docker >/dev/null 2>&1 || return 0
+  command -v curl >/dev/null 2>&1 || return 0
+  [[ "$(docker inspect --format '{{.State.Running}}' taxtronik-n8n 2>/dev/null || true)" == "true" ]] || return 0
+  local adresse="${N8N_BIND:-127.0.0.1}" antwort
+  [[ "$adresse" != "0.0.0.0" ]] || adresse=127.0.0.1
+  antwort="$(curl --silent --fail --noproxy '*' --max-time 5 "http://$adresse:5678/rest/settings" 2>/dev/null || true)"
+  case "${antwort//[[:space:]]/}" in
+    *'"showSetupOnFirstLoad":true'*)
+      _doctor_zeile WARN N8N_EIGENTUEMER "n8n hat noch keinen Eigentuemer; wer die Seite zuerst erreicht, wird es"
+      printf '           %s\n' \
+        "Sofort anlegen: ssh -L 5678:$adresse:5678 <server>, dann http://localhost:5678/setup" \
+        "Bis dahin sperrt ein eigener Proxy /rest/owner/setup (docs/operations/initial-deploy.md, Nach der Installation)."
+      ;;
+    *'"showSetupOnFirstLoad":false'*) _doctor_zeile OK N8N_EIGENTUEMER "vorhanden" ;;
+    *) _doctor_zeile INFO N8N_EIGENTUEMER "nicht geprueft, n8n antwortet nicht auf $adresse:5678" ;;
+  esac
+}
+
+# Zwei Webdienste, zwei Ports auf dem Host.
+_doctor_ports() {
+  if [[ "$(app_port)" == "$(portal_port)" ]]; then
+    _dr_row "FEHLT" "PORTAL_BIND_PORT" "=$(portal_port) wie APP_BIND_PORT; Kanzlei und Mandantenportal brauchen eigene Ports"
+    _DOCTOR_ERRS=$((_DOCTOR_ERRS+1))
+  else
+    _dr_row "OK" "PORTS" "Kanzlei 127.0.0.1:$(app_port), Mandantenportal 127.0.0.1:$(portal_port)"
+  fi
+}
+
+# P-06: Summe der Verbindungs-Pools aller Dienste gegen max_connections. Die
+# Webdienste haben je einen Pool (DATABASE_APP_URL), der Worker dazu den der
+# Owner-Verbindung; Defaults wie in infra/compose/docker-compose.app.yml. n8n nutzt
 # seinen eigenen TypeORM-Pool (Default 2). Die Reserve deckt superuser_reserved
 # (3), migrate, pg_dump/Backup-Drill und manuelle psql-Sitzungen ab.
 _DOCTOR_DB_N8N_POOL=2
@@ -344,7 +404,7 @@ _doctor_db_connections() {
   local key val total max limit_warn=0
   local -A pools=(
     [APP_DB_POOL_MAX]="${APP_DB_POOL_MAX:-20}"
-    [APP_DB_OWNER_POOL_MAX]="${APP_DB_OWNER_POOL_MAX:-5}"
+    [PORTAL_DB_POOL_MAX]="${PORTAL_DB_POOL_MAX:-10}"
     [WORKER_DB_POOL_MAX]="${WORKER_DB_POOL_MAX:-5}"
     [WORKER_DB_OWNER_POOL_MAX]="${WORKER_DB_OWNER_POOL_MAX:-10}"
   )
@@ -356,10 +416,10 @@ _doctor_db_connections() {
       return 0
     fi
   done
-  total=$(( pools[APP_DB_POOL_MAX] + pools[APP_DB_OWNER_POOL_MAX] \
+  total=$(( pools[APP_DB_POOL_MAX] + pools[PORTAL_DB_POOL_MAX] \
     + pools[WORKER_DB_POOL_MAX] + pools[WORKER_DB_OWNER_POOL_MAX] \
     + _DOCTOR_DB_N8N_POOL + _DOCTOR_DB_RESERVE ))
-  local detail="app ${pools[APP_DB_POOL_MAX]}+${pools[APP_DB_OWNER_POOL_MAX]}, worker ${pools[WORKER_DB_POOL_MAX]}+${pools[WORKER_DB_OWNER_POOL_MAX]}, n8n ${_DOCTOR_DB_N8N_POOL}, Reserve ${_DOCTOR_DB_RESERVE}"
+  local detail="app ${pools[APP_DB_POOL_MAX]}, portal ${pools[PORTAL_DB_POOL_MAX]}, worker ${pools[WORKER_DB_POOL_MAX]}+${pools[WORKER_DB_OWNER_POOL_MAX]}, n8n ${_DOCTOR_DB_N8N_POOL}, Reserve ${_DOCTOR_DB_RESERVE}"
   if (( total > max )); then
     _dr_row "FEHLT" "DB_POOLS" "${total} > max_connections ${max} (${detail})"; _DOCTOR_ERRS=$((_DOCTOR_ERRS+1))
   elif (( total * 10 > max * 8 )); then
@@ -369,22 +429,32 @@ _doctor_db_connections() {
   fi
   [[ -n "${DATABASE_CONNECTION_LIMIT:-}" ]] && limit_warn=1
   if (( limit_warn )); then
-    _dr_row "WARN" "DATABASE_CONNECTION_LIMIT" "veraltet, wirkt in Compose nicht mehr; APP_/WORKER_DB_*POOL_MAX setzen"
+    _dr_row "WARN" "DATABASE_CONNECTION_LIMIT" "veraltet, wirkt in Compose nicht mehr; APP_/PORTAL_/WORKER_DB_*POOL_MAX setzen"
+    _DOCTOR_WARNS=$((_DOCTOR_WARNS+1))
+  fi
+  if [[ -n "${APP_DB_OWNER_POOL_MAX:-}" ]]; then
+    _dr_row "WARN" "APP_DB_OWNER_POOL_MAX" "wirkungslos, entfernen: Die Webdienste haben keine Owner-Verbindung mehr"
     _DOCTOR_WARNS=$((_DOCTOR_WARNS+1))
   fi
 }
 
 # ---------------------------------------------------------------------------
-# S-01: Datenbankrollen der Container. app und worker verbinden als
-# taxtronik_owner (BYPASSRLS, aber kein Superuser: nur Daten lesen/schreiben;
-# Grants aus der Migration 20261006160000_owner_role_least_privilege), der
-# Restore-Drill des Workers als taxtronik_drill (CREATEDB + BYPASSRLS fuer die
-# Wegwerf-DB, keine Rechte in der Produktiv-DB). Den Superuser taxtronik nutzen
+# S-01: Datenbankrollen der Container. Beide Webdienste arbeiten nur unter RLS:
+# app als taxtronik_app, portal als taxtronik_portal (nur die Spalten des
+# Mandantenportals, gelesen über die Sichten im Schema portal; Grants aus den Migrationen
+# 20261231100300_portalrolle_rechte und 20261231330000_portal_liest_ueber_sichten).
+# Nur der Worker hat dazu taxtronik_owner (BYPASSRLS, aber kein Superuser: nur
+# Daten lesen/schreiben; Grants aus der Migration
+# 20261006160000_owner_role_least_privilege) und fuer den Restore-Drill
+# taxtronik_drill (CREATEDB + BYPASSRLS fuer die Wegwerf-DB, keine Rechte in der
+# Produktiv-DB). Den Superuser taxtronik nutzen
 # nur Postgres-Init, der migrate-Container und die Operator-Werkzeuge.
 # ---------------------------------------------------------------------------
 DB_SUPERUSER_ROLE="taxtronik"
+DB_APP_ROLE="taxtronik_app"
 DB_OWNER_ROLE="taxtronik_owner"
 DB_DRILL_ROLE="taxtronik_drill"
+DB_PORTAL_ROLE="taxtronik_portal"
 
 # Rolle einer postgresql://-URL im environment-Block eines Compose-Dienstes.
 # Liest nur die statische Datei (ohne Interpolation) und gibt nie ein
@@ -416,38 +486,48 @@ _doctor_db_role_row() {
   return 0
 }
 
+# Vorgesehene Verbindungen je Dienst: <dienst> <Variable> <Rolle>; `-` heisst, der
+# Dienst darf die Variable nicht haben.
+DB_ROLLEN_JE_DIENST="app DATABASE_APP_URL $DB_APP_ROLE
+app DATABASE_URL -
+portal DATABASE_APP_URL $DB_PORTAL_ROLE
+portal DATABASE_URL -
+worker DATABASE_URL $DB_OWNER_ROLE
+worker DATABASE_DRILL_URL $DB_DRILL_ROLE"
+
 # Konfiguration: getrennte Secrets und die Rollen der Compose-URLs.
 _doctor_db_roles() {
   local owner_pw="${TAXTRONIK_OWNER_PASSWORD:-}" drill_pw="${TAXTRONIK_DRILL_PASSWORD:-}"
-  local service user
-  if [[ -n "$owner_pw" && -n "$drill_pw" ]]; then
-    # Die Container kennen Owner- bzw. Drill-Passwort; ein gleiches Superuser-
-    # Passwort gaebe ihnen ueber das Docker-Netz doch wieder volle DB-Kontrolle.
-    if [[ "$owner_pw" == "${POSTGRES_PASSWORD:-}" || "$drill_pw" == "${POSTGRES_PASSWORD:-}" || \
-          "$owner_pw" == "${TAXTRONIK_APP_PASSWORD:-}" || "$drill_pw" == "${TAXTRONIK_APP_PASSWORD:-}" || \
-          "$owner_pw" == "$drill_pw" ]]; then
-      _doctor_db_role_row "FEHLT" "DB_ROLE_SECRETS" "Owner-/Drill-Passwort muss sich von Superuser-, App- und dem jeweils anderen Passwort unterscheiden"
+  local portal_pw="${TAXTRONIK_PORTAL_PASSWORD:-}" service key rolle user
+  if [[ -n "$owner_pw" && -n "$drill_pw" && -n "$portal_pw" ]]; then
+    # Jeder Container kennt nur das Passwort seiner Rolle; ein gleiches Passwort
+    # gaebe ihm ueber das Docker-Netz auch die Rechte der anderen.
+    if [[ -n "$(printf '%s\n' "$owner_pw" "$drill_pw" "$portal_pw" "${POSTGRES_PASSWORD:-}" "${TAXTRONIK_APP_PASSWORD:-}" | sort | uniq -d)" ]]; then
+      _doctor_db_role_row "FEHLT" "DB_ROLE_SECRETS" "Die Passwoerter von Superuser, App, Portal, Owner und Drill muessen sich unterscheiden"
     else
-      _doctor_db_role_row "OK" "DB_ROLE_SECRETS" "Superuser, App, Owner und Drill getrennt"
+      _doctor_db_role_row "OK" "DB_ROLE_SECRETS" "Superuser, App, Portal, Owner und Drill getrennt"
     fi
   fi
-  for service in app worker; do
-    user="$(compose_service_db_user "$APP" "$service" DATABASE_URL)"
-    if [[ "$user" == "$DB_OWNER_ROLE" ]]; then
-      _doctor_db_role_row "OK" "DB_ROLE_${service^^}" "DATABASE_URL als $user (kein Superuser)"
-    elif [[ "$user" == "$DB_SUPERUSER_ROLE" ]]; then
-      _doctor_db_role_row "FEHLT" "DB_ROLE_${service^^}" "DATABASE_URL nutzt den Superuser $user statt $DB_OWNER_ROLE"
-    else
-      _doctor_db_role_row "FEHLT" "DB_ROLE_${service^^}" "DATABASE_URL nutzt '${user:-?}' statt $DB_OWNER_ROLE"
-    fi
-  done
-  user="$(compose_service_db_user "$APP" worker DATABASE_DRILL_URL)"
-  if [[ "$user" == "$DB_DRILL_ROLE" ]]; then
-    _doctor_db_role_row "OK" "DB_ROLE_DRILL" "Restore-Drill als $user"
-  else
-    _doctor_db_role_row "FEHLT" "DB_ROLE_DRILL" "worker-DATABASE_DRILL_URL nutzt '${user:-?}' statt $DB_DRILL_ROLE"
-  fi
+  while read -r service key rolle; do
+    user="$(compose_service_db_user "$APP" "$service" "$key")"
+    _doctor_db_rolle_zeile "DB_ROLE_${service^^}" "$service" "$key" "$rolle" "$user" \
+      "docker-compose.app.yml berichtigen"
+  done <<<"$DB_ROLLEN_JE_DIENST"
   _doctor_db_roles_live
+}
+
+# $1 Zeilenname, $2 Dienst, $3 Variable, $4 vorgesehene Rolle oder -, $5 gefundene
+# Rolle (leer: nicht gesetzt), $6 Abhilfe.
+_doctor_db_rolle_zeile() {
+  if [[ "$4" == "-" && -z "$5" ]]; then
+    _doctor_db_role_row "OK" "$1" "$2 ohne $3"
+  elif [[ "$4" == "-" ]]; then
+    _doctor_db_role_row "FEHLT" "$1" "$2 hat $3 als '$5' und koennte RLS umgehen; $6"
+  elif [[ "$5" == "$4" ]]; then
+    _doctor_db_role_row "OK" "$1" "$3 als $5"
+  else
+    _doctor_db_role_row "FEHLT" "$1" "$3 nutzt '${5:-?}' statt $4; $6"
+  fi
 }
 
 # Laufender Stack: Rollenattribute in Postgres und Rolle der Container. Gehoert
@@ -457,7 +537,7 @@ _doctor_db_roles_live() {
   [[ "${_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY:-0}" == "1" ]] && return 0
   command -v docker >/dev/null 2>&1 || return 0
   [[ "$(docker inspect --format '{{.State.Running}}' taxtronik-postgres 2>/dev/null || true)" == "true" ]] || return 0
-  local rows row name expected actual container user
+  local rows row name expected migration actual container user service key rolle
   rows="$(docker exec -i taxtronik-postgres \
     psql -X -U "$DB_SUPERUSER_ROLE" -d taxtronik -v ON_ERROR_STOP=1 -At -F ' ' 2>/dev/null <<'SQL'
 SELECT r.rolname,
@@ -471,25 +551,37 @@ SELECT r.rolname,
             WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
               AND pg_catalog.has_table_privilege(r.oid, c.oid, 'SELECT'))
          WHEN pg_catalog.to_regclass('public.tenant') IS NULL THEN false
+         WHEN r.rolname = 'taxtronik_portal' THEN
+              COALESCE(pg_catalog.has_table_privilege(
+                r.oid, pg_catalog.to_regclass('portal.tenant'), 'SELECT'), false)
+          AND NOT EXISTS (
+                SELECT 1 FROM pg_catalog.pg_class v
+                 WHERE v.relnamespace = pg_catalog.to_regnamespace('portal')
+                   AND pg_catalog.pg_get_userbyid(v.relowner) <> 'taxtronik_app')
+          AND NOT pg_catalog.has_any_column_privilege(r.oid, 'public.staff_user', 'SELECT')
          ELSE pg_catalog.has_table_privilege(r.oid, 'public.tenant', 'SELECT')
           AND pg_catalog.has_table_privilege(r.oid, 'public.tenant', 'DELETE')
           AND NOT pg_catalog.has_table_privilege(r.oid, 'public.audit_log', 'UPDATE')
        END
   FROM pg_catalog.pg_roles r
- WHERE r.rolname IN ('taxtronik_owner', 'taxtronik_drill');
+ WHERE r.rolname IN ('taxtronik_owner', 'taxtronik_drill', 'taxtronik_portal');
 SQL
   )" || {
     _doctor_db_role_row "WARN" "DB_ROLES_LIVE" "Rollen in Postgres nicht pruefbar"
     return 0
   }
-  for name in "$DB_OWNER_ROLE" "$DB_DRILL_ROLE"; do
+  for name in "$DB_OWNER_ROLE" "$DB_DRILL_ROLE" "$DB_PORTAL_ROLE"; do
     # login super createdb createrole replication bypassrls member grants
-    if [[ "$name" == "$DB_OWNER_ROLE" ]]; then expected="t f f f f t f t"; else expected="t f t f f t f t"; fi
+    case "$name" in
+      "$DB_OWNER_ROLE") expected="t f f f f t f t"; migration="20261006160000_owner_role_least_privilege" ;;
+      "$DB_PORTAL_ROLE") expected="t f f f f f f t"; migration="20261231330000_portal_liest_ueber_sichten" ;;
+      *) expected="t f t f f t f t"; migration="" ;;
+    esac
     row="$(printf '%s\n' "$rows" | awk -v name="$name" '$1 == name { $1 = ""; sub(/^ /, ""); print }')"
     if [[ -z "$row" ]]; then
       _doctor_db_role_row "FEHLT" "DB_ROLE_LIVE_${name#taxtronik_}" "Rolle $name fehlt in Postgres (./taxtronik update/deploy legt sie an)"
-    elif [[ "$name" == "$DB_OWNER_ROLE" && "$row" == "${expected% t} f" ]]; then
-      _doctor_db_role_row "FEHLT" "DB_ROLE_LIVE_${name#taxtronik_}" "$name ohne Grants: Migration 20261006160000_owner_role_least_privilege fehlt (./taxtronik update)"
+    elif [[ -n "$migration" && "$row" == "${expected% t} f" ]]; then
+      _doctor_db_role_row "FEHLT" "DB_ROLE_LIVE_${name#taxtronik_}" "$name ohne die Grants der Migration $migration (./taxtronik update)"
     elif [[ "$row" != "$expected" ]]; then
       actual="login/super/createdb/createrole/replication/bypassrls/member/grants=${row// //}"
       _doctor_db_role_row "FEHLT" "DB_ROLE_LIVE_${name#taxtronik_}" "$name falsch konfiguriert ($actual, erwartet ${expected// //})"
@@ -497,26 +589,117 @@ SQL
       _doctor_db_role_row "OK" "DB_ROLE_LIVE_${name#taxtronik_}" "$name wie vorgesehen (kein Superuser)"
     fi
   done
-  for container in taxtronik-app taxtronik-worker; do
+  while read -r service key rolle; do
+    container="taxtronik-$service"
     [[ "$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null || true)" == "true" ]] || continue
-    user="$(_container_db_user "$container" DATABASE_URL)"
-    if [[ "$user" == "$DB_OWNER_ROLE" ]]; then
-      _doctor_db_role_row "OK" "DB_ROLE_RUN_${container#taxtronik-}" "laeuft als $user"
-    else
-      _doctor_db_role_row "FEHLT" "DB_ROLE_RUN_${container#taxtronik-}" "laeuft als '${user:-?}' statt $DB_OWNER_ROLE (./taxtronik update erstellt den Container neu)"
+    user="$(_container_db_user "$container" "$key")"
+    _doctor_db_rolle_zeile "DB_ROLE_RUN_$service" "Container $container" "$key" "$rolle" "$user" \
+      "./taxtronik update erstellt den Container neu"
+  done <<<"$DB_ROLLEN_JE_DIENST"
+}
+
+# Laufender Stack: Verweise, deren Ziel schon fehlte, als ihr Fremdschluessel entstand. Er gilt
+# dann nur fuer neue Werte (NOT VALID). Kein Ablauf braucht das Ziel, deshalb nur eine Auskunft.
+# Ebenso Speicherorte (*_ort_check) aus der Zeit vor ihrer Pruefung: Diese Zeilen lassen sich nicht
+# mehr aendern, bis der Speicherort stimmt.
+_doctor_verweise() {
+  [[ "${_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY:-0}" == "1" ]] && return 0
+  command -v docker >/dev/null 2>&1 || return 0
+  [[ "$(docker inspect --format '{{.State.Running}}' taxtronik-postgres 2>/dev/null || true)" == "true" ]] || return 0
+  local rows spalte ziel anzahl
+  rows="$(docker exec -i taxtronik-postgres \
+    psql -X -U "$DB_SUPERUSER_ROLE" -d taxtronik -v ON_ERROR_STOP=1 -At -F ' ' -P null=- 2>/dev/null <<'SQL'
+SELECT format('%s.%s', c.conrelid::regclass, a.attname), c.confrelid::regclass,
+       (xpath('/row/n/text()', query_to_xml(format(
+          'SELECT count(*) AS n FROM %1$s k WHERE k.%2$I IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM %3$s z WHERE z.id = k.%2$I)',
+          c.conrelid::regclass, a.attname, c.confrelid::regclass), false, true, '')))[1]
+  FROM pg_catalog.pg_constraint c
+  JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+ WHERE c.contype = 'f' AND NOT c.convalidated
+UNION ALL
+SELECT c.conrelid::regclass::text, NULL,
+       (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %s WHERE NOT (%s)',
+          c.conrelid::regclass, pg_get_expr(c.conbin, c.conrelid)), false, true, '')))[1]
+  FROM pg_catalog.pg_constraint c
+ WHERE c.contype = 'c' AND NOT c.convalidated AND c.conname LIKE '%\_ort\_check'
+ ORDER BY 1;
+SQL
+  )" || {
+    _dr_row "WARN" "VERWEISE" "in Postgres nicht pruefbar"
+    _DOCTOR_WARNS=$((_DOCTOR_WARNS+1))
+    return 0
+  }
+  while read -r spalte ziel anzahl; do
+    if [[ "$ziel" == "-" ]]; then
+      _dr_row "WARN" "SPEICHERORTE" "$spalte: $anzahl Zeilen mit unerwartetem Bucket oder Schluessel; bitte pruefen"
+      _DOCTOR_WARNS=$((_DOCTOR_WARNS+1))
+      continue
     fi
-  done
+    [[ -z "$spalte" ]] || _dr_row "INFO" "VERWEISE" \
+      "$spalte: $anzahl Zeilen nennen einen fehlenden Eintrag in $ziel; sie bleiben als Nachweis stehen, neue Werte prueft die Datenbank"
+  done <<<"$rows"
+}
+
+# Laufender Stack: Interne Dateien, die der Worker noch nicht aus general geholt hat, koennte
+# ein uebernommenes Portal lesen. Einzelne haelt nur eine fehlende oder veraenderte Datei auf.
+_doctor_interne_ablage() {
+  [[ "${_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY:-0}" == "1" ]] && return 0
+  command -v docker >/dev/null 2>&1 || return 0
+  [[ "$(docker inspect --format '{{.State.Running}}' taxtronik-postgres 2>/dev/null || true)" == "true" ]] || return 0
+  local dokumente pakete
+  read -r dokumente pakete < <(docker exec -i taxtronik-postgres \
+    psql -X -U "$DB_SUPERUSER_ROLE" -d taxtronik -v ON_ERROR_STOP=1 -At -F ' ' 2>/dev/null <<'SQL'
+SELECT (SELECT count(*) FROM document_version v JOIN document d ON d.id = v.document_id
+         WHERE d.classification IN ('STAFF_PRIVATE', 'PERSONNEL') AND v.storage_bucket = 'general'),
+       (SELECT count(*) FROM dsgvo_export WHERE storage_bucket = 'general' AND object_deleted_at IS NULL);
+SQL
+  ) || true
+  if [[ "$dokumente $pakete" == "0 0" ]]; then
+    _dr_row "OK" "INTERNE_ABLAGE" "keine interne Datei mehr im Bucket general"
+    return 0
+  fi
+  if [[ -z "$pakete" ]]; then
+    _dr_row "WARN" "INTERNE_ABLAGE" "in Postgres nicht pruefbar"
+  else
+    _dr_row "WARN" "INTERNE_ABLAGE" \
+      "$dokumente interne Dokumente und $pakete DSGVO-Pakete liegen noch in general; bleibt die Zahl nach dem Start des Workers stehen, nennt './taxtronik logs worker' die Dateien (day-2-operations.md, interne-ablage-umzug)"
+  fi
+  _DOCTOR_WARNS=$((_DOCTOR_WARNS+1))
+}
+
+# Laufender Stack: Fehlt einer der beiden Webdienste, ist eine der beiden Adressen
+# nicht erreichbar, ohne dass die andere etwas davon merkt.
+_doctor_webdienste() {
+  [[ "${_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY:-0}" == "1" ]] && return 0
+  command -v docker >/dev/null 2>&1 || return 0
+  [[ "$(docker inspect --format '{{.State.Running}}' taxtronik-worker 2>/dev/null || true)" == "true" ]] || return 0
+  local dienst zustand images=()
+  while read -r dienst; do
+    zustand="$(docker inspect --format '{{.State.Health.Status}}' "taxtronik-$dienst" 2>/dev/null || true)"
+    if [[ "$zustand" == "healthy" ]]; then
+      _dr_row "OK" "WEBDIENST_${dienst^^}" "healthy"
+    else
+      _dr_row "FEHLT" "WEBDIENST_${dienst^^}" "${zustand:-fehlt}: ./taxtronik logs $dienst"
+      _DOCTOR_ERRS=$((_DOCTOR_ERRS+1))
+    fi
+    images+=("$(docker inspect --format '{{.Image}}' "taxtronik-$dienst" 2>/dev/null || true)")
+  done < <(webdienste)
+  if [[ -n "${images[0]:-}" && -n "${images[1]:-}" && "${images[0]}" != "${images[1]}" ]]; then
+    _dr_row "FEHLT" "WEBDIENSTE" "app und portal laufen mit verschiedenen Images; ./taxtronik deploy wechselt beide zusammen"
+    _DOCTOR_ERRS=$((_DOCTOR_ERRS+1))
+  fi
 }
 
 # Netztrennung (ADR 0005, 0019): Im Netz taxtronik-daten stehen Datenbank,
-# Object-Store und Redis. Dort gehoeren nur eigene Container hin, im abgeloesten
-# Netz taxtronik keine mehr. Uebrig bleiben kann n8n oder ClamAV aus einem Stand
-# vor der Trennung oder ein fremder Proxy.
-# Gibt die uebrigen Namen aus; rc 1, wenn beide Netze keine Container haben.
+# Object-Store und Redis der Kanzlei. Dort gehoeren nur eigene Container hin, das Portal
+# nicht (es hat eigene Netze), in den abgeloesten Netzen (ABGELOESTE_NETZE) keine mehr.
+# Uebrig bleiben kann ein Container aus einem Stand vor der Trennung oder ein fremder Proxy.
+# Gibt die uebrigen Namen aus; rc 1, wenn keines der Netze Container hat.
 data_network_foreign_containers() {
   local members name foreign=""
   command -v docker >/dev/null 2>&1 || return 1
-  members="$(docker network inspect --format '{{range .Containers}}{{.Name}} {{end}}' taxtronik-daten taxtronik 2>/dev/null || true)"
+  members="$(docker network inspect --format '{{range .Containers}}{{.Name}} {{end}}' taxtronik-daten taxtronik taxtronik-n8n taxtronik-dienste 2>/dev/null || true)"
   [[ -n "$members" ]] || return 1
   for name in $members; do
     case "$name" in
@@ -541,7 +724,7 @@ data_network_hint() {
   done
   if (( own )); then hint+="; eigene Container neu erstellen: ./taxtronik up -d"; fi
   if (( bridge )); then hint+="; eric-bridge neu erstellen: ./taxtronik compose --profile elster up -d eric-bridge"; fi
-  if (( other )); then hint+="; eigene Proxys an taxtronik-proxy haengen und aus taxtronik-daten bzw. taxtronik entfernen"; fi
+  if (( other )); then hint+="; eigene Proxys an taxtronik-proxy haengen und aus den genannten Netzen entfernen"; fi
   printf '%s' "${hint#; }"
 }
 _doctor_datennetz() {
@@ -549,9 +732,10 @@ _doctor_datennetz() {
   local foreign netz
   foreign="$(data_network_foreign_containers)" || return 0
   # Ohne `internal` haetten Datenbank, Object-Store und Scanner einen Weg ins Internet.
-  for netz in taxtronik-daten taxtronik-n8n taxtronik-dienste; do
+  for netz in taxtronik-daten taxtronik-intern-n8n taxtronik-intern-dienste \
+    taxtronik-portal-daten taxtronik-portal-redis taxtronik-portal-lesedienst; do
     if [[ "$(docker network inspect --format '{{.Internal}}' "$netz" 2>/dev/null || true)" == "false" ]]; then
-      _dr_row "WARN" "NETZ_INTERN" "$netz ist nicht internal; ./taxtronik update erstellt das Netz neu"
+      _dr_row "WARN" "NETZ_INTERN" "$netz ist nicht internal; neu anlegen: ./taxtronik down, dann ./taxtronik deploy"
       _DOCTOR_WARNS=$((_DOCTOR_WARNS+1))
     fi
   done
@@ -570,7 +754,8 @@ _doctor_lesedienst() {
   [[ "${_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY:-0}" == "1" ]] && return 0
   command -v docker >/dev/null 2>&1 || return 0
   [[ "$(docker inspect --format '{{.State.Running}}' taxtronik-app 2>/dev/null || true)" == "true" ]] || return 0
-  local net="taxtronik-lesedienst" status networks internal befund="" container
+  local net="taxtronik-lesedienst" portalnetz="taxtronik-portal-lesedienst"
+  local status networks internal befund="" container ziel
   status="$(docker inspect --format '{{.State.Health.Status}}' taxtronik-lesedienst 2>/dev/null || true)"
   if [[ "$status" != "healthy" ]]; then
     _dr_row "FEHLT" "LESEDIENST" "${status:-fehlt}; fremde Dateien bleiben ungelesen: ./taxtronik logs lesedienst"
@@ -580,13 +765,14 @@ _doctor_lesedienst() {
   internal="$(docker network inspect --format '{{.Internal}}' "$net" 2>/dev/null || true)"
   [[ "$internal" == "true" ]] || befund+="Netz $net nicht internal; "
   networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' taxtronik-lesedienst 2>/dev/null || true)"
-  [[ "$networks" == "$net " ]] || befund+="haengt in ${networks:-keinem Netz}; "
-  for container in taxtronik-app taxtronik-worker; do
+  [[ "$networks" == "$net $portalnetz " ]] || befund+="haengt in ${networks:-keinem Netz}; "
+  for container in taxtronik-app taxtronik-portal taxtronik-worker; do
+    ziel="$net"; [[ "$container" != taxtronik-portal ]] || ziel="$portalnetz"
     networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$container" 2>/dev/null || true)"
-    [[ -z "$networks" || " $networks" == *" $net "* ]] || befund+="$container erreicht ihn nicht; "
+    [[ -z "$networks" || " $networks" == *" $ziel "* ]] || befund+="$container erreicht ihn nicht; "
   done
   if [[ -z "$befund" ]]; then
-    _dr_row "OK" "LESEDIENST" "healthy, nur im internen Netz mit app und worker"
+    _dr_row "OK" "LESEDIENST" "healthy, nur in internen Netzen mit app und worker bzw. mit portal"
   else
     _dr_row "FEHLT" "LESEDIENST" "${befund}Container neu erstellen: ./taxtronik up -d"
     _DOCTOR_ERRS=$((_DOCTOR_ERRS+1))
@@ -600,6 +786,8 @@ doctor() {
   [[ -f "$ENVFILE" ]] || { echo "FEHLER: $ENVFILE fehlt. Prod: ./taxtronik deploy" >&2; return 1; }
 
   if [[ $fix -eq 1 ]]; then
+    # deploy und update rufen dies mit ihrer eigenen Sperre auf; sie bleibt bestehen.
+    dienstlauf_sperren
     info "doctor --fix: Secrets + Prod-Defaults ergaenzen"
     deploy_channel="$(deployment_channel 2>/dev/null || true)"
     if [[ "$deploy_channel" == "source" ]]; then
@@ -618,47 +806,62 @@ doctor() {
     [[ -z "$(get_env NEXTAUTH_TRUST_HOST)" ]] && { set_env NEXTAUTH_TRUST_HOST true; info "NEXTAUTH_TRUST_HOST=true gesetzt (Auth.js-Pflicht; Proxy muss Host pinnen)."; }
     [[ -z "$(get_env TRUST_PROXY_REQUIRED)" ]] && { set_env TRUST_PROXY_REQUIRED false; info "TRUST_PROXY_REQUIRED=false gesetzt (sicherer Default)."; }
     ensure_secret AUTH_SECRET 32
+    # Eigener Sitzungsschluessel des Mandantenportals; bestehende Installationen
+    # erhalten ihn beim naechsten deploy/update, Mandanten melden sich neu an.
+    ensure_secret PORTAL_AUTH_SECRET 32
     ensure_secret N8N_HMAC_SECRET 32
     ensure_secret N8N_ENCRYPTION_KEY 24
     # Gemeinsames Secret von n8n und n8n-runner (externer Task-Runner).
     ensure_secret N8N_RUNNERS_AUTH_TOKEN 32
     ensure_secret POSTGRES_PASSWORD 24
     ensure_secret TAXTRONIK_APP_PASSWORD 24
-    # S-01: Owner-Verbindung von app/worker und Restore-Drill-Rolle; bestehende
+    ensure_secret TAXTRONIK_PORTAL_PASSWORD 24
+    # S-01: Owner-Verbindung des Workers und Restore-Drill-Rolle; bestehende
     # Installationen erhalten beide beim naechsten deploy/update.
     ensure_secret TAXTRONIK_OWNER_PASSWORD 24
     ensure_secret TAXTRONIK_DRILL_PASSWORD 24
-    # Redis-Zugaenge; der laufende Redis uebernimmt sie beim naechsten
-    # deploy/update zusammen mit app und worker (redis_erneuern).
+    # Redis-Zugaenge; die laufenden Redis uebernehmen sie beim naechsten
+    # deploy/update zusammen mit app, portal und worker (redis_erneuern).
     ensure_secret REDIS_PASSWORD 32
     ensure_secret REDIS_PASSWORD_WEB 32
+    ensure_secret REDIS_PASSWORD_PORTAL 32
     ensure_secret REDIS_PASSWORD_WORKER 32
+    ensure_secret REDIS_PASSWORD_PORTAL_WORKER 32
     ensure_secret S3_SECRET_KEY 32
-    # Eigene S3-Zugaenge von Webdienst, Worker und Bucket-Init; bestehende
+    # Eigene S3-Zugaenge der Webdienste, des Workers und der Bucket-Init; bestehende
     # Installationen erhalten sie beim naechsten deploy/update.
     ensure_secret S3_SECRET_KEY_WEB 32
+    ensure_secret S3_SECRET_KEY_PORTAL 32
     ensure_secret S3_SECRET_KEY_WORKER 32
     ensure_secret S3_SECRET_KEY_INIT 32
     ensure_secret N8N_DB_PASSWORD 24
+    # Eigener Zugang des Mandantenportals zu Tax-CMS und fibu. Je eine Subshell:
+    # Was hier scheitert, meldet die Pruefung unten als Zeile.
+    ( load_env; dienst_portal_nachziehen tcms ) || true
+    ( load_env; dienst_portal_nachziehen fibu ) || true
   fi
 
   load_env
   _DOCTOR_ERRS=0; _DOCTOR_WARNS=0
   info "doctor — .env-Validierung ($(basename "$ENVFILE"))"
 
-  _dr_secret AUTH_SECRET 32 FEHLT
+  _doctor_auth_secrets
+  # --fix erzeugt ihn nicht: Mit einem neuen Wert allein blieben die Zugangsdaten
+  # unlesbar, die eine aeltere Installation mit AUTH_SECRET verschluesselt hat.
   if [[ -z "${SECRET_BOX_KEY:-}" ]]; then
-    _dr_row "WARN" "SECRET_BOX_KEY" "Legacy-Fallback auf AUTH_SECRET; vor Produktivdaten separat provisionieren"
-    _DOCTOR_WARNS=$((_DOCTOR_WARNS+1))
+    _dr_row "FEHLT" "SECRET_BOX_KEY" "leer: App startet so nicht; in bestehender Installation nach docs/operations/secret-rotation.md setzen, --fix erzeugt ihn nicht"
+    _DOCTOR_ERRS=$((_DOCTOR_ERRS+1))
   else
     _dr_secret SECRET_BOX_KEY 32 FEHLT
   fi
   _doctor_n8n_hmac_secret
   _dr_secret N8N_ENCRYPTION_KEY 24
   _doctor_n8n_volume_key
+  _doctor_n8n_eigentuemer
   _dr_secret N8N_RUNNERS_AUTH_TOKEN 32
   _dr_secret POSTGRES_PASSWORD 24
   _dr_secret TAXTRONIK_APP_PASSWORD 24
+  _dr_secret TAXTRONIK_PORTAL_PASSWORD 24
   _dr_secret TAXTRONIK_OWNER_PASSWORD 24
   _dr_secret TAXTRONIK_DRILL_PASSWORD 24
   _doctor_redis_secrets
@@ -677,6 +880,9 @@ doctor() {
   else _dr_row "OK" "DATABASE_URL/APP_URL" "unterschiedlich (ok)"; fi
   _doctor_db_connections
   _doctor_db_roles
+  _doctor_verweise
+  _doctor_interne_ablage
+  _doctor_webdienste
   _doctor_datennetz
   _doctor_lesedienst
 
@@ -735,6 +941,8 @@ doctor() {
       _dr_row "FEHLT" "TRAEFIK_SURFACES" "getrennte HTTPS-Domains fuer Kanzlei, Mandanten und n8n erforderlich"; _DOCTOR_ERRS=$((_DOCTOR_ERRS+1))
     else
       _dr_row "OK" "DEPLOYMENT_METHOD" "traefik (verwaltetes HTTPS)"
+      _doctor_nur_ipv4 NEXTAUTH_URL "$traefik_staff_host"
+      _doctor_nur_ipv4 PORTAL_PUBLIC_URL "$traefik_portal_host"
     fi
     if ! valid_setup_email "${TRAEFIK_ACME_EMAIL:-}"; then
       _dr_row "FEHLT" "TRAEFIK_ACME_EMAIL" "ungueltig/leer"; _DOCTOR_ERRS=$((_DOCTOR_ERRS+1))
@@ -746,6 +954,7 @@ doctor() {
   fi
 
   _doctor_public_urls
+  _doctor_ports
 
   local public_n8n_host="${N8N_HOST:-}" public_staff_host public_portal_host
   public_staff_host="$(url_hostname "${NEXTAUTH_URL:-}")"

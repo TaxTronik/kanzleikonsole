@@ -53,15 +53,8 @@ app/api/n8n/request-inbound/route.ts::POST Abbruch bei disabled
 app/api/n8n/request-inbound/route.ts::POST legacyN8nCallbackDisabledResponse
 app/api/n8n/request-inbound/route.ts::POST runReservedN8nRequest
 app/api/n8n/request-inbound/route.ts::POST verifyN8nSignature
-app/api/n8n/research-result/route.ts::POST Abbruch bei !parsed.data.researchRequestId && !parsed.data.tenantId
-app/api/n8n/research-result/route.ts::POST Abbruch bei !parsed.success
-app/api/n8n/research-result/route.ts::POST Abbruch bei !ver.ok
-app/api/n8n/research-result/route.ts::POST Abbruch bei disabled
-app/api/n8n/research-result/route.ts::POST legacyN8nCallbackDisabledResponse
-app/api/n8n/research-result/route.ts::POST runReservedN8nRequest
-app/api/n8n/research-result/route.ts::POST verifyN8nSignature
 app/api/staff/admin/dsgvo/[id]/export/route.ts::GET requireAdmin
-app/api/staff/clients/[id]/datev-belege-export/route.ts::GET canAccessClientTx
+app/api/staff/clients/[id]/datev-belege-export/route.ts::belegeAlsZip canAccessClientTx
 app/api/staff/clients/[id]/reminders/route.ts::GET requireClientAccess
 app/api/staff/clients/[id]/subsumtion/[analysisId]/export/route.ts::denyExport canWriteClientTx
 app/api/staff/clients/[id]/subsumtion/[analysisId]/export/route.ts::denyExport requireSubsumtionAccess
@@ -72,7 +65,7 @@ app/api/staff/clients/export/route.ts::GET accessibleClientsWhereFor
 app/api/staff/documents/[id]/download/route.ts::GET canAccessClientTx
 app/api/staff/documents/[id]/new-version/commit/route.ts::POST checkNewVersionTx
 app/api/staff/documents/[id]/new-version/commit/route.ts::checkNewVersionTx canAccessClientTx
-app/api/staff/documents/[id]/preview-url/route.ts::GET canAccessClientTx
+app/api/staff/documents/[id]/preview-url/route.ts::vorschau canAccessClientTx
 app/api/staff/documents/commit/route.ts::POST checkStaffUploadTx
 app/api/staff/documents/commit/route.ts::assertAnalysisUploadTx canAccessClientTx
 app/api/staff/documents/commit/route.ts::checkStaffUploadTx assertAnalysisUploadTx
@@ -80,7 +73,7 @@ app/api/staff/documents/commit/route.ts::checkStaffUploadTx assertReminderUpload
 app/api/staff/documents/commit/route.ts::checkStaffUploadTx canAccessClientTx
 app/api/staff/documents/download/route.ts::GET accessibleClientsWhereFor
 app/api/staff/documents/download/route.ts::GET optionalClientAccessFilter
-app/api/staff/gwg/identity-source/route.ts::GET canAccessClientTx
+app/api/staff/gwg/identity-source/route.ts::ausweisquelle canAccessClientTx
 app/api/staff/invoices/[id]/xrechnung/route.ts::GET canAccessClientTx
 app/api/staff/invoices/[id]/zugferd/route.ts::GET canAccessClientTx
 app/api/staff/invoices/export/route.ts::GET accessibleClientsWhereFor
@@ -89,25 +82,20 @@ app/api/staff/mailbox/oauth/route.ts::GET requireAdmin
 app/api/staff/requests/export/route.ts::GET accessibleClientsWhereFor
 app/api/staff/requests/export/route.ts::GET requestListWhere
 app/api/staff/search/route.ts::GET accessibleClientsWhereFor
-app/api/staff/search/route.ts::GET clientAccessFilter
 app/api/staff/search/route.ts::GET optionalClientAccessFilter
+app/api/staff/search/route.ts::GET withClientAccess (2x)
 app/payroll/employee/attachments/[id]/route.ts::GET payrollDownload('employee')
-app/poa/sign/document/route.ts::GET Abbruch bei !poa || !poa.documentId
-app/poa/sign/document/route.ts::GET Abbruch bei !poa.signingTokenExpiresAt || poa.signingTokenExpiresAt < new Date()
-app/poa/sign/document/route.ts::GET Abbruch bei !rl.ok
-app/poa/sign/document/route.ts::GET Abbruch bei !snapshot?.document || isPoaExpired(snapshot.validUntil)
-app/poa/sign/document/route.ts::GET Abbruch bei !token
-app/poa/sign/document/route.ts::GET Abbruch bei !version || !isDocumentVersionReady(version) || !snapshotDocumentMatches(snapshot, { id: version.id, documentId: version.documentId, sha256: version.sha256, })
-app/poa/sign/document/route.ts::GET Abbruch bei poa.status !== 'SENT'
-app/poa/sign/document/route.ts::GET Abbruch bei snapshot.document.documentId !== poa.documentId || snapshot.document.versionId !== poa.signingDocumentVersionId
-app/poa/sign/document/route.ts::GET checkIpOrGlobalLimit('poa-doc')
-app/poa/sign/document/route.ts::GET hashToken
+app/poa/sign/document/route.ts::dokument Abbruch bei !document
+app/poa/sign/document/route.ts::dokument Abbruch bei !rl.ok
+app/poa/sign/document/route.ts::dokument Abbruch bei !token
+app/poa/sign/document/route.ts::dokument checkIpOrGlobalLimit('poa-doc')
 app/portal/(protected)/appointments/actions.ts::createAppointmentRequestAction portalStaffOptionsTx
 app/portal/(protected)/appointments/actions.ts::createAppointmentRequestAction resolveClientEventRecipientsTx
 app/portal/(protected)/appointments/page.tsx::PortalAppointmentsPage portalStaffOptionsTx
 app/portal/(protected)/forms/[id]/actions.ts::notifyFormSubmittedTx resolveClientEventRecipientsTx
 app/portal/(protected)/stammdaten/actions.ts::submitMasterChangeAction resolveClientEventRecipientsTx
 app/portal/(protected)/stammdaten/tax-actions.ts::submitTaxChangeAction resolveClientEventRecipientsTx
+app/staff/(auth)/login/password/route.ts::POST Abbruch bei !formularPasst(formData, ANMELDEGRENZEN)
 app/staff/(auth)/login/password/route.ts::POST Abbruch bei !passwordResult.devSkip || !passwordResult.loginTicket
 app/staff/(auth)/login/password/route.ts::POST Abbruch bei !passwordResult.ok
 app/staff/(auth)/login/password/route.ts::POST Abbruch bei !user
@@ -183,12 +171,11 @@ app/staff/(protected)/calendar/actions.ts::createAppointmentAction canOtherStaff
 app/staff/(protected)/calendar/actions.ts::rejectAppointmentRequestAction assertClientAccessTx
 app/staff/(protected)/calendar/actions.ts::updateAppointmentTx assertAppointmentUpdateAllowedTx
 app/staff/(protected)/calendar/page.tsx::CalendarPage accessibleClientsWhereFor
-app/staff/(protected)/calendar/page.tsx::CalendarPage clientAccessFilter
 app/staff/(protected)/calendar/page.tsx::CalendarPage optionalClientAccessFilter (2x)
-app/staff/(protected)/clients/[id]/_data.ts::accessibleClientWhereTx accessibleClientsWhereFor
-app/staff/(protected)/clients/[id]/_data.ts::loadClientCockpitHeader accessibleClientWhereTx
-app/staff/(protected)/clients/[id]/_data.ts::loadClientDocumentsPage accessibleClientsWhereFor
-app/staff/(protected)/clients/[id]/_data.ts::startClientCockpitBlocks accessibleClientWhereTx
+app/staff/(protected)/calendar/page.tsx::CalendarPage withClientAccess (3x)
+app/staff/(protected)/clients/[id]/_data.ts::loadClientCockpitHeader canViewClientTx
+app/staff/(protected)/clients/[id]/_data.ts::loadClientDocumentsPage canViewClientTx
+app/staff/(protected)/clients/[id]/_data.ts::startClientCockpitBlocks canViewClientTx
 app/staff/(protected)/clients/[id]/billing/actions.ts::createInvoiceFromTimeEntriesAction assertClientAccessTx
 app/staff/(protected)/clients/[id]/billing/page.tsx::ClientBillingPage requireClientPageAccess
 app/staff/(protected)/clients/[id]/bwa/[periodId]/page.tsx::BwaPeriodDetailPage requireClientPageAccess
@@ -395,19 +382,19 @@ app/staff/(protected)/clients/onboarding/[id]/page.tsx::OnboardingStepPage canAc
 app/staff/(protected)/clients/page.tsx::ClientsPage accessibleClientsWhereFor
 app/staff/(protected)/dashboard/actions.ts::addDashboardWidgetAction accessibleClientsWhereFor
 app/staff/(protected)/dashboard/page.tsx::DashboardPage accessibleClientsWhereFor
-app/staff/(protected)/dashboard/widgets.tsx::renderWidget clientAccessFilter
 app/staff/(protected)/dashboard/widgets.tsx::renderWidget optionalClientAccessFilter
 app/staff/(protected)/dashboard/widgets.tsx::renderWidget pendingMasterChangesWhere
 app/staff/(protected)/dashboard/widgets.tsx::renderWidget requestListWhere
-app/staff/(protected)/dashboard/widgets/calendar.tsx::CalendarWidget clientAccessFilter
+app/staff/(protected)/dashboard/widgets.tsx::renderWidget withClientAccess
 app/staff/(protected)/dashboard/widgets/calendar.tsx::CalendarWidget optionalClientAccessFilter
+app/staff/(protected)/dashboard/widgets/calendar.tsx::CalendarWidget withClientAccess
 app/staff/(protected)/dashboard/widgets/list-widgets.tsx::GwgExpiring clientAccessFilter
 app/staff/(protected)/dashboard/widgets/list-widgets.tsx::PhoneNotesWidget optionalClientAccessFilter
-app/staff/(protected)/dashboard/widgets/list-widgets.tsx::TaxDeadlines clientAccessFilter
-app/staff/(protected)/dashboard/widgets/list-widgets.tsx::UnreviewedNotices clientAccessFilter
-app/staff/(protected)/dashboard/widgets/list-widgets.tsx::UpcomingRequests clientAccessFilter
+app/staff/(protected)/dashboard/widgets/list-widgets.tsx::TaxDeadlines withClientAccess
+app/staff/(protected)/dashboard/widgets/list-widgets.tsx::UnreviewedNotices withClientAccess
+app/staff/(protected)/dashboard/widgets/list-widgets.tsx::UpcomingRequests withClientAccess
 app/staff/(protected)/dashboard/widgets/personal.tsx::MyReminders optionalClientAccessFilter
-app/staff/(protected)/dashboard/widgets/personal.tsx::MyWorkflows clientAccessFilter
+app/staff/(protected)/dashboard/widgets/personal.tsx::MyWorkflows withClientAccess
 app/staff/(protected)/documents/[id]/page.tsx::DocumentDetailPage canAccessClientTx
 app/staff/(protected)/documents/acknowledge-actions.ts::acknowledgeDocumentAction assertClientAccessTx
 app/staff/(protected)/documents/actions.ts::restoreDocumentAction assertClientAccessTx
@@ -445,7 +432,7 @@ app/staff/(protected)/invoices/actions.ts::markPaidAction assertClientAccessTx
 app/staff/(protected)/invoices/actions.ts::markSentAction assertClientAccessTx
 app/staff/(protected)/invoices/actions.ts::uploadExternalInvoiceAction checkExternalInvoiceTx
 app/staff/(protected)/invoices/page.tsx::InvoicesPage accessibleClientsWhereFor
-app/staff/(protected)/invoices/page.tsx::InvoicesPage clientAccessFilter
+app/staff/(protected)/invoices/page.tsx::InvoicesPage withClientAccess
 app/staff/(protected)/knowledge/actions.ts::articleUsageAction requireAdmin
 app/staff/(protected)/knowledge/actions.ts::createCategoryAction requireAdmin
 app/staff/(protected)/knowledge/actions.ts::deleteArticleAction requireAdmin
@@ -470,7 +457,6 @@ app/staff/(protected)/poa/actions.ts::loadPoaSignerContactsAction requireAdmin
 app/staff/(protected)/poa/new/page.tsx::NewPoaPage canAccessClientTx
 app/staff/(protected)/poa/page.tsx::PoaListPage accessibleClientsWhereFor
 app/staff/(protected)/poa/page.tsx::PoaListPage clientAccessFilter
-app/staff/(protected)/poa/sign-actions.ts::notifyPoaSigned resolveClientEventRecipientsTx
 app/staff/(protected)/reports/data.ts::loadReports clientAccessFilter
 app/staff/(protected)/reports/page.tsx::ReportsPage accessibleClientsWhereFor
 app/staff/(protected)/requests/[id]/page.tsx::RequestDetailPage canAccessClientTx
@@ -489,9 +475,9 @@ app/staff/(protected)/tax-deadlines/actions.ts::unsuppressAutoRequestAction asse
 app/staff/(protected)/tax-deadlines/group/page.tsx::TaxDeadlineGroupPage accessibleClientsWhereFor
 app/staff/(protected)/tax-deadlines/group/page.tsx::TaxDeadlineGroupPage clientAccessFilter
 app/staff/(protected)/tax-deadlines/page.tsx::renderList accessibleClientsWhereFor
-app/staff/(protected)/tax-deadlines/page.tsx::renderList clientAccessFilter
+app/staff/(protected)/tax-deadlines/page.tsx::renderList withClientAccess
 app/staff/(protected)/tax-deadlines/page.tsx::renderMonth accessibleClientsWhereFor
-app/staff/(protected)/tax-deadlines/page.tsx::renderMonth clientAccessFilter
+app/staff/(protected)/tax-deadlines/page.tsx::renderMonth withClientAccess
 app/staff/(protected)/time/actions.ts::deleteTimeEntryAction assertClientAccessTx
 app/staff/(protected)/time/actions.ts::startTimerAction assertClientAccessTx
 app/staff/(protected)/time/actions.ts::startTimerAction assertClientInTenant
@@ -502,7 +488,7 @@ app/staff/(protected)/workflows/actions.ts::deleteTemplateAction requireAdmin
 app/staff/(protected)/workflows/actions.ts::saveTemplateAction requireAdmin
 app/staff/(protected)/workflows/actions.ts::setTemplateActiveAction requireAdmin
 app/staff/(protected)/workflows/page.tsx::ActiveWorkflowsPage accessibleClientsWhereFor
-app/staff/(protected)/workflows/page.tsx::ActiveWorkflowsPage clientAccessFilter
+app/staff/(protected)/workflows/page.tsx::ActiveWorkflowsPage withClientAccess
 app/staff/(protected)/workflows/stats/page.tsx::WorkflowStatsPage accessibleClientsWhereFor
 app/staff/(protected)/workflows/stats/page.tsx::WorkflowStatsPage clientAccessFilter
 app/staff/(protected)/workflows/templates/page.tsx::WorkflowsPage accessibleClientsWhereFor
@@ -514,17 +500,19 @@ app/staff/pruefer/[grantId]/exporte/[exportId]/route.ts::GET prueferDateiAntwort
 server/absences/coverage.ts::loadAbsenceCoverage accessibleClientsWhereFor
 server/absences/coverage.ts::loadAbsenceCoverage clientAccessFilter
 server/actions/datensatz-aktion.ts::pruefeMandant assertClientAccessTx
+server/actions/staff-access.ts::staffAccess assertClientAccessTx
+server/auth/client-access-filter.ts::withClientAccess clientAccessFilter
 server/auth/client-page-access.ts::requireClientPageAccess canAccessClient
-server/auth/magic-link.ts::sendMagicLink filterStaffAccessClientTx
 server/auth/rbac.ts::assertClientAccessTx canAccessClientTx
 server/auth/rbac.ts::canAccessClient canAccessClientTx
 server/auth/rbac.ts::canOtherStaffAccessClientTx filterStaffAccessClientTx
+server/auth/rbac.ts::canViewClientTx canAccessClientTx
 server/auth/rbac.ts::filterStaffAccessClientTx filterStaffAccessClientTx
-server/auth/rbac.ts::requireClientAccess canAccessClient
-server/auth/rbac.ts::requireSubsumtionAccess requireClientAccess
+server/auth/staff-gate.ts::requireClientAccess assertClientAccessTx
+server/auth/staff-gate.ts::requireSubsumtionAccess requireClientAccess
 server/client-assistance/download.ts::assistanceDownload assistanceAccess
 server/client-assistance/outputs.ts::archiveAssistance assistanceAccess
-server/client-assistance/service.ts::assistanceAccess assertClientAccessTx
+server/client-assistance/service.ts::assistanceAccess assertClientTx
 server/client-assistance/service.ts::withAssistance assistanceAccess
 server/clients/create.ts::assertNoDuplicateTx accessibleClientsWhereFor
 server/clients/create.ts::createClientTx assertNoDuplicateTx
@@ -534,27 +522,25 @@ server/clients/picker.ts::hasClientPickerOptionTx clientPickerWhereTx
 server/clients/picker.ts::loadClientPickerOptionsTx clientPickerWhereTx
 server/clients/picker.ts::searchClientPickerTx clientPickerWhereTx
 server/dashboard/document-count.ts::visibleDocumentCountTx optionalClientAccessFilter
-server/dashboard/my-day.ts::loadMyDayCandidates clientAccessFilter
 server/dashboard/my-day.ts::loadMyDayCandidates optionalClientAccessFilter
+server/dashboard/my-day.ts::loadMyDayCandidates withClientAccess
 server/dienstanbindung/route.ts::mandantRoute canAccessClientTx
 server/documents/document-bulk.ts::clientAccessCheck assertClientAccessTx
 server/documents/document-bulk.ts::memoizedClientAccess assertClientAccessTx
 server/documents/document-bulk.ts::runDocumentBulk clientAccessCheck
 server/documents/document-bulk.ts::runDocumentBulk memoizedClientAccess
 server/documents/retag.ts::restoreRetagDocument clientAccessCheck
-server/fibu/akteur.ts::kanzleiAkteur kanzleiAkteurTx
 server/fibu/akteur.ts::kanzleiAkteurTx canStaffAccessClientTx
 server/fibu/akteur.ts::kanzleiMandantenListeTx accessibleClientsWhereFor
 server/fibu/aktion.ts::fibuKanzleiAktion kanzleiAkteurTx
 server/fibu/route.ts::fibuMandantRoute kanzleiAkteurTx
 server/fibu/seite.ts::fibuMandantSeite kanzleiAkteurTx
 server/fibu/seite.ts::fibuMandantSeite requireClientPageAccess
-server/fibu/taxone/benachrichtigung.ts::benachrichtigeBetreuungTx filterStaffAccessClientTx
-server/forms/revision-download.ts::loadSource assertClientAccessTx
+server/forms/revision-download.ts::loadSource assertClientTx
+server/fristen/kontrollbuch.ts::ladeOffeneBescheidfristen withClientAccess
 server/fristen/kontrollbuch.ts::vorbereiten accessibleClientsWhereFor
-server/fristen/kontrollbuch.ts::vorbereiten clientAccessFilter
-server/fristen/quellen/wiedervorlagen.ts::wiedervorlagen clientAccessFilter
-server/gwg-onboarding/submission-transaction.ts::notifySubmissionTx resolveClientEventRecipientsTx
+server/fristen/kontrollbuch.ts::vorbereiten withClientAccess
+server/fristen/quellen/wiedervorlagen.ts::wiedervorlagen withClientAccess
 server/gwg/check-cycle.ts::startGwgCheckCycleTx assertClientAccessTx
 server/gwg/check-decisions.ts::rejectCheckTx assertClientAccessTx
 server/gwg/check-decisions.ts::rejectCheckTx lockStaffGwgReviewerTx
@@ -567,17 +553,18 @@ server/gwg/person-links.ts::changeGwgPersonLinkTx assertClientAccessTx
 server/inbox/accept-attachment.ts::acceptInboxAttachment assertStaffInboxClientTx
 server/inbox/accept-attachment.ts::loadAcceptanceSource assertStaffInboxClientTx
 server/inbox/access.ts::assertStaffInboxClientTx assertClientAccessTx
-server/inbox/access.ts::eligibleInboxStaffIdsTx filterStaffAccessClientTx
 server/inbox/attachment-delivery.ts::loadStaffAttachment assertStaffInboxClientTx
+server/inbox/client-notification.ts::latestJournalTx filterStaffAccessClientTx
 server/inbox/queries.ts::getStaffInboxThreadTx assertStaffInboxClientTx
 server/inbox/queries.ts::listStaffInboxThreadsTx accessibleClientsWhereFor
+server/inbox/queries.ts::listStaffInboxThreadsTx withClientAccess
 server/inbox/staff-mutations.ts::assignInboxThreadTx assertStaffInboxClientTx
 server/inbox/staff-mutations.ts::claimInboxThreadTx assertStaffInboxClientTx
 server/inbox/staff-mutations.ts::rejectInboxAttachmentTx assertStaffInboxClientTx
 server/inbox/staff-mutations.ts::reopenInboxThreadTx assertStaffInboxClientTx
 server/inbox/staff-mutations.ts::replyInboxThreadTx assertStaffInboxClientTx (2x)
 server/inbox/staff-mutations.ts::resolveInboxThreadTx assertStaffInboxClientTx
-server/inbox/work-extension.ts::portalInboxWorkExtension clientAccessFilter
+server/inbox/work-extension.ts::portalInboxWorkExtension withClientAccess
 server/mail/resend-guards.ts::MAIL_RESEND_GUARDS requireAdmin (3x)
 server/mail/resend.ts::assertResendAllowedTx assertClientAccessTx
 server/mail/resend.ts::resendMailOutboxTx assertResendAllowedTx
@@ -593,13 +580,14 @@ server/mandate-expansion/gwg-structure.ts::loadGwgStructureHistoryTx assertClien
 server/mandate-expansion/offboarding.ts::finishOffboardingTx assertClientAccessTx
 server/mandate-expansion/offboarding.ts::offboardingSourceTx assertClientAccessTx
 server/mandate-expansion/service.ts::changeDependencyTx assertClientAccessTx
+server/mandate-expansion/service.ts::loadDependenciesTx clientPickerWhereTx
 server/mandate-expansion/service.ts::loadDependenciesTx visibleMandatesWhereTx
 server/mandate-expansion/service.ts::loadStructureTx assertClientAccessTx (2x)
 server/mandate-expansion/service.ts::saveStructureTx assertClientAccessTx (2x)
 server/mandate-expansion/service.ts::visibleMandatesWhereTx clientPickerWhereTx
 server/mandate-expansion/vdb.ts::recordVdbStateTx assertClientAccessTx
-server/payroll/service.ts::createPayroll assertClientAccessTx
-server/payroll/service.ts::payrollTx assertClientAccessTx
+server/payroll/service.ts::payrollItemTx assertClientTx
+server/payroll/staff-service.ts::createPayroll assertClientTx
 server/phone-notes/bearbeiten.ts::pruefeEmpfaengerTx canOtherStaffAccessClientTx
 server/poa/create-poa.ts::assertPoaCreateContextTx assertClientAccessTx
 server/poa/create-poa.ts::createPoaRecordTx assertPoaCreateContextTx
@@ -621,9 +609,7 @@ server/reminders/service.ts::addReminderNoteTx filterCurrentReminderRecipientsTx
 server/reminders/service.ts::assertReminderAssigneeAccessTx filterStaffAccessClientTx
 server/reminders/service.ts::cloneReminderTx assertReminderAccessTx
 server/reminders/service.ts::cloneReminderTx filterAssignableStaffTx
-server/reminders/service.ts::cloneReminderTx filterCurrentReminderRecipientsTx
 server/reminders/service.ts::createReminderTx assertClientAccessTx
-server/reminders/service.ts::createReminderTx assertReminderAccessTx
 server/reminders/service.ts::createReminderTx assertReminderAssigneeAccessTx
 server/reminders/service.ts::filterAssignableStaffTx filterCurrentReminderRecipientsTx
 server/reminders/service.ts::filterCurrentReminderRecipientsTx filterStaffAccessClientTx
@@ -632,7 +618,7 @@ server/reminders/service.ts::notifyReminderAttachmentTx filterCurrentReminderRec
 server/reminders/service.ts::setReminderAssigneesTx assertReminderAssigneeAccessTx
 server/reminders/upload-guard.ts::assertReminderUploadTx assertReminderAccessTx
 server/requests/client-response.ts::notifyClientResponseTx resolveClientEventRecipientsTx
-server/requests/list-filters.ts::requestListWhere clientAccessFilter
+server/requests/list-filters.ts::requestListWhere withClientAccess
 server/risk/catalog-feedback.ts::pushDefinitionToCatalog requireWritableRiskMarkingTx (2x)
 server/risk/delegate.ts::delegateMarking canOtherStaffAccessClientTx
 server/risk/delegate.ts::delegateMarking requireWritableRiskMarkingTx

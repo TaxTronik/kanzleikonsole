@@ -12,7 +12,7 @@ vi.mock('next/navigation', () => ({ notFound: vi.fn(), useRouter: () => ({ refre
 vi.mock('@/server/auth/client-page-access', () => ({
   requireClientPageAccess: async () => ({ user: { tenantId: 'tenant', staffId: 'staff' } }),
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: async () => undefined }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: async () => undefined }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: async (_ctx: unknown, run: (tx: unknown) => unknown) =>
     run({ client: { findUnique: async () => ({ id: 'mandant', name: 'Max Beispiel GmbH' }) } }),

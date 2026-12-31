@@ -6,7 +6,8 @@
 // Datei nur Zeilen zugänglicher Mandanten enthält.
 import { fall, type Zugriffsfall } from './pruefe';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { prisma, prismaOwner } from '@taxtronik/db';
+import { prisma } from '@taxtronik/db';
+import { prismaOwner } from '@taxtronik/db/owner-client';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { schreibprotokoll, type Schreibprotokoll } from '@taxtronik/db/testing/schreibprotokoll';
 import { GET as fristenExport } from '@/app/api/staff/fristen/export/route';

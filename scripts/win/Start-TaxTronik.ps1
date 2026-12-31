@@ -89,21 +89,28 @@ if ((Invoke-EnvTool create $EnvFile (Join-Path $Root '.env.example') SECRET_BOX_
   Ok ".env aus .env.example angelegt."
 }
 Ensure-Secret 'AUTH_SECRET'           32 -ReplaceWeak
+# Eigener Sitzungsschlüssel des Mandantenportals (ADR 0027).
+Ensure-Secret 'PORTAL_AUTH_SECRET'    32 -ReplaceWeak
 Ensure-Secret 'N8N_HMAC_SECRET'       32 -ReplaceWeak
 Ensure-Secret 'N8N_ENCRYPTION_KEY'    24 -ReplaceWeak
 Ensure-Secret 'N8N_RUNNERS_AUTH_TOKEN' 32 -ReplaceWeak
 Ensure-Secret 'POSTGRES_PASSWORD'     24
 Ensure-Secret 'TAXTRONIK_APP_PASSWORD' 24
-# S-01: Owner-Verbindung von app/worker (kein Superuser) und Restore-Drill-Rolle.
+# Rolle des Portalprozesses.
+Ensure-Secret 'TAXTRONIK_PORTAL_PASSWORD' 24
+# S-01: Owner-Verbindung des Workers (kein Superuser) und Restore-Drill-Rolle.
 Ensure-Secret 'TAXTRONIK_OWNER_PASSWORD' 24
 Ensure-Secret 'TAXTRONIK_DRILL_PASSWORD' 24
-# Redis-Zugänge von Betrieb, Webdienst und Worker (ADR 0019).
+# Zugänge zum Redis der Kanzlei und zu dem des Portals (ADR 0019, 0027).
 Ensure-Secret 'REDIS_PASSWORD'        32
 Ensure-Secret 'REDIS_PASSWORD_WEB'    32
+Ensure-Secret 'REDIS_PASSWORD_PORTAL' 32
 Ensure-Secret 'REDIS_PASSWORD_WORKER' 32
+Ensure-Secret 'REDIS_PASSWORD_PORTAL_WORKER' 32
 Ensure-Secret 'S3_ACCESS_KEY'         16
 Ensure-Secret 'S3_SECRET_KEY'         32
 Ensure-Secret 'S3_SECRET_KEY_WEB'     32
+Ensure-Secret 'S3_SECRET_KEY_PORTAL'  32
 Ensure-Secret 'S3_SECRET_KEY_WORKER'  32
 Ensure-Secret 'S3_SECRET_KEY_INIT'    32
 Ensure-Secret 'N8N_DB_PASSWORD'       24
@@ -112,6 +119,13 @@ $pgpw = Get-EnvVal 'POSTGRES_PASSWORD'
 $apw  = Get-EnvVal 'TAXTRONIK_APP_PASSWORD'
 Set-EnvVal 'DATABASE_URL'     "postgresql://taxtronik:$pgpw@localhost:5432/taxtronik?schema=public"
 Set-EnvVal 'DATABASE_APP_URL' "postgresql://taxtronik_app:$apw@localhost:5432/taxtronik?schema=public"
+# Kanzlei und Mandantenportal sind zwei Dienste mit je eigenem Host. localhost und
+# 127.0.0.1 gelten im Browser als verschiedene Hosts und genügen lokal.
+if (-not (Get-EnvVal 'PORTAL_PUBLIC_URL')) {
+  $portalPort = Get-EnvVal 'PORTAL_BIND_PORT'; if (-not $portalPort) { $portalPort = '3001' }
+  Set-EnvVal 'PORTAL_PUBLIC_URL' "https://127.0.0.1:$portalPort"
+  Ok "PORTAL_PUBLIC_URL=https://127.0.0.1:$portalPort gesetzt."
+}
 Ok ".env bereit."
 
 # --- 3. Historische Host-Secret-Datei entfernen -------------------------------
@@ -140,7 +154,7 @@ if (-not (Get-EnvVal 'SEAWEED_S3_PORT')) { $env:SEAWEED_S3_PORT = '38333' }
 # S-01: Das Init-Skript legt die Datenbankrollen nur beim ersten Start eines
 # Volumes an. Für bestehende Volumes wird es nach dem Postgres-Start erneut
 # ausgeführt (idempotent, Passwörter bleiben in der Container-Umgebung), damit
-# app und worker als taxtronik_owner verbinden können.
+# sich alle Dienste mit ihrer Rolle anmelden können.
 Info "Postgres starten und Datenbankrollen synchronisieren"
 if ((Run-Docker compose --env-file '.env' -f $Base -f $App up -d --wait postgres) -ne 0) { Die "Postgres-Start fehlgeschlagen." }
 if ((Run-Docker exec taxtronik-postgres bash /docker-entrypoint-initdb.d/01-init.sh) -ne 0) { Die "Synchronisierung der Datenbankrollen fehlgeschlagen." }
@@ -172,5 +186,6 @@ $loginUrl = "http://localhost:$port/staff/login"
 if (-not $NoBrowser) { Start-Process $loginUrl }
 Write-Host ""
 Write-Host "TaxTronik lokaler Container-Dev-Stack laeuft:  $loginUrl" -ForegroundColor Green
+Write-Host "Mandantenportal:   $(Get-EnvVal 'PORTAL_PUBLIC_URL')/portal/login" -ForegroundColor Green
 Write-Host "Stoppen:           docker compose --env-file .env -f $Base -f $App down" -ForegroundColor DarkGray
 Write-Host "Hinweis: Kein Produktionsstarter. Prod nutzt ./taxtronik bootstrap/deploy." -ForegroundColor DarkGray

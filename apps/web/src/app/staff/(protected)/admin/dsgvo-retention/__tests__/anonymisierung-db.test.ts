@@ -2,8 +2,7 @@
 //
 // Bestätigte Anonymisierung eines beendeten Mandats gegen PostgreSQL: Aktion,
 // Trigger, RLS und die eng begrenzten Schutz-Ausnahmen laufen echt, geschrieben
-// wird als Rolle taxtronik_app. Ersetzt sind nur Anmeldung, Redis-Widerruf,
-// next/cache und Log.
+// wird als Rolle taxtronik_app. Ersetzt sind nur Anmeldung, next/cache und Log.
 //
 // Jeder Freitext der Fixture trägt denselben eindeutigen Namen. Danach wird jede
 // Tabelle der Datenbank nach diesem Namen durchsucht; stehen bleiben darf er nur
@@ -27,7 +26,6 @@ vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => m.session }));
-vi.mock('@/server/auth/revocation', () => ({ revokeAllSessions: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
 
 import { completeClientAnonymizationAction, confirmClientAnonymizationAction } from '../actions';
@@ -67,7 +65,7 @@ dbSuite('Mandanten-Anonymisierung (PostgreSQL)', () => {
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
-    owner = db.prismaOwner;
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({
         data: { slug: `dsgvo-anonymisierung-${randomUUID()}`, name: 'DSGVO-Anonymisierung' },
@@ -384,8 +382,8 @@ dbSuite('Mandanten-Anonymisierung (PostgreSQL)', () => {
           katalogVersion: 'test-1',
           engineVersion: 'test-1',
           archivedAt: new Date('2010-04-01T00:00:00Z'),
-          archiveBucket: 'archiv',
-          archiveKey: `analysen/${ids.analysis}.json`,
+          archiveBucket: 'gobd',
+          archiveKey: `tenants/${tenantId}/gobd/analysen/${ids.analysis}.json`,
           markings: {
             create: [
               {
@@ -558,8 +556,8 @@ dbSuite('Mandanten-Anonymisierung (PostgreSQL)', () => {
       title: null,
       sourceText: '',
       textHash: 'fixture',
-      archiveBucket: 'archiv',
-      archiveKey: `analysen/${ids.analysis}.json`,
+      archiveBucket: 'gobd',
+      archiveKey: `tenants/${tenantId}/gobd/analysen/${ids.analysis}.json`,
     });
     // Der Katalogbegriff einer Engine-Markierung ist kein Freitext der Kanzlei.
     expect(analysis.markings.map((marking) => marking.begriff).sort()).toEqual([
@@ -818,7 +816,7 @@ dbSuite('Mandanten-Anonymisierung (PostgreSQL)', () => {
             documentId,
             versionNo: 1,
             storageBucket: 'gobd',
-            storageKey: `tenants/${tenantId}/${documentId}`,
+            storageKey: `tenants/${tenantId}/gobd/${documentId}`,
             sha256: SHA,
             sizeBytes: 812n,
             scanStatus: 'CLEAN',

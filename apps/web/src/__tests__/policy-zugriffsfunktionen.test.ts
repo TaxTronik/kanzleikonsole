@@ -42,23 +42,13 @@ const JE_ZEILE: Record<string, { grund: string; policies: string[] }> = {
     policies: ['mandate_artifact_source.mandate_artifact_source_scope'],
   },
   'app.mandate_artifact_document_allowed': {
-    grund: 'prüft, ob das Dokument ein Dossier ist und dessen Quellen noch stimmen',
+    grund:
+      'prüft die Quellen des Dossiers und läuft nur für markierte Dokumente; alle Dossiers je ' +
+      'Anweisung kosteten schon bei einem Mandanten rund 800 statt 1 ms',
     policies: [
       'document.document_mandate_artifact_scope',
       'notification.notification_mandate_artifact_scope',
     ],
-  },
-  'app.risk_analysis_documents_visible': {
-    grund: 'fragt die Beteiligten der Analyse, zu der das Dokument gehört',
-    policies: ['document.document_confidential_analysis_scope'],
-  },
-  'app.inbound_message_staff_visible': {
-    grund: 'fragt die Mandanten der Anhänge; deren Policy verweist zurück auf die Nachricht',
-    policies: ['inbound_message.inbound_message_access'],
-  },
-  'app.portal_inbox_consumed_batch': {
-    grund: 'fragt den Versandstapel, den die Policy der Stapel dem Kontakt nicht zeigt',
-    policies: ['portal_inbox_attachment.portal_inbox_attachment_contact_select'],
   },
   'app.notification_neutral_scope_is_valid': {
     grund: 'fragt den Vorgang, auf den der Hinweis ohne Mandant verweist',
@@ -91,6 +81,21 @@ const JE_ZEILE: Record<string, { grund: string; policies: string[] }> = {
       'hält die Liste offener Hinweise in Indexreihenfolge; als SELECT liest der Planer alle ' +
       '(notification-read-cost-db.test.ts)',
     policies: ['notification.notification_select'],
+  },
+  'app.kontakt_speicherort_frei': {
+    grund: 'fragt den Speicherort der neuen Datei; Kontakte legen Dateien einzeln an',
+    policies: [
+      'document_version.document_version_contact_insert',
+      'payroll_attachment.payroll_attachment_employer_insert',
+      'portal_inbox_attachment.portal_inbox_attachment_contact_insert',
+    ],
+  },
+  'app.contact_thread_last_message_at': {
+    grund: 'fragt den Verlauf der Zeile; ein Kontakt schreibt je Verlauf einen Lesestand',
+    policies: [
+      'portal_inbox_read.portal_inbox_read_contact_insert',
+      'portal_inbox_read.portal_inbox_read_contact_update',
+    ],
   },
   'app.staff_webauthn_credential_access_allowed': {
     grund: 'vergleicht die Rolle der handelnden mit der jeweils anderen Person',

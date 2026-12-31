@@ -25,6 +25,7 @@ import {
   TcmsNichtBerechtigt,
   TcmsNichtGefunden,
   TcmsNichtVerfuegbar,
+  TcmsNichtZugelassen,
   TcmsProtokollFehler,
   TcmsUngueltig,
 } from '@taxtronik/tcms-client';
@@ -107,8 +108,9 @@ export function seitenZustandAus(fehler: unknown): TcmsSeitenZustand | 'NICHT_GE
   if (fehler instanceof TcmsUngueltig || fehler instanceof TcmsKonflikt) {
     return { art: 'ANFRAGE_UNGUELTIG', requestId: requestIdVon(fehler) };
   }
-  // TcmsNichtVerfuegbar, TcmsProtokollFehler, TcmsNichtAuthentifiziert und
-  // jede künftige Unterklasse: für Nutzer „nicht erreichbar“ (fail closed).
+  // TcmsNichtVerfuegbar, TcmsProtokollFehler, TcmsNichtAuthentifiziert,
+  // TcmsNichtZugelassen (falsch eingerichteter Zugang dieses Prozesses) und jede
+  // künftige Unterklasse: für Nutzer „nicht erreichbar“ (fail closed).
   return { art: 'NICHT_ERREICHBAR', requestId: requestIdVon(fehler) };
 }
 
@@ -333,6 +335,7 @@ export function eindeutigAbgelehnt(fehler: unknown): boolean {
     fehler instanceof TcmsNichtBerechtigt ||
     fehler instanceof TcmsNichtGefunden ||
     fehler instanceof TcmsNichtAuthentifiziert ||
+    fehler instanceof TcmsNichtZugelassen ||
     fehler instanceof TcmsInaktivError ||
     (fehler instanceof TcmsNichtVerfuegbar && fehler.grund === 'BREAKER')
   );
@@ -462,7 +465,8 @@ export function protokolliereTcmsFehler(
   const stoerung =
     fehler instanceof TcmsNichtVerfuegbar ||
     fehler instanceof TcmsProtokollFehler ||
-    fehler instanceof TcmsNichtAuthentifiziert;
+    fehler instanceof TcmsNichtAuthentifiziert ||
+    fehler instanceof TcmsNichtZugelassen;
   const zeile = { component: ort.komponente, endpunkt: ort.endpunkt, ...tcmsLogFelder(fehler) };
   if (stoerung) log.warn(zeile, 'TCMS-Aufruf gestört');
   else log.info(zeile, 'TCMS-Aufruf abgewiesen');

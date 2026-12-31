@@ -64,7 +64,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/server/auth/client-page-access', () => ({
   requireClientPageAccess: async () => ({ user: { tenantId: 'tenant-1', staffId: 'staff-1' } }),
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: async () => undefined }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: async () => undefined }));
 vi.mock('@/app/staff/(protected)/clients/[id]/workflows/actions', () => ({
   startInstanceAction: vi.fn(),
   cancelInstanceAction: vi.fn(),

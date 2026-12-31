@@ -8,7 +8,7 @@
 // nur an Kontakte dieses Mandanten mit passender Rolle; Zustellstatus der
 // jüngsten Nachricht je Anforderung (TCMS s6) mit Hinweis auf die
 // Neuadressierung, wenn die Person sie nicht erhalten hat; nur an Kontakte mit
-// aktivem Portalzugang (kk-tcms-s11), andere mit Hinweis und nicht wählbar.
+// aktivem Portalzugang, andere mit Hinweis und nicht wählbar.
 // Fachkatalog: TCMS-DIENST-001, TCMS-AKTEUR-001
 import { fireEvent, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -57,7 +57,7 @@ const SEITE = {
   session: { user: { tenantId: DEMO.tenant, staffId: DEMO.anna, roles: ['EMPLOYEE'] } },
   akteur: {},
   mandantId: DEMO.talwind,
-  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH', datevNo: null },
+  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH' },
   basis: BASIS,
 };
 const NAMEN: Record<string, string> = {
@@ -150,7 +150,7 @@ describe('Kommunikation', () => {
     ]);
   });
 
-  it('kk-tcms-s11: Kontakt ohne Portalzugang nicht wählbar, mit Hinweis; ohne jeden Zugang gesperrt', async () => {
+  it('Kontakt ohne Portalzugang nicht wählbar, mit Hinweis; ohne jeden Zugang gesperrt', async () => {
     daten();
     h.portal.mockResolvedValue(new Set([DEMO.jana]));
     await rendern();
@@ -173,7 +173,7 @@ describe('Kommunikation', () => {
     ]);
   });
 
-  it('kk-tcms-s11: keine gesetzliche Vertretung mit Portalzugang: Neu adressieren gesperrt mit Grund', async () => {
+  it('keine gesetzliche Vertretung mit Portalzugang: Neu adressieren gesperrt mit Grund', async () => {
     daten();
     h.portal.mockResolvedValue(new Set());
     await rendern();
@@ -320,7 +320,7 @@ describe('Kommunikation', () => {
   });
 });
 
-// kk-tcms-qual (s9-Rest): Titel und Begründungen der Freigaben isoliert.
+// Titel und Begründungen der Freigaben isoliert.
 describe('Kommunikation – Richtungsisolation', () => {
   it('Freigaben und Historie isoliert', async () => {
     h.lesenOptional.mockResolvedValue({

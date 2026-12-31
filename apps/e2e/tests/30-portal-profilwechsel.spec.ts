@@ -6,6 +6,7 @@
 // Aktion noch ein Hochladen aus dem alten Tab landet beim anderen Mandanten (K-N01).
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
+import { portalUrl } from './helpers/adressen';
 import { ADMIN_EMAIL } from './helpers/auth';
 import { FIXTURE_CLIENTS, fixtureClientId, loginAs, sqlText } from './helpers/fibu';
 import { gotoReady } from './helpers/page-ready';
@@ -59,7 +60,7 @@ test.describe('Portal: Person mit zwei Mandaten', () => {
     contactAt('einrichtung');
     await login(page, contact);
     const other = await context.newPage();
-    await gotoReady(other, '/portal/dashboard');
+    await gotoReady(other, portalUrl('/portal/dashboard'));
     const main = page.locator('#main-content');
 
     // Klick auf einen Link: Hinweis statt der Daten des anderen Mandanten.
@@ -75,7 +76,7 @@ test.describe('Portal: Person mit zwei Mandaten', () => {
     await expect(main.getByLabel('Name / Firma')).toHaveValue(B.name);
 
     // Zurück zu einer Seite von vor dem Wechsel: Speichern lehnt der Server ab.
-    await gotoReady(page, '/portal/settings');
+    await gotoReady(page, portalUrl('/portal/settings'));
     await follow(page, '/portal/stammdaten');
     await switchTo(other, A.name);
     await page.goBack();
@@ -111,9 +112,9 @@ test.describe('Portal: Person mit zwei Mandaten', () => {
 
     // Angefangene Frage im alten Tab: Sie geht an keinen der beiden Mandanten.
     const question = main.getByLabel('Ihre Frage');
-    await gotoReady(page, '/portal/taxone/fragen', question);
+    await gotoReady(page, portalUrl('/portal/taxone/fragen'), question);
     await question.fill(`Gehört ${run} zu meinem Betrieb?`);
-    await gotoReady(other, '/portal/dashboard');
+    await gotoReady(other, portalUrl('/portal/dashboard'));
     await switchTo(other, B.name);
     await main.getByRole('button', { name: /abgeben$/ }).click();
     await expect(refused).toBeVisible({ timeout: 30_000 });

@@ -11,7 +11,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { isStaffAdmin } from '@/server/auth/rbac';
 import { ARTICLE_ATTACHMENTS, articleAttachment } from '@/server/knowledge/article-attachments';
@@ -22,7 +22,7 @@ import { notFoundUnlessUuid } from '@/lib/page-uuid';
 
 export default async function KbArticlePage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireStaffPage();
-  await requireModulePage('staff', 'knowledge');
+  await requireStaffModulePage('knowledge');
 
   const { id } = await params;
   notFoundUnlessUuid(id);

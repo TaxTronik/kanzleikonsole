@@ -5,6 +5,7 @@ CREATE OR REPLACE FUNCTION app.mandate_expansion_scope()
 AS $function$
 DECLARE scope_client UUID; scope_tenant UUID;
 BEGIN
+ IF TG_OP='UPDATE' AND app.gwg_vernichtung_loest_verweis(to_jsonb(OLD),to_jsonb(NEW)) THEN RETURN NEW; END IF;
  IF TG_TABLE_NAME='mandate_offboarding_document' THEN
   IF TG_OP='UPDATE' AND pg_trigger_depth()>1 AND NEW.document_version_id IS NULL AND OLD.document_version_id IS NOT NULL AND (to_jsonb(NEW)-'document_version_id')=(to_jsonb(OLD)-'document_version_id') THEN RETURN NEW; END IF;
  END IF;

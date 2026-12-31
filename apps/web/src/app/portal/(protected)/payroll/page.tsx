@@ -1,14 +1,24 @@
 import { Fragment } from 'react';
 import { withTenantContext } from '@taxtronik/db';
+import { portalAccess } from '@/server/actions/portal-access';
 import { payrollGuard, startedEmployeeParts } from '@/server/payroll/service';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requirePortalModulePage } from '@/server/settings/portal-module-page';
 import { readInstanzName } from '@/server/settings/instanz-name';
-import { PAYROLL_SCHEMA, DATEV_GATE_MESSAGE, payrollLabel } from '@/server/payroll/definition';
+import {
+  PAYROLL_MAX_ATTACHMENTS,
+  PAYROLL_SCHEMA,
+  DATEV_GATE_MESSAGE,
+  payrollLabel,
+  payrollScanState,
+} from '@/server/payroll/definition';
+import { ListCapNote } from '@/components/list-cap-note';
 import { portalPage } from '@/components/portal-page';
+import { cappedTotal } from '@/lib/list-cap';
 import { clampListPage, parseListPage, type ListParam } from '@/lib/list-page';
+import { textangaben } from '@/lib/textangaben';
 import { OffsetPagination } from '@/components/offset-pagination';
 import { PayrollFields } from '@/components/payroll-fields';
-import { PayrollUploadResume } from '@/components/payroll-upload-resume';
+import { ScanState } from '@/components/scan-state';
 import { PayrollActionForm } from '@/components/payroll-action-form';
 import {
   saveEmployerAction,
@@ -23,27 +33,38 @@ async function EmployerPayrollPage({
 }: {
   searchParams: Promise<{ page?: ListParam }>;
 }) {
-  await requireModulePage('portal', 'payrollIntake');
-  const g = await payrollGuard('portal');
+  await requirePortalModulePage('payrollIntake');
+  const g = await payrollGuard(portalAccess);
   const instanzName = await readInstanzName(g.ctx);
   const requestedPage = parseListPage((await searchParams).page);
   const data = await withTenantContext(g.ctx, async (tx) => {
     const total = await tx.payrollIntake.count();
     const page = clampListPage(requestedPage, total, PAGE_SIZE);
-    const rows = await tx.payrollIntake.findMany({
+    const intakes = await tx.payrollIntake.findMany({
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: (page - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
     });
-    const attachments = await tx.payrollAttachment.findMany({
-      where: { intakeId: { in: rows.map((r) => r.id) }, audience: 'EMPLOYER' },
-      orderBy: { createdAt: 'asc' },
-    });
+    const rows = [];
+    for (const intake of intakes) {
+      const where = { intakeId: intake.id, audience: 'EMPLOYER' };
+      const attachments = await tx.payrollAttachment.findMany({
+        where,
+        select: { id: true, filename: true, status: true },
+        orderBy: { createdAt: 'desc' },
+        // Die Datenbank begrenzt die Zahl nicht (docs/adr/0027).
+        take: PAYROLL_MAX_ATTACHMENTS,
+      });
+      const attachmentCount = await cappedTotal(attachments, PAYROLL_MAX_ATTACHMENTS, () =>
+        tx.payrollAttachment.count({ where }),
+      );
+      rows.push({ ...intake, attachments: attachments.reverse(), attachmentCount });
+    }
     const started = await startedEmployeeParts(
       tx,
       rows.map((r) => r.id),
     );
-    return { rows, attachments, started, page, total };
+    return { rows, started, page, total };
   });
   return (
     <div className="p-6 max-w-5xl space-y-6">
@@ -77,10 +98,7 @@ async function EmployerPayrollPage({
                     afterSuccess="keep"
                   >
                     <input type="hidden" name="id" value={item.id} />
-                    <PayrollFields
-                      fields={fields}
-                      answers={item.employerAnswers as Record<string, string>}
-                    />
+                    <PayrollFields fields={fields} answers={textangaben(item.employerAnswers)} />
                     {/* Je Stand neu: Die Bestätigung gilt nur für die damit gespeicherten Angaben. */}
                     <Fragment key={item.revision}>
                       <label className="block">
@@ -104,7 +122,7 @@ async function EmployerPayrollPage({
                     </p>
                     <PayrollFields
                       fields={fields}
-                      answers={item.employerAnswers as Record<string, string>}
+                      answers={textangaben(item.employerAnswers)}
                       disabled
                     />
                   </>
@@ -152,36 +170,26 @@ async function EmployerPayrollPage({
                 )}
               </>
             ) : (
-              <PayrollFields
-                fields={fields}
-                answers={item.employerAnswers as Record<string, string>}
-                disabled
-              />
+              <PayrollFields fields={fields} answers={textangaben(item.employerAnswers)} disabled />
             )}
+            <ListCapNote shown={item.attachments.length} total={item.attachmentCount} />
             <ul>
-              {data.attachments
-                .filter((a) => a.intakeId === item.id)
-                .map((a) => (
-                  <li key={a.id}>
-                    {a.status === 'COMPLETE' ? (
-                      <a
-                        className="underline"
-                        href={'/api/portal/payroll/' + item.id + '/attachments/' + a.id}
-                      >
-                        {a.filename}
-                      </a>
-                    ) : (
-                      a.filename + ' – Upload offen'
-                    )}
-                    {a.status === 'PENDING' && editable && !item.employerConfirmedAt && (
-                      <PayrollUploadResume
-                        action={uploadEmployerPayrollAction}
-                        id={a.id}
-                        intakeId={item.id}
-                      />
-                    )}
-                  </li>
-                ))}
+              {item.attachments.map((a) => (
+                <li key={a.id}>
+                  {a.status === 'COMPLETE' ? (
+                    <a
+                      className="underline"
+                      href={'/api/portal/payroll/' + item.id + '/attachments/' + a.id}
+                    >
+                      {a.filename}
+                    </a>
+                  ) : (
+                    <>
+                      {a.filename} <ScanState state={payrollScanState(a.status)} />
+                    </>
+                  )}
+                </li>
+              ))}
             </ul>
           </section>
         );

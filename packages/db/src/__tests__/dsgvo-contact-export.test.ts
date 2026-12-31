@@ -399,6 +399,7 @@ const ADDED_INTERACTIONS = [
   'handoverNotices',
   'bwaPlans',
   'workflowEmails',
+  'loginLinkRequests',
 ] as const;
 const FORMER_REVIEW_HINTS = 4;
 
@@ -490,6 +491,7 @@ async function fixture(tx: TxClient, label = 'a'): Promise<Fixture> {
       title: 'Kontoauszug',
       classification: 'GENERAL',
       mimeType: 'application/pdf',
+      sharedWithClientAt: new Date('2026-07-01T08:00:00Z'),
     },
   });
   // Audit-Ausschnitt: Aktion des Kontakts an einem Dokument und am Kontakt selbst.
@@ -618,7 +620,7 @@ async function addedClassesFixture(tx: TxClient, f: Fixture) {
         originalName,
         mimeType: 'application/pdf',
         storageBucket: 'general',
-        storageKey: `geheimer-schluessel/${randomUUID()}`,
+        storageKey: `tenants/${tenantId}/none/geheimer-schluessel/${randomUUID()}`,
         sha256: new Uint8Array(32).fill(3),
         sizeBytes: 2048n,
         position,
@@ -1063,7 +1065,9 @@ describeWithDatabase('Welle 15: DSGVO-Auskunft im Worker (P-11)', () => {
       await expect(
         tx.clientInteraction.updateMany({ data: { message: 'geändert' } }),
       ).resolves.toEqual({ count: 0 });
-      await expect(tx.clientAssistanceCase.deleteMany()).resolves.toEqual({ count: 0 });
+      await expect(
+        tx.clientAssistanceCase.updateMany({ data: { title: 'geändert' } }),
+      ).resolves.toEqual({ count: 0 });
       // Eine Fassung, die alle Trigger erfüllt: Nur die Schreibregel lehnt sie ab.
       const answers = { anlass: 'Fremde Bearbeitung' };
       const insertRevision = (actorType: string) =>
@@ -1115,14 +1119,26 @@ describeWithDatabase('Welle 15: DSGVO-Auskunft im Worker (P-11)', () => {
       // Guard: fremder Kontakt, fremder Antrag, Start außerhalb REQUESTED.
       await savepoint(
         () => tx.dsgvoExport.create({ data: { ...base, contactId: other.contactId } }),
+        /Verweis dsgvo_export.contact_id nicht vorhanden oder ohne Zugriff/,
+      );
+      const { id: zweiter } = await tx.clientContact.create({
+        data: {
+          tenantId: f.tenantId,
+          clientId: f.clientId,
+          email: `zweite-${randomUUID()}@example.test`,
+          fullName: 'Max Beispiel',
+        },
+      });
+      await savepoint(
+        () => tx.dsgvoExport.create({ data: { ...base, contactId: zweiter } }),
         /kein offener Auskunftsantrag/,
       );
       await savepoint(
         () =>
           tx.dsgvoExport.create({
-            data: { ...base, requestId: other.requestId, contactId: other.contactId },
+            data: { ...base, requestId: other.requestId, contactId: f.contactId },
           }),
-        /kein offener Auskunftsantrag/,
+        /Verweis dsgvo_export.request_id nicht vorhanden oder ohne Zugriff/,
       );
       await savepoint(
         () =>
@@ -1148,8 +1164,8 @@ describeWithDatabase('Welle 15: DSGVO-Auskunft im Worker (P-11)', () => {
               finishedAt: new Date(),
               sha256: new Uint8Array(32),
               sizeBytes: 2n,
-              storageBucket: 'b',
-              storageKey: 'k',
+              storageBucket: 'general',
+              storageKey: `tenants/${f.tenantId}/none/k`,
             },
           }),
         /unzulässiger Statuswechsel REQUESTED -> DONE/,
@@ -1194,7 +1210,7 @@ describeWithDatabase('Welle 15: DSGVO-Auskunft im Worker (P-11)', () => {
       ).resolves.toEqual({ count: 0 });
       await savepoint(
         () => tx.dsgvoExport.create({ data: { ...base, contactId: f.contactId } }),
-        /row-level security|kein offener Auskunftsantrag/,
+        /Verweis dsgvo_export.contact_id nicht vorhanden oder ohne Zugriff/,
       );
       await tx.$executeRawUnsafe('RESET ROLE');
     });

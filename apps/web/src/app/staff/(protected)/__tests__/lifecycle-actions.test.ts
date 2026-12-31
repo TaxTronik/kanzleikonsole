@@ -130,6 +130,7 @@ describe('fachliche Lifecycle-Guards', () => {
 
   it('entscheidet einen bereits entschiedenen Urlaubsantrag nicht erneut', async () => {
     const tx = {
+      $queryRaw: vi.fn(),
       vacationRequest: {
         findFirst: vi.fn().mockResolvedValue({
           id: UUID,
@@ -137,7 +138,7 @@ describe('fachliche Lifecycle-Guards', () => {
           staffId: OLD_STAFF,
           status: 'APPROVED',
         }),
-        updateMany: vi.fn(),
+        update: vi.fn(),
       },
     };
     h.currentTx = tx;
@@ -148,12 +149,13 @@ describe('fachliche Lifecycle-Guards', () => {
     // Dieselbe Entscheidung erneut bleibt ein No-op (Review-Befund F-01: Ergebnis statt void).
     await expect(decideVacationAction(null, formData)).resolves.toEqual({ ok: true });
 
-    expect(tx.vacationRequest.updateMany).not.toHaveBeenCalled();
+    expect(tx.vacationRequest.update).not.toHaveBeenCalled();
     expect(h.notify).not.toHaveBeenCalled();
   });
 
   it('meldet eine abweichende Entscheidung über einen nicht mehr offenen Antrag', async () => {
     const tx = {
+      $queryRaw: vi.fn(),
       vacationRequest: {
         findFirst: vi.fn().mockResolvedValue({
           id: UUID,
@@ -161,7 +163,7 @@ describe('fachliche Lifecycle-Guards', () => {
           staffId: OLD_STAFF,
           status: 'APPROVED',
         }),
-        updateMany: vi.fn(),
+        update: vi.fn(),
       },
     };
     h.currentTx = tx;
@@ -172,12 +174,13 @@ describe('fachliche Lifecycle-Guards', () => {
       ok: false,
       error: 'Der Urlaubsantrag ist nicht mehr offen.',
     });
-    expect(tx.vacationRequest.updateMany).not.toHaveBeenCalled();
+    expect(tx.vacationRequest.update).not.toHaveBeenCalled();
     expect(h.evidenceRecord).not.toHaveBeenCalled();
   });
 
   it('meldet das 4-Augen-Prinzip, statt den eigenen Antrag still zu ignorieren', async () => {
     const tx = {
+      $queryRaw: vi.fn(),
       vacationRequest: {
         findFirst: vi.fn().mockResolvedValue({
           id: UUID,
@@ -185,7 +188,7 @@ describe('fachliche Lifecycle-Guards', () => {
           staffId: 'staff-1',
           status: 'PENDING',
         }),
-        updateMany: vi.fn(),
+        update: vi.fn(),
       },
     };
     h.currentTx = tx;
@@ -197,7 +200,7 @@ describe('fachliche Lifecycle-Guards', () => {
       ok: false,
       error: 'Den eigenen Urlaubsantrag muss eine andere Person entscheiden.',
     });
-    expect(tx.vacationRequest.updateMany).not.toHaveBeenCalled();
+    expect(tx.vacationRequest.update).not.toHaveBeenCalled();
     expect(h.evidenceRecord).not.toHaveBeenCalled();
     expect(h.notify).not.toHaveBeenCalled();
   });
@@ -217,6 +220,7 @@ describe('fachliche Lifecycle-Guards', () => {
 
   it('erlaubt die ausdrückliche Rücknahme eines genehmigten Urlaubs', async () => {
     const tx = {
+      $queryRaw: vi.fn(),
       vacationRequest: {
         findFirst: vi.fn().mockResolvedValue({
           id: UUID,
@@ -224,7 +228,7 @@ describe('fachliche Lifecycle-Guards', () => {
           staffId: 'staff-1',
           status: 'APPROVED',
         }),
-        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        update: vi.fn(),
       },
     };
     h.currentTx = tx;
@@ -233,14 +237,15 @@ describe('fachliche Lifecycle-Guards', () => {
 
     await expect(cancelVacationAction(null, formData)).resolves.toEqual({ ok: true });
 
-    expect(tx.vacationRequest.updateMany).toHaveBeenCalledWith({
-      where: { id: UUID, status: 'APPROVED' },
+    expect(tx.vacationRequest.update).toHaveBeenCalledWith({
+      where: { id: UUID },
       data: { status: 'CANCELLED' },
     });
   });
 
   it('leitet einen Telefonzettel nicht erneut an dieselbe Person weiter', async () => {
     const tx = {
+      $queryRaw: vi.fn(),
       phoneNote: {
         findUnique: vi.fn().mockResolvedValue({
           forwardToStaff: NEW_STAFF,
@@ -250,7 +255,7 @@ describe('fachliche Lifecycle-Guards', () => {
           doneAt: null,
           clientId: null,
         }),
-        updateMany: vi.fn(),
+        update: vi.fn(),
       },
     };
     h.currentTx = tx;
@@ -258,13 +263,14 @@ describe('fachliche Lifecycle-Guards', () => {
     const result = await forwardPhoneNoteAction({ id: UUID, toStaffId: NEW_STAFF });
 
     expect(result.ok).toBe(true);
-    expect(tx.phoneNote.updateMany).not.toHaveBeenCalled();
+    expect(tx.phoneNote.update).not.toHaveBeenCalled();
     expect(h.resolveNotificationsTx).not.toHaveBeenCalled();
     expect(h.notify).not.toHaveBeenCalled();
   });
 
   it('verhindert Erledigen einer Telefonnotiz ohne Mandantenzugriff', async () => {
     const tx = {
+      $queryRaw: vi.fn(),
       phoneNote: {
         findUnique: vi.fn().mockResolvedValue({ clientId: 'client-1' }),
         update: vi.fn(),
@@ -284,6 +290,7 @@ describe('fachliche Lifecycle-Guards', () => {
 
   it('meldet eine fremde Telefonnotiz beim Lesen wie eine unbekannte, ohne etwas zu schreiben', async () => {
     const tx = {
+      $queryRaw: vi.fn(),
       phoneNote: {
         findUnique: vi
           .fn()
@@ -311,6 +318,7 @@ describe('fachliche Lifecycle-Guards', () => {
 
   it('leitet eine mandantengebundene Telefonnotiz nur an zugriffsberechtigte Personen weiter', async () => {
     const tx = {
+      $queryRaw: vi.fn(),
       phoneNote: {
         findUnique: vi.fn().mockResolvedValue({
           forwardToStaff: OLD_STAFF,
@@ -320,7 +328,7 @@ describe('fachliche Lifecycle-Guards', () => {
           doneAt: null,
           clientId: 'client-1',
         }),
-        updateMany: vi.fn(),
+        update: vi.fn(),
       },
     };
     h.currentTx = tx;
@@ -339,12 +347,13 @@ describe('fachliche Lifecycle-Guards', () => {
       error:
         'Die ausgewählte Person hat nach dem Kanzlei-Zugriffsmodus keinen Zugriff auf diesen Mandanten.',
     });
-    expect(tx.phoneNote.updateMany).not.toHaveBeenCalled();
+    expect(tx.phoneNote.update).not.toHaveBeenCalled();
     expect(h.notify).not.toHaveBeenCalled();
   });
 
   it('verknüpft jede angelegte Wiedervorlage mit der Telefonnotiz und lässt die Notiz offen', async () => {
     const tx = {
+      $queryRaw: vi.fn(),
       phoneNote: {
         findUnique: vi.fn().mockResolvedValue({
           clientId: 'client-1',
@@ -358,6 +367,7 @@ describe('fachliche Lifecycle-Guards', () => {
         update: vi.fn(),
       },
       clientReminder: {
+        findFirst: vi.fn().mockResolvedValue(null),
         create: vi
           .fn()
           .mockResolvedValueOnce({ id: 'reminder-1', ticketNumber: 1 })

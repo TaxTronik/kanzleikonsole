@@ -26,12 +26,9 @@ export type { StaticN8nEventName, WorkflowStepN8nEvent, N8nEventName } from '@ta
 import type { N8nEventName } from '@taxtronik/n8n-shared';
 
 export interface EmitOptions {
-  /**
-   * Tenant-Kontext für die Konfiguration (HMAC-Secret aus tenant_setting
-   * oder ENV-Fallback). Bei System-Events (z. B. taxtronik.ping) weglassen.
-   */
-  tenantId?: string;
-  /** Stabiler fachlicher Schlüssel; verhindert doppelte Outbox-Events bei Retry. */
+  /** Kanzlei des Ereignisses: Kontext der Outbox und Quelle der n8n-Konfiguration. */
+  tenantId: string;
+  /** Stabiler fachlicher Schlüssel je Kanzlei; verhindert doppelte Outbox-Events bei Retry. */
   dedupeKey?: string;
   /** Ausdrücklich erneuter Anstoß durch eine Person (siehe N8nEnqueueOptions). */
   replanUnsent?: N8nEnqueueOptions['replanUnsent'];
@@ -48,7 +45,7 @@ export interface EmitOptions {
 export async function emitN8nEvent(
   event: N8nEventName,
   payload: Record<string, unknown>,
-  opts: EmitOptions = {},
+  opts: EmitOptions,
 ): Promise<N8nEnqueueResult> {
   return enqueueN8nEvent(event, payload, opts);
 }

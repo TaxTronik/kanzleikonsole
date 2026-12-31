@@ -1,6 +1,6 @@
 ﻿import { Clock, Trash2, Square } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { StartTimerForm } from './start-form';
 import { stopTimerAction, deleteTimeEntryAction } from './actions';
@@ -11,7 +11,7 @@ import { runningEntryTx, visibleClientsWhere, withVisibleClients } from './acces
 
 export default async function TimeTrackingPage() {
   const session = await requireStaffPage();
-  await requireModulePage('staff', 'timeTracking');
+  await requireStaffModulePage('timeTracking');
 
   const { tenantId, staffId } = session.user;
 

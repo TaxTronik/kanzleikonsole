@@ -54,8 +54,8 @@ export function webDienst<C extends object>(opts: {
  * Zeitlimit eines Aufrufs, der in `restMs` beantwortet sein muss (FP-A4-02). Wie lange ein
  * Aufruf dauern darf, sagt das Register des Vertrags (`zeitlimitMs`), sonst die Vorgabe des
  * Clients; leer, wenn das ohnehin früher endet. Eine Seite und eine Server-Action antworten
- * erst am Ende, und nginx beendet eine Anfrage außerhalb von /api/ nach 60 s ohne Antwort
- * (infra/nginx/taxtronik.conf.example). Routen unter /api/ brauchen keine Grenze.
+ * erst am Ende, und nginx beendet eine Anfrage ohne eigene Einstellung nach 60 s
+ * (infra/nginx/taxtronik.conf.example setzt 300 s). Routen unter /api/ brauchen keine Grenze.
  */
 export function hoechstensMs(
   endpunkt: Pick<DienstEndpunkt, 'zeitlimitMs'>,

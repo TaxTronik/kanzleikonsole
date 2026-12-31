@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// kk-tcms-s10nach (TCMS s10, TCMS-NACHWEIS-001): Idempotenzschlüssel des
+// TCMS-NACHWEIS-001: Idempotenzschlüssel des
 // Meldeformulars im Portal. Schutzregeln:
 //   - je Einhängen des Formulars ein eigener Schlüssel, nie der vom Server
 //     mitgegebene einer früheren Darstellung (Seite aus dem Verlauf, „Zurück“):
@@ -69,7 +69,7 @@ it('sendet den angezeigten Mandanten zum Abgleich mit der Sitzung mit', () => {
   expect(new FormData(container.querySelector('form')!).get('shownClientId')).toBe('mandant-a');
 });
 
-describe('Idempotenzschlüssel des Meldeformulars (kk-tcms-s10nach)', () => {
+describe('Idempotenzschlüssel des Meldeformulars', () => {
   it('je Einhängen ein eigener Schlüssel, nie der vom Server mitgegebene', () => {
     const erst = render(formular(SERVER_1));
     const k1 = schluesselVon(erst.container);

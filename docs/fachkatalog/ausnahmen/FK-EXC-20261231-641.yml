@@ -1,0 +1,15 @@
+id: FK-EXC-20261231-641
+date: '2026-12-31'
+paths:
+  - apps/web/src/app/staff/(protected)/calendar/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/cockpit-blocks.tsx
+  - apps/web/src/lib/wunschtermine.ts
+rule_ids:
+  - APPT-BERLIN-WALLCLOCK-001
+  - ACCESS-TENANT-RLS-001
+reason: >-
+  Kalender und Mandantenakte lesen die Wunschtermine einer Anfrage auf dem Server statt im Browser.
+  Geprüfte Form, Anzeige, Auswahl und Berechtigungen bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/calendar/__tests__/angriff-portal-terminwunsch.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

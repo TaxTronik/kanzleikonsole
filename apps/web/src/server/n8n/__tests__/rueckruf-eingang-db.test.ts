@@ -20,7 +20,7 @@ vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/redis', () => ({ getRedis: () => ({ eval: async () => 1 }) }));
 vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: vi.fn(async () => ({ ok: true })) }));
 
-import { prismaOwner as owner } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { POST as mailEingang } from '@/app/api/integrations/n8n/v1/request-inbound/route';
 import { POST as recherche } from '@/app/api/integrations/n8n/v1/research-result/route';
 import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';

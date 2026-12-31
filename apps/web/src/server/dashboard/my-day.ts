@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
 import {
   stepCompletable,
@@ -5,7 +6,7 @@ import {
   workflowStepState,
 } from '@/lib/workflow-step-state';
 import {
-  clientAccessFilter,
+  withClientAccess,
   optionalClientAccessFilter,
   type ClientAccessWhere,
 } from '@/server/auth/client-access-filter';
@@ -80,15 +81,25 @@ export async function loadMyDayCandidates(
   limit = DEFAULT_MY_DAY_LIMIT,
 ): Promise<MyDayEntry[]> {
   const queryLimit = Math.max(1, Math.min(200, Math.trunc(limit)));
-  const reminderAssignment = {
-    OR: [
-      { assignees: { some: { staffId } } },
-      { assignees: { none: {} }, createdByStaff: staffId },
-    ],
-  };
   // clientId nullable (Wiedervorlagen, Termine, Telefonzettel): Einträge ohne
   // Mandantenbezug bleiben sichtbar.
   const nullableClientVisibility = optionalClientAccessFilter(clientAccess);
+
+  // Zugewiesen oder selbst angelegt ohne Zuweisung: zwei Abfragen, die sich nicht überschneiden.
+  // Als ODER in einer Abfrage prüft PostgreSQL jede offene Wiedervorlage der Kanzlei.
+  const openReminders = (mine: Prisma.ClientReminderWhereInput) =>
+    tx.clientReminder.findMany({
+      where: { doneAt: null, ...nullableClientVisibility, ...mine },
+      orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
+      take: queryLimit,
+      select: {
+        id: true,
+        subject: true,
+        dueDate: true,
+        createdAt: true,
+        client: { select: { name: true } },
+      },
+    });
 
   const [workflowItems, reminders, appointments, phoneNotes] = await Promise.all([
     sources.workflows
@@ -96,10 +107,7 @@ export async function loadMyDayCandidates(
           where: {
             assigneeStaffId: staffId,
             doneAt: null,
-            instance: {
-              status: 'ACTIVE',
-              ...clientAccessFilter(clientAccess),
-            },
+            instance: withClientAccess({ status: 'ACTIVE' as const }, clientAccess),
           },
           orderBy: [{ dueDate: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }],
           take: queryLimit,
@@ -115,22 +123,19 @@ export async function loadMyDayCandidates(
         })
       : Promise.resolve([]),
     sources.reminders
-      ? tx.clientReminder.findMany({
-          where: {
-            doneAt: null,
-            ...(nullableClientVisibility.OR
-              ? { AND: [reminderAssignment, nullableClientVisibility] }
-              : reminderAssignment),
-          },
-          orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
-          take: queryLimit,
-          select: {
-            id: true,
-            subject: true,
-            dueDate: true,
-            client: { select: { name: true } },
-          },
-        })
+      ? Promise.all([
+          openReminders({ assignees: { some: { staffId } } }),
+          openReminders({ assignees: { none: {} }, createdByStaff: staffId }),
+        ]).then((parts) =>
+          parts
+            .flat()
+            .sort(
+              (a, b) =>
+                a.dueDate.getTime() - b.dueDate.getTime() ||
+                a.createdAt.getTime() - b.createdAt.getTime(),
+            )
+            .slice(0, queryLimit),
+        )
       : Promise.resolve([]),
     sources.appointments
       ? tx.appointment.findMany({

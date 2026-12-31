@@ -1,0 +1,50 @@
+id: FK-EXC-20261229-032
+date: '2026-12-29'
+paths:
+  - apps/web/src/app/api/staff/documents/[id]/new-version/commit/__tests__/route-poa-lock.test.ts
+  - apps/web/src/app/api/staff/documents/commit/__tests__/route-analysis-access.test.ts
+  - apps/web/src/app/api/staff/documents/commit/__tests__/route-toctou.test.ts
+  - apps/web/src/app/portal/(protected)/forms/[id]/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions-db.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/retag-race.test.ts
+  - apps/web/src/server/documents/__tests__/retag-db.test.ts
+  - apps/web/src/server/documents/__tests__/storage-journal-fake.ts
+  - apps/web/src/server/gwg/__tests__/services-db.test.ts
+  - apps/web/src/server/poa/__tests__/poa-services-db.test.ts
+  - apps/web/src/server/risk/__tests__/research-payload.test.ts
+  - apps/web/src/server/risk/__tests__/research-shelf.test.ts
+  - apps/web/src/server/risk/__tests__/research-vertraulich.test.ts
+rule_ids:
+  - ACCESS-NOTIFICATION-RECIPIENT-001
+  - DOC-OBJECT-LOCK-001
+  - DOC-RETENTION-CLASS-001
+  - DOC-VERSION-IMMUTABILITY-001
+  - FORM-SCHEMA-SNAPSHOT-001
+  - GWG-IDENTIFICATION-EVIDENCE-001
+  - POA-LIFECYCLE-001
+  - REMINDER-TICKET-001
+  - REQ-LIFECYCLE-001
+  - RISK-ARCHIVE-SNAPSHOT-001
+  - RISK-EXTERNAL-ANONYMIZATION-001
+reason: >-
+  Nur Tests: Die Attrappe des Upload-Journals ersetzt den SYSTEM-Kontext der Kanzlei
+  statt der Owner-Verbindung (DOC-UPLOAD-JOURNAL-001), nicht mehr benutzte Attrappen
+  der Owner-Verbindung sind entfallen. Die Umklassifizierung prüft zusätzlich, dass das
+  Journal nie innerhalb der Fachtransaktion läuft. Die erwarteten Ergebnisse sind
+  unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/api/staff/documents/[id]/new-version/commit/__tests__/route-poa-lock.test.ts
+  - apps/web/src/app/api/staff/documents/commit/__tests__/route-analysis-access.test.ts
+  - apps/web/src/app/api/staff/documents/commit/__tests__/route-toctou.test.ts
+  - apps/web/src/app/portal/(protected)/forms/[id]/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions-db.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/retag-race.test.ts
+  - apps/web/src/server/documents/__tests__/retag-db.test.ts
+  - apps/web/src/server/gwg/__tests__/services-db.test.ts
+  - apps/web/src/server/poa/__tests__/poa-services-db.test.ts
+  - apps/web/src/server/risk/__tests__/research-payload.test.ts
+  - apps/web/src/server/risk/__tests__/research-shelf.test.ts
+  - apps/web/src/server/risk/__tests__/research-vertraulich.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -12,7 +12,8 @@
 // Stand; kein Request kontaktiert den Metadata Service.
 //
 // Der Anker enthält keine Mandanten- oder Personendaten; die App-Rolle hat
-// keinerlei Tabellenrechte. Die Policy-Spalten gehören der App
+// keinerlei Tabellenrechte und liest über app.fido_mds_state und
+// app.fido_mds_entries. Die Policy-Spalten gehören der App
 // (Allowlist-Revision und -Hash); der Worker schreibt nur Serie, nextUpdate,
 // Prüfzeitpunkt und Snapshot. Ein Snapshot gilt nur, solange snapshot_serial
 // der verankerten blob_serial entspricht – rückt eine ältere App-Replica
@@ -57,18 +58,8 @@ export async function readFidoMdsTrustState(
       snapshot_sha256: string | null;
     }>
   >`
-    SELECT trust_state."blob_serial",
-           to_char(trust_state."next_update", 'YYYY-MM-DD') AS "next_update",
-           trust_state."verified_at",
-           trust_state."policy_revision",
-           trust_state."policy_hash",
-           CASE
-             WHEN trust_state."snapshot_serial" = trust_state."blob_serial"
-               THEN trust_state."snapshot_sha256"
-           END AS "snapshot_sha256"
-      FROM public."fido_mds_trust_state" AS trust_state
-     WHERE trust_state."singleton" = TRUE
-     LIMIT 1
+    SELECT blob_serial, next_update, verified_at, policy_revision, policy_hash, snapshot_sha256
+      FROM app.fido_mds_state()
   `;
   const row = rows[0];
   if (!row) return null;
@@ -94,14 +85,8 @@ export async function readFidoMdsSnapshotEntries(
 ): Promise<{ blobSha256: string; entries: unknown[] } | null> {
   const aaguids = input.aaguids.map((aaguid) => aaguid.toLowerCase());
   const rows = await client.$queryRaw<Array<{ blob_sha256: string; entry: unknown }>>`
-    SELECT trust_state."snapshot_sha256" AS "blob_sha256", entry.value AS "entry"
-      FROM public."fido_mds_trust_state" AS trust_state
-      LEFT JOIN LATERAL jsonb_array_elements(trust_state."snapshot_entries")
-             WITH ORDINALITY AS entry(value, position)
-        ON lower(entry.value ->> 'aaguid') = ANY(${aaguids}::text[])
-     WHERE trust_state."singleton" = TRUE
-       AND trust_state."snapshot_serial" = ${input.blobSerial}
-     ORDER BY entry.position
+    SELECT blob_sha256, entry
+      FROM app.fido_mds_entries(${input.blobSerial}, ${aaguids}::text[])
   `;
   const first = rows[0];
   if (!first) return null;

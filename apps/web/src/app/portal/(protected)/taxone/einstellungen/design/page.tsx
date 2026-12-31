@@ -4,7 +4,7 @@ import type { Metadata } from 'next';
 import { todayInGermany } from '@taxone/core/client';
 import { DesignForm } from '@taxone/ui';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite } from '@/server/fibu/portal-seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { removeLogo, saveDesign, saveLogo } from '../../_aktionen/stammdaten';
 import { TaxoneAnsicht } from '../../_components/ansicht';

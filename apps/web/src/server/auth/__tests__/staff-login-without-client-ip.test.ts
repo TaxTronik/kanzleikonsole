@@ -81,6 +81,7 @@ vi.mock('@taxtronik/config', () => ({
     TRUST_PROXY_HOPS: 1,
   },
 }));
+vi.mock('../anti-timing', () => ({ antiTimingDelay: async () => {} }));
 vi.mock('../totp', () => ({
   decryptTotpSecret: () => 'secret',
   verifyTotpCode: h.verifyTotp,
@@ -140,21 +141,22 @@ function updateAccount({ where, data }: { where: { id: string }; data: Record<st
   return structuredClone(account);
 }
 
-vi.mock('@/server/db/prisma-owner', () => ({
-  prismaOwner: {
-    tenant: { findFirst: async () => ({ id: 'tenant-1' }) },
-    staffUser: {
-      findFirst: async ({ where }: { where: Record<string, unknown> }) => {
-        const account = findAccount(where);
-        return account ? structuredClone(account) : null;
+function copyOf(where: Record<string, unknown>): Account | null {
+  const account = findAccount(where);
+  return account ? structuredClone(account) : null;
+}
+
+vi.mock('@taxtronik/db/tenant-context', async () =>
+  (await import('./anmelde-kontext')).anmeldeKontext({
+    tx: {
+      staffUser: {
+        findFirst: async ({ where }: { where: Record<string, unknown> }) => copyOf(where),
+        update: async (args: Parameters<typeof updateAccount>[0]) => updateAccount(args),
       },
-      update: async (args: { where: { id: string }; data: Record<string, unknown> }) =>
-        updateAccount(args),
     },
-    $transaction: async (fn: (tx: unknown) => unknown) =>
-      fn({ staffUser: { update: updateAccount } }),
-  },
-}));
+    konto: (_slug, email) => copyOf({ email }),
+  }),
+);
 
 import { probeHash } from '@/__tests__/probe-hash';
 import { checkPasswordAction } from '@/app/staff/(auth)/login/actions';

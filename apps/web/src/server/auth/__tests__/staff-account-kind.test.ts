@@ -58,9 +58,11 @@ vi.mock('../session-cookie', async (importOriginal) => ({
 }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: vi.fn() } }));
 vi.mock('../totp-replay', () => ({ consumeTotpCode: vi.fn() }));
-vi.mock('@/server/db/prisma-owner', () => ({
-  prismaOwner: { staffUser: { findUnique: mocks.staffFindUnique } },
-}));
+vi.mock('@taxtronik/db/tenant-context', async () =>
+  (await import('./anmelde-kontext')).anmeldeKontext({
+    tx: { staffUser: { findUnique: mocks.staffFindUnique } },
+  }),
+);
 vi.mock('@/server/logger', () => ({ log: { warn: vi.fn(), info: vi.fn() } }));
 vi.mock('@/server/rate-limit', () => ({
   getClientIp: vi.fn(),

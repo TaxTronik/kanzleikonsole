@@ -1,6 +1,6 @@
-// Fachkatalog: TCMS-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001
+// Fachkatalog: TCMS-NACHWEIS-001, FIBU-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001
 // =============================================================================
-// RT3D-K-01 (kk-tcms-fix5, Migration 20261021171000): Die Fristen eines
+// RT3D-K-01 (Migration 20261021171000): Die Fristen eines
 // GwG-Belegs mit Verweis des Tax-CMS lassen sich ab der ersten Bindung von
 // keiner Rolle mehr senken. Jede Regel hat hier einen eigenen Test, der nur an
 // ihr scheitert, jeweils für App-Rolle (RLS), Owner-Rolle (taxtronik_owner,
@@ -16,10 +16,11 @@
 //     Vordatieren verkürzt es nicht;
 //   - document_tcms_gwg_evidence_retention: Ein freigegebener Nachweis, der
 //     zum GwG-Beleg wird, bekommt die Steuerfrist;
-//   - Datenschritt der Migration (Altbestand samt GwG-Frist, idempotent);
+//   - Datenschritte der Migrationen (Altbestand samt GwG-Frist, idempotent);
 //   - gwg_object_lock_extension (Migration 20261021171200, Stand des
 //     verlängerten Object-Locks je Objektversion): nur für den Worker (keine
 //     Rechte der App-Rolle), jede CHECK-Bedingung einzeln, RLS je Tenant.
+// Dieselben Regeln gelten für ein Dokument mit Bindung an fibu (app.steuerliche_unterlage).
 // Den Angriff selbst hält redteam-gwg-retention-rt3d-db.test.ts fest, die
 // Vernichtung samt freigegebener Verweise tcms-document-reference-guards.test.ts.
 // Datenbankfehler prüft die gemeinsame Prüfhilfe (testing/db-fehler.ts).
@@ -129,7 +130,7 @@ async function dokument(
       documentId: doc.id,
       versionNo: 1,
       storageBucket: classification === 'GENERAL' ? 'general' : 'gwg',
-      storageKey: `tenants/${tenantId}/${doc.id}.pdf`,
+      storageKey: `tenants/${tenantId}/none/${doc.id}.pdf`,
       storageVersionId: 'v1',
       sha256: Buffer.alloc(32, 0x5c),
       sizeBytes: 812n,
@@ -142,61 +143,106 @@ async function dokument(
   return { id: doc.id, versionId: version.id, clientId: doc.clientId! };
 }
 
-/** Offene Verknüpfung über den Guard (App-Rolle im Tenant), nur für Nicht-GwG-Dokumente. */
-async function binden(d: { id: string; versionId: string; clientId: string }): Promise<string> {
-  return als(
-    'App-Rolle',
-    async (tx) =>
-      (
-        await tx.tcmsDocumentReference.create({
-          data: {
-            tenantId,
-            clientId: d.clientId,
-            documentId: d.id,
-            documentVersionId: d.versionId,
-            sha256: Buffer.alloc(32, 0x5c),
-            tcmsSubject: 'EXECUTION',
-            tcmsExecutionId: 'cmvfrt3dfix5',
-            createdBy: staffId,
-          },
-        })
-      ).id,
-  );
+type Herkunft = 'Tax-CMS' | 'fibu';
+const HERKUNFT: readonly Herkunft[] = ['Tax-CMS', 'fibu'];
+interface Dokument {
+  id: string;
+  versionId: string;
+  clientId: string;
 }
 
-async function freigeben(verknuepfung: string): Promise<void> {
-  await als('App-Rolle', (tx) =>
-    tx.tcmsDocumentReference.update({
-      where: { id: verknuepfung },
-      data: { releasedAt: new Date(), releasedBy: staffId, releaseReason: 'REMOVED' },
-    }),
-  );
+async function verweisAnlegen(
+  tx: TxClient,
+  d: Dokument,
+  herkunft: Herkunft,
+  freigegeben = false,
+): Promise<string> {
+  const daten = {
+    tenantId,
+    clientId: d.clientId,
+    documentId: d.id,
+    documentVersionId: d.versionId,
+    sha256: Buffer.alloc(32, 0x5c),
+    createdBy: staffId,
+    ...(freigegeben && { releasedAt: new Date(), releasedBy: staffId }),
+  };
+  const { id } =
+    herkunft === 'Tax-CMS'
+      ? await tx.tcmsDocumentReference.create({
+          data: {
+            ...daten,
+            tcmsSubject: 'EXECUTION',
+            tcmsExecutionId: 'cmvfrt3dfix5',
+            ...(freigegeben && {
+              tcmsEvidenceId: `nw${randomUUID().replaceAll('-', '')}`,
+              releaseReason: 'REMOVED',
+            }),
+          },
+        })
+      : await tx.fibuDocumentReference.create({
+          data: {
+            ...daten,
+            fibuSubject: 'BELEG',
+            fibuBelegZweck: 'FIBU_BELEG',
+            vonArt: 'KANZLEI',
+            vonId: staffId,
+            ...(freigegeben && { releaseReason: 'ENTFERNT' }),
+          },
+        });
+  return id;
+}
+
+/** Offene Verknüpfung über den Guard (App-Rolle im Tenant), nur für Nicht-GwG-Dokumente. */
+function binden(d: Dokument, herkunft: Herkunft = 'Tax-CMS'): Promise<string> {
+  return als('App-Rolle', (tx) => verweisAnlegen(tx, d, herkunft));
+}
+
+async function freigeben(verknuepfung: string, herkunft: Herkunft = 'Tax-CMS'): Promise<void> {
+  const wo = { where: { id: verknuepfung } };
+  const frei = { releasedAt: new Date(), releasedBy: staffId };
+  await als('App-Rolle', async (tx) => {
+    if (herkunft === 'Tax-CMS') {
+      await tx.tcmsDocumentReference.update({ ...wo, data: { ...frei, releaseReason: 'REMOVED' } });
+    } else {
+      await tx.fibuDocumentReference.update({
+        ...wo,
+        data: { ...frei, releaseReason: 'ENTFERNT' },
+      });
+    }
+  });
 }
 
 /** Freigegebene Verknüpfung eines GwG-Belegs wie vor RT3B-K-01 (Altbestand, nur im Replikationsmodus). */
-async function altbestandBinden(d: { id: string; versionId: string; clientId: string }) {
+async function altbestandBinden(d: Dokument, herkunft: Herkunft = 'Tax-CMS') {
   await owner.$transaction(async (tx) => {
     await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
-    await tx.$executeRaw`
-      INSERT INTO tcms_document_reference
-        (tenant_id, client_id, document_id, document_version_id, sha256,
-         tcms_subject, tcms_execution_id, tcms_evidence_id, created_by,
-         released_at, released_by, release_reason)
-      VALUES (${tenantId}::uuid, ${d.clientId}::uuid, ${d.id}::uuid,
-              ${d.versionId}::uuid, ${Buffer.alloc(32, 0x5c)},
-              'EXECUTION', 'cmvfaltbestand', ${`nw${randomUUID().replaceAll('-', '')}`},
-              ${staffId}::uuid, now(), ${staffId}::uuid, 'REMOVED')`;
+    await verweisAnlegen(tx as unknown as TxClient, d, herkunft, true);
   });
 }
 
 /** Gebundener GwG-Beleg (Altbestand), Aufbewahrung wie die Migration angehoben. */
 async function gebundenerBeleg(
   daten: { createdAt?: Date; retentionUntil?: Date | null; clientId?: string } = {},
+  herkunft: Herkunft = 'Tax-CMS',
 ) {
   const d = await dokument('GWG_EVIDENCE', daten);
-  await altbestandBinden(d);
+  await altbestandBinden(d, herkunft);
   await owner.$queryRaw`SELECT app.raise_tcms_gwg_evidence_retention(${d.id}::uuid)`;
   return d;
+}
+
+/** Der Datenschritt einer Migration, wie er beim Deploy läuft. */
+function datenschritt(migration: string): string {
+  const sql = readFileSync(
+    new URL(`../../prisma/migrations/${migration}/migration.sql`, import.meta.url),
+    'utf8',
+  );
+  const schritt = sql.slice(
+    sql.indexOf('DO $migration$'),
+    sql.lastIndexOf('$migration$;') + '$migration$;'.length,
+  );
+  expect(schritt).toMatch(/^DO \$migration\$[\s\S]+\$migration\$;$/);
+  return schritt;
 }
 
 async function stand(id: string) {
@@ -221,13 +267,13 @@ const gesperrt = (meldung: string): DbErwartung => ({
   sqlState: '23001',
   meldung: new RegExp(`^document: ${meldung}$`),
 });
-const ANLAGE = gesperrt('Verweis des Tax-CMS, Anlagedatum unveränderlich');
-const TENANT = gesperrt('Verweis des Tax-CMS, Tenantwechsel gesperrt');
-const KLASSE = gesperrt('GwG-Beleg mit Verweis des Tax-CMS, Umklassifizieren gesperrt');
-const MANDANT = gesperrt('GwG-Beleg mit Verweis des Tax-CMS, Mandantenwechsel gesperrt');
-const NIE_FRUEHER = gesperrt('GwG-Beleg mit Verweis des Tax-CMS, Aufbewahrungsende nie früher');
+const ANLAGE = gesperrt('steuerliche Unterlage, Anlagedatum unveränderlich');
+const TENANT = gesperrt('steuerliche Unterlage, Tenantwechsel gesperrt');
+const KLASSE = gesperrt('GwG-Beleg und steuerliche Unterlage, Umklassifizieren gesperrt');
+const MANDANT = gesperrt('GwG-Beleg und steuerliche Unterlage, Mandantenwechsel gesperrt');
+const NIE_FRUEHER = gesperrt('GwG-Beleg und steuerliche Unterlage, Aufbewahrungsende nie früher');
 const VOR_STEUERFRIST = gesperrt(
-  'GwG-Beleg mit Verweis des Tax-CMS, Aufbewahrungsende vor der Steuerfrist',
+  'GwG-Beleg und steuerliche Unterlage, Aufbewahrungsende vor der Steuerfrist',
 );
 const STEUERFRIST_2019 = new Date('2030-01-01T00:00:00Z');
 
@@ -258,127 +304,150 @@ afterAll(async () => {
 });
 
 describeWithDatabase('RT3D-K-01: Fristen gebundener GwG-Belege in der Datenbank', () => {
-  it('created_at eines Dokuments mit Verweis ist für jede Rolle unveränderlich (offen, freigegeben, GwG-Beleg)', async () => {
-    const offen = await dokument('GENERAL');
-    await binden(offen);
-    const frei = await dokument('GENERAL');
-    await freigeben(await binden(frei));
-    const beleg = await gebundenerBeleg();
-    for (const d of [offen, frei, beleg]) {
-      for (const rolle of ROLLEN) {
-        await dbAbgewiesen(
-          aendern(rolle, d.id, `created_at = '2010-01-01'`),
-          ANLAGE,
-          `${rolle} ${d.id}`,
-        );
+  it.each(HERKUNFT)(
+    '%s: created_at eines Dokuments mit Verweis ist für jede Rolle unveränderlich (offen, freigegeben, GwG-Beleg)',
+    async (herkunft) => {
+      const offen = await dokument('GENERAL');
+      await binden(offen, herkunft);
+      const frei = await dokument('GENERAL');
+      await freigeben(await binden(frei, herkunft), herkunft);
+      const beleg = await gebundenerBeleg({}, herkunft);
+      for (const d of [offen, frei, beleg]) {
+        for (const rolle of ROLLEN) {
+          await dbAbgewiesen(
+            aendern(rolle, d.id, `created_at = '2010-01-01'`),
+            ANLAGE,
+            `${rolle} ${d.id}`,
+          );
+        }
+        expect((await stand(d.id)).createdAt).toEqual(new Date('2019-01-15T00:00:00Z'));
+        // Unverändert zugewiesen: kein Wechsel, keine Ablehnung.
+        await expect(
+          aendern('App-Rolle', d.id, `created_at = '2019-01-15 00:00:00'`),
+        ).resolves.toBe(1);
       }
-      expect((await stand(d.id)).createdAt).toEqual(new Date('2019-01-15T00:00:00Z'));
-      // Unverändert zugewiesen: kein Wechsel, keine Ablehnung.
-      await expect(aendern('App-Rolle', d.id, `created_at = '2019-01-15 00:00:00'`)).resolves.toBe(
-        1,
-      );
-    }
-    // Gegenprobe: ohne Verweis bleibt die Spalte frei.
-    const ohne = await dokument('GWG_EVIDENCE');
-    await expect(aendern('App-Rolle', ohne.id, `created_at = '2010-01-01'`)).resolves.toBe(1);
-  });
+      // Gegenprobe: ohne Verweis bleibt die Spalte frei.
+      const ohne = await dokument('GWG_EVIDENCE');
+      await expect(aendern('App-Rolle', ohne.id, `created_at = '2010-01-01'`)).resolves.toBe(1);
+    },
+  );
 
-  it('tenant_id eines Dokuments mit freigegebenem Verweis ist für jede Rolle unveränderlich', async () => {
-    const frei = await dokument('GENERAL');
-    await freigeben(await binden(frei));
-    const fremd = (
-      await owner.tenant.create({
-        data: { slug: `rt3d-fix5-fremd-${randomUUID()}`, name: 'RT3D fix5 fremd' },
-      })
-    ).id;
-    try {
-      // Der Trigger läuft vor der Policy (WITH CHECK der App-Rolle).
+  it.each(HERKUNFT)(
+    '%s: tenant_id eines Dokuments mit freigegebenem Verweis ist für jede Rolle unveränderlich',
+    async (herkunft) => {
+      const frei = await dokument('GENERAL');
+      await freigeben(await binden(frei, herkunft), herkunft);
+      const fremd = (
+        await owner.tenant.create({
+          data: { slug: `rt3d-fix5-fremd-${randomUUID()}`, name: 'RT3D fix5 fremd' },
+        })
+      ).id;
+      try {
+        // Der Trigger läuft vor der Policy (WITH CHECK der App-Rolle).
+        for (const rolle of ROLLEN) {
+          await dbAbgewiesen(
+            aendern(rolle, frei.id, `tenant_id = '${fremd}', client_id = NULL`),
+            TENANT,
+            rolle,
+          );
+        }
+        expect(await stand(frei.id)).toMatchObject({ tenantId, clientId: mandant });
+        // Gegenprobe ohne Verweis (zurückgerollt): der Trigger greift nicht.
+        const ohne = await dokument('GENERAL');
+        await zurueckgerollt(async (tx) => {
+          expect(
+            await tx.$executeRaw`UPDATE document SET tenant_id = ${fremd}::uuid, client_id = NULL WHERE id = ${ohne.id}::uuid`,
+          ).toBe(1);
+        });
+      } finally {
+        await owner.tenant.delete({ where: { id: fremd } });
+      }
+    },
+  );
+
+  it.each(HERKUNFT)(
+    '%s: ein GwG-Beleg mit Verweis bleibt GwG-Beleg und bei seinem Mandanten (jede Rolle)',
+    async (herkunft) => {
+      const beleg = await gebundenerBeleg({}, herkunft);
       for (const rolle of ROLLEN) {
+        await dbAbgewiesen(aendern(rolle, beleg.id, `classification = 'GENERAL'`), KLASSE, rolle);
         await dbAbgewiesen(
-          aendern(rolle, frei.id, `tenant_id = '${fremd}', client_id = NULL`),
-          TENANT,
+          aendern(rolle, beleg.id, `client_id = '${andererMandant}'`),
+          MANDANT,
           rolle,
         );
       }
-      expect(await stand(frei.id)).toMatchObject({ tenantId, clientId: mandant });
-      // Gegenprobe ohne Verweis (zurückgerollt): der Trigger greift nicht.
-      const ohne = await dokument('GENERAL');
-      await zurueckgerollt(async (tx) => {
-        expect(
-          await tx.$executeRaw`UPDATE document SET tenant_id = ${fremd}::uuid, client_id = NULL WHERE id = ${ohne.id}::uuid`,
-        ).toBe(1);
+      expect(await stand(beleg.id)).toMatchObject({
+        classification: 'GWG_EVIDENCE',
+        clientId: mandant,
       });
-    } finally {
-      await owner.tenant.delete({ where: { id: fremd } });
-    }
-  });
+      // Gegenprobe: ein freigegebener allgemeiner Nachweis wechselt den Mandanten
+      //, ein GwG-Beleg ohne Verweis die Klasse.
+      const frei = await dokument('GENERAL');
+      await freigeben(await binden(frei, herkunft), herkunft);
+      await expect(aendern('App-Rolle', frei.id, `client_id = '${andererMandant}'`)).resolves.toBe(
+        1,
+      );
+      const ohne = await dokument('GWG_EVIDENCE');
+      await expect(aendern('App-Rolle', ohne.id, `classification = 'GENERAL'`)).resolves.toBe(1);
+    },
+  );
 
-  it('ein GwG-Beleg mit Verweis bleibt GwG-Beleg und bei seinem Mandanten (jede Rolle)', async () => {
-    const beleg = await gebundenerBeleg();
-    for (const rolle of ROLLEN) {
-      await dbAbgewiesen(aendern(rolle, beleg.id, `classification = 'GENERAL'`), KLASSE, rolle);
-      await dbAbgewiesen(
-        aendern(rolle, beleg.id, `client_id = '${andererMandant}'`),
-        MANDANT,
-        rolle,
+  it.each(HERKUNFT)(
+    '%s: das Aufbewahrungsende eines GwG-Belegs mit Verweis sinkt nie und wird nie NULL; Anheben bleibt erlaubt',
+    async (herkunft) => {
+      const beleg = await gebundenerBeleg({}, herkunft);
+      expect((await stand(beleg.id)).retentionUntil).toEqual(STEUERFRIST_2019);
+      for (const rolle of ROLLEN) {
+        await dbAbgewiesen(
+          aendern(rolle, beleg.id, `retention_until = '2029-12-31 23:59:59'`),
+          NIE_FRUEHER,
+          `${rolle}: früher`,
+        );
+        await dbAbgewiesen(
+          aendern(rolle, beleg.id, `retention_until = NULL`),
+          NIE_FRUEHER,
+          `${rolle}: NULL`,
+        );
+      }
+      expect((await stand(beleg.id)).retentionUntil).toEqual(STEUERFRIST_2019);
+      // Gleich und später: erlaubt (jede Rolle).
+      await expect(aendern('App-Rolle', beleg.id, `retention_until = '2030-01-01'`)).resolves.toBe(
+        1,
       );
-    }
-    expect(await stand(beleg.id)).toMatchObject({
-      classification: 'GWG_EVIDENCE',
-      clientId: mandant,
-    });
-    // Gegenprobe: ein freigegebener allgemeiner Nachweis wechselt den Mandanten
-    // (kk-tcms-s10nach), ein GwG-Beleg ohne Verweis die Klasse.
-    const frei = await dokument('GENERAL');
-    await freigeben(await binden(frei));
-    await expect(aendern('App-Rolle', frei.id, `client_id = '${andererMandant}'`)).resolves.toBe(1);
-    const ohne = await dokument('GWG_EVIDENCE');
-    await expect(aendern('App-Rolle', ohne.id, `classification = 'GENERAL'`)).resolves.toBe(1);
-  });
+      await expect(
+        aendern('Owner-Rolle', beleg.id, `retention_until = '2031-01-01'`),
+      ).resolves.toBe(1);
+      await expect(aendern('Superuser', beleg.id, `retention_until = '2032-01-01'`)).resolves.toBe(
+        1,
+      );
+      expect((await stand(beleg.id)).retentionUntil).toEqual(new Date('2032-01-01T00:00:00Z'));
+      // Gegenprobe: ohne Verweis bleibt das Ende frei.
+      const ohne = await dokument('GWG_EVIDENCE');
+      await expect(aendern('App-Rolle', ohne.id, `retention_until = NULL`)).resolves.toBe(1);
+    },
+  );
 
-  it('das Aufbewahrungsende eines GwG-Belegs mit Verweis sinkt nie und wird nie NULL; Anheben bleibt erlaubt', async () => {
-    const beleg = await gebundenerBeleg();
-    expect((await stand(beleg.id)).retentionUntil).toEqual(STEUERFRIST_2019);
-    for (const rolle of ROLLEN) {
-      await dbAbgewiesen(
-        aendern(rolle, beleg.id, `retention_until = '2029-12-31 23:59:59'`),
-        NIE_FRUEHER,
-        `${rolle}: früher`,
+  it.each(HERKUNFT)(
+    '%s: ein fehlendes Aufbewahrungsende ersetzt nur ein Ende ab der Steuerfrist',
+    async (herkunft) => {
+      const beleg = await gebundenerBeleg({ retentionUntil: null }, herkunft);
+      expect((await stand(beleg.id)).retentionUntil).toBeNull();
+      for (const rolle of ROLLEN) {
+        await dbAbgewiesen(
+          aendern(rolle, beleg.id, `retention_until = '2029-12-31 23:59:59'`),
+          VOR_STEUERFRIST,
+          rolle,
+        );
+      }
+      // NULL bleibt NULL (fail closed), ein Ende ab der Steuerfrist ist ein Anheben.
+      await expect(aendern('App-Rolle', beleg.id, `retention_until = NULL`)).resolves.toBe(1);
+      await expect(aendern('App-Rolle', beleg.id, `retention_until = '2030-01-01'`)).resolves.toBe(
+        1,
       );
-      await dbAbgewiesen(
-        aendern(rolle, beleg.id, `retention_until = NULL`),
-        NIE_FRUEHER,
-        `${rolle}: NULL`,
-      );
-    }
-    expect((await stand(beleg.id)).retentionUntil).toEqual(STEUERFRIST_2019);
-    // Gleich und später: erlaubt (jede Rolle).
-    await expect(aendern('App-Rolle', beleg.id, `retention_until = '2030-01-01'`)).resolves.toBe(1);
-    await expect(aendern('Owner-Rolle', beleg.id, `retention_until = '2031-01-01'`)).resolves.toBe(
-      1,
-    );
-    await expect(aendern('Superuser', beleg.id, `retention_until = '2032-01-01'`)).resolves.toBe(1);
-    expect((await stand(beleg.id)).retentionUntil).toEqual(new Date('2032-01-01T00:00:00Z'));
-    // Gegenprobe: ohne Verweis bleibt das Ende frei.
-    const ohne = await dokument('GWG_EVIDENCE');
-    await expect(aendern('App-Rolle', ohne.id, `retention_until = NULL`)).resolves.toBe(1);
-  });
-
-  it('ein fehlendes Aufbewahrungsende ersetzt nur ein Ende ab der Steuerfrist', async () => {
-    const beleg = await gebundenerBeleg({ retentionUntil: null });
-    expect((await stand(beleg.id)).retentionUntil).toBeNull();
-    for (const rolle of ROLLEN) {
-      await dbAbgewiesen(
-        aendern(rolle, beleg.id, `retention_until = '2029-12-31 23:59:59'`),
-        VOR_STEUERFRIST,
-        rolle,
-      );
-    }
-    // NULL bleibt NULL (fail closed), ein Ende ab der Steuerfrist ist ein Anheben.
-    await expect(aendern('App-Rolle', beleg.id, `retention_until = NULL`)).resolves.toBe(1);
-    await expect(aendern('App-Rolle', beleg.id, `retention_until = '2030-01-01'`)).resolves.toBe(1);
-    expect((await stand(beleg.id)).retentionUntil).toEqual(STEUERFRIST_2019);
-  });
+      expect((await stand(beleg.id)).retentionUntil).toEqual(STEUERFRIST_2019);
+    },
+  );
 
   it('Verweise löscht keine Rolle; nur die Tenant-Kaskade und die kontrollierte Vernichtung', async () => {
     const beleg = await gebundenerBeleg();
@@ -424,7 +493,7 @@ describeWithDatabase('RT3D-K-01: Fristen gebundener GwG-Belege in der Datenbank'
         INSERT INTO document_version
           (id, document_id, version_no, storage_bucket, storage_key, sha256, size_bytes,
            scan_status, created_by_id)
-        VALUES (${version}::uuid, ${dok}::uuid, 1, 'general', ${`tenants/${kaskade}/${dok}.pdf`},
+        VALUES (${version}::uuid, ${dok}::uuid, 1, 'general', ${`tenants/${kaskade}/none/${dok}.pdf`},
                 ${Buffer.alloc(32, 0x5c)}, 812, 'CLEAN', ${staffId}::uuid)`;
       await tx.$executeRaw`
         INSERT INTO tcms_document_reference
@@ -437,48 +506,56 @@ describeWithDatabase('RT3D-K-01: Fristen gebundener GwG-Belege in der Datenbank'
     expect(await owner.tcmsDocumentReference.count({ where: { tenantId: kaskade } })).toBe(0);
   });
 
-  it('das Mandatsende hebt das Aufbewahrungsende auf die GwG-Frist; Zurücknehmen oder Vordatieren verkürzt nicht', async () => {
-    const laufend = await aktiverMandant('Laufend GmbH', null);
-    const beleg = await gebundenerBeleg({ clientId: laufend });
-    expect((await stand(beleg.id)).retentionUntil).toEqual(STEUERFRIST_2019);
-    // Nicht betroffen: allgemeiner Nachweis und GwG-Beleg ohne Verweis desselben Mandanten.
-    const allgemein = await dokument('GENERAL', { clientId: laufend });
-    await binden(allgemein);
-    const ohne = await dokument('GWG_EVIDENCE', { clientId: laufend });
-    const mandatsende = (wert: string | null) =>
-      als(
-        'App-Rolle',
-        (tx) =>
-          tx.$executeRaw`UPDATE client SET mandate_ended_at = ${wert}::timestamptz WHERE id = ${laufend}::uuid`,
+  it.each(HERKUNFT)(
+    '%s: das Mandatsende hebt das Aufbewahrungsende auf die GwG-Frist; Zurücknehmen oder Vordatieren verkürzt nicht',
+    async (herkunft) => {
+      const laufend = await aktiverMandant('Laufend GmbH', null);
+      const beleg = await gebundenerBeleg({ clientId: laufend }, herkunft);
+      expect((await stand(beleg.id)).retentionUntil).toEqual(STEUERFRIST_2019);
+      // Nicht betroffen: allgemeiner Nachweis und GwG-Beleg ohne Verweis desselben Mandanten.
+      const allgemein = await dokument('GENERAL', { clientId: laufend });
+      await binden(allgemein, herkunft);
+      const ohne = await dokument('GWG_EVIDENCE', { clientId: laufend });
+      const mandatsende = (wert: string | null) =>
+        als(
+          'App-Rolle',
+          (tx) =>
+            tx.$executeRaw`UPDATE client SET mandate_ended_at = ${wert}::timestamptz WHERE id = ${laufend}::uuid`,
+        );
+
+      // Mandatsende 15.3.2026 → GwG-Frist 1.1.2032 (später als die Steuerfrist 2030).
+      await mandatsende('2026-03-15T10:00:00Z');
+      expect((await stand(beleg.id)).retentionUntil).toEqual(new Date('2032-01-01T00:00:00Z'));
+      // Vordatiert, zurückgenommen und erneut früh gesetzt: bleibt.
+      await mandatsende('2015-01-01T00:00:00Z');
+      await mandatsende(null);
+      await mandatsende('2016-06-30T00:00:00Z');
+      expect((await stand(beleg.id)).retentionUntil).toEqual(new Date('2032-01-01T00:00:00Z'));
+      // Ein späteres Ende hebt weiter an; Jahreswechsel nach deutschem Kalender
+      // (31.12.2027 23:30 UTC ist in Deutschland schon 2028) → 1.1.2034.
+      await mandatsende('2027-12-31T23:30:00Z');
+      expect((await stand(beleg.id)).retentionUntil).toEqual(new Date('2034-01-01T00:00:00Z'));
+      for (const d of [allgemein, ohne]) {
+        expect((await stand(d.id)).retentionUntil).toEqual(new Date('2025-01-01T00:00:00Z'));
+      }
+    },
+  );
+
+  it.each(HERKUNFT)(
+    '%s: ein freigegebener Nachweis, der zum GwG-Beleg wird, bekommt die Steuerfrist',
+    async (herkunft) => {
+      const frei = await dokument('GENERAL');
+      await freigeben(await binden(frei, herkunft), herkunft);
+      await expect(aendern('App-Rolle', frei.id, `classification = 'GWG_EVIDENCE'`)).resolves.toBe(
+        1,
       );
-
-    // Mandatsende 15.3.2026 → GwG-Frist 1.1.2032 (später als die Steuerfrist 2030).
-    await mandatsende('2026-03-15T10:00:00Z');
-    expect((await stand(beleg.id)).retentionUntil).toEqual(new Date('2032-01-01T00:00:00Z'));
-    // Vordatiert, zurückgenommen und erneut früh gesetzt: bleibt.
-    await mandatsende('2015-01-01T00:00:00Z');
-    await mandatsende(null);
-    await mandatsende('2016-06-30T00:00:00Z');
-    expect((await stand(beleg.id)).retentionUntil).toEqual(new Date('2032-01-01T00:00:00Z'));
-    // Ein späteres Ende hebt weiter an; Jahreswechsel nach deutschem Kalender
-    // (31.12.2027 23:30 UTC ist in Deutschland schon 2028) → 1.1.2034.
-    await mandatsende('2027-12-31T23:30:00Z');
-    expect((await stand(beleg.id)).retentionUntil).toEqual(new Date('2034-01-01T00:00:00Z'));
-    for (const d of [allgemein, ohne]) {
-      expect((await stand(d.id)).retentionUntil).toEqual(new Date('2025-01-01T00:00:00Z'));
-    }
-  });
-
-  it('ein freigegebener Nachweis, der zum GwG-Beleg wird, bekommt die Steuerfrist', async () => {
-    const frei = await dokument('GENERAL');
-    await freigeben(await binden(frei));
-    await expect(aendern('App-Rolle', frei.id, `classification = 'GWG_EVIDENCE'`)).resolves.toBe(1);
-    expect((await stand(frei.id)).retentionUntil).toEqual(STEUERFRIST_2019);
-    // Ohne Verweis: unverändert.
-    const ohne = await dokument('GENERAL');
-    await aendern('App-Rolle', ohne.id, `classification = 'GWG_EVIDENCE'`);
-    expect((await stand(ohne.id)).retentionUntil).toEqual(new Date('2025-01-01T00:00:00Z'));
-  });
+      expect((await stand(frei.id)).retentionUntil).toEqual(STEUERFRIST_2019);
+      // Ohne Verweis: unverändert.
+      const ohne = await dokument('GENERAL');
+      await aendern('App-Rolle', ohne.id, `classification = 'GWG_EVIDENCE'`);
+      expect((await stand(ohne.id)).retentionUntil).toEqual(new Date('2025-01-01T00:00:00Z'));
+    },
+  );
 
   it('DOC-RETENTION-CLASS-001, TCMS-NACHWEIS-001: Berliner Anlagejahr und monotone Bestandskorrektur', async () => {
     const alt = new Date('2037-01-01T00:00:00Z');
@@ -528,33 +605,28 @@ describeWithDatabase('RT3D-K-01: Fristen gebundener GwG-Belege in der Datenbank'
     expect((await stand(beleg.id)).retentionUntil).toEqual(neu);
   });
 
-  it('der Datenschritt der Migration 20261021171000 hebt den Altbestand samt GwG-Frist an (idempotent)', async () => {
-    const migration = readFileSync(
-      new URL(
-        '../../prisma/migrations/20261021171000_tcms_gwg_evidence_retention_lock/migration.sql',
-        import.meta.url,
-      ),
-      'utf8',
-    );
-    const datenschritt = migration.slice(
-      migration.indexOf('DO $migration$'),
-      migration.lastIndexOf('$migration$;') + '$migration$;'.length,
-    );
-    expect(datenschritt).toMatch(/^DO \$migration\$[\s\S]+\$migration\$;$/);
-    // Mandatsende 2027 (Mandant ohne Trigger gesetzt, wie vor der Migration).
-    const spaet = await aktiverMandant('Spät GmbH', null);
-    const beleg = await dokument('GWG_EVIDENCE', { clientId: spaet });
-    await altbestandBinden(beleg);
-    const ohne = await dokument('GWG_EVIDENCE', { clientId: spaet });
-    await owner.$transaction(async (tx) => {
-      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
-      await tx.$executeRaw`UPDATE client SET mandate_ended_at = '2027-05-01T00:00:00Z' WHERE id = ${spaet}::uuid`;
-    });
-    await owner.$executeRawUnsafe(datenschritt);
-    await owner.$executeRawUnsafe(datenschritt);
-    expect((await stand(beleg.id)).retentionUntil).toEqual(new Date('2033-01-01T00:00:00Z'));
-    expect((await stand(ohne.id)).retentionUntil).toEqual(new Date('2025-01-01T00:00:00Z'));
-  });
+  it.each([
+    ['20261021171000_tcms_gwg_evidence_retention_lock', 'Tax-CMS'],
+    ['20261228150200_bindungswaechter_verborgene_zeilen', 'fibu'],
+  ] as const)(
+    'der Datenschritt der Migration %s hebt den Altbestand (%s) samt GwG-Frist an (idempotent)',
+    async (migration, herkunft) => {
+      const schritt = datenschritt(migration);
+      // Mandatsende 2027 (Mandant ohne Trigger gesetzt, wie vor der Migration).
+      const spaet = await aktiverMandant('Spät GmbH', null);
+      const beleg = await dokument('GWG_EVIDENCE', { clientId: spaet });
+      await altbestandBinden(beleg, herkunft);
+      const ohne = await dokument('GWG_EVIDENCE', { clientId: spaet });
+      await owner.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+        await tx.$executeRaw`UPDATE client SET mandate_ended_at = '2027-05-01T00:00:00Z' WHERE id = ${spaet}::uuid`;
+      });
+      await owner.$executeRawUnsafe(schritt);
+      await owner.$executeRawUnsafe(schritt);
+      expect((await stand(beleg.id)).retentionUntil).toEqual(new Date('2033-01-01T00:00:00Z'));
+      expect((await stand(ohne.id)).retentionUntil).toEqual(new Date('2025-01-01T00:00:00Z'));
+    },
+  );
 });
 
 describeWithDatabase('gwg_object_lock_extension (RT3D-K-01, nur für den Worker)', () => {

@@ -3,7 +3,7 @@
 // Dienstes (Demo-Daten). Einstieg tcmsKanzleiSeite (bestätigte
 // Mandantenliste), Mandantennamen und Berufsträger aus der kanzleikonsole,
 // Personennamen über tcmsNamenLesen; vertrauliche Feststellungen ohne Titel.
-// Ungeklärte Anlagen aus Portal-Meldungen (kk-tcms-s10nach) aus der
+// Ungeklärte Anlagen aus Portal-Meldungen aus der
 // kanzleikonsole, nur für die Mandanten der bestätigten Liste, je Mandant.
 // Fachkatalog: TCMS-DIENST-001
 import { screen, within } from '@testing-library/react';
@@ -98,7 +98,7 @@ describe('Arbeitskorb', () => {
     expect(container.textContent).toContain('Talwind (kk)');
     expect(container.textContent).not.toContain('Talwind Outdoor GmbH');
     const p153 = screen.getByRole('region', { name: '§-153-Würdigungen' });
-    // Der Titel steht richtungsisoliert in <bdi> (kk-tcms-qual): Abgleich auf die
+    // Der Titel steht richtungsisoliert in <bdi>: Abgleich auf die
     // ganze Bezeichnung statt auf einen einzelnen Textknoten.
     expect(
       within(p153).getAllByText((_, e) => /^F-2026-007 · Lager CZ/.test(e?.textContent ?? '')),
@@ -186,7 +186,7 @@ describe('Arbeitskorb', () => {
   });
 });
 
-// kk-tcms-qual (s9-Rest): Aufgaben, Titel und Mandantenanker des Dienstes isoliert.
+// Aufgaben, Titel und Mandantenanker des Dienstes isoliert.
 describe('Arbeitskorb – Richtungsisolation', () => {
   it.each([
     ['Anna', () => tcmsFixtures.arbeitskorbAnna()],
@@ -202,7 +202,7 @@ describe('Arbeitskorb – Richtungsisolation', () => {
   });
 });
 
-describe('Arbeitskorb – ungeklärte Anlagen aus Portal-Meldungen (kk-tcms-s10nach)', () => {
+describe('Arbeitskorb – ungeklärte Anlagen aus Portal-Meldungen', () => {
   const anlage = (mandantId: string, seit: string) => ({
     verknuepfungId: crypto.randomUUID(),
     mandantId,

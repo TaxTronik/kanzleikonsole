@@ -2,36 +2,30 @@
 
 import { z } from 'zod';
 import { headers } from 'next/headers';
-import {
-  commitPreparedBytes,
-  deleteObjectVersion,
-  MAX_UPLOAD_BYTES,
-  prepareBytesCommitWithTier,
-  type CommitDocumentResult,
-  type PreparedBytesCommit,
-} from '@taxtronik/storage';
+import { MAX_UPLOAD_BYTES } from '@taxtronik/storage';
+import { withGwgInviteContext } from '@taxtronik/db/tenant-context';
+import { ANMELDEGRENZEN } from '@/lib/anfragegrenzen';
+import { requireProzess } from '@/lib/prozess';
+import { uploadFailureCause } from '@/server/documents/journaled-upload';
+import { runPortalUpload } from '@/server/documents/portal-upload';
 import { readUploadFile } from '@/server/documents/upload-file';
 import { requiredCountryIso } from '@/server/actions/country-iso';
-import { parseActionInput, type ValidationFailure } from '@/server/actions/form-data';
-import { evidenceService } from '@/server/container';
-import { withSystemContext, type TxClient } from '@taxtronik/db';
 import {
-  createPendingDocumentWithVersion,
-  finalizePendingDocumentVersion,
-} from '@/server/documents/upload-helpers';
+  formularPasst,
+  parseActionInput,
+  type ValidationFailure,
+} from '@/server/actions/form-data';
 import { ActionError, toActionError } from '@/server/auth/rbac';
 import {
-  expireOpenInviteIfDue,
   GENERIC_TOKEN_ERROR,
   hashInviteToken,
-  prismaOwner,
+  loadGuestInviteTx,
+  type GuestInvite,
 } from '@/server/gwg-onboarding/service';
 import { checkRateLimit, checkIpOrGlobalLimit, getClientIp } from '@/server/rate-limit';
 import {
   IdentitySourceStorageError,
   identityViewsNeedPageCheck,
-  loadIdentitySourcesForPageCheckTx,
-  loadIdentitySourceTx,
   NO_IDENTITY_PDF_PAGE_COUNTS,
   prepareIdentityPdfPageCounts,
   readIdentitySourceBytes,
@@ -50,7 +44,6 @@ import { postalCodeError } from '@/server/clients/master-data';
 import { onboardingInputProblems } from '@/server/gwg-onboarding/wizard-validation';
 import { PortalConsentSelectionsSchema } from '@/server/privacy/consent';
 import { CONSENT_DISPLAY_CHANGED_MESSAGE } from '@/server/privacy/consent-display';
-import { revalidateOpenGwgInviteRevisionTx } from '@/server/gwg-onboarding/invite-lifecycle';
 import { GwgOnboardingOwnerSchema } from '@/server/gwg-onboarding/owner-submission';
 import { GwgOnboardingLegalEntityDeclarationSchema } from '@/server/gwg-onboarding/legal-entity-submission';
 import {
@@ -65,21 +58,21 @@ import {
   saveOnboardingDraftTx,
 } from '@/server/gwg-onboarding/draft';
 import {
-  FINALIZED_INVITE_UPLOAD,
-  FINALIZED_INVITE_UPLOAD_IDS,
-  inviteUploadIds,
-} from '@/server/gwg-onboarding/invite-uploads';
+  createGuestUploadTx,
+  discardGuestUploadTx,
+  loadGuestIdentitySourceTx,
+  loadGuestSourcesForPageCheckTx,
+} from '@/server/gwg-onboarding/guest-files';
 import {
+  assertSubmitted,
+  BoundInviteDraftChangedError,
+  InviteSupersededError,
+  OnboardingDraftConflictError,
   OnboardingIdentitySetConflictError,
   onboardingIdentityViewSelections,
-} from '@/server/gwg-onboarding/identity-persistence';
-import {
-  BoundInviteDraftChangedError,
-  OnboardingDraftConflictError,
-  runOnboardingSubmissionTransactionTx,
+  submitOnboardingTx,
+  type OnboardingSubmission,
 } from '@/server/gwg-onboarding/submission-transaction';
-import { compensateFailedInviteUpload } from '@/server/gwg-onboarding/upload-compensation';
-import { ensureGwgPersonFolderTx, ensureGwgRootFolderTx } from '@/server/gwg/document-folders';
 
 // M4: GwG-Uploads sind enger gecappt als der globale MAX_UPLOAD_BYTES (25 MiB).
 // Ausweis-Scans sind typischerweise ≤5 MB; 10 MB ist großzügig für hochauflösende
@@ -114,8 +107,13 @@ function logIdentitySourceStorageError(error: IdentitySourceStorageError, action
   );
 }
 
+/** So lange wartet ein Upload auf die Prüfung des Workers; danach gilt er als angenommen. */
+const SCAN_WAIT_MS = 8_000;
+const SCAN_POLL_MS = 500;
+const SCAN_RUNNING =
+  'Die Virenprüfung einer Datei läuft noch. Bitte versuchen Sie es in einer Minute erneut.';
+
 class InviteUploadStateChangedError extends Error {}
-class InviteSupersededError extends Error {}
 class OnboardingDocumentDiscardError extends Error {}
 
 /** S-5: ein Fehler für alle nicht nutzbaren Token-Zustände (kein Lifecycle-Orakel). */
@@ -130,7 +128,7 @@ class InviteUnavailableError extends ActionError {
 // Befund 6: Fehler-Mapping für diesen anonymen (Token-)Endpoint. Rohe Prisma-/
 // Storage-Meldungen dürfen nicht an Unauthentifizierte durchgereicht werden.
 // Bekannte fachliche Fehler → verständliche deutsche Meldung; alles andere
-// läuft durch das zentrale toActionError, das Virenscan-, Größen-, Speicher- und
+// läuft durch das zentrale toActionError, das Größen-, Speicher- und
 // Datenbankfehler über Fehlerklasse bzw. SQLSTATE einordnet (generische Meldung
 // + strukturiertes Server-Log, F-03).
 // ----------------------------------------------------------------------------
@@ -211,38 +209,19 @@ function logInviteLoadFailure(
   );
 }
 
-/** Abgelöste Nachweise gehören nicht mehr zum Formular des Mandanten. */
-const CURRENT_CHECK_DOCUMENT_IDS = {
-  where: { supersededAt: null },
-  select: { documentId: true },
-} as const;
-
-async function loadInviteForWrite(rawToken: string) {
-  const tokenHash = hashInviteToken(rawToken);
-  const inv = await prismaOwner.gwgOnboardingInvite.findFirst({
-    where: { tokenHash },
-    include: {
-      client: true,
-      gwgCheck: {
-        select: { idDocuments: CURRENT_CHECK_DOCUMENT_IDS },
-      },
-      // D-08: Uploads der Einladung allein über document.gwg_onboarding_invite_id.
-      uploadedDocuments: FINALIZED_INVITE_UPLOAD_IDS,
-    },
-  });
-  if (!inv) throw new InviteUnavailableError();
-  if (inv.status === 'CANCELLED' || inv.status === 'EXPIRED') {
-    throw new InviteUnavailableError();
-  }
-  if (inv.status === 'SUBMITTED') {
-    throw new InviteUnavailableError();
-  }
-  const now = new Date();
-  if (inv.expiresAt.getTime() <= now.getTime()) {
-    await expireOpenInviteIfDue(inv.id, now);
-    throw new InviteUnavailableError();
-  }
-  return inv;
+/**
+ * Offene Einladung zum Token. Die Einreichung prüft den gebundenen Stand erst selbst, damit ein
+ * veralteter Link dort seine eigene Meldung behält.
+ */
+async function loadInviteForWrite(
+  tokenHash: string,
+  { checkBinding = true } = {},
+): Promise<GuestInvite> {
+  const invite = await withGwgInviteContext(tokenHash, (tx) =>
+    loadGuestInviteTx(tx, { checkBinding }),
+  );
+  if (!invite) throw new InviteUnavailableError();
+  return invite;
 }
 
 // ----------------------------------------------------------------------------
@@ -269,9 +248,15 @@ export async function uploadIdImageAction(
   },
   upload: FormData,
 ): Promise<ActionResult> {
-  const entry = upload?.get('file');
+  requireProzess('portal');
+  const entry =
+    upload instanceof FormData && formularPasst(upload, ANMELDEGRENZEN) ? upload.get('file') : null;
+  // Ohne Anmeldung aufrufbar, `input` ist ungeprüft: `...input` legte für jedes Zeichen eines
+  // langen Texts eine Eigenschaft an und hielt den Prozess eine Sekunde an.
   const parsed = parseActionInput(UploadSchema, {
-    ...input,
+    token: input?.token,
+    kind: input?.kind,
+    personName: input?.personName,
     fileName: entry instanceof File ? entry.name : undefined,
     mimeType: entry instanceof File ? entry.type || 'application/octet-stream' : undefined,
   });
@@ -283,7 +268,7 @@ export async function uploadIdImageAction(
   }
   const { token, fileName, mimeType, kind, personName } = parsed.data;
 
-  // H2: Rate-Limit gegen Sättigung von Storage + ClamAV-Backend. Pro IP
+  // H2: Rate-Limit gegen Sättigung von Storage + Virenprüfung. Pro IP
   // und pro Token getrennt — ein böser Token-Inhaber soll andere Mandanten
   // nicht ausbremsen können, eine bösartige IP nicht mehrere Tokens parallel
   // missbrauchen. 20 Uploads pro 10 Min ist großzügig für ein Onboarding
@@ -296,7 +281,8 @@ export async function uploadIdImageAction(
       error: `Zu viele Uploads. Bitte ${Math.ceil(ipRl.retryAfter / 60)} Min. warten.`,
     };
   }
-  const tokenRl = await checkRateLimit(`gwg-upload-token:${hashInviteToken(token).slice(0, 16)}`, {
+  const tokenHash = hashInviteToken(token);
+  const tokenRl = await checkRateLimit(`gwg-upload-token:${tokenHash.slice(0, 16)}`, {
     max: 20,
     windowSec: 600,
   });
@@ -307,26 +293,15 @@ export async function uploadIdImageAction(
     };
   }
 
-  let invite: Awaited<ReturnType<typeof loadInviteForWrite>>;
+  let invite: GuestInvite;
   try {
-    invite = await loadInviteForWrite(token);
+    invite = await loadInviteForWrite(tokenHash);
   } catch (e) {
     // Der anonyme Token-Pfad darf weder Lifecycle-Zustände noch rohe
     // Datenbankfehler unterscheiden lassen.
     logInviteLoadFailure('upload', e);
     return { ok: false, error: GENERIC_TOKEN_ERROR };
   }
-  const tokenHash = hashInviteToken(token);
-  const revisionCurrent = await withSystemContext(invite.tenantId, (tx) =>
-    revalidateOpenGwgInviteRevisionTx(tx, {
-      inviteId: invite.id,
-      tenantId: invite.tenantId,
-      clientId: invite.clientId,
-      tokenHash,
-      now: new Date(),
-    }),
-  );
-  if (!revisionCurrent) return { ok: false, error: GENERIC_TOKEN_ERROR };
 
   const read = await readUploadFile(upload, 'file', 'gwgOnboardingFile');
   if (!read.ok) return { ok: false, error: read.error };
@@ -342,147 +317,51 @@ export async function uploadIdImageAction(
   // Eigene GwG-Klassifikation: reguläre Aufbewahrung fünf Jahre nach § 8 Abs. 4
   // GwG; ausdrücklich nicht pauschal als GoBD-Beleg/10-Jahres-Objekt behandeln.
   const classification = 'GWG_EVIDENCE';
-
-  let documentId: string;
-  let prepared: PreparedBytesCommit | null = null;
-  let pendingDocumentId: string | null = null;
-  let pendingVersionId: string | null = null;
-  let stored: CommitDocumentResult | null = null;
-  // Trennt einen sicher innerhalb des TX-Callbacks aufgetretenen Fehler von
-  // einem verlorenen COMMIT-ACK. Im zweiten Fall darf ein nachfolgender
-  // PENDING-Read niemals als Rollback-Beweis missverstanden werden.
-  let finalizationCallbackCompleted = false;
+  let pdfPageCount: number | null = null;
   try {
-    prepared = await prepareBytesCommitWithTier({
-      fileData,
-      tier: 'GWG',
-      classification,
+    const { documentId, versionId } = await runPortalUpload({
       tenantId: invite.tenantId,
+      runTx: (fn) => withGwgInviteContext(tokenHash, fn),
+      // Die offene Einladung ist oben geprüft; app.gwg_guest_upload prüft sie unter der Sperre.
+      check: async () => undefined,
+      readBytes: async () => fileData,
+      storage: { tier: 'GWG', classification },
+      // P-13: PDF-Seitenzahl einmalig beim Upload aus genau diesen Bytes
+      // (Lesedienst); die spätere Ausschnittsprüfung liest sie nur.
+      afterPrepare: async ({ bytes }) => {
+        pdfPageCount = await identityPdfPageCountForUpload({ classification, mimeType, bytes });
+      },
+      eintragen: async (tx, { prepared }) => {
+        const upload = await createGuestUploadTx(tx, {
+          fileName,
+          mimeType: prepared.detectedMime ?? mimeType,
+          reportedMimeType: mimeType,
+          kind,
+          personName: (kind === 'ID_DOCUMENT' && personName?.trim()) || null,
+          prepared,
+          pdfPageCount,
+        });
+        if (!upload) throw new InviteUploadStateChangedError();
+        return upload;
+      },
     });
-    // P-13: PDF-Seitenzahl einmalig nach dem Virenscan aus genau diesen Bytes
-    // (Lesedienst); die spätere Ausschnittsprüfung liest sie nur.
-    const pdfPageCount = await identityPdfPageCountForUpload({
-      classification,
-      mimeType,
-      bytes: fileData,
-    });
-
-    // Der feste Bucket/Key und Hash werden vor dem ersten S3-PUT dauerhaft
-    // journalisiert. Auch ein Prozessabbruch nach dem PUT hinterlässt damit
-    // niemals unauffindbare geschützte GwG-Bytes im Object Store.
-    const pending = await withSystemContext(invite.tenantId, async (tx) => {
-      const inviteStillOpen = await revalidateOpenGwgInviteRevisionTx(tx, {
-        inviteId: invite.id,
-        tenantId: invite.tenantId,
-        clientId: invite.clientId,
-        tokenHash,
-        now: new Date(),
-      });
-      if (!inviteStillOpen) throw new InviteUploadStateChangedError();
-      const gwgFolderId = await ensureGwgRootFolderTx(tx, {
-        tenantId: invite.tenantId,
-        clientId: invite.clientId,
-        createdByStaff: invite.createdByStaff,
-      });
-      const targetFolderId =
-        kind === 'ID_DOCUMENT' && personName?.trim()
-          ? await ensureGwgPersonFolderTx(tx, {
-              tenantId: invite.tenantId,
-              clientId: invite.clientId,
-              rootFolderId: gwgFolderId,
-              personName,
-              createdByStaff: invite.createdByStaff,
-            })
-          : gwgFolderId;
-      return createPendingDocumentWithVersion(tx, {
-        documentData: {
-          tenantId: invite.tenantId,
-          clientId: invite.clientId,
-          title: fileName,
-          classification,
-          gwgOnboardingInviteId: invite.id,
-          folderId: targetFolderId,
-          mimeType: prepared!.detectedMime ?? mimeType,
-        },
-        prepared: prepared!,
-        createdById: invite.createdByStaff,
-        pdfPageCount,
-      });
-    });
-    pendingDocumentId = pending.document.id;
-    pendingVersionId = pending.version.id;
-
-    stored = await commitPreparedBytes({ fileData, prepared });
-
-    // Finalisierung, Audit und Invite-Zuordnung werden gemeinsam committed.
-    documentId = await withSystemContext(invite.tenantId, async (tx) => {
-      const inviteStillOpen = await revalidateOpenGwgInviteRevisionTx(tx, {
-        inviteId: invite.id,
-        tenantId: invite.tenantId,
-        clientId: invite.clientId,
-        tokenHash,
-        now: new Date(),
-      });
-      if (!inviteStillOpen) throw new InviteUploadStateChangedError();
-
-      await finalizePendingDocumentVersion(tx, {
-        documentId: pendingDocumentId!,
-        versionId: pendingVersionId!,
-        commit: stored!,
-      });
-      await evidenceService.record(tx, {
-        tenantId: invite.tenantId,
-        actorType: 'CLIENT_CONTACT',
-        actorId: null,
-        action: kind === 'ID_DOCUMENT' ? 'gwg.onboarding.upload.id' : 'gwg.onboarding.upload.extra',
-        resourceType: 'document',
-        resourceId: pendingDocumentId!,
-        after: { fileName, mimeType, inviteId: invite.id, kind },
-      });
-      // Finalisierte Version und Einladungsstatus werden zusammen committed,
-      // waehrend der Invite bis zum Transaktionsende FOR UPDATE gesperrt bleibt.
-      // Ein Submit sieht damit entweder den kompletten Upload oder wartet und
-      // laeuft danach. Die Zuordnung steht im Fremdschluessel des Dokuments
-      // (D-08); uploaded_document_ids wird nicht mehr gelesen und nur fuer einen
-      // App-Rollback auf das vorige Release weiter gepflegt.
-      await tx.$executeRaw`
-        UPDATE gwg_onboarding_invite
-        SET uploaded_document_ids = uploaded_document_ids || ${JSON.stringify([pendingDocumentId])}::jsonb,
-            status = CASE
-              WHEN status = 'PENDING'::gwg_invite_status THEN 'STARTED'::gwg_invite_status
-              ELSE status
-            END
-        WHERE id = ${invite.id}::uuid
-      `;
-      finalizationCallbackCompleted = true;
-      return pendingDocumentId!;
-    });
-  } catch (e) {
-    // Ein Fehler beim COMMIT-ACK der finalen DB-Transaktion ist mehrdeutig: Die
-    // Version kann bereits mitsamt Audit und Invite-Zuordnung committed sein.
-    // Datei und leerer Dokumentsatz verschwinden deshalb nur nach einem
-    // eindeutigen Nachlesen (DOC-UPLOAD-JOURNAL-001).
-    if (prepared && pendingDocumentId && pendingVersionId) {
-      const outcome = await compensateFailedInviteUpload({
-        invite,
-        pendingDocumentId,
-        pendingVersionId,
-        prepared,
-        stored,
-        finalizationCallbackCompleted,
-        error: e,
-      });
-      if (outcome === 'COMMITTED') {
-        return { ok: true, documentId: pendingDocumentId, versionId: pendingVersionId };
-      }
+    if ((await waitForGuestScan(tokenHash, documentId)) === 'rejected') {
+      await withGwgInviteContext(tokenHash, (tx) => discardGuestUploadTx(tx, documentId));
+      return {
+        ok: false,
+        error:
+          'Die Virenprüfung hat die Datei nicht freigegeben. Bitte laden Sie sie erneut hoch oder wählen Sie eine andere.',
+      };
     }
+    return { ok: true, documentId, versionId };
+  } catch (e) {
     // Befund 6: kein Durchreichen roher Prisma-/Storage-Meldungen an Anonyme.
-    const err = e as Error;
+    const err = uploadFailureCause(e) as Error;
     log.error(
       {
         component: 'gwg-onboarding-upload',
         kind,
-        inviteId: invite.id,
+        inviteId: invite.inviteId,
         tenantId: invite.tenantId,
         clientId: invite.clientId,
         mimeType,
@@ -493,10 +372,28 @@ export async function uploadIdImageAction(
       },
       'GwG onboarding upload failed',
     );
-    return toAnonymousActionError(e);
+    return toAnonymousActionError(err);
   }
+}
 
-  return { ok: true, documentId, versionId: pendingVersionId! };
+/**
+ * Die Vorschau des Ausweises braucht die geprüfte Datei; meist ist der Worker in ein, zwei
+ * Sekunden fertig. Läuft die Prüfung länger, macht der Mandant weiter; die Einreichung verlangt
+ * ihr Ergebnis.
+ */
+async function waitForGuestScan(
+  tokenHash: string,
+  documentId: string,
+): Promise<'done' | 'running' | 'rejected'> {
+  for (let waited = 0; waited < SCAN_WAIT_MS; waited += SCAN_POLL_MS) {
+    await new Promise((resolve) => setTimeout(resolve, SCAN_POLL_MS));
+    const invite = await withGwgInviteContext(tokenHash, (tx) =>
+      loadGuestInviteTx(tx, { checkBinding: false }),
+    );
+    if (!invite || invite.documentIds.includes(documentId)) return 'done';
+    if (!invite.pendingDocumentIds.includes(documentId)) return 'rejected';
+  }
+  return 'running';
 }
 
 /** GWG-SELF-ONBOARDING-001: only sources bound to this still-current invite. */
@@ -506,6 +403,7 @@ export async function loadOnboardingIdentitySourceAction(input: {
 }): Promise<
   { ok: true; base64: string; mimeType: string; versionId: string } | { ok: false; error: string }
 > {
+  requireProzess('portal');
   const parsed = z
     .object({ token: z.string().min(10).max(500), documentId: z.string().uuid() })
     .safeParse(input);
@@ -522,52 +420,17 @@ export async function loadOnboardingIdentitySourceAction(input: {
   });
   if (!limit.ok) return { ok: false, error: 'Zu viele Abrufe. Bitte später erneut versuchen.' };
   try {
-    const invite = await loadInviteForWrite(parsed.data.token);
     // Berechtigung, Quelle und Protokoll in einer kurzen Transaktion; die Datei
     // wird erst danach gelesen, damit ein langsamer Speicher weder die
     // GwG-Sperre noch eine Datenbankverbindung hält.
-    const source = await withSystemContext(invite.tenantId, async (tx) => {
-      if (
-        !(await revalidateOpenGwgInviteRevisionTx(tx, {
-          tenantId: invite.tenantId,
-          clientId: invite.clientId,
-          inviteId: invite.id,
-          tokenHash,
-          now: new Date(),
-        }))
-      )
-        return null;
-      const current = await tx.gwgOnboardingInvite.findFirst({
-        where: { id: invite.id, tenantId: invite.tenantId, tokenHash },
-        select: {
-          uploadedDocuments: FINALIZED_INVITE_UPLOAD_IDS,
-          gwgCheck: { select: { idDocuments: CURRENT_CHECK_DOCUMENT_IDS } },
-        },
-      });
-      const allowed = new Set([
-        ...inviteUploadIds(current),
-        ...(current?.gwgCheck?.idDocuments.flatMap((entry) =>
-          entry.documentId ? [entry.documentId] : [],
-        ) ?? []),
-      ]);
-      if (!allowed.has(parsed.data.documentId)) return null;
-      const found = await loadIdentitySourceTx(tx, {
-        tenantId: invite.tenantId,
-        clientId: invite.clientId,
-        documentId: parsed.data.documentId,
-      });
-      if (!found) return null;
-      await evidenceService.record(tx, {
-        tenantId: invite.tenantId,
-        actorType: 'CLIENT_CONTACT',
-        actorId: null,
-        action: 'gwg.identity.source.view',
-        resourceType: 'document',
-        resourceId: found.documentId,
-        after: { clientId: invite.clientId, inviteId: invite.id, versionId: found.version.id },
-      });
-      return found;
+    const { documentId } = parsed.data;
+    const source = await withGwgInviteContext(tokenHash, async (tx) => {
+      const invite = await loadGuestInviteTx(tx, { checkBinding: false });
+      if (!invite) throw new InviteUnavailableError();
+      if (invite.pendingDocumentIds.includes(documentId)) return 'running';
+      return loadGuestIdentitySourceTx(tx, { documentId, view: true });
     });
+    if (source === 'running') return { ok: false, error: SCAN_RUNNING };
     if (!source) return { ok: false, error: GENERIC_TOKEN_ERROR };
     const bytes = await readIdentitySourceBytes(source);
     return {
@@ -610,106 +473,6 @@ const DiscardUploadSchema = z.object({
   documentId: z.string().uuid(),
 });
 
-interface DiscardableDocumentVersion {
-  title: string;
-  storageBucket: string;
-  storageKey: string;
-  storageVersionId: string;
-}
-
-async function discardOpenInviteDocumentTx(
-  tx: TxClient,
-  input: {
-    invite: Awaited<ReturnType<typeof loadInviteForWrite>>;
-    tokenHash: string;
-    documentId: string;
-    deleteStoredObject: boolean;
-    onStoredObjectDeleted?: () => void;
-  },
-): Promise<'DISCARDED' | 'ALREADY_DISCARDED'> {
-  const { invite, tokenHash, documentId } = input;
-  const inviteStillOpen = await revalidateOpenGwgInviteRevisionTx(tx, {
-    inviteId: invite.id,
-    tenantId: invite.tenantId,
-    clientId: invite.clientId,
-    tokenHash,
-    now: new Date(),
-  });
-  if (!inviteStillOpen) throw new InviteUploadStateChangedError();
-
-  const versions = await tx.$queryRaw<DiscardableDocumentVersion[]>`
-    SELECT d.title,
-           dv.storage_bucket AS "storageBucket",
-           dv.storage_key AS "storageKey",
-           dv.storage_version_id AS "storageVersionId"
-      FROM document d
-      JOIN document_version dv ON dv.document_id = d.id
-     WHERE d.id = ${documentId}::uuid
-       AND d.tenant_id = ${invite.tenantId}::uuid
-       AND d.client_id = ${invite.clientId}::uuid
-       AND d.gwg_onboarding_invite_id = ${invite.id}::uuid
-       AND d.classification = 'GWG_EVIDENCE'
-       AND d.deleted_at IS NULL
-       AND d.gwg_destruction_requested_at IS NULL
-       AND d.gwg_destroyed_at IS NULL
-       AND dv.immutable = TRUE
-       AND dv.scan_status = 'CLEAN'
-       AND dv.storage_version_id IS NOT NULL
-       AND btrim(dv.storage_version_id) <> ''
-       AND NOT EXISTS (
-         SELECT 1 FROM gwg_id_document gid WHERE gid.document_id = d.id
-       )
-     ORDER BY dv.version_no
-     FOR UPDATE OF d, dv
-  `;
-
-  if (versions.length === 0) {
-    // Ein verworfener Upload hat keine Dokumentzeile mehr. Besteht der
-    // finalisierte Upload dieser Einladung noch, ist er nicht verwerfbar.
-    const stillUploaded = await tx.document.count({
-      where: {
-        id: documentId,
-        tenantId: invite.tenantId,
-        clientId: invite.clientId,
-        gwgOnboardingInviteId: invite.id,
-        ...FINALIZED_INVITE_UPLOAD,
-      },
-    });
-    if (stillUploaded === 0) return 'ALREADY_DISCARDED';
-    throw new OnboardingDocumentDiscardError();
-  }
-  if (versions.length !== 1) throw new OnboardingDocumentDiscardError();
-
-  const version = versions[0];
-  if (!version) throw new OnboardingDocumentDiscardError();
-  if (input.deleteStoredObject) {
-    await deleteObjectVersion(version.storageBucket, version.storageKey, version.storageVersionId, {
-      bypassGovernanceRetention: true,
-    });
-    input.onStoredObjectDeleted?.();
-  }
-
-  const discarded = await tx.$queryRaw<Array<{ discarded: number }>>`
-    SELECT app.discard_open_gwg_onboarding_document(
-      ${invite.id}::uuid,
-      ${documentId}::uuid
-    ) AS discarded
-  `;
-  if (discarded[0]?.discarded !== 1) throw new OnboardingDocumentDiscardError();
-
-  await evidenceService.record(tx, {
-    tenantId: invite.tenantId,
-    actorType: 'CLIENT_CONTACT',
-    actorId: null,
-    action: 'gwg.onboarding.upload.discard',
-    resourceType: 'document',
-    resourceId: documentId,
-    before: { title: version.title, inviteId: invite.id },
-    after: { discarded: true },
-  });
-  return 'DISCARDED';
-}
-
 // ----------------------------------------------------------------------------
 // Zwischenstand (GWG-SELF-ONBOARDING-001): laufendes Speichern des Wizards
 // ----------------------------------------------------------------------------
@@ -735,6 +498,7 @@ export type SaveOnboardingDraftActionResult =
 export async function saveOnboardingDraftAction(
   input: z.input<typeof SaveDraftSchema>,
 ): Promise<SaveOnboardingDraftActionResult> {
+  requireProzess('portal');
   const parsed = parseActionInput(SaveDraftSchema, input);
   if (!parsed.ok) return parsed;
   const { token, revision, payload } = parsed.data;
@@ -742,7 +506,8 @@ export async function saveOnboardingDraftAction(
   // Autosave speichert oft; großzügig, aber gegen Skripte gedeckelt.
   const ip = getClientIp(await headers());
   const ipRl = await checkIpOrGlobalLimit('gwg-draft-ip', ip, { max: 600, windowSec: 600 });
-  const tokenRl = await checkRateLimit(`gwg-draft-token:${hashInviteToken(token).slice(0, 16)}`, {
+  const tokenHash = hashInviteToken(token);
+  const tokenRl = await checkRateLimit(`gwg-draft-token:${tokenHash.slice(0, 16)}`, {
     max: 300,
     windowSec: 600,
   });
@@ -750,9 +515,9 @@ export async function saveOnboardingDraftAction(
     return { ok: false, error: 'Zu viele Speicherversuche. Bitte kurz warten.' };
   }
 
-  let invite: Awaited<ReturnType<typeof loadInviteForWrite>>;
+  let invite: GuestInvite;
   try {
-    invite = await loadInviteForWrite(token);
+    invite = await loadInviteForWrite(tokenHash);
   } catch (e) {
     logInviteLoadFailure('draft', e);
     return e instanceof InviteUnavailableError
@@ -762,29 +527,15 @@ export async function saveOnboardingDraftAction(
   try {
     // Dieselbe Sperre wie Upload und Einreichung: Ein Zwischenstand entsteht nie
     // neben oder nach einer Einreichung, die ihn gerade löscht.
-    return await withSystemContext(invite.tenantId, async (tx) => {
-      const inviteStillOpen = await revalidateOpenGwgInviteRevisionTx(tx, {
-        inviteId: invite.id,
-        tenantId: invite.tenantId,
-        clientId: invite.clientId,
-        tokenHash: hashInviteToken(token),
-        now: new Date(),
-      });
-      if (!inviteStillOpen) {
-        return { ok: false, unavailable: true, error: GENERIC_TOKEN_ERROR } as const;
-      }
-      return saveOnboardingDraftTx(tx, {
-        inviteId: invite.id,
-        tenantId: invite.tenantId,
-        expectedRevision: revision,
-        payload,
-      });
-    });
+    const saved = await withGwgInviteContext(tokenHash, (tx) =>
+      saveOnboardingDraftTx(tx, { expectedRevision: revision, payload }),
+    );
+    return saved ?? { ok: false, unavailable: true, error: GENERIC_TOKEN_ERROR };
   } catch (error) {
     log.error(
       {
         component: 'gwg-onboarding-draft',
-        inviteId: invite.id,
+        inviteId: invite.inviteId,
         tenantId: invite.tenantId,
         err: (error as Error).message,
       },
@@ -798,11 +549,13 @@ export async function discardOnboardingUploadAction(input: {
   token: string;
   documentId: string;
 }): Promise<ActionResult> {
+  requireProzess('portal');
   const parsed = DiscardUploadSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
   const { token, documentId } = parsed.data;
 
-  const tokenRl = await checkRateLimit(`gwg-discard-token:${hashInviteToken(token).slice(0, 16)}`, {
+  const tokenHash = hashInviteToken(token);
+  const tokenRl = await checkRateLimit(`gwg-discard-token:${tokenHash.slice(0, 16)}`, {
     max: 40,
     windowSec: 600,
   });
@@ -810,63 +563,25 @@ export async function discardOnboardingUploadAction(input: {
     return { ok: false, error: 'Zu viele Löschversuche. Bitte kurz warten.' };
   }
 
-  let invite: Awaited<ReturnType<typeof loadInviteForWrite>>;
+  let invite: GuestInvite;
   try {
-    invite = await loadInviteForWrite(token);
+    invite = await loadInviteForWrite(tokenHash);
   } catch (e) {
     logInviteLoadFailure('discard', e);
     return { ok: false, error: GENERIC_TOKEN_ERROR };
   }
-  const tokenHash = hashInviteToken(token);
-  let storedObjectDeleted = false;
   try {
-    const result = await withSystemContext(invite.tenantId, async (tx) => {
-      const outcome = await discardOpenInviteDocumentTx(tx, {
-        invite,
-        tokenHash,
-        documentId,
-        deleteStoredObject: true,
-        onStoredObjectDeleted: () => {
-          storedObjectDeleted = true;
-        },
-      });
-      return outcome;
-    });
-    void result;
+    const outcome = await withGwgInviteContext(tokenHash, (tx) =>
+      discardGuestUploadTx(tx, documentId),
+    );
+    if (outcome === 'CLOSED') throw new InviteUploadStateChangedError();
+    if (outcome === 'BLOCKED') throw new OnboardingDocumentDiscardError();
     return { ok: true };
   } catch (error) {
-    // Nach einem erfolgreichen Object-Store-Delete kann die DB-Antwort
-    // mehrdeutig sein. Ein zweiter, idempotenter Lauf ohne erneutes S3-Delete
-    // bringt Invite-Liste, Audit und DB-Zeilen wieder in einen konsistenten
-    // Zustand, oder erkennt einen bereits vollständig committeden Erstlauf.
-    if (storedObjectDeleted) {
-      try {
-        await withSystemContext(invite.tenantId, (tx) =>
-          discardOpenInviteDocumentTx(tx, {
-            invite,
-            tokenHash,
-            documentId,
-            deleteStoredObject: false,
-          }),
-        );
-        return { ok: true };
-      } catch (recoveryError) {
-        log.error(
-          {
-            component: 'gwg-onboarding-discard',
-            inviteId: invite.id,
-            tenantId: invite.tenantId,
-            documentId,
-            recoveryErr: (recoveryError as Error).message,
-          },
-          'GwG onboarding discard reconciliation failed',
-        );
-      }
-    }
     log.error(
       {
         component: 'gwg-onboarding-discard',
-        inviteId: invite.id,
+        inviteId: invite.inviteId,
         tenantId: invite.tenantId,
         documentId,
         err: (error as Error).message,
@@ -925,70 +640,42 @@ const SubmitSchema = z.object({
   }),
 });
 
-type SubmittedInput = z.infer<typeof SubmitSchema>;
-
 /**
  * P-13: PDF-Seitenzahlen von Ausweisquellen ohne gespeicherten Upload-Wert
- * (Altbestand) vor der Einreichungstransaktion ermitteln. Der Preflight hat
- * die Dateien bereits auf Uploads dieser Einladung und Belege des gebundenen
- * Checks beschränkt; gelesen wird nur im Mandantenscope der Einladung.
+ * (Altbestand) vor der Einreichungstransaktion ermitteln. Die Datenbank gibt
+ * nur Uploads dieser Einladung und Belege des gebundenen Checks heraus.
  */
 async function prepareOnboardingIdentityPageCounts(
-  invite: { tenantId: string; clientId: string },
-  owners: SubmittedInput['owners'],
-  representatives: SubmittedInput['representatives'],
+  tokenHash: string,
+  submission: Pick<OnboardingSubmission, 'owners' | 'representatives'>,
 ): Promise<IdentityPdfPageCounts> {
-  const selections = onboardingIdentityViewSelections([
-    ...owners.map((owner) => ({
-      documentIds: [owner.idFrontDocumentId, owner.idBackDocumentId] as const,
-      viewports: [owner.idFrontViewport, owner.idBackViewport] as const,
-    })),
-    ...representatives.flatMap((representative) =>
-      !representative.linkedOwnerLocalId &&
-      representative.idFrontDocumentId &&
-      representative.idBackDocumentId
-        ? [
-            {
-              documentIds: [
-                representative.idFrontDocumentId,
-                representative.idBackDocumentId,
-              ] as const,
-              viewports: [representative.idFrontViewport, representative.idBackViewport] as const,
-            },
-          ]
-        : [],
-    ),
-  ]);
+  const selections = onboardingIdentityViewSelections(submission);
   if (!selections.some((selection) => identityViewsNeedPageCheck(selection.views))) {
     return NO_IDENTITY_PDF_PAGE_COUNTS;
   }
   return prepareIdentityPdfPageCounts(() =>
-    withSystemContext(invite.tenantId, (tx) =>
-      loadIdentitySourcesForPageCheckTx(
-        tx,
-        { tenantId: invite.tenantId, clientId: invite.clientId },
-        selections,
-      ),
-    ),
+    withGwgInviteContext(tokenHash, (tx) => loadGuestSourcesForPageCheckTx(tx, selections)),
   );
 }
 
 export async function submitOnboardingAction(
   input: z.infer<typeof SubmitSchema>,
 ): Promise<ActionResult> {
+  requireProzess('portal');
   const parsed = parseActionInput(SubmitSchema, input);
   if (!parsed.ok) {
     return { ok: false, error: onboardingInputProblems(parsed.fieldErrors).join(' ') };
   }
-  const { token, master, owners } = parsed.data;
+  const { token, ...submission } = parsed.data;
 
   const h = await headers();
   const ip = getClientIp(h);
-  const ua = h.get('user-agent') ?? null;
+  const userAgent = h.get('user-agent') ?? null;
 
   // H2: Rate-Limit auf Submit (≤5/min pro Token) — Spam-Schutz gegen
   // automatisiertes Replay nach Token-Leak.
-  const submitRl = await checkRateLimit(`gwg-submit-token:${hashInviteToken(token).slice(0, 16)}`, {
+  const tokenHash = hashInviteToken(token);
+  const submitRl = await checkRateLimit(`gwg-submit-token:${tokenHash.slice(0, 16)}`, {
     max: 5,
     windowSec: 60,
   });
@@ -996,9 +683,9 @@ export async function submitOnboardingAction(
     return { ok: false, error: 'Zu viele Submit-Versuche. Bitte kurz warten.' };
   }
 
-  let invite: Awaited<ReturnType<typeof loadInviteForWrite>>;
+  let invite: GuestInvite;
   try {
-    invite = await loadInviteForWrite(token);
+    invite = await loadInviteForWrite(tokenHash, { checkBinding: false });
   } catch (e) {
     // Wie Upload und Verwerfen: weder Lifecycle-Zustände noch rohe
     // Datenbankfehler dürfen für den anonymen Token-Pfad unterscheidbar sein.
@@ -1007,70 +694,45 @@ export async function submitOnboardingAction(
   }
 
   const preflight = validateOnboardingSubmission({
-    clientKind: invite.client.kind,
-    inviteDocumentIds: inviteUploadIds(invite),
-    existingCheckDocumentIds: invite.gwgCheck?.idDocuments.map((entry) => entry.documentId) ?? [],
-    owners,
-    representatives: parsed.data.representatives,
-    extraDocuments: parsed.data.extraDocuments,
-    legalEntity: parsed.data.legalEntity,
+    clientKind: invite.clientKind,
+    allowedDocumentIds: invite.documentIds,
+    pendingDocumentIds: invite.pendingDocumentIds,
+    ...submission,
   });
   if (!preflight.ok) {
     // Hat ein anderes Gerät eine Datei ersetzt, verweist dieses Fenster auf die entfernte.
     // Verbindlich vergleicht erst die Einreichungstransaktion unter der Sperre.
     try {
-      const revision = await withSystemContext(invite.tenantId, (tx) =>
-        onboardingDraftRevisionTx(tx, invite.id),
-      );
-      if (revision !== parsed.data.draftRevision) throw new OnboardingDraftConflictError();
+      const revision = await withGwgInviteContext(tokenHash, onboardingDraftRevisionTx);
+      if (revision !== submission.draftRevision) throw new OnboardingDraftConflictError();
     } catch (e) {
       return toAnonymousActionError(e);
     }
     return { ok: false, error: preflight.error };
   }
-  const { linkedOwnerLocalIds } = preflight;
-  const identityPdfPageCounts = await prepareOnboardingIdentityPageCounts(
-    invite,
-    owners,
-    parsed.data.representatives,
-  );
+  const pageCounts = await prepareOnboardingIdentityPageCounts(tokenHash, submission);
 
   try {
-    const submitResult = await withSystemContext(invite.tenantId, (tx) =>
-      runOnboardingSubmissionTransactionTx(tx, {
-        invite: {
-          id: invite.id,
-          tenantId: invite.tenantId,
-          clientId: invite.clientId,
-          gwgCheckId: invite.gwgCheckId,
-          clientKind: invite.client.kind,
-          createdByStaff: invite.createdByStaff,
-        },
-        tokenHash: hashInviteToken(token),
-        submittedIp: ip,
-        submittedUserAgent: ua,
-        linkedOwnerLocalIds,
-        draftRevision: parsed.data.draftRevision,
-        master,
-        legalEntity: parsed.data.legalEntity,
-        owners,
-        representatives: parsed.data.representatives,
-        extraDocuments: parsed.data.extraDocuments,
-        consent: parsed.data.consent,
-        identityPdfPageCounts,
-      }),
+    const outcome = await withGwgInviteContext(tokenHash, (tx) =>
+      submitOnboardingTx(tx, submission, { ip, userAgent, pageCounts }),
     );
-    if (!submitResult.ok) {
-      if (submitResult.reason === 'SUPERSEDED') throw new InviteSupersededError();
-      if (submitResult.reason === 'STALE') throw new BoundInviteDraftChangedError();
-      throw new ActionError(
-        'Einladung wurde bereits abgeschickt, ist abgelaufen oder nicht mehr gültig.',
+    assertSubmitted(outcome, pageCounts);
+    if (outcome.notificationError) {
+      const { inviteId, tenantId, clientId } = invite;
+      log.error(
+        {
+          component: 'gwg-onboarding-submit',
+          inviteId,
+          tenantId,
+          clientId,
+          err: outcome.notificationError,
+        },
+        'GwG onboarding submit notification failed',
       );
     }
+    return { ok: true };
   } catch (e) {
     // Befund 6: kein Durchreichen roher Prisma-/DB-Meldungen an Anonyme.
     return toAnonymousActionError(e);
   }
-
-  return { ok: true };
 }

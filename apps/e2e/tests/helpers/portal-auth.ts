@@ -1,28 +1,39 @@
 // =============================================================================
-// E2E-Helper: Portal-Login via Magic-Link (MailHog)
+// E2E-Helper: Portal-Login via Magic-Link (MailHog). Den Link versendet der
+// Worker der Konsole; ohne laufenden Worker kommt keine Mail an.
 // =============================================================================
 import { createHash, randomBytes } from 'node:crypto';
 import { type Page, type APIRequestContext, expect } from '@playwright/test';
+import { portalUrl } from './adressen';
 import { expectPageReady, expectServerActionResponse, gotoReady } from './page-ready';
 import { psql } from './postgres';
 import { flushRedisDb } from './redis';
 
 const MAILHOG_URL = process.env['E2E_MAILHOG_URL'] ?? 'http://127.0.0.1:8025';
-const BASE_URL = process.env['E2E_BASE_URL'] ?? 'http://localhost:3000';
+const MAGIC_LINK = /https?:\/\/[^\s"'<>]+verify[^\s"'<>]*token=[A-Za-z0-9_-]+/;
 
 export const PORTAL_EMAIL = process.env['E2E_PORTAL_EMAIL'] ?? 'mandant@taxtronik.local';
+
+const sqlText = (value: string) => `'${value.replace(/'/g, "''")}'`;
 
 /** Portal-Anmeldung eingabebereit: Das Formular sendet über React (Server Action). */
 export async function openPortalLogin(page: Page): Promise<void> {
   await gotoReady(
     page,
-    '/portal/login',
+    portalUrl('/portal/login'),
     page.getByRole('button', { name: /Login-Link anfordern/i }),
   );
 }
 
-export async function loginAsMandant(page: Page, request: APIRequestContext): Promise<void> {
+/** Hebt die Grenzen je Adresse (Datenbank) und je IP-Adresse (Redis) auf. */
+export async function resetMagicLinkLimits(): Promise<void> {
+  if (process.env['E2E_PRESERVE_SHARED_SERVICES'] === 'true') return;
   await flushRedisDb();
+  psql(`DELETE FROM login_link_request WHERE email = ${sqlText(PORTAL_EMAIL)};`);
+}
+
+export async function loginAsMandant(page: Page, request: APIRequestContext): Promise<void> {
+  await resetMagicLinkLimits();
   // Alte Mails vor dem Request entfernen, damit wir sicher den neuen Token
   // greifen. Nicht in fetchMagicLink löschen: dort wäre die Mail schon erzeugt.
   await clearMailhogMessages(request);
@@ -36,20 +47,22 @@ export async function loginAsMandant(page: Page, request: APIRequestContext): Pr
   await expect
     .poll(
       async () => {
-        link = await fetchMagicLink(request, PORTAL_EMAIL, previousMailIds);
+        link = await fetchMailLink(request, PORTAL_EMAIL, MAGIC_LINK, previousMailIds);
         return link !== null;
       },
-      { message: 'Neuer Magic-Link muss nach der aktuellen Login-Anfrage eintreffen' },
+      {
+        message:
+          'Neuer Magic-Link muss nach der aktuellen Login-Anfrage eintreffen (Worker läuft?)',
+        timeout: 20_000,
+      },
     )
     .toBe(true);
   if (!link) throw new Error('Magic-Link nicht in MailHog gefunden.');
 
-  // Schritt 3: Link folgen -> Login
-  const normalizedLink = new URL(link);
-  const base = new URL(BASE_URL);
-  normalizedLink.protocol = base.protocol;
-  normalizedLink.host = base.host;
-  await page.goto(normalizedLink.toString(), { waitUntil: 'domcontentloaded' });
+  // Schritt 3: Link folgen -> Login. Er nennt die öffentliche Adresse mit https;
+  // der Prüfserver spricht nur http.
+  const { pathname, search } = new URL(link);
+  await page.goto(portalUrl(pathname + search), { waitUntil: 'domcontentloaded' });
   // Seit 666c7ab zeigt die Verify-Seite pro Mandantenprofil einen Button
   // ("{Mandant} / Als {Kontakt} öffnen") statt eines einzelnen "Anmelden".
   await page
@@ -60,8 +73,6 @@ export async function loginAsMandant(page: Page, request: APIRequestContext): Pr
   await page.waitForURL(/\/portal\/dashboard/, { timeout: 15_000 }).catch(() => {});
   await expectPortalDashboardReady(page);
 }
-
-const sqlText = (value: string) => `'${value.replace(/'/g, "''")}'`;
 
 /** Aktiver Kontakt mit dieser Adresse beim Mandanten; Kennung des Kontakts. */
 export function ensurePortalContact(clientId: string, email: string): string {
@@ -88,7 +99,7 @@ export async function loginAsContact(
      SELECT tenant_id, id, email, ${sqlText(hash)}, now() + interval '10 minutes'
        FROM client_contact WHERE id = ${sqlText(contactId)};`,
   );
-  await page.goto(`/portal/login/verify?token=${token}`);
+  await page.goto(portalUrl(`/portal/login/verify?token=${token}`));
   await page.getByRole('button', { name: clientName }).click();
   await expect(page).toHaveURL(/\/portal\/dashboard/, { timeout: 30_000 });
   await expectPageReady(page);
@@ -142,9 +153,11 @@ async function existingMailIds(request: APIRequestContext): Promise<Set<string>>
   return new Set((data.items ?? []).map((item: { ID: string }) => item.ID));
 }
 
-async function fetchMagicLink(
+/** Neuester Link in den Testmails an `email`, auf den `muster` passt. */
+export async function fetchMailLink(
   request: APIRequestContext,
   email: string,
+  muster: RegExp,
   previousMailIds: ReadonlySet<string> = new Set(),
 ): Promise<string | null> {
   const res = await request.get(`${MAILHOG_URL}/api/v2/messages?limit=50`);
@@ -177,7 +190,7 @@ async function fetchMagicLink(
       // literal underscores, not backslash-escaped ones.
       body = body.replace(/\\_/g, '_');
 
-      const match = body.match(/https?:\/\/[^\s"'<>]+verify[^\s"'<>]*token=[A-Za-z0-9_-]+/);
+      const match = body.match(muster);
       if (match) return match[0];
     }
   }
@@ -186,7 +199,7 @@ async function fetchMagicLink(
 
 /** Nur Magic-Link anfordern, kein Login (für negative Tests) */
 export async function requestMagicLink(page: Page): Promise<void> {
-  await flushRedisDb();
+  await resetMagicLinkLimits();
   await submitMagicLink(page);
 }
 

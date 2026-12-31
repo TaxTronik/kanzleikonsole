@@ -16,8 +16,3 @@ export function equalsIgnoringCase(value: string) {
 export function containsIgnoringCase(value: string) {
   return { contains: escapeLikePattern(value), mode: 'insensitive' as const };
 }
-
-/** Prisma-Filter: beginnt wörtlich so. */
-export function startsWithLiteral(value: string) {
-  return { startsWith: escapeLikePattern(value) };
-}

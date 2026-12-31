@@ -46,7 +46,8 @@ code_refs:
   - apps/web/src/app/staff/(protected)/poa/new/page.tsx
   - apps/web/src/app/staff/(protected)/poa/new/form.tsx
   - apps/web/src/app/staff/(protected)/poa/actions.ts
-  - apps/web/src/app/staff/(protected)/poa/sign-actions.ts
+  - apps/web/src/app/poa/sign/actions.ts
+  - apps/web/src/server/poa/signing-link.ts
   - apps/worker/src/jobs/poa-expiry-check.ts
   - packages/db/prisma/schema.prisma
   - packages/db/prisma/migrations/20260801003600_poa_signing_snapshot/migration.sql
@@ -57,6 +58,10 @@ code_refs:
   - packages/db/prisma/migrations/20261222114003_poa_signed_recipient_fallback/migration.sql
   - packages/db/prisma/migrations/20261228130000_festschreibung_abweichungen/migration.sql
   - packages/db/prisma/migrations/20261228130600_vollmacht_festschreibung/migration.sql
+  - packages/db/prisma/migrations/20261231220000_vollmacht_link_im_portal/migration.sql
+  - packages/db/prisma/migrations/20261231220100_vollmacht_code_im_worker/migration.sql
+  - packages/db/prisma/migrations/20261231220200_vollmacht_unterschrift_im_portal/migration.sql
+  - packages/db/prisma/migrations/20261231220300_vollmacht_ohne_kontaktzugriff/migration.sql
   - packages/db/prisma/sql/functions/app.poa_protect_integrity().sql
 test_refs:
   - apps/web/src/app/staff/(protected)/poa/__tests__/client-context.test.tsx
@@ -67,6 +72,7 @@ test_refs:
   - packages/db/src/__tests__/poa-signing-integrity.test.ts
   - apps/web/src/server/poa/__tests__/poa-services-db.test.ts
   - apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts
+  - apps/web/src/server/poa/__tests__/signing-link-db.test.ts
   - packages/db/src/__tests__/festschreibung-spalten.test.ts
   - packages/db/src/__tests__/festschreibung-regeln.test.ts
 feature_refs:
@@ -172,8 +178,9 @@ die Kanzlei muss die fehlende Zuständigkeit organisatorisch nachhalten.
 
 Für einen neuen Entwurf schlägt das Anlageformular den aktuellen Berliner Kalendertag als Gültigkeitsbeginn vor. Der Server liefert denselben bearbeitbaren Wert für das Markdown- und das PDF-Verfahren. Das optionale Gültigkeitsende bleibt eine gesonderte Eingabe.
 
-Staff-Actions legen Entwürfe an, versenden und widerrufen; die öffentliche
-Sign-Action beansprucht ausschließlich einen noch signierbaren SENT-Datensatz.
+Staff-Actions legen Entwürfe an, versenden und widerrufen; den Wechsel nach SIGNED vollzieht
+allein `app.poa_signing_complete` an einem noch signierbaren SENT-Datensatz
+(`POA-SIGNING-CONFIRMATION-001`).
 Der Datenbanktrigger erlaubt nur die definierte Vorwärtsmatrix, friert
 statusabhängige Felder ein und verlangt serverseitige Zeit- und
 Nachweiskonsistenz. Nach dem Versand lässt er außerdem nur Status, Signaturweg,
@@ -200,7 +207,8 @@ auch für Vollmachten mit ausgewähltem Ansprechpartner; zuvor wies die Datenban
 diesen Hinweis ab und die Vollmacht blieb SENT. Ist die anlegende Person nicht
 mehr aktiv oder ohne Zugriff auf den Mandanten, geht der Hinweis an die
 berechtigten Zuständigen, sonst an ADMIN/PARTNER und zuletzt an alle
-Berechtigten (`ACCESS-NOTIFICATION-RECIPIENT-001`, ungeprüfter Entwurf).
+Berechtigten (`ACCESS-NOTIFICATION-RECIPIENT-001`, ungeprüfter Entwurf). Seit dem 29. Dezember 2026 trifft der Abschluss diese Auswahl in der Datenbank und schreibt den Hinweis
+selbst; Reihenfolge, Text und Ziel sind unverändert (ungeprüfter Entwurf).
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -254,7 +262,8 @@ Kanzlei die übrigen nicht aufhält und der Lauf danach scheitert.
 `poa-expiry-check-db.test.ts` prüft gegen PostgreSQL den Ablauf ohne Hinweis bei
 ausgeschaltetem Vollmachtsmodul sowie Warnung und Ablauf bei laufendem, beendetem
 und anonymisiertem Mandat, `sign-contact-db.test.ts` die Unterschrift ohne Hinweis
-und den Hinweis an die Leitung bei ausgeschiedener anlegender Person.
+und den Hinweis an die Leitung bei ausgeschiedener anlegender Person, `signing-link-db.test.ts`
+den Hinweis an die Betreuung und an alle Berechtigten.
 
 `festschreibung-spalten.test.ts` versucht im jeweiligen Zustand jede Spalte zu ändern und
 vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Die Probe ergänzt jede

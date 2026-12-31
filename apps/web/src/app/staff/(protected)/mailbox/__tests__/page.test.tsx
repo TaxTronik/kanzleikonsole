@@ -24,8 +24,10 @@ vi.mock('next/link', () => ({
   ),
 }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: async () => ({}) }));
-// Modul-Gate der Seite (requireModulePage) ist separat getestet; hier aktiv.
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn(async () => ({})) }));
+// Modul-Gate der Seite (requireStaffModulePage) ist separat getestet; hier aktiv.
+vi.mock('@/server/settings/module-page', () => ({
+  requireStaffModulePage: vi.fn(async () => ({})),
+}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: vi.fn() }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn() } }));
 vi.mock('@/server/actions/staff-action', () => ({

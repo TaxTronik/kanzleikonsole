@@ -3,8 +3,9 @@
 // Suchbegriffe der Listen gelten wörtlich: „%“, „_“ und „\“ sind in ILIKE
 // Metazeichen. Jede Liste enthält zu jedem Begriff einen Eintrag, der ihn
 // wörtlich trägt, und einen, den nur das unmaskierte Muster träfe. Geprüft über
-// die Einstiege der Oberfläche gegen PostgreSQL (App-Rolle). Läuft nur mit
+// die Einstiege der Oberfläche gegen PostgreSQL (App- und Portalrolle). Läuft nur mit
 // DB_TESTS=1.
+import { imPortalprozess } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -18,7 +19,7 @@ const h = vi.hoisted(() => ({ staff: vi.fn() }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: h.staff }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: h.staff }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: vi.fn() }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: async () => ({}) }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: async () => ({}) }));
 vi.mock('@/components/quick-request-dialog', () => ({ QuickRequestDialog: () => null }));
 vi.mock('@/components/document-explorer', () => ({
   DocumentExplorer: ({ entries }: { entries: Array<{ title?: string }> }) =>
@@ -69,6 +70,7 @@ async function namen(element: Promise<ReactElement>): Promise<string[]> {
 
 dbSuite('Suchbegriffe gelten in jeder Liste wörtlich', () => {
   let db: typeof import('@taxtronik/db');
+  let owner: typeof import('@taxtronik/db/owner-client').prismaOwner;
   let tenantId = '';
   let staffId = '';
   let clientId = '';
@@ -79,7 +81,7 @@ dbSuite('Suchbegriffe gelten in jeder Liste wörtlich', () => {
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
-    const owner = db.prismaOwner;
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({ data: { slug: `suche-${randomUUID()}`, name: 'Suche' } })
     ).id;
@@ -160,9 +162,9 @@ dbSuite('Suchbegriffe gelten in jeder Liste wörtlich', () => {
         await tx.portalInboxThread.deleteMany({ where: { tenantId } });
         await tx.document.deleteMany({ where: { tenantId } });
       });
-      await db.prismaOwner.tenant.delete({ where: { id: tenantId } });
+      await owner.tenant.delete({ where: { id: tenantId } });
     }
-    await Promise.all([db.prismaOwner.$disconnect(), db.prisma.$disconnect()]);
+    await Promise.all([owner.$disconnect(), db.prisma.$disconnect()]);
   });
 
   const EINSTIEGE: Array<[string, (begriff: string) => Promise<string[]>]> = [
@@ -228,9 +230,11 @@ dbSuite('Suchbegriffe gelten in jeder Liste wörtlich', () => {
       'Posteingang im Portal',
       async (q) =>
         (
-          await db.withTenantContext(
-            { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
-            (tx) => listPortalInboxThreadsTx(tx, { tenantId, clientId, contactId }, { query: q }),
+          await imPortalprozess(() =>
+            db.withTenantContext(
+              { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
+              (tx) => listPortalInboxThreadsTx(tx, { tenantId, clientId, contactId }, { query: q }),
+            ),
           )
         ).items.map((item) => item.subject),
     ],

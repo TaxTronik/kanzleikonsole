@@ -9,7 +9,7 @@
 // =============================================================================
 
 import type { Prisma } from '@prisma/client';
-import { withTenantContext, type TenantContext, type TxClient } from '@taxtronik/db';
+import { withSystemContext, type TxClient } from '@taxtronik/db';
 import { emitN8nEvent, type N8nEventName } from '@/server/n8n/emit';
 import type { N8nEnqueueResult } from '@/server/n8n/outbox';
 import { log } from '@/server/logger';
@@ -111,7 +111,12 @@ export async function emitN8nDispatch(
   });
 }
 
-/** Verbucht den Ausgang am offenen Handoff; false, wenn der Worker schneller war. */
+/**
+ * Verbucht den Ausgang am offenen Handoff; false, wenn der Worker schneller war.
+ * Die Aufrufer verbuchen als Systemprozess wie der Worker: Über den Zugriff der Person
+ * entschied die Vormerkung, und ein seither entzogener ließe sonst eine schon
+ * übergebene Zeile offen.
+ */
 export async function recordN8nHandoffTx(
   tx: TxClient,
   job: N8nDispatchJob,
@@ -146,10 +151,10 @@ export async function recordN8nHandoffTx(
  * hängt. Scheitert die Verbuchung, bestätigt sie der Worker über denselben
  * Dedupe-Schlüssel; der Aufrufer hat seine Änderung bereits gespeichert.
  */
-export async function handOffN8nDispatch(ctx: TenantContext, job: N8nDispatchJob): Promise<void> {
-  const emitted = await emitN8nDispatch(job, ctx.tenantId);
+export async function handOffN8nDispatch(tenantId: string, job: N8nDispatchJob): Promise<void> {
+  const emitted = await emitN8nDispatch(job, tenantId);
   try {
-    await withTenantContext(ctx, (tx) => recordN8nHandoffTx(tx, job, ctx.tenantId, emitted));
+    await withSystemContext(tenantId, (tx) => recordN8nHandoffTx(tx, job, tenantId, emitted));
   } catch (error) {
     log.warn(
       { component: 'workflow-n8n-dispatch', dispatchId: job.dispatchId, err: String(error) },

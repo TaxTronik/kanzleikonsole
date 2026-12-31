@@ -1,11 +1,11 @@
 // =============================================================================
-// Ungeklärte Anlagen aus Portal-Meldungen (kk-tcms-s10nach, TCMS-NACHWEIS-001):
+// Ungeklärte Anlagen aus Portal-Meldungen (TCMS-NACHWEIS-001):
 // Anlagen, deren Meldung das Tax-CMS innerhalb des Wiederholungsfensters nicht
 // bestätigt hat (bzw. Altbestand ohne Idempotenzschlüssel). Sie bleiben
 // gebunden – nie automatisch frei, denn das Ereignis kann existieren – und
 // werden hier zur manuellen Klärung gezeigt. Zuordnen dürfen Admins und
 // Partner, und nur zu einem Ereignis, das die Anlage laut Tax-CMS enthält.
-// kk-tcms-s11 Punkt 3: Freigeben (Pflichtbegründung) dürfen sie, wenn das
+// Freigeben (Pflichtbegründung) dürfen sie, wenn das
 // Tax-CMS bestätigt, dass kein Ereignis die Anlage führt (prüft die Aktion).
 // =============================================================================
 

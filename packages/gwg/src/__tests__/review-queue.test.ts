@@ -87,7 +87,7 @@ describe('Review-Queue der GwG-Löschprüfung', () => {
     );
   });
 
-  // kk-tcms-s11 (TCMS-NACHWEIS-001): Ein Beleg mit späterem Aufbewahrungsende –
+  // TCMS-NACHWEIS-001: Ein Beleg mit späterem Aufbewahrungsende –
   // etwa der Steuerfrist eines früheren Tax-CMS-Nachweises – ist erst danach fällig.
   it('überspringt einen Beleg bis zu seinem Aufbewahrungsende (Maximum beider Fristen)', async () => {
     const ende = new Date('2033-01-01T00:00:00Z');

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { portalUrl } from './helpers/adressen';
 
 test.describe('Smoke', () => {
   test('Public Health-Endpoint liefert minimalen Status (keine internen Details)', async ({
@@ -35,7 +36,7 @@ test.describe('Smoke', () => {
   });
 
   test('Portal-Login-Page rendert', async ({ page }) => {
-    await page.goto('/portal/login');
+    await page.goto(portalUrl('/portal/login'));
     await expect(page.getByText(/Mandantenportal/i)).toBeVisible();
     await expect(page.getByLabel('E-Mail-Adresse')).toBeVisible();
   });

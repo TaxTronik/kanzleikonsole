@@ -24,7 +24,7 @@ ersten Produktivstart bei einer Kanzlei.
   attestiertem FIDO2-Sicherheitsschlüssel; nichtleere Modell-AAGUID-Allowlist,
   FIDO MDS `strict`; Portal unverändert per Magic-Link)
 - **Tenant-Isolation** via Postgres-RLS (siehe `packages/db/src/__tests__/rls-cross-tenant.test.ts`)
-- **Datei-Upload** (app-proxied, synchroner ClamAV-Scan, SeaweedFS-Object-Lock)
+- **Datei-Upload** (app-proxied, ClamAV-Scan, SeaweedFS-Object-Lock)
 - **Audit-Log-Integrität** (Hash-Chain + RFC-3161-Stempel)
 
 ### Out of Scope (separat oder später)

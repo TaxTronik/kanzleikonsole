@@ -18,7 +18,7 @@ export function snapshotDecimal(value: unknown): string | null {
   return value === null || value === undefined || value === '' ? null : String(value);
 }
 
-export function snapshotBytes(value: Uint8Array): string {
+function snapshotBytes(value: Uint8Array): string {
   return Array.from(value, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 

@@ -17,18 +17,32 @@
 # docker-compose.dev.yml sie an 127.0.0.1.
 #
 # Netze (docs/architecture.md, ADR 0019, geprüft in netztrennung-compose.test.mjs):
-#   daten    (taxtronik-daten)    Postgres, Redis, SeaweedFS, app, worker
-#   n8n      (taxtronik-n8n)      n8n mit Postgres, app und worker
-#   dienste  (taxtronik-dienste)  ClamAV, Risk-Layer, eric-bridge mit app/worker
+#   daten    (taxtronik-daten)    Postgres, Redis, SeaweedFS mit app und worker
+#   intern-n8n      (taxtronik-intern-n8n)      n8n mit Postgres, app und worker
+#   intern-dienste  (taxtronik-intern-dienste)  ClamAV, Risk-Layer, eric-bridge mit
+#                                               app und worker
+#   portal-daten, portal-lesedienst, portal-redis
+#                                 je ein Dienst, den das Portal braucht, mit portal;
+#                                 in portal-redis auch der Worker
 #   proxy    (taxtronik-proxy)    Reverse-Proxy im Container mit app und n8n
-#   n8n-runner, lesedienst        intern: n8n mit seinem Runner; app und worker
-#                                 mit dem Lesedienst
-# Alle außer proxy sind `internal`: kein Weg ins Internet und keine Host-Ports.
-# Wer nach außen muss, hängt zusätzlich in einem eigenen Netz `…-ausgang`, in dem
-# sonst niemand steht; app, n8n und Traefik haben den Weg über `proxy`.
-# Jeder Dienst nennt seine Netze ausdrücklich. `default` bleibt ungenutzt: So hieß
-# bis v0.2.1 das eine gemeinsame Netz `taxtronik`; Compose hielte beim Update die
-# laufenden Container an, um ein Netz mit gleichem Schlüssel neu zu erstellen.
+#   portal-proxy (taxtronik-portal-proxy)  Reverse-Proxy im Container mit portal
+#   n8n-runner, lesedienst        intern: n8n mit seinem Runner; app und worker mit
+#                                 dem Lesedienst
+# Das Portal teilt kein Netz mit app, mit dem Redis der Kanzlei oder mit Diensten, die
+# es nicht nutzt.
+# Alle außer proxy und portal-proxy sind `internal`: kein Weg ins Internet und
+# keine Host-Ports. Wer nach außen muss, hängt zusätzlich in einem eigenen Netz
+# `…-ausgang`, in dem sonst niemand steht; app, n8n und Traefik haben den Weg über
+# `proxy`, portal über `portal-proxy`.
+# Jeder Dienst nennt seine Netze ausdrücklich.
+#
+# Ein Netz, das Installationen schon haben, nie ändern: Compose müsste es löschen und
+# neu anlegen. Beim Update hängen darin noch app, worker und n8n oder ein eigener
+# Reverse-Proxy; das Löschen scheitert dann, und die Infrastruktur steht still. Eine
+# andere Definition braucht einen neuen Schlüssel und einen neuen Namen. Vergeben waren
+# `default` (taxtronik), `n8n` (taxtronik-n8n) und `dienste` (taxtronik-dienste), alle
+# mit Weg ins Internet; report_foreign_data_network_containers (scripts/ops/deploy.sh)
+# räumt sie nach dem Update weg.
 # =============================================================================
 
 # =============================================================================
@@ -69,7 +83,7 @@ services:
     restart: unless-stopped
     # P2-20: Ressourcen-Limit + Basis-Tuning (Alpine-Default shared_buffers 128 MB
     # ist für „10-500 Mitarbeiter" zu klein). Werte per .env an den Host-RAM
-    # anpassen; Richtwerte in docs/operations/day-2-operations.md.
+    # anpassen (.env.example).
     mem_limit: ${POSTGRES_MEM_LIMIT:-2g}
     # Ein Prozess je Verbindung (POSTGRES_MAX_CONNECTIONS), dazu Hilfsprozesse.
     pids_limit: 512
@@ -120,20 +134,22 @@ services:
       - DAC_OVERRIDE
     environment:
       POSTGRES_USER: taxtronik
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD nicht gesetzt — bitte ./taxtronik bootstrap (Prod) bzw. ./scripts/setup.sh (Dev) ausfuehren}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD nicht gesetzt — bitte ./taxtronik deploy (Prod) bzw. ./scripts/setup.sh (Dev) ausfuehren}
       POSTGRES_DB: taxtronik
       # Werden vom Init-Skript zum Anlegen der Anwendungs-Rollen verwendet
       TAXTRONIK_APP_PASSWORD: ${TAXTRONIK_APP_PASSWORD:?TAXTRONIK_APP_PASSWORD nicht gesetzt}
-      # S-01: Owner-Verbindung von app/worker (taxtronik_owner, BYPASSRLS ohne
-      # Superuser) und Restore-Drill-Rolle des Workers (taxtronik_drill). Leer
-      # → keine Rolle im Init-Skript; ./taxtronik synchronisiert beide vor
-      # jedem Start (sync_postgres_roles_from_env).
+      # S-01: Owner-Verbindung des Workers (taxtronik_owner, BYPASSRLS ohne
+      # Superuser), Restore-Drill-Rolle des Workers (taxtronik_drill) und Rolle des
+      # Mandantenportals (taxtronik_portal). Leer → keine Rolle im Init-Skript;
+      # ./taxtronik synchronisiert sie vor jedem Start (sync_postgres_roles_from_env).
+      TAXTRONIK_PORTAL_PASSWORD: ${TAXTRONIK_PORTAL_PASSWORD:-}
       TAXTRONIK_OWNER_PASSWORD: ${TAXTRONIK_OWNER_PASSWORD:-}
       TAXTRONIK_DRILL_PASSWORD: ${TAXTRONIK_DRILL_PASSWORD:-}
       N8N_DB_PASSWORD: ${N8N_DB_PASSWORD:-n8n}
     networks:
       daten: {}
-      n8n: {}
+      intern-n8n: {}
+      portal-daten: {}
     volumes:
       # Postgres 18+ erwartet den Mount auf /var/lib/postgresql (nicht
       # mehr /var/lib/postgresql/data wie bei 16/17). PG legt darunter
@@ -151,24 +167,28 @@ services:
     <<: [*hardening, *logging]
     image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     container_name: taxtronik-redis
+    # Räumt auf, was der Healthcheck zurücklässt; redis-server als PID 1 täte es nicht,
+    # und nach rund 20 Minuten wäre `pids_limit` erreicht.
+    init: true
     restart: unless-stopped
-    # P2-20: Ressourcen-Limit (OOM-Kill + Restart statt Host-OOM). BEWUSST KEIN
-    # redis-maxmemory mit Eviction — BullMQ-Keys dürfen nicht verdrängt werden
-    # (Queue-Korruption); die Job-Retention (queues.ts defaultJobOptions) bremst
-    # das Wachstum, AOF überlebt einen Restart.
+    # Drei Viertel davon setzt der Entrypoint als `maxmemory` mit `noeviction`: Voll
+    # lehnt Redis Schreibzugriffe ab, statt BullMQ-Schlüssel zu verdrängen oder vom
+    # Kernel beendet zu werden. Der Rest bleibt für das Umschreiben der AOF.
     mem_limit: ${REDIS_MEM_LIMIT:-512m}
     # Redis 7 unter dem redis-User; benötigt SETUID/SETGID für den
-    # gosu-Drop und CHOWN für das AOF-Volume.
+    # gosu-Drop und CHOWN für das AOF-Volume. Ohne KILL darf der Init-Prozess (root)
+    # SIGTERM nicht an ihn weitergeben, und `docker stop` bräche Redis hart ab.
     cap_add:
       - CHOWN
       - SETUID
       - SETGID
       - DAC_OVERRIDE
+      - KILL
     networks:
       daten: {}
-    # Zugänge web, worker und betrieb mit eigenen Rechten, der Standardnutzer
-    # ist aus (ADR 0019). Fehlt ein Passwort, bricht der Entrypoint ab. Ein
-    # Host-Port besteht nur im Dev-Stack (docker-compose.dev.yml).
+    # Zugänge web, worker und betrieb mit eigenen Rechten, der Standardnutzer ist aus
+    # (ADR 0019). Fehlt ein Passwort, bricht der Entrypoint ab. Ein Host-Port besteht
+    # nur im Dev-Stack (docker-compose.dev.yml).
     entrypoint: ['/usr/local/bin/taxtronik-redis-entrypoint.sh']
     command: ['redis-server', '--appendonly', 'yes']
     environment:
@@ -181,13 +201,48 @@ services:
       - redis_data:/data
       - ../scripts/redis-users.template.acl:/etc/redis/users.template.acl:ro
       - ../scripts/redis-entrypoint.sh:/usr/local/bin/taxtronik-redis-entrypoint.sh:ro
+      - ../scripts/redis-health.sh:/usr/local/bin/taxtronik-redis-health.sh:ro
     healthcheck:
-      test:
-        - 'CMD-SHELL'
-        - 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli --user betrieb ping | grep -qx PONG'
+      &redis-health # Beendet auch ein Skript, das Redis länger als fünf Sekunden blockiert.
+      test: ['CMD', '/usr/local/bin/taxtronik-redis-health.sh', 'betrieb', 'REDIS_PASSWORD']
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # Eigenes Redis des Mandantenportals (ADR 0019): Limits, Schalter für den Worker und
+  # dessen Lebenszeichen. Nichts davon muss einen Neustart überleben, deshalb ohne
+  # Persistenz. Wer das Portal übernimmt, kann nur diese Instanz füllen oder anhalten.
+  redis-portal:
+    <<: [*hardening, *logging]
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    container_name: taxtronik-redis-portal
+    init: true
+    restart: unless-stopped
+    mem_limit: ${REDIS_PORTAL_MEM_LIMIT:-128m}
+    # Benutzer redis des Images; ohne Daten-Volume braucht es keinen Wechsel von root.
+    user: '999:1000'
+    read_only: true
+    networks:
+      portal-redis: {}
+    entrypoint: ['/usr/local/bin/taxtronik-redis-entrypoint.sh']
+    command: ['redis-server', '--save', '', '--appendonly', 'no']
+    environment:
+      REDIS_PASSWORD_PORTAL: ${REDIS_PASSWORD_PORTAL:-}
+      REDIS_PASSWORD_PORTAL_WORKER: ${REDIS_PASSWORD_PORTAL_WORKER:-}
+    tmpfs:
+      - /run/redis:size=1m,mode=0700,uid=999,gid=1000
+      - /data:size=1m,mode=0700,uid=999,gid=1000
+    volumes:
+      - ../scripts/redis-portal-users.template.acl:/etc/redis/users.template.acl:ro
+      - ../scripts/redis-entrypoint.sh:/usr/local/bin/taxtronik-redis-entrypoint.sh:ro
+      - ../scripts/redis-health.sh:/usr/local/bin/taxtronik-redis-health.sh:ro
+    healthcheck:
+      <<: *redis-health
+      test:
+        - 'CMD'
+        - '/usr/local/bin/taxtronik-redis-health.sh'
+        - 'worker'
+        - 'REDIS_PASSWORD_PORTAL_WORKER'
 
   # SeaweedFS — S3-kompatibler Object-Store mit Object-Lock.
   # Single-Node-Server bündelt Master + Volume + Filer + S3-Gateway. Für
@@ -247,6 +302,7 @@ services:
       - '-metricsPort=9091'
     networks:
       daten: {}
+      portal-daten: {}
     volumes:
       - seaweed_data:/data
       - ../scripts/seaweedfs-s3.template.json:/etc/seaweedfs/s3.template.json:ro
@@ -256,6 +312,7 @@ services:
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?S3_ACCESS_KEY nicht gesetzt}
       S3_SECRET_KEY: ${S3_SECRET_KEY:?S3_SECRET_KEY nicht gesetzt}
       S3_SECRET_KEY_WEB: ${S3_SECRET_KEY_WEB:?S3_SECRET_KEY_WEB nicht gesetzt - ./taxtronik doctor --fix}
+      S3_SECRET_KEY_PORTAL: ${S3_SECRET_KEY_PORTAL:?S3_SECRET_KEY_PORTAL nicht gesetzt - ./taxtronik doctor --fix}
       S3_SECRET_KEY_WORKER: ${S3_SECRET_KEY_WORKER:?S3_SECRET_KEY_WORKER nicht gesetzt - ./taxtronik doctor --fix}
       S3_SECRET_KEY_INIT: ${S3_SECRET_KEY_INIT:?S3_SECRET_KEY_INIT nicht gesetzt - ./taxtronik doctor --fix}
     tmpfs:
@@ -301,7 +358,7 @@ services:
     mem_limit: ${CLAMAV_MEM_LIMIT:-4g}
     # Der Entrypoint legt /run/clamav mit install -d -o clamav -m 775 an.
     # Nach dem CHOWN braucht root FOWNER für chmod; sonst scheitert der Erststart.
-    # Danach läuft ClamAV als unprivilegierter User.
+    # Danach läuft ClamAV als unprivilegierter User (`User` in clamd.conf).
     cap_add:
       - CHOWN
       - SETUID
@@ -311,7 +368,7 @@ services:
     # ClamAV verarbeitet fremde Dateien und teilt deshalb kein Netz mit
     # Object-Store, Redis und Postgres. Nach außen nur für freshclam.
     networks:
-      dienste: {}
+      intern-dienste: {}
       clamav-ausgang: {}
     volumes:
       - clamav_data:/var/lib/clamav
@@ -323,7 +380,13 @@ services:
       # Das Image-Skript nutzt `nc localhost 3310`; je nach Host-/nc-Variante
       # kann `localhost` trotz laufendem clamd unzuverlaessig sein. Direkt IPv4
       # pingen, passend zur App-Konfiguration (CLAMAV_HOST=clamav, Port 3310).
-      test: ['CMD-SHELL', 'echo PING | nc 127.0.0.1 3310 | grep -qx PONG']
+      # Stirbt clamd, liefe der Container ohne ihn weiter (Hauptprozess ist ein tail)
+      # und jeder Upload scheiterte: Der Container endet dann und startet neu.
+      test:
+        - CMD-SHELL
+        - >-
+          echo PING | nc 127.0.0.1 3310 | grep -qx PONG ||
+          { grep -qs '^State:.Z' /proc/$$(pidof clamd)/status && kill 1; exit 1; }
       interval: 30s
       timeout: 10s
       retries: 5
@@ -339,11 +402,17 @@ networks:
   daten:
     name: taxtronik-daten
     internal: true
-  n8n:
-    name: taxtronik-n8n
+  intern-n8n:
+    name: taxtronik-intern-n8n
     internal: true
-  dienste:
-    name: taxtronik-dienste
+  intern-dienste:
+    name: taxtronik-intern-dienste
+    internal: true
+  portal-daten:
+    name: taxtronik-portal-daten
+    internal: true
+  portal-redis:
+    name: taxtronik-portal-redis
     internal: true
   # Fester Bridge-Name: Regeln der Host-Firewall je Dienst (day-2-operations.md).
   clamav-ausgang:

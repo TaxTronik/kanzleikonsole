@@ -90,7 +90,8 @@ vi.mock('../akteur', async (original) => ({
 import { TcmsKonflikt, TcmsNichtBerechtigt, TcmsNichtVerfuegbar } from '@taxtronik/tcms-client';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
 import { TcmsAkteurVerweigert } from '../akteur';
-import { tcmsKanzleiAktion, tcmsPortalAktion, type TcmsDienst } from '../aktion';
+import { tcmsKanzleiAktion, type TcmsDienst } from '../aktion';
+import { tcmsPortalAktion } from '../portal-aktion';
 import { TCMS_AKTION_TEXTE, TCMS_KEIN_RECHT } from '../zustand';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';

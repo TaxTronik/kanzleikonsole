@@ -28,8 +28,9 @@ const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 /** Datei (relativ zum Repository) → Anzahl der Abfragen mit `...NUR_PERSONAL`. */
 const EINSTIEGE: Readonly<Record<string, number>> = {
   'apps/worker/src/jobs/reminders-daily.ts': 1,
+  'apps/worker/src/jobs/login-link.ts': 1,
+  'apps/worker/src/jobs/taxone-rueckfrage.ts': 3,
   'apps/web/src/server/db/assert-tenant.ts': 1,
-  'apps/web/src/server/auth/magic-link.ts': 1,
   'apps/web/src/server/reminders/service.ts': 3,
   'apps/web/src/server/workflows/queries.ts': 1,
   'apps/web/src/server/tcms/personen.ts': 1,
@@ -54,8 +55,6 @@ const EINSTIEGE: Readonly<Record<string, number>> = {
 const AUSNAHMEN: Readonly<Record<string, string>> = {
   'apps/web/src/server/compliance/verfahrensdoku.ts#{ active: true }':
     'Mengengerüst der Verfahrensdokumentation zählt aktive Anmeldekonten; ob Prüferkonten getrennt ausgewiesen werden, ist offen (F6-Bericht)',
-  'apps/web/src/server/auth/staff-login.ts#{ active: true, hardwareOnlyEnabledAt: null, passwordHash: startsWithLiteral(BCRYPT_HASH_PREFIX), }':
-    'keine Personenliste: liefert nur, ob sich noch ein Konto mit bcrypt-Hash anmelden kann, und das können Prüferkonten auch',
 };
 
 const QUELLEN = ['apps/web/src', 'apps/worker/src', 'packages/db/src', 'packages/tax/src'];

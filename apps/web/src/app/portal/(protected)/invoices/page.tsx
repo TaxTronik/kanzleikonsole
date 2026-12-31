@@ -14,7 +14,7 @@ import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { isSentInvoicePastDue } from '@/server/invoicing/due-status';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requirePortalModulePage } from '@/server/settings/portal-module-page';
 import { portalInvoiceVisibilityWhere } from '@/server/invoicing/portal-visibility';
 import {
   PORTAL_LIST_PAGE_SIZE,
@@ -61,7 +61,7 @@ function InvoiceBadge({
 async function PortalInvoicesPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const session = await portalAuth();
   if (!session?.user) redirect(await loginPath('portal'));
-  await requireModulePage('portal', 'invoices');
+  await requirePortalModulePage('invoices');
 
   const { tenantId, contactId, clientId } = session.user;
   const instanzName = await readInstanzName({
@@ -100,7 +100,15 @@ async function PortalInvoicesPage({ searchParams }: { searchParams: Promise<Sear
         skip: (safePage - 1) * PORTAL_LIST_PAGE_SIZE,
         take: PORTAL_LIST_PAGE_SIZE,
         // mimeType entscheidet, ob die Vorschau angeboten wird (XML nicht inline).
-        include: {
+        select: {
+          id: true,
+          number: true,
+          subject: true,
+          issueDate: true,
+          dueDate: true,
+          status: true,
+          totalAmount: true,
+          stornoOfId: true,
           document: {
             select: {
               id: true,

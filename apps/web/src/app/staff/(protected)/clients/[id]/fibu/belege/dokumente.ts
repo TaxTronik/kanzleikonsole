@@ -21,6 +21,7 @@ import 'server-only';
 import type { TxClient } from '@taxtronik/db';
 import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import { berlinDayEndUtc, berlinDayStartUtc } from '@/lib/fmt';
+import { isUuid } from '@/lib/uuid';
 import type { Bindungszeile } from '@/server/fibu/pruefer-konsole';
 
 export interface KonsoleDokument {
@@ -38,7 +39,6 @@ export interface DokumentReferenz {
   readonly versionId: string;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_REFERENZEN = 5000;
 
 /** Schlüssel einer Referenz (Dokument und Version, klein geschrieben). */
@@ -56,9 +56,7 @@ export async function dokumenteJeReferenz(
   bindungen: (dokumentIds: string[], abholungIds: string[]) => Promise<readonly Bindungszeile[]>,
 ): Promise<Map<string, GebundenesDokument>> {
   const gesucht = new Set(
-    referenzen
-      .filter((r) => UUID.test(r.dokumentId) && UUID.test(r.versionId))
-      .map(referenzSchluessel),
+    referenzen.filter((r) => isUuid(r.dokumentId) && isUuid(r.versionId)).map(referenzSchluessel),
   );
   if (gesucht.size === 0) return new Map();
   const teile = [...gesucht].slice(0, MAX_REFERENZEN).map((s) => s.split(':') as [string, string]);
@@ -126,7 +124,7 @@ export async function dokumentZurIdTx(
   bezug: { readonly tenantId: string; readonly mandantId: string },
   dokumentId: string,
 ): Promise<KonsoleDokument | null> {
-  if (!UUID.test(dokumentId)) return null;
+  if (!isUuid(dokumentId)) return null;
   const bindung = await tx.fibuDocumentReference.findFirst({
     where: {
       tenantId: bezug.tenantId,

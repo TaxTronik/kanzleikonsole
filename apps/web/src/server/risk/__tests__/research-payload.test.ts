@@ -18,7 +18,6 @@ vi.mock('@taxtronik/db', () => ({
   withTenantContext: m.withTenantContext,
   withSystemContext: vi.fn(),
 }));
-vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: {} }));
 vi.mock('@taxtronik/db/risk-analysis', () => ({
   requireWritableRiskAnalysisTx: m.requireWritableRiskAnalysisTx,
 }));

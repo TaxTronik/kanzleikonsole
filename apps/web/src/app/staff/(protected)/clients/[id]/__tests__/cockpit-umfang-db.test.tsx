@@ -370,8 +370,8 @@ dbSuite('Umfang der Listen eines Mandats', () => {
       data: dokumente.map(({ id }) => ({
         documentId: id,
         versionNo: 1,
-        storageBucket: 'test',
-        storageKey: id,
+        storageBucket: 'general',
+        storageKey: `tenants/${f.tenantId}/none/${id}`,
         sha256: Buffer.alloc(32, 1),
         sizeBytes: 1n,
         scanStatus: 'CLEAN',

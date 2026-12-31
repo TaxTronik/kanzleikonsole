@@ -218,7 +218,9 @@ ausschließlich die tenantgebundenen, versionierten
 `/api/integrations/n8n/v1/*`-Callbacks.
 Die lesenden Legacy-Routen verlangen einen expliziten, mitsignierten
 `tenantId`; insbesondere ist der frühere globale Aufruf von
-`/api/n8n/expiring-gwg-checks` ohne Tenant nicht mehr zulässig. In
+`/api/n8n/expiring-gwg-checks` ohne Tenant nicht mehr zulässig. Der
+Rückruf `/api/n8n/research-result` ist entfallen; Rechercheergebnisse nimmt
+nur noch `/api/integrations/n8n/v1/research-result` an. In
 Multi-Tenant-Installationen lassen Legacy-Callbacks vollständig abgeschaltet.
 
 ## Datenschutz und Ausführungsdaten

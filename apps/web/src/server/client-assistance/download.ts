@@ -3,12 +3,14 @@ import { z } from 'zod';
 import { withTenantContext } from '@taxtronik/db';
 import { documentVersionMime } from '@taxtronik/db/document-version-mime';
 import { bytesResponseBody } from '@taxtronik/storage';
-import { ActionError, toActionError } from '@/server/auth/rbac';
+import { ActionError } from '@/server/actions/action-error';
+import type { SurfaceAccess } from '@/server/actions/surface-access';
+import { toActionError } from '@/server/actions/to-action-error';
 import { evidenceService } from '@/server/container';
 import { checkStaffExportLimit, checkPortalReadLimit } from '@/server/rate-limit';
 import { attachmentDisposition } from '@/server/storage/preview-mime';
 import { StorageUnavailableError } from '@/server/storage/storage-failure';
-import { assistanceAccess, type Surface } from './service';
+import { assistanceAccess } from './service';
 import {
   assistanceRevisionTx,
   assistanceVersionTx,
@@ -25,11 +27,16 @@ const Query = z.object({
   format: z.enum(['pdf', 'docx', 'merged', 'manifest', 'original', 'external']),
   outputId: z.uuid().optional(),
 });
-export async function assistanceDownload(surface: Surface, request: Request, id: string) {
+export async function assistanceDownload(
+  surfaceAccess: SurfaceAccess,
+  request: Request,
+  id: string,
+) {
+  const { surface } = surfaceAccess;
   try {
     z.uuid().parse(id);
     const input = Query.parse(Object.fromEntries(new URL(request.url).searchParams));
-    const access = await assistanceAccess(surface, input.kind, input.clientId);
+    const access = await assistanceAccess(surfaceAccess, input.kind, input.clientId);
     const { ctx } = access;
     const rate =
       surface === 'staff'

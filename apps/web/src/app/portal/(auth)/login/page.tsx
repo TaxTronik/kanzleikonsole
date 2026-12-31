@@ -26,10 +26,18 @@ export default function PortalLoginPage() {
 
         {state?.ok ? (
           <div className="text-center space-y-3">
-            <div className="rounded-md bg-green-50 p-4 text-sm text-green-800">
-              Wenn ein Konto mit dieser E-Mail-Adresse existiert, wurde ein Login-Link verschickt.
-              Bitte prüfen Sie Ihren Posteingang.
-            </div>
+            {state.delayed ? (
+              <div className="alert-warning">
+                Der Versand von Login-Links ist gerade verzögert. Wenn ein Konto mit dieser
+                E-Mail-Adresse existiert, wird der Login-Link verschickt, sobald der Versand wieder
+                läuft. Ist nach 15 Minuten nichts angekommen, fordern Sie ihn bitte erneut an.
+              </div>
+            ) : (
+              <div className="rounded-md bg-green-50 p-4 text-sm text-green-800">
+                Wenn ein Konto mit dieser E-Mail-Adresse existiert, wird in wenigen Sekunden ein
+                Login-Link verschickt. Bitte prüfen Sie Ihren Posteingang.
+              </div>
+            )}
             <p className="text-xs text-muted">
               Der Link ist 30 Minuten gültig und kann nur einmal verwendet werden.
             </p>

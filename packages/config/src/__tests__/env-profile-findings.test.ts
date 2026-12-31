@@ -16,8 +16,10 @@ const WORKER_PROD: NodeJS.ProcessEnv = {
   DATABASE_URL: 'postgres://owner:pw@localhost:5432/taxtronik',
   DATABASE_APP_URL: 'postgres://app:pw@localhost:5432/taxtronik',
   DATABASE_DRILL_URL: 'postgres://drill:pw@localhost:5432/postgres',
+  REDIS_PORTAL_URL: 'redis://localhost:6381',
   REDIS_URL: 'redis://localhost:6379',
   AUTH_SECRET: STARK,
+  SECRET_BOX_KEY: `box-${STARK}`,
   PORTAL_PUBLIC_URL: 'https://portal.example.de',
   S3_ENDPOINT: 'http://localhost:9000',
   S3_ACCESS_KEY: 'prod-storage-access-key',
@@ -28,11 +30,30 @@ const WORKER_PROD: NodeJS.ProcessEnv = {
 };
 
 const WEB_PROD: NodeJS.ProcessEnv = {
-  ...WORKER_PROD,
+  ...mit(WORKER_PROD, {
+    DATABASE_URL: undefined,
+    DATABASE_DRILL_URL: undefined,
+    REDIS_PORTAL_URL: undefined,
+  }),
+  TAXTRONIK_PROZESS: 'kanzlei',
   NEXTAUTH_URL: 'https://staff.example.de',
   NEXTAUTH_TRUST_HOST: 'true',
   STAFF_COOKIE_DOMAIN: 'staff.example.de',
   PORTAL_COOKIE_DOMAIN: 'portal.example.de',
+};
+
+const PORTAL_PROD: NodeJS.ProcessEnv = {
+  NODE_ENV: 'production',
+  TAXTRONIK_PROZESS: 'portal',
+  DATABASE_APP_URL: 'postgres://portal:pw@localhost:5432/taxtronik',
+  REDIS_URL: 'redis://localhost:6379',
+  AUTH_SECRET: `portal-${STARK}`,
+  NEXTAUTH_URL: 'https://portal.example.de',
+  PORTAL_PUBLIC_URL: 'https://portal.example.de',
+  NEXTAUTH_TRUST_HOST: 'true',
+  S3_ENDPOINT: 'http://localhost:9000',
+  S3_ACCESS_KEY: 'portal-storage-access-key',
+  S3_SECRET_KEY: 'portal-storage-secret-with-at-least-32-chars',
 };
 
 const TCMS: NodeJS.ProcessEnv = {
@@ -56,7 +77,6 @@ function mit(basis: NodeJS.ProcessEnv, aenderung: NodeJS.ProcessEnv): NodeJS.Pro
 
 function bootVerdict(profile: EnvProfileName, source: NodeJS.ProcessEnv): 'ok' | 'fehler' {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   try {
     parseEnvProfileFrom(profile, source);
     return 'ok';
@@ -67,12 +87,17 @@ function bootVerdict(profile: EnvProfileName, source: NodeJS.ProcessEnv): 'ok' |
 
 afterEach(() => vi.restoreAllMocks());
 
-// Je ein Fall pro Prüfung und Schemafeld-Art, für beide Profile.
+// Je ein Fall pro Prüfung und Schemafeld-Art, für jeden Dienst.
 const FAELLE: Array<[string, NodeJS.ProcessEnv]> = [
   ['gültige Produktion', {}],
   ['AUTH_SECRET zu kurz', { AUTH_SECRET: 'kurz' }],
   ['AUTH_SECRET Wiederholungsmuster', { AUTH_SECRET: 'password1234password1234password1234' }],
   ['SECRET_BOX_KEY zu kurz', { SECRET_BOX_KEY: 'kurz' }],
+  ['SECRET_BOX_KEY fehlt', { SECRET_BOX_KEY: undefined }],
+  ['Prozessrolle alle', { TAXTRONIK_PROZESS: 'alle' }],
+  ['Prozessrolle unbekannt', { TAXTRONIK_PROZESS: 'mandant' }],
+  ['Owner-Verbindung gesetzt', { DATABASE_URL: 'postgres://owner:pw@localhost:5432/taxtronik' }],
+  ['Portal auf dem Host der Kanzlei', { PORTAL_PUBLIC_URL: 'https://staff.example.de' }],
   ['S3_SECRET_KEY zu kurz', { S3_SECRET_KEY: 'kurz' }],
   ['N8N_HMAC_SECRET zu kurz', { N8N_HMAC_SECRET: 'kurz' }],
   ['Legacy-Callbacks ohne HMAC', { N8N_LEGACY_CALLBACKS_ENABLED: 'true' }],
@@ -114,8 +139,11 @@ const FAELLE: Array<[string, NodeJS.ProcessEnv]> = [
 ];
 
 describe('checkEnvProfileFrom', () => {
-  for (const profile of ['web', 'worker'] as const) {
-    const basis = profile === 'web' ? WEB_PROD : WORKER_PROD;
+  for (const [profile, basis] of [
+    ['web', WEB_PROD],
+    ['portal', PORTAL_PROD],
+    ['worker', WORKER_PROD],
+  ] as const) {
     it.each(FAELLE)(`${profile}: gleiches Urteil wie das Boot-Gate – %s`, (_name, aenderung) => {
       const source = mit(basis, aenderung);
       const findings = checkEnvProfileFrom(profile, source);
@@ -140,7 +168,6 @@ describe('checkEnvProfileFrom', () => {
       '[config] PORTAL_PUBLIC_URL muss in Produktion HTTPS verwenden.',
       '[config] RISK_LAYER_TOKEN gesetzt, aber RISK_LAYER_URL fehlt.',
     ]);
-    expect(findings.warnings).toEqual([]);
   });
 
   it('meldet Schemafehler je Feld und prüft die gültigen Felder trotzdem weiter', () => {
@@ -162,19 +189,14 @@ describe('checkEnvProfileFrom', () => {
     expect(findings.errors).toContain('[config] NEXTAUTH_URL muss in Produktion HTTPS verwenden.');
   });
 
-  it('liefert Warnungen getrennt, ohne das Urteil zu ändern; das Boot-Gate warnt weiter über die Konsole', () => {
-    const source = mit(WEB_PROD, { STAFF_COOKIE_DOMAIN: undefined });
-    const findings = checkEnvProfileFrom('web', source);
-
-    expect(findings.errors).toEqual([]);
-    expect(findings.warnings).toHaveLength(1);
-    expect(findings.warnings[0]).toMatch(
-      /^\[config\] WARNUNG: STAFF_COOKIE_DOMAIN\/PORTAL_COOKIE_DOMAIN/,
+  it('nennt abgelehnte Variablen des Portals in einer Meldung, ohne Werte', () => {
+    const { errors } = checkEnvProfileFrom(
+      'portal',
+      mit(PORTAL_PROD, { SECRET_BOX_KEY: STARK, DATABASE_URL: 'postgres://owner:pw@db/x' }),
     );
-
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    parseEnvProfileFrom('web', source);
-    expect(warn).toHaveBeenCalledWith(findings.warnings[0]);
+    expect(errors).toEqual([
+      '[config] DATABASE_URL, SECRET_BOX_KEY darf hier nicht gesetzt sein: Der Portalprozess kennt keine Zugänge und Geheimnisse der Kanzlei.',
+    ]);
   });
 
   it('verlangt DATABASE_DRILL_URL in Produktion nur vom Worker, der den Restore-Drill ausführt', () => {

@@ -4,7 +4,7 @@ import type { Metadata } from 'next';
 import { todayInGermany } from '@taxone/core/client';
 import { DriveView } from '@taxone/ui';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite } from '@/server/fibu/portal-seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { cancelDrive, completeDrive, driveArrival, startDrive } from '../../_aktionen/fahrten';
 import { einzeln, type Suchparameter } from '../../_components/seite';

@@ -86,7 +86,6 @@ const SUPPORTED_COLUMNS = [
   ['inbound_mailbox', 'secret_enc'],
   ['inbound_mailbox', 'oauth_cache_enc'],
   ['mail_outbox', 'secret_vars_enc'],
-  ['tcms_portal_report', 'payload_enc'],
 ] as const;
 
 const PLAIN_IDENTIFIER = /^[a-z_][a-z0-9_]*$/u;

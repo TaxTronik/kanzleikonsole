@@ -1,6 +1,7 @@
 'use server';
 
 import { z } from 'zod';
+import { istInterneAdresse } from '@taxtronik/db/interne-adresse';
 import { withStaff, type ActionResult as BaseActionResult } from '@/server/actions/staff-action';
 
 export interface ActionResult extends BaseActionResult {
@@ -24,8 +25,8 @@ const SafeHref = z
   .nullable()
   .optional()
   .refine(
-    (s) => s == null || /^(https?:\/\/|\/)/.test(s),
-    'Nur http(s)://… oder /-relative URLs erlaubt.',
+    (s) => s == null || /^https?:\/\/[^\s\\]+$/i.test(s) || istInterneAdresse('staff', s),
+    'Nur http(s)://… oder Seiten der Kanzlei erlaubt.',
   );
 
 const ToggleSchema = z.object({

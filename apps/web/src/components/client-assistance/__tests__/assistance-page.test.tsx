@@ -1,6 +1,5 @@
 // Fachkatalog: CLIENT-ASSISTANCE-001, ACCESS-CLIENT-MODE-001, ACCESS-STAFF-PERMISSION-001
 import type { StaffSession } from '@/server/auth/staff';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fixture = vi.hoisted(() => ({
@@ -8,24 +7,24 @@ const fixture = vi.hoisted(() => ({
   findFirst: vi.fn(),
   access: vi.fn(async () => ({ id: { in: ['visible'] } })),
 }));
-vi.mock('@/server/actions/staff-action', () => ({
-  staffActionGuard: async () => ({
-    ok: true,
-    staffId: 'staff-test',
-    tenantId: 'tenant-test',
-    session: fixture.session,
-    ctx: { tenantId: 'tenant-test', actorId: 'staff-test', actorType: 'STAFF' },
-  }),
+vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: async () => fixture.session }));
+vi.mock('@/server/settings/module-page', () => ({
+  requireStaffModulePage: async () => ({ expenseAssistance: true, clientProcedures: true }),
 }));
-vi.mock('@/server/actions/portal-action', () => ({ portalActionGuard: vi.fn() }));
-vi.mock('@/server/auth/staff', () => ({ staffAuth: vi.fn() }));
+vi.mock('@/server/actions/staff-access', () => ({ staffAccess: { surface: 'staff' } }));
+vi.mock('@/app/staff/(protected)/client-assistance/actions', () => {
+  const action = async () => ({ ok: true });
+  return {
+    saveAction: action,
+    reviewAction: action,
+    archiveAction: action,
+    reimportAction: action,
+  };
+});
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn() } }));
 vi.mock('@/server/auth/rbac', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/server/auth/rbac')>()),
   accessibleClientsWhereFor: fixture.access,
-}));
-vi.mock('@/server/settings/modules', () => ({
-  readModules: async () => ({ expenseAssistance: true, clientProcedures: true }),
 }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: async (_ctx: unknown, run: (tx: unknown) => unknown) =>
@@ -37,22 +36,13 @@ vi.mock('@/server/client-assistance/service', () => ({
 }));
 vi.mock('@/components/client-assistance-form', () => ({ ClientAssistanceForm: () => null }));
 vi.mock('@/components/action-form', () => ({ ActionForm: () => null }));
+import { renderServerMarkup } from '@/__tests__/render-helpers';
 import { withAssistance } from '@/server/client-assistance/service';
 import { ActionError, ForbiddenError } from '@/server/auth/rbac';
-import { AssistancePage } from '../assistance-page';
+import AssistentenSeite from '@/app/staff/(protected)/client-assistance/page';
 
-async function renderPage(search: Record<string, string> = {}) {
-  const action = async () => ({ ok: true });
-  return renderToStaticMarkup(
-    await AssistancePage({
-      surface: 'staff',
-      search,
-      saveAction: action,
-      archiveAction: action,
-      reimportAction: action,
-    }),
-  );
-}
+const renderPage = (search: Record<string, string> = {}) =>
+  renderServerMarkup(AssistentenSeite({ searchParams: Promise.resolve(search) }));
 
 beforeEach(() => {
   vi.clearAllMocks();

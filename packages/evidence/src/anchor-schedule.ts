@@ -8,7 +8,7 @@
 // =============================================================================
 
 import { escapeLikePattern } from '@taxtronik/db/like-pattern';
-import type { EvidenceTx } from './service';
+import type { EvidenceTx } from './recorder';
 import { AUDIT_ANCHOR_STATUS_SETTING_KEY } from './verify-status';
 
 /**
@@ -18,6 +18,10 @@ import { AUDIT_ANCHOR_STATUS_SETTING_KEY } from './verify-status';
  * (GwG-bedingte Mandantenänderung und -deaktivierung), sowie
  * StBVV-Rechnungsentwürfe. Der Audit-Eintrag trägt kein eigenes
  * Dringlichkeitsfeld; dies ist die einzige Definition für Worker und Tests.
+ *
+ * Einträge von Kontakten und Gästen warten immer den Mindestabstand ab: Die Aktion nennt
+ * dort der Portalprozess, und ein übernommener fragte sonst alle zwei Sekunden die
+ * Zeitstempelstelle.
  */
 export const IMMEDIATE_ANCHOR_ACTIONS: {
   readonly prefixes: readonly string[];
@@ -60,6 +64,7 @@ export async function tenantsDueForAnchoring(
           FROM audit_log critical_log
           WHERE critical_log.tenant_id = t.id
             AND critical_log.id > COALESCE(a.top_audit_id, 0)
+            AND critical_log.actor_type <> 'CLIENT_CONTACT'
             AND (
               critical_log.action = ANY(${[...IMMEDIATE_ANCHOR_ACTIONS.exact]}::text[])
               OR critical_log.action LIKE ANY(${immediateAnchorLikePatterns()}::text[])

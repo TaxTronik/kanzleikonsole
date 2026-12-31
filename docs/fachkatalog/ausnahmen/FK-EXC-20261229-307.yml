@@ -1,0 +1,19 @@
+id: FK-EXC-20261229-307
+date: '2026-12-30'
+paths:
+  - apps/web/src/app/portal/(protected)/dashboard/page.tsx
+  - apps/web/src/server/inbox/queries.ts
+rule_ids:
+  - INV-STORNO-REFERENCE-001
+  - PORTAL-INBOX-SUBMISSION-001
+  - REQ-LIFECYCLE-001
+  - TAX-NOTICE-DECISION-001
+reason: >-
+  Die Portal-Startseite zählt offene Anforderungen, Rechnungen und Rückfragen nur noch, wenn die
+  gekappte Liste voll ist; sonst ist die Länge der Liste die Gesamtzahl. Filter, Reihenfolge und
+  angezeigte Zahlen bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/portal/(protected)/dashboard/__tests__/page.test.tsx
+  - apps/web/src/lib/__tests__/list-page.test.ts
+  - apps/web/src/server/inbox/__tests__/queries.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

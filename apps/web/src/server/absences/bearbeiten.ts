@@ -36,8 +36,12 @@ const GEMEINSAM = {
 export const URLAUBSANTRAG: Datensatzart<Antrag> = {
   ...GEMEINSAM,
   unbekannt: 'Urlaubsantrag nicht gefunden.',
-  laden: (tx, { tenantId }, id) =>
-    tx.vacationRequest.findFirst({ where: { id, tenantId }, select: ANTRAG }),
+  // Gesperrt: Wer gleichzeitig entscheidet oder zurückzieht, sieht den Stand des ersten.
+  laden: async (tx, { tenantId }, id) => {
+    await tx.$queryRaw`SELECT id FROM vacation_request
+      WHERE id = ${id}::uuid AND tenant_id = ${tenantId}::uuid FOR NO KEY UPDATE`;
+    return tx.vacationRequest.findFirst({ where: { id, tenantId }, select: ANTRAG });
+  },
 };
 
 export const EIGENE_ABWESENHEIT: Datensatzart<Meldung> = {
@@ -82,13 +86,6 @@ function countWorkdays(start: Date, end: Date): number {
   return n;
 }
 
-/** ISO-Daten ordnen sich als Text wie im Kalender. */
-function pruefeZeitraum(startDate: string, endDate: string | null): void {
-  if (endDate && endDate < startDate) {
-    throw new ActionError('Enddatum muss nach Startdatum liegen.');
-  }
-}
-
 async function loeseHinweiseTx(
   tx: TxClient,
   { tenantId }: StaffCtx,
@@ -104,7 +101,6 @@ export async function beantrageUrlaubTx(
   data: { startDate: string; endDate: string; reason?: string | undefined },
 ): Promise<Aenderung> {
   const { tenantId, staffId } = g;
-  pruefeZeitraum(data.startDate, data.endDate);
   const startDate = new Date(data.startDate);
   const endDate = new Date(data.endDate);
   const workdays = countWorkdays(startDate, endDate);
@@ -155,11 +151,10 @@ export async function entscheideUrlaubTx(
   // Dieselbe Entscheidung erneut (Doppelklick, veraltete Seite) bleibt ein No-op.
   if (satz.status === status) return { protokoll: { ohne: 'Schon so entschieden.' } };
   if (satz.status !== 'PENDING') throw new ActionError('Der Urlaubsantrag ist nicht mehr offen.');
-  const { count } = await tx.vacationRequest.updateMany({
-    where: { id, status: 'PENDING' },
+  await tx.vacationRequest.update({
+    where: { id },
     data: { status, decidedBy: g.staffId, decidedAt: new Date(), decisionNote: note || null },
   });
-  if (count === 0) return { protokoll: { ohne: 'Parallel entschieden.' } };
   await loeseHinweiseTx(tx, g, 'vacation_request', id);
   await notify(tx, {
     tenantId: g.tenantId,
@@ -191,11 +186,7 @@ export async function zieheUrlaubZurueckTx(
     throw new ActionError(URLAUBSANTRAG.unbekannt);
   }
   if (status === 'CANCELLED') return { protokoll: { ohne: 'War schon zurückgezogen.' } };
-  const { count } = await tx.vacationRequest.updateMany({
-    where: { id, status },
-    data: { status: 'CANCELLED' },
-  });
-  if (count === 0) return { protokoll: { ohne: 'Parallel geändert.' } };
+  await tx.vacationRequest.update({ where: { id }, data: { status: 'CANCELLED' } });
   await loeseHinweiseTx(tx, g, 'vacation_request', id);
   return {
     protokoll: await audit(tx, g, {
@@ -225,7 +216,6 @@ export async function meldeAbwesenheitTx(
   const { tenantId, staffId } = g;
   const { kind, startDate } = data;
   const endDate = data.endDate || null;
-  pruefeZeitraum(startDate, endDate);
   const { id } = await tx.absence.create({
     data: {
       tenantId,
@@ -260,14 +250,17 @@ export async function beendeAbwesenheitTx(
   tx: TxClient,
   { g, id, satz }: Vorgang<Meldung>,
 ): Promise<Aenderung> {
-  if (satz.endDate) return { protokoll: { ohne: 'War schon beendet.' } };
   // Enddatum nie vor dem Beginn: Eine Meldung für die Zukunft, die sofort beendet
   // wird, verschwände sonst aus dem Kalender. Die Spalte ist @db.Date und nimmt den
   // UTC-Tag: „heute" ist der Berliner Kalendertag, sonst stünde kurz nach
   // Mitternacht der Vortag.
   const today = berlinTodayUtcMidnight();
   const endDate = today < satz.startDate ? satz.startDate : today;
-  await tx.absence.update({ where: { id }, data: { endDate } });
+  const { count } = await tx.absence.updateMany({
+    where: { id, endDate: null },
+    data: { endDate },
+  });
+  if (count === 0) return { protokoll: { ohne: 'War schon beendet.' } };
   await loeseHinweiseTx(tx, g, 'absence', id);
   return {
     protokoll: await audit(tx, g, {

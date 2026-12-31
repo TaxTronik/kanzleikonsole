@@ -35,7 +35,7 @@ const h = vi.hoisted(() => {
       N8N_WEBHOOK_BASE_URL: '',
       N8N_HMAC_SECRET: '',
       // Echte Secret-Box (S-08): Wurzelschlüssel für encrypt/decrypt im Test.
-      AUTH_SECRET: 'unit-test-auth-secret-with-at-least-32-chars',
+      SECRET_BOX_KEY: 'unit-test-secret-box-key-with-at-least-32-chars',
     },
     SsrfGuardError,
     safeFetch: vi.fn(),
@@ -128,14 +128,6 @@ function runDelivery(deliveryId = 'delivery-1', attemptsMade = 0, attempts = 6):
     data: { deliveryId },
     attemptsMade,
     opts: { attempts },
-  });
-}
-
-function runLegacy(outboxId = 'outbox-legacy'): Promise<unknown> {
-  return processors.get('n8n-deliver')!({
-    data: { outboxId },
-    attemptsMade: 0,
-    opts: { attempts: 6 },
   });
 }
 
@@ -514,75 +506,6 @@ describe('n8n delivery worker', () => {
     );
   });
 
-  it('akzeptiert einen alten outboxId-Job und materialisiert genau eine Legacy-Delivery', async () => {
-    h.tx.n8nConnection.findUnique.mockResolvedValue(null);
-    h.tx.n8nOutbox.findUnique.mockResolvedValue({
-      id: 'outbox-legacy',
-      tenantId: 'tenant-1',
-      event: 'request.opened',
-      status: 'PENDING',
-    });
-    h.tx.n8nDelivery.findUnique.mockResolvedValue({
-      ...DELIVERY,
-      id: 'delivery-legacy',
-      outboxId: 'outbox-legacy',
-      endpointId: null,
-      connectionIdSnapshot: null,
-      targetUrl: 'https://n8n.example.com/webhook/request.opened',
-      endpoint: null,
-      outbox: { ...DELIVERY.outbox, id: 'outbox-legacy' },
-    });
-
-    await runLegacy();
-
-    expect(h.tx.n8nDelivery.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        outboxId: 'outbox-legacy',
-        connectionIdSnapshot: null,
-        targetUrl: 'https://n8n.example.com/webhook/request.opened',
-      }),
-      select: { id: true },
-    });
-    // Ein alter Producer-Job und ein zeitgebundener Recovery-Job können
-    // gleichzeitig laufen. Der erste Parent-Lock serialisiert die nullable
-    // Legacy-Materialisierung, der zweite gehört zur Terminal-Aggregation.
-    expect(h.tx.$queryRaw).toHaveBeenCalledTimes(2);
-    expect(h.safeFetch).toHaveBeenCalledTimes(1);
-  });
-
-  it('markiert einen Legacy-Altjob ohne Konfiguration als SKIPPED statt DELIVERED', async () => {
-    h.tx.n8nConnection.findUnique.mockResolvedValue(null);
-    h.tx.n8nOutbox.findUnique.mockResolvedValue({
-      id: 'outbox-legacy',
-      tenantId: 'tenant-1',
-      event: 'request.opened',
-      status: 'PENDING',
-    });
-    h.tx.tenantSetting.findUnique.mockResolvedValue(null);
-
-    await runLegacy();
-
-    expect(h.safeFetch).not.toHaveBeenCalled();
-    expect(h.tx.n8nOutbox.update).toHaveBeenCalledWith({
-      where: { id: 'outbox-legacy' },
-      data: expect.objectContaining({ status: 'SKIPPED', deliveredAt: null }),
-    });
-  });
-
-  it('erzeugt für wiederholte Altjobs nach terminaler Delivery keine Dublette', async () => {
-    h.tx.n8nDelivery.findFirst.mockResolvedValue({
-      id: 'delivery-legacy',
-      endpointId: null,
-      status: 'FAILED',
-    });
-
-    await runLegacy();
-
-    expect(h.tx.n8nDelivery.create).not.toHaveBeenCalled();
-    expect(h.tx.n8nOutbox.findUnique).not.toHaveBeenCalled();
-    expect(h.safeFetch).not.toHaveBeenCalled();
-  });
-
   it('speichert eine Fehlerantwort ohne ihre NUL-Zeichen, die PostgreSQL ablehnt', async () => {
     h.safeFetch.mockResolvedValue(new Response('Workflow\0 defekt', { status: 500 }));
 
@@ -856,7 +779,7 @@ describe('n8n delivery reconciliation', () => {
     expect(h.log.info).not.toHaveBeenCalled();
   });
 
-  it('umgeht auch einen gescheiterten Legacy-Job', async () => {
+  it('umgeht auch einen gescheiterten Planungsjob', async () => {
     queueJobs.push({ id: 'outbox-o-alt', data: { outboxId: 'o-alt' }, state: 'failed' });
     h.tx.n8nDelivery.findMany.mockResolvedValue([]);
     h.tx.n8nOutbox.findMany.mockResolvedValue([{ id: 'o-alt' }]);
@@ -871,7 +794,7 @@ describe('n8n delivery reconciliation', () => {
     ]);
   });
 
-  it('findet alte PENDING-Outboxes ohne Delivery und reiht einen Legacy-Job ein', async () => {
+  it('findet PENDING-Outboxes ohne Delivery und reiht ihre Planung ein', async () => {
     h.tx.n8nDelivery.findMany.mockResolvedValue([]);
     h.tx.n8nOutbox.findMany.mockResolvedValue([{ id: 'outbox-before-upgrade' }]);
 
@@ -880,7 +803,6 @@ describe('n8n delivery reconciliation', () => {
     expect(h.tx.n8nOutbox.findMany).toHaveBeenCalledWith({
       where: {
         status: 'PENDING',
-        createdAt: { lt: new Date(NOW.getTime() - 5 * 60_000) },
         deliveries: { none: {} },
       },
       select: { id: true },

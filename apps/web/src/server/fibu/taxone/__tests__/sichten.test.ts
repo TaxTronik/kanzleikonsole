@@ -17,8 +17,7 @@ vi.mock('@/server/auth/staff', () => ({
   fibuAuditorAuth: async () => null,
 }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
-vi.mock('@/server/actions/audit', () => ({ audit: vi.fn() }));
-vi.mock('@/server/fibu/seite', () => ({
+vi.mock('@/server/fibu/seitenabruf', () => ({
   fibuLesen: (...args: unknown[]) => m.fibuLesen(...args),
   fibuLesenOptional: (...args: unknown[]) => m.fibuLesenOptional(...args),
 }));

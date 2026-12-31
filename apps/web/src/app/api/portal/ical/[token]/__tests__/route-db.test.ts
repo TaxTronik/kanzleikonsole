@@ -1,66 +1,35 @@
 // Fachkatalog: ACCESS-TENANT-RLS-001, CLIENT-MANDATE-LIFECYCLE-001,
 // APPT-CLIENT-VISIBILITY-001
 // =============================================================================
-// S-01 (Folgearbeit): iCal-Feed über die App-Rolle.
+// Kalenderabo mit der Portalrolle.
 //
-// Die Route löst über den Owner-Client nur den Tenant des Token-Kontakts auf;
-// Kontakt, Mandant, Modulschalter und Fristen liest sie im SYSTEM-Kontext dieses
-// Tenants über taxtronik_app (RLS), die Termine im Kontext des Kontakts. Belegt gegen
-// PostgreSQL: derselbe Feed wie bisher (Frist und Termin des Mandanten), kein
-// weiterer Owner-Zugriff, und Fristen und Termine eines fremden Tenants bleiben
-// im Kontext von Tenant A unsichtbar.
+// Die Route läuft als Portalprozess (taxtronik_portal) ohne Sitzung: Den Inhalt nennt ihr
+// app.portal_calendar, und nur zu einer Adresse, die der Kontakt in seiner Sitzung gesehen hat.
+// Belegt gegen PostgreSQL: der Feed des eigenen Mandanten, kein Weg zu fremden Terminen und keine
+// Auskunft über Kontakte, deren Abo nicht gilt.
 //
-// Wie CI: DATABASE_URL ist die Owner-Rolle (nur Fixtures), DATABASE_APP_URL
-// die App-Rolle. Nur mit ausdrücklichem Opt-in (DB_TESTS=1); die
-// Tenants behalten ihre aufbewahrungspflichtigen GwG-Prüfungen in der
-// Wegwerf-Datenbank.
+// Nur mit ausdrücklichem Opt-in (DB_TESTS=1); die Tenants behalten ihre
+// aufbewahrungspflichtigen GwG-Prüfungen in der Wegwerf-Datenbank.
 // =============================================================================
 
+import { mitGesetztemAkteur } from '@taxtronik/db/testing/portalprozess';
 import { randomUUID } from 'node:crypto';
 import { beforeAll, expect, it, vi } from 'vitest';
+import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { NextRequest } from 'next/server';
 import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
-const owner = vi.hoisted(() => ({ calls: [] as Array<{ path: string; args: unknown[] }> }));
-
 vi.mock('@taxtronik/config', () => ({ env: { AUTH_SECRET: 'synthetic-ical-regression-secret' } }));
-// Der Owner-Client der Route darf nur den Kontakt zur Tenant-Auflösung lesen.
-vi.mock('@/server/db/prisma-owner', async () => {
-  const actual = await vi.importActual<typeof import('@taxtronik/db')>('@taxtronik/db');
-  const prismaOwner = new Proxy(actual.prismaOwner, {
-    get(target, model) {
-      if (typeof model !== 'string' || model === 'then') return undefined;
-      return new Proxy(Reflect.get(target, model) as object, {
-        get(delegate, method) {
-          if (typeof method !== 'string' || method === 'then') return undefined;
-          return (...args: unknown[]) => {
-            const path = `${model}.${method}`;
-            owner.calls.push({ path, args });
-            if (path !== 'clientContact.findFirst') {
-              throw new Error(`S-01: Owner-Client für ${path} benutzt`);
-            }
-            return (Reflect.get(delegate, method) as (...a: unknown[]) => unknown).apply(
-              delegate,
-              args,
-            );
-          };
-        },
-      });
-    },
-  });
-  return { prismaOwner };
-});
 
-import * as db from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
+import { withEmptyContext, withTenantContext } from '@taxtronik/db/tenant-context';
 import { signIcalToken } from '@/server/ical/feed';
 import { GET } from '../route';
 
-const { withSystemContext } = db;
-// Fixtures legt die echte Owner-Verbindung an (nicht der überwachte Client der Route).
-const fixtures = db.prismaOwner;
+const fixtures = owner;
 
-dbSuite('S-01 portal iCal feed via the app role', () => {
+dbSuite('portal iCal feed via the portal role', () => {
   type Fixture = {
     tenant: string;
     client: string;
@@ -160,51 +129,174 @@ dbSuite('S-01 portal iCal feed via the app role', () => {
   beforeAll(async () => {
     await seed(a, 'a');
     await seed(b, 'b');
-    const [role] = await withSystemContext(
-      a.tenant,
+    const [role] = await withEmptyContext(
       (tx) =>
         tx.$queryRaw<Array<{ role: string; bypass: boolean; superuser: boolean }>>`
         SELECT current_user::text AS role, rolbypassrls AS bypass, rolsuper AS superuser
           FROM pg_roles WHERE rolname = current_user`,
     );
-    expect(role).toEqual({ role: 'taxtronik_app', bypass: false, superuser: false });
+    expect(role).toEqual({ role: 'taxtronik_portal', bypass: false, superuser: false });
+    for (const k of [a, b]) await zeigen(k, signIcalToken(k.contact, 1));
   });
 
-  it('liefert denselben Feed und nutzt den Owner nur für die Tenant-Auflösung', async () => {
-    owner.calls.length = 0;
-    const response = await GET({} as NextRequest, {
-      params: Promise.resolve({ token: signIcalToken(a.contact, 1) }),
+  /** Wie die Terminseite: Die Datenbank merkt sich die Adresse, die sie dem Kontakt zeigt. */
+  const zeigen = (k: Fixture, token: string) =>
+    withTenantContext(
+      { tenantId: k.tenant, actorId: k.contact, actorType: 'CLIENT_CONTACT' },
+      (tx) => tx.$executeRaw`SELECT app.portal_calendar_register(${token})`,
+    );
+
+  const feed = (contactId: string, version = 1) =>
+    GET({} as NextRequest, {
+      params: Promise.resolve({ token: signIcalToken(contactId, version) }),
     });
+
+  it('liefert Steuertermine und Termine des eigenen Mandanten', async () => {
+    const response = await feed(a.contact);
 
     expect(response.status).toBe(200);
     const ics = await response.text();
     expect(ics).toContain(`UID:dl-${a.deadline}`);
     expect(ics).toContain(`UID:appt-${a.appt}`);
+    expect(ics).toContain('S-01 iCal a');
     for (const id of a.hidden) expect(ics).not.toContain(id);
     expect(ics).not.toMatch(/Honorarstreit|Raum 3|Interne Notiz/);
     expect(ics).not.toContain(b.deadline);
     expect(ics).not.toContain(b.appt);
-    expect(owner.calls).toEqual([
-      {
-        path: 'clientContact.findFirst',
-        args: [{ where: { id: a.contact, active: true }, select: { tenantId: true } }],
+  });
+
+  it('lässt erledigte und übersprungene Steuertermine weg', async () => {
+    for (const status of ['DONE', 'SKIPPED'] as const) {
+      await fixtures.taxDeadline.update({ where: { id: a.deadline }, data: { status } });
+      expect(await (await feed(a.contact)).text()).not.toContain(a.deadline);
+    }
+    await fixtures.taxDeadline.update({ where: { id: a.deadline }, data: { status: 'PLANNED' } });
+  });
+
+  it.each<[string, () => Promise<unknown>, () => Promise<unknown>]>([
+    [
+      'das Abo widerrufen ist',
+      () =>
+        fixtures.clientContact.update({ where: { id: a.contact }, data: { icalTokenVersion: 2 } }),
+      () =>
+        fixtures.clientContact.update({ where: { id: a.contact }, data: { icalTokenVersion: 1 } }),
+    ],
+    [
+      'der Kontakt deaktiviert ist',
+      () => fixtures.clientContact.update({ where: { id: a.contact }, data: { active: false } }),
+      () => fixtures.clientContact.update({ where: { id: a.contact }, data: { active: true } }),
+    ],
+    [
+      'das Mandat beendet ist',
+      () =>
+        fixtures.client.update({ where: { id: a.client }, data: { mandateEndedAt: new Date() } }),
+      () => fixtures.client.update({ where: { id: a.client }, data: { mandateEndedAt: null } }),
+    ],
+    [
+      'die Freigabe entzogen ist',
+      () => fixtures.client.update({ where: { id: a.client }, data: { allowActive: false } }),
+      () => fixtures.client.update({ where: { id: a.client }, data: { allowActive: true } }),
+    ],
+  ])('antwortet mit 404, wenn %s', async (_grund, schliessen, oeffnen) => {
+    await schliessen();
+    try {
+      expect((await feed(a.contact)).status).toBe(404);
+    } finally {
+      await oeffnen();
+    }
+    expect((await feed(a.contact)).status).toBe(200);
+  });
+
+  it('unterscheidet unbekannte Kontakte nicht von widerrufenen Abos', async () => {
+    const antworten = await Promise.all([feed(randomUUID()), feed(a.contact, 2)]);
+    expect(antworten.map((antwort) => antwort.status)).toEqual([404, 404]);
+    const [unbekannt, widerrufen] = await Promise.all(antworten.map((antwort) => antwort.text()));
+    expect(unbekannt).toBe(widerrufen);
+  });
+
+  // Die Signatur kann der Prozess selbst rechnen; eine Kennung genügt ihm trotzdem nicht.
+  it('gibt zu einer richtig signierten Adresse nichts heraus, die niemand gesehen hat', async () => {
+    const { id } = await fixtures.clientContact.create({
+      data: {
+        tenantId: b.tenant,
+        clientId: b.client,
+        email: `${randomUUID()}@example.test`,
+        fullName: 'Max Beispiel',
       },
-    ]);
-  });
-
-  it('widerruft weiterhin über die Token-Version (404 im Tenant-Kontext)', async () => {
-    const response = await GET({} as NextRequest, {
-      params: Promise.resolve({ token: signIcalToken(a.contact, 2) }),
     });
-    expect(response.status).toBe(404);
+    const adresse = signIcalToken(id, 1);
+    expect((await feed(id)).status).toBe(404);
+    // Weder ohne Sitzung noch in der eines anderen lässt sie sich hinterlegen.
+    for (const actorType of ['CLIENT_CONTACT', 'STAFF', 'SYSTEM', 'PORTAL_GAST'])
+      await mitGesetztemAkteur(
+        { tenantId: b.tenant, actorId: id, actorType },
+        (tx) => tx.$executeRaw`SELECT app.portal_calendar_register(${adresse})`,
+      );
+    await zeigen(a, adresse);
+    expect((await feed(id)).status).toBe(404);
+    await zeigen({ ...b, contact: id }, adresse);
+    expect((await feed(id)).status).toBe(200);
+    await zeigen(a, signIcalToken(a.contact, 1));
   });
 
-  it('zeigt im SYSTEM-Kontext von Tenant A keine Fristen und Termine von Tenant B', async () => {
-    const foreign = await withSystemContext(a.tenant, async (tx) => ({
-      contacts: await tx.clientContact.findMany({ where: { id: b.contact } }),
-      deadlines: await tx.taxDeadline.findMany({ where: { clientId: b.client } }),
-      appointments: await tx.appointment.findMany({ where: { clientId: b.client } }),
-    }));
-    expect(foreign).toEqual({ contacts: [], deadlines: [], appointments: [] });
+  it('nennt den Inhalt nur zu Kontakt und Adresse zusammen', async () => {
+    const inhalt = (contactId: string | null, token: string | null) =>
+      withEmptyContext(
+        (tx) => tx.$queryRaw<{ name: string }[]>`
+          SELECT tenant_name AS name
+            FROM app.portal_calendar(${contactId}::uuid, ${token}, '2000-01-01'::date)`,
+      );
+    const adresse = signIcalToken(a.contact, 1);
+    expect(await inhalt(a.contact, adresse)).toEqual([{ name: 'S-01 iCal a' }]);
+    for (const [contactId, token] of [
+      [a.contact, signIcalToken(a.contact, 2)],
+      [a.contact, null],
+      [a.contact, ''],
+      [b.contact, adresse],
+      [null, adresse],
+      [a.client, adresse],
+      [randomUUID(), adresse],
+    ] as const)
+      expect(await inhalt(contactId, token)).toEqual([]);
+    await dbAbgewiesen(
+      withTenantContext(
+        { tenantId: a.tenant, actorId: a.contact, actorType: 'CLIENT_CONTACT' },
+        (tx) => tx.taxDeadline.findMany({ select: { id: true } }),
+      ),
+      { sqlState: '42501', meldung: 'permission denied for table tax_deadline' },
+    );
+  });
+
+  it('zeigt, was die Kanzlei nutzt, und ohne beide Module nichts', async () => {
+    const setzeModule = (value: object) =>
+      fixtures.tenantSetting.upsert({
+        where: { tenantId_key: { tenantId: a.tenant, key: 'modules' } },
+        create: { tenantId: a.tenant, key: 'modules', value },
+        update: { value },
+      });
+    try {
+      await setzeModule({ taxNotices: false });
+      const ohneFristen = await (await feed(a.contact)).text();
+      expect(ohneFristen).toContain(a.appt);
+      expect(ohneFristen).not.toContain(a.deadline);
+      await setzeModule({ appointments: false });
+      const ohneTermine = await (await feed(a.contact)).text();
+      expect(ohneTermine).toContain(a.deadline);
+      expect(ohneTermine).not.toContain(a.appt);
+      await setzeModule({ taxNotices: false, appointments: false });
+      expect((await feed(a.contact)).status).toBe(404);
+    } finally {
+      await setzeModule({});
+    }
+  });
+
+  it('lässt abgesagte und alte Termine weg', async () => {
+    for (const data of [
+      { status: 'CANCELLED' as const },
+      { status: 'CONFIRMED' as const, startsAt: new Date('2026-01-05T09:00:00Z') },
+    ]) {
+      await fixtures.appointment.update({ where: { id: a.appt }, data });
+      expect(await (await feed(a.contact)).text()).not.toContain(a.appt);
+    }
   });
 });

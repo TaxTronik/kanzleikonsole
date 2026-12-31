@@ -211,6 +211,9 @@ in der eigenen Linie erscheinen zur Nachprüfung. Eindeutige NVD-Treffer,
 ausstehende Engine-Patches, abgelaufene Patchpflege und technisch
 unvollständige Prüfungen sperren die Promotion. Bei Paketbefunden sperrt
 jeder behebbare CRITICAL-Treffer außer der oben gebundenen Einzelbewertung.
+Das Inventar kennt jeden Dienst der ausgelieferten Compose-Dateien; bei einem unbekannten endet der
+Scan mit Fehler. Der Test dazu läuft auch mit den Betriebstests, also vor jedem Merge.
+
 Der Service-Image-Scan behält den Trivy-Bericht und die Rohzahlen. Seine
 Zusammenfassung enthält die Bewertung, den Binärnachweis und die Zahl der
 effektiv sperrenden Befunde. Ein abweichender Binärhash sperrt den Befund

@@ -9,11 +9,7 @@ import { fileURLToPath } from 'node:url';
 import type { TxClient } from '@taxtronik/db';
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  FINALIZED_INVITE_UPLOAD,
-  inviteUploadIds,
-  loadInviteUploadedDocumentsTx,
-} from '../invite-uploads';
+import { loadInviteUploadedDocumentsTx } from '../invite-uploads';
 
 const WEB_SRC = fileURLToPath(new URL('../../../', import.meta.url));
 
@@ -30,16 +26,6 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
 }
 
 describe('Uploads einer GwG-Einladung (D-08)', () => {
-  it('wertet nur Dokumente mit finalisierter Version als Upload', () => {
-    expect(FINALIZED_INVITE_UPLOAD).toEqual({ versions: { some: { scanStatus: 'CLEAN' } } });
-  });
-
-  it('liefert die IDs der Relation und ohne Einladung keine', () => {
-    expect(inviteUploadIds({ uploadedDocuments: [{ id: 'a' }, { id: 'b' }] })).toEqual(['a', 'b']);
-    expect(inviteUploadIds(null)).toEqual([]);
-    expect(inviteUploadIds(undefined)).toEqual([]);
-  });
-
   it('liest die Kanzleiansicht über den Fremdschlüssel ohne vernichtete Belege', async () => {
     const findMany = vi.fn().mockResolvedValue([]);
     const tx = { document: { findMany } } as unknown as TxClient;
@@ -56,7 +42,7 @@ describe('Uploads einer GwG-Einladung (D-08)', () => {
     });
   });
 
-  it('liest die veraltete JSON-Liste nirgends mehr, der Upload pflegt sie nur', () => {
+  it('kennt die veraltete JSON-Liste nicht; nur die Datenbank pflegt sie weiter', () => {
     const hits = sourceFiles(WEB_SRC).flatMap((file) => {
       const rel = relative(WEB_SRC, file).split(sep).join('/');
       return readFileSync(file, 'utf8')
@@ -65,9 +51,6 @@ describe('Uploads einer GwG-Einladung (D-08)', () => {
         .filter((line) => /uploadedDocumentIds|uploaded_document_ids/.test(line))
         .map((line) => `${rel}: ${line.trim()}`);
     });
-    expect(hits).toHaveLength(1);
-    expect(hits[0]).toMatch(
-      /^app\/gwg-onboarding\/actions\.ts: SET uploaded_document_ids = uploaded_document_ids \|\| /,
-    );
+    expect(hits).toEqual([]);
   });
 });

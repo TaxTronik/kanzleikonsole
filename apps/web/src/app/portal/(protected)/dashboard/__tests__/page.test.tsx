@@ -25,6 +25,7 @@ const h = vi.hoisted(() => ({
     $queryRaw: vi.fn(),
     request: { count: vi.fn(), findMany: vi.fn() },
     document: { count: vi.fn() },
+    documentVersion: { findFirst: vi.fn() },
     formSubmission: { findMany: vi.fn() },
     invoice: { count: vi.fn(), findMany: vi.fn() },
     clientInteraction: { count: vi.fn(), findMany: vi.fn() },
@@ -83,6 +84,15 @@ function openForm(index: number) {
   };
 }
 
+function openInteraction(index: number) {
+  return {
+    id: `interaction-${index}`,
+    kind: 'FEEDBACK',
+    snapshot: {},
+    expiresAt: new Date('2026-11-01T10:00:00.000Z'),
+  };
+}
+
 const NOTICE_SNAPSHOT = {
   version: 1,
   title: 'Rückfrage zum Einkommensteuerbescheid 2025',
@@ -106,8 +116,8 @@ beforeEach(() => {
   };
   h.tx.$queryRaw.mockResolvedValue([]);
   h.tx.request.count.mockResolvedValue(14);
-  h.tx.request.findMany.mockImplementation(async (args: { take: number }) =>
-    rows(Math.min(args.take, 14), (i) => ({
+  h.tx.request.findMany.mockImplementation(async ({ take = 0 }: { take?: number }) =>
+    rows(Math.min(take, 14), (i) => ({
       id: `req-${i}`,
       title: `Anforderung ${i}`,
       status: 'OPEN',
@@ -115,6 +125,7 @@ beforeEach(() => {
     })),
   );
   h.tx.document.count.mockResolvedValue(3);
+  h.tx.documentVersion.findFirst.mockResolvedValue(null);
   h.tx.formSubmission.findMany.mockResolvedValue(rows(12, openForm));
   h.tx.invoice.count.mockResolvedValue(7);
   h.tx.invoice.findMany.mockResolvedValue(
@@ -162,6 +173,8 @@ describe('Portal-Startseite — Zähler gekappter Listen', () => {
   });
 
   it('verwendet für jeden Zähler exakt den Filter der zugehörigen Liste', async () => {
+    h.tx.clientInteraction.findMany.mockResolvedValue(rows(10, openInteraction));
+    h.tx.clientInteraction.count.mockResolvedValue(11);
     await PortalDashboardPage();
 
     const requestCountWhere = h.tx.request.count.mock.calls[0]![0].where;
@@ -179,11 +192,51 @@ describe('Portal-Startseite — Zähler gekappter Listen', () => {
     );
   });
 
+  // Fachkatalog: REQ-LIFECYCLE-001
+  it.each([
+    [null, 0],
+    [{ id: 'version-1' }, 1],
+  ])('sucht abgewiesene Antworten nur, wenn es eine abgewiesene Datei gibt', async (version, n) => {
+    h.tx.documentVersion.findFirst.mockResolvedValue(version);
+    await underPortalLayout(PortalDashboardPage());
+    const searches = h.tx.request.findMany.mock.calls.filter(
+      ([args]) => args.where.status === 'RESPONDED',
+    );
+    expect(searches).toHaveLength(n);
+    expect(h.tx.documentVersion.findFirst.mock.calls[0]![0].where).toEqual({
+      scanStatus: { notIn: ['PENDING', 'CLEAN'] },
+      document: { clientId: 'client-1' },
+    });
+  });
+
   // Fachkatalog: TENANT-DISPLAY-NAME-001
   it('nennt den Namen der Instanz statt „Ihrer Kanzlei“ (E21)', async () => {
     const html = renderToStaticMarkup(await underPortalLayout(PortalDashboardPage()));
     expect(html).toContain('Übersicht über offene Anforderungen von Muster Steuerberatung.');
     expect(html).not.toMatch(/Ihrer? Kanzlei|Nachricht an Kanzlei/);
+  });
+
+  it('zählt nur, was die gekappte Liste nicht vollständig zeigt', async () => {
+    h.tx.request.findMany.mockImplementation(async ({ take = 0 }: { take?: number }) =>
+      rows(Math.min(take, 9), (i) => ({
+        id: `req-${i}`,
+        title: `Anforderung ${i}`,
+        status: 'OPEN',
+        dueAt: null,
+      })),
+    );
+    h.tx.formSubmission.findMany.mockResolvedValue([]);
+    h.tx.clientInteraction.findMany.mockResolvedValue(rows(3, openInteraction));
+
+    const html = renderToStaticMarkup(await underPortalLayout(PortalDashboardPage()));
+
+    expect(html).toContain('12 offen</span>');
+    expect(html).not.toContain('12 angezeigt');
+    expect(h.tx.request.count).not.toHaveBeenCalled();
+    expect(h.tx.clientInteraction.count).not.toHaveBeenCalled();
+    // Fünf Rechnungen erreichen die Kappe: Dahinter können weitere stehen.
+    expect(h.tx.invoice.count).toHaveBeenCalledTimes(1);
+    expect(html).toContain('5 von 7 angezeigt');
   });
 
   it('zeigt ohne Kappung keinen Ausschnitt-Hinweis', async () => {
@@ -259,7 +312,7 @@ describe('Portal-Startseite — persönliche Rückfragen (REQ-LIFECYCLE-001)', (
 
     const html = renderToStaticMarkup(await underPortalLayout(PortalDashboardPage()));
 
-    const where = h.tx.clientInteraction.count.mock.calls[0]![0].where;
+    const where = h.tx.clientInteraction.findMany.mock.calls[0]![0].where;
     expect(where).toMatchObject({
       clientId: 'client-1',
       contactId: 'contact-1',
@@ -279,7 +332,7 @@ describe('Portal-Startseite — persönliche Rückfragen (REQ-LIFECYCLE-001)', (
 
     await PortalDashboardPage();
 
-    expect(h.tx.clientInteraction.count.mock.calls[0]![0].where.kind).toEqual({
+    expect(h.tx.clientInteraction.findMany.mock.calls[0]![0].where.kind).toEqual({
       in: ['FEEDBACK'],
     });
   });

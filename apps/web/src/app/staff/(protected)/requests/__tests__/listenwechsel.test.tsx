@@ -18,9 +18,6 @@ vi.mock('@/server/auth/rbac', () => ({ accessibleClientsWhereFor: async () => ({
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: async (_ctx: unknown, run: (tx: unknown) => unknown) => run(h.tx),
 }));
-vi.mock('@/server/request-creation-options', () => ({
-  readRequestCreationOptionsTx: async () => ({ requestTemplates: [], requestFormTemplates: [] }),
-}));
 vi.mock('@/app/staff/(protected)/clients/[id]/requests/actions', () => ({
   createQuickRequestAction: vi.fn(),
 }));

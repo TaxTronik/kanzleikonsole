@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF category_id, document_id, storno_of_id, xrechnung_document_id ON public.invoice FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('category_id', 'invoice_category', 'document_id', 'document', 'storno_of_id', 'invoice', 'xrechnung_document_id', 'document');

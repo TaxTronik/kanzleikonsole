@@ -9,10 +9,10 @@ import {
   enqueueDirectMailTx,
   mailOutboxDispatch,
   MailOutboxPayloadError,
-  openMailOutboxSecretVars,
   parseMailOutboxPayload,
   type MailOutboxTarget,
 } from '../outbox';
+import { enqueueSecretMailTx, openMailOutboxSecretVars } from '../outbox-secrets';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
 const CLIENT = '22222222-2222-4222-8222-222222222222';
@@ -125,7 +125,7 @@ describe('Mail-Outbox-Vertrag', () => {
 
   it('bindet geheime Variablen an Tenant und Auftrag', async () => {
     const { tx, rows } = writer();
-    await enqueueDirectMailTx(tx, target, {
+    await enqueueSecretMailTx(tx, target, {
       slug: 'gwg-onboarding',
       to: 'max@example.test',
       vars: { inviteName: 'Max' },
@@ -196,7 +196,7 @@ describe('Mail-Outbox-Vertrag', () => {
       enqueueDirectMailTx(tx, { ...target, staffHref: 'https://evil.example' }, mail),
     ).rejects.toThrow(/staff/);
     await expect(
-      enqueueDirectMailTx(tx, target, { ...mail, secretVars: { link: 'geheim' } }),
+      enqueueSecretMailTx(tx, target, { ...mail, secretVars: { link: 'geheim' } }),
     ).rejects.toThrow(/kollidiert/);
     await expect(
       enqueueDirectMailTx(tx, target, {

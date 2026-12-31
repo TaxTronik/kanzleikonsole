@@ -1,13 +1,14 @@
 # AUTH_SECRET-Rotation und bekannte Schlüssel-Abhängigkeiten
 
-Stand: 2026-10-05
+Stand: 2026-12-29
 
-`AUTH_SECRET` ist die Schlüsselwurzel für Sessions und TOTP. Frische
-Installationen erzeugen zusätzlich einen unabhängigen `SECRET_BOX_KEY` für
-gespeicherte Tenant-/Integrations-Secrets. Bestehende Installationen ohne
-`SECRET_BOX_KEY` nutzen aus Kompatibilitätsgründen weiterhin `AUTH_SECRET` als
-Fallback. Diese Datei dokumentiert die Rotation. Für die Secret-Box gibt es ein
-Re-Wrap-Kommando (`./taxtronik werkzeug secret-box-rewrap`, siehe
+`AUTH_SECRET` ist die Schlüsselwurzel für Sitzungen des Personals und TOTP. Das
+Mandantenportal hat mit `PORTAL_AUTH_SECRET` einen eigenen Schlüssel für seine Sitzungen;
+dessen Rotation berührt TOTP und Secret-Box nicht und braucht dieses Verfahren nicht (siehe
+[secret-rotation.md](../operations/secret-rotation.md#sitzungsschlüssel-des-mandantenportals)).
+Gespeicherte Tenant-/Integrations-Secrets hängen am unabhängigen `SECRET_BOX_KEY`; er ist
+Pflicht, `AUTH_SECRET` ersetzt ihn nicht. Diese Datei dokumentiert die Rotation. Für die
+Secret-Box gibt es ein Re-Wrap-Kommando (`./taxtronik werkzeug secret-box-rewrap`, siehe
 [`../operations/secret-rotation.md`](../operations/secret-rotation.md#secret-box-schlüssel));
 für TOTP-Secrets weiterhin nicht.
 
@@ -15,15 +16,16 @@ für TOTP-Secrets weiterhin nicht.
 
 ## Wo AUTH_SECRET verwendet wird
 
-Die Pfade nutzen getrennte Ableitungen. Mit provisioniertem `SECRET_BOX_KEY`
-kompromittiert ein Leak von `AUTH_SECRET` die Secret-box-Werte nicht mehr.
+Die Pfade nutzen getrennte Ableitungen. Ein Leak von `AUTH_SECRET`
+kompromittiert die Secret-Box-Werte nicht: Die Secret-Box liest diesen Wert
+nicht.
 
-| Konsument                                            | Derivation                                                                                                                                                                         | Was wird geschützt                                                                                                                  |
-| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Auth.js JWE-Verschlüsselung                          | Auth.js-interne HKDF-Ableitung; kompaktes JWE mit `alg=dir`, `enc=A256CBC-HS512`                                                                                                   | Vertraulichkeit und Integrität der Session-Claims (24 h TTL)                                                                        |
-| `@taxtronik/crypto` v3 secret-box (S-08)             | `hkdfSync('sha256', <erster SECRET_BOX_KEYRING-Eintrag, sonst SECRET_BOX_KEY ?? AUTH_SECRET>, salt-v3, info='taxtronik-secret-box-v3', 32)`; AAD `<tenantId>\|<Ablageort>\|<Feld>` | Ablageorte aus `packages/crypto/src/secret-slots.ts` (SMTP-Passwörter, n8n-Secrets und -API-Keys, IBM-Token, Postfach-Zugangsdaten) |
-| `@taxtronik/crypto` v2 secret-box (M-1), nur lesend  | `hkdfSync('sha256', SECRET_BOX_KEY ?? AUTH_SECRET, salt, info='taxtronik-secret-box-v2', 32)`                                                                                      | Bestandswerte bis zum Re-Wrap                                                                                                       |
-| TOTP-Encryption (`apps/web/src/server/auth/totp.ts`) | `hkdfSync('sha256', AUTH_SECRET, salt=tenantId, info='taxtronik-totp-key', 32)`                                                                                                    | `staff_user.totp_secret_enc`                                                                                                        |
+| Konsument                                            | Derivation                                                                                                                                                          | Was wird geschützt                                                                                                                  |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Auth.js JWE-Verschlüsselung                          | Auth.js-interne HKDF-Ableitung; kompaktes JWE mit `alg=dir`, `enc=A256CBC-HS512`                                                                                    | Vertraulichkeit und Integrität der Session-Claims (24 h TTL)                                                                        |
+| `@taxtronik/crypto` v3 secret-box (S-08)             | `hkdfSync('sha256', <erster SECRET_BOX_KEYRING-Eintrag, sonst SECRET_BOX_KEY>, salt-v3, info='taxtronik-secret-box-v3', 32)`; AAD `<tenantId>\|<Ablageort>\|<Feld>` | Ablageorte aus `packages/crypto/src/secret-slots.ts` (SMTP-Passwörter, n8n-Secrets und -API-Keys, IBM-Token, Postfach-Zugangsdaten) |
+| `@taxtronik/crypto` v2 secret-box (M-1), nur lesend  | `hkdfSync('sha256', SECRET_BOX_KEY, salt, info='taxtronik-secret-box-v2', 32)`                                                                                      | Bestandswerte bis zum Re-Wrap                                                                                                       |
+| TOTP-Encryption (`apps/web/src/server/auth/totp.ts`) | `hkdfSync('sha256', AUTH_SECRET, salt=tenantId, info='taxtronik-totp-key', 32)`                                                                                     | `staff_user.totp_secret_enc`                                                                                                        |
 
 WebAuthn-Credential-IDs, öffentliche Schlüssel, Signaturzähler und Metadaten in
 `staff_webauthn_credential` werden nicht aus `AUTH_SECRET` abgeleitet. Der
@@ -34,15 +36,13 @@ registrierte Sicherheitsschlüssel.
 ## Was bei Leak passiert
 
 1. **JWE-Fälschung und -Entschlüsselung**: Ein Angreifer kann Session-Claims
-   lesen und beliebige neue Staff-/Portal-Tokens erzeugen. Die nominelle
+   lesen und beliebige neue Staff-Tokens erzeugen (Portal-Tokens nur mit
+   `PORTAL_AUTH_SECRET`). Die nominelle
    24-Stunden-TTL begrenzt einen bekannten Schlüssel **nicht**, weil fortlaufend
    neue Tokens mit jüngerem `iat` erzeugt werden können. Auch
    `revokeAllSessions` ist allein keine Eindämmung; wirksam wird erst die
    Rotation von `AUTH_SECRET`.
-2. **Secret-Box-Decryption (nur Legacy-Fallback)**: Ohne separaten
-   `SECRET_BOX_KEY` und ohne `SECRET_BOX_KEYRING` sind alle mit der Secret-Box
-   verschlüsselten Werte lesbar.
-3. **TOTP-Decryption**: Alle `totp_secret_enc` lesbar → Angreifer kennt
+2. **TOTP-Decryption**: Alle `totp_secret_enc` lesbar → Angreifer kennt
    die TOTP-Seeds und kann gültige Codes generieren. Backup-Codes
    sind mit argon2id gehasht (ältere mit bcrypt) — nicht decrypt-bar, aber
    mit genug Rechenzeit je Code durchprobierbar.
@@ -70,29 +70,14 @@ grep '^AUTH_SECRET=' .env > /secure-backup/auth-secret-pre-rotation.txt
 openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
 ```
 
-### Schritt 2 — Secret-Box-Werte von AUTH_SECRET lösen
+### Schritt 2 — Secret-Box prüfen
 
-Ist `SECRET_BOX_KEY` bereits gesetzt und meldet
-`./taxtronik werkzeug secret-box-rewrap --dry-run` keine `v1`-Werte mehr (diese leiten sich
-immer aus `AUTH_SECRET` ab), entfällt dieser Schritt bei einer reinen
-`AUTH_SECRET`-Rotation. Andernfalls vor dem Wechsel:
-
-1. Einen neuen Datenschlüssel als ersten Eintrag von `SECRET_BOX_KEYRING`
-   ausrollen (Runbook, Abschnitt „Rotation der Datenschlüssel ohne
-   Ausfallzeit“).
-2. `./taxtronik werkzeug secret-box-rewrap` ausführen, bis `--dry-run` je Ablageort
-   „aktuell“ = „gesamt“ meldet. Alle Werte sind dann `v3` mit dem neuen
-   Datenschlüssel und hängen nicht mehr an `AUTH_SECRET`.
-
-Bloßes Neuspeichern der Felder in der Admin-UI **vor** dem Schlüsselwechsel ist
-kein Rewrap, wenn kein Schlüsselbund konfiguriert ist: Die Anwendung
-verschlüsselt dann erneut mit der Wurzel `AUTH_SECRET`. Ohne `SECRET_BOX_KEY`
-bleibt `AUTH_SECRET` außerdem Wurzel der Prüfsumme der Audit-Prüf-Checkpoints;
-eine `AUTH_SECRET`-Rotation macht diese Checkpoints einmalig ungültig
-(AUDIT-VERIFY-ALERT-001). Nach einem versehentlich ohne Re-Wrap durchgeführten
-Wechsel bleiben `v1`/`v2`-Werte lesbar, wenn der alte Wert vorübergehend als
-weiterer Eintrag in `SECRET_BOX_KEYRING` steht; anschließend Re-Wrap ausführen
-und den Eintrag entfernen.
+Die Secret-Box und die Prüfsumme der Audit-Prüf-Checkpoints
+(AUDIT-VERIFY-ALERT-001) hängen nicht an `AUTH_SECRET`; eine Rotation berührt sie
+nicht. Ausnahme: Steht der bisherige Wert von `AUTH_SECRET` noch in
+`SECRET_BOX_KEYRING`, ist das erstmalige Setzen von `SECRET_BOX_KEY` nicht
+abgeschlossen. Dann zuerst den Re-Wrap beenden und den Eintrag entfernen
+([Runbook](../operations/secret-rotation.md#erstmaliges-setzen-in-einer-bestehenden-installation)).
 
 ### Schritt 3 — TOTP-Secrets rewrappen oder zurücksetzen
 
@@ -105,10 +90,11 @@ SQL-Migration durchgeführt werden. Zwei belastbare Betriebswege:
 
 1. **Force re-enroll (einzeln unterstützt):** Berechtigte ADMIN-/PARTNER-
    Benutzer setzen untergeordnete Nicht-ADMIN-Konten einzeln über die
-   Benutzerverwaltung zurück. ADMIN-Konten werden mit der
-   `reset-admin-password`-CLI im Workspace `@taxtronik/db` zurückgesetzt;
-   `ADMIN_EMAIL` und `TENANT_SLUG` identifizieren dabei genau ein Konto. Die
-   CLI startet zugleich das TOTP-Onboarding neu und koppelt Reset,
+   Benutzerverwaltung zurück. ADMIN-Konten setzt der Betrieb mit
+   `./taxtronik reset-admin-password` zurück (Entwicklung:
+   `pnpm --filter @taxtronik/db reset-admin-password`);
+   `ADMIN_EMAIL` und `TENANT_SLUG` identifizieren dabei genau ein Konto. Der
+   Befehl startet zugleich das TOTP-Onboarding neu und koppelt Reset,
    Schlüsselwiderruf sowie ein tenantgebundenes `SYSTEM`-Audit-Ereignis in
    derselben Transaktion. Einen globalen Web- oder Batch-Reset gibt es nicht.
    Beim nächsten Login richtet die betroffene Person TOTP neu ein; vorhandene
@@ -133,7 +119,7 @@ Es gibt keine globale Admin-UI und keinen freigegebenen Operatorbefehl „Alle
 Sessions ausloggen". Einzelne Sicherheitsaktionen verwenden intern einen
 benutzerbezogenen Redis-Widerruf; das ist kein Ersatz für die Rotation eines
 bekannten `AUTH_SECRET`. Der nachfolgende Schlüsselwechsel entwertet sämtliche
-bereits ausgestellten Staff- und Portal-JWE-Sessions kryptografisch. Bis zum
+bereits ausgestellten Staff-Sessions kryptografisch; Portal-Sessions bleiben gültig. Bis zum
 Switch bleibt ein bekannter alter Schlüssel wirksam; deshalb App-Zugriff im
 Wartungsfenster unterbrechen und unmittelbar umschalten.
 

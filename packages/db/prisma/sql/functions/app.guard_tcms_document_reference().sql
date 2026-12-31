@@ -5,6 +5,7 @@ CREATE OR REPLACE FUNCTION app.guard_tcms_document_reference()
 AS $function$
 DECLARE
   neueste RECORD;
+  verfuegbar BOOLEAN;
 BEGIN
   -- TCMS-NACHWEIS-001 (TCMS Stufe 3): Verweis eines Tax-CMS-Nachweises auf ein
   -- Dokument der kanzleikonsole. Angelegt wird er nur für die neueste, sauber
@@ -16,7 +17,7 @@ BEGIN
   -- (tcms_subject = 'EVENT') binden das Dokument ebenso. Die Ereignis-ID
   -- vergibt das Tax-CMS erst mit der Meldung; sie wird höchstens einmal
   -- gesetzt, der Bezug (Durchführung oder Ereignis) nie geändert.
-  -- kk-tcms-s10nach: Der Idempotenzschlüssel der Meldung (tcms_report_key,
+  -- Der Idempotenzschlüssel der Meldung (tcms_report_key,
   -- nur EVENT) verbindet die Anlagen mit ihrem Meldevorgang
   -- (tcms_portal_report); er steht ab der Anlage fest.
   IF TG_OP = 'INSERT' THEN
@@ -33,32 +34,39 @@ BEGIN
     ELSE
       PERFORM 1 FROM public.document d WHERE d.id = NEW.document_id FOR SHARE OF d;
     END IF;
-    PERFORM 1
-       FROM public.document d
-      WHERE d.id = NEW.document_id
-        AND d.tenant_id = NEW.tenant_id
-        AND d.client_id = NEW.client_id
-        AND d.deleted_at IS NULL
-        AND d.gwg_destroyed_at IS NULL
-        AND d.gwg_onboarding_invite_id IS NULL
-        AND d.form_submission_id IS NULL
-        AND d.requires_payroll_access = FALSE
-        AND d.classification NOT IN ('GWG_EVIDENCE', 'PERSONNEL', 'STAFF_PRIVATE');
-    IF NOT FOUND THEN
+    EXECUTE format($q$
+      SELECT EXISTS (
+        SELECT 1 FROM %I.document d
+         WHERE d.id = $1
+           AND d.tenant_id = $2
+           AND d.client_id = $3
+           AND d.deleted_at IS NULL
+           AND d.gwg_destroyed_at IS NULL
+           AND d.gwg_onboarding_invite_id IS NULL
+           AND d.form_submission_id IS NULL
+           AND d.requires_payroll_access = FALSE
+           AND d.classification NOT IN ('GWG_EVIDENCE', 'PERSONNEL', 'STAFF_PRIVATE'))
+      $q$, app.read_schema())
+      INTO verfuegbar USING NEW.document_id, NEW.tenant_id, NEW.client_id;
+    IF NOT verfuegbar THEN
       RAISE EXCEPTION 'tcms_document_reference: Dokument dieses Mandanten nicht verfügbar'
         USING ERRCODE = 'check_violation';
     END IF;
-    SELECT v.id, v.sha256, v.scan_status, v.scan_completed_at
-      INTO neueste
-      FROM public.document_version v
-     WHERE v.document_id = NEW.document_id
-     ORDER BY v.version_no DESC
-     LIMIT 1;
-    IF NOT FOUND
-       OR neueste.id IS DISTINCT FROM NEW.document_version_id
+    EXECUTE format($q$
+      SELECT v.id, v.sha256, v.scan_status, v.scan_completed_at
+        FROM %I.document_version v
+       WHERE v.document_id = $1
+       ORDER BY v.version_no DESC
+       LIMIT 1
+      $q$, app.read_schema())
+      INTO neueste USING NEW.document_id;
+    IF neueste.id IS DISTINCT FROM NEW.document_version_id
        OR neueste.sha256 IS DISTINCT FROM NEW.sha256
-       OR neueste.scan_status IS DISTINCT FROM 'CLEAN'
-       OR neueste.scan_completed_at IS NULL THEN
+       -- Der eigene Upload eines Kontakts ist hier noch ungeprüft. Übergeben und ausgeliefert
+       -- wird eine Fassung erst nach der Prüfung.
+       OR NOT ((neueste.scan_status = 'CLEAN' AND neueste.scan_completed_at IS NOT NULL)
+         OR (neueste.scan_status = 'PENDING'
+             AND app.current_actor_type() IS NOT DISTINCT FROM 'CLIENT_CONTACT')) THEN
       RAISE EXCEPTION 'tcms_document_reference: nur die neueste, saubere Version mit diesem SHA-256'
         USING ERRCODE = 'check_violation';
     END IF;

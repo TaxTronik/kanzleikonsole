@@ -5,7 +5,8 @@
 // - das Layout-Gate (server/settings/module-route-gate.ts),
 // - die Navigation (lib/navigation-registry.ts: Seitenleiste, Mandanten-
 //   Reiter, Mandatsorganisation) und
-// - den Seiten-Helper requireModulePage() (server/settings/module-page.ts).
+// - die Seiten-Gates requireStaffModulePage() und requirePortalModulePage()
+//   (server/settings/module-page.ts, portal-module-page.ts).
 //
 // Pfadmuster: `[x]` steht für genau ein dynamisches Segment; Unterpfade erben
 // die Anforderung. Bei mehreren Treffern gilt das spezifischste Muster (meiste

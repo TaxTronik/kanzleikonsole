@@ -64,6 +64,8 @@ export const BELEGMELDUNG_TEXTE = {
     'Die Auswertung verzögert sich und folgt von selbst. Bitte laden Sie die Datei nicht noch einmal hoch.',
   inKlaerung:
     'Die Datei ist noch nicht in der Buchhaltung angekommen. Ihre Kanzlei sieht das und klärt es.',
+  abgewiesen:
+    'Die Datei hat die Virenprüfung nicht bestanden und ist gesperrt. Bitte laden Sie ein sauberes Exemplar hoch.',
   nichtLesbar:
     'Die Datei lässt sich in der Ablage nicht mehr lesen. Ihre Kanzlei sieht das und klärt es. Bitte bewahren Sie Ihr Original auf und laden Sie die Datei nur noch einmal hoch, wenn Ihre Kanzlei Sie darum bittet.',
 } as const;
@@ -71,6 +73,7 @@ export const BELEGMELDUNG_TEXTE = {
 const JE_GRUND: Partial<Record<FibuUebergabeGrund, string>> = {
   BANKKONTO_FEHLT: BELEGMELDUNG_TEXTE.bankkontoFehlt,
   BANKKONTO_ABWEICHEND: BELEGMELDUNG_TEXTE.bankkontoAbweichend,
+  NICHT_SAUBER: BELEGMELDUNG_TEXTE.abgewiesen,
   DATEI_FEHLT: BELEGMELDUNG_TEXTE.nichtLesbar,
   DATEI_ABWEICHUNG: BELEGMELDUNG_TEXTE.nichtLesbar,
   ...Object.fromEntries(FIBU_BELEG_AUSFAELLE.map((g) => [g, BELEGMELDUNG_TEXTE.verzoegert])),

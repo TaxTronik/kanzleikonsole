@@ -91,6 +91,9 @@ implementation:
     der Abruf einer Datei, die das Portal oder die Prüferansicht im eigenen Tab
     öffnet, steht dort eine lesbare Seite mit demselben Text und Statuscode
     statt der JSON-Antwort. Wer eine Datei bekommt, ändert sich nicht.
+    Stand 29. Dezember 2026 (ungeprüfter Entwurf) – fibu nimmt von einem
+    Schlüssel nur die Akteursarten an, für die er eingetragen ist: Kanzlei,
+    Prüfer und System von der Kanzlei, Mandantenkontakte vom Portal.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 3 (Anbindung)
@@ -104,9 +107,16 @@ sources:
     primary: false
 code_refs:
   - apps/web/src/server/fibu/akteur.ts
+  - apps/web/src/server/fibu/erneute-anmeldung.ts
+  - apps/web/src/server/fibu/stp-bindung.ts
   - apps/web/src/server/fibu/aktion.ts
+  - apps/web/src/server/fibu/portal-aktion.ts
   - apps/web/src/server/fibu/seite.ts
+  - apps/web/src/server/fibu/portal-seite.ts
+  - apps/web/src/server/fibu/seitenabruf.ts
   - apps/web/src/server/fibu/route.ts
+  - apps/web/src/server/fibu/portal-route.ts
+  - apps/web/src/server/fibu/routenabruf.ts
   - apps/web/src/server/dienstanbindung/aktion.ts
   - apps/web/src/server/dienstanbindung/seite.ts
   - apps/web/src/server/dienstanbindung/route.ts
@@ -162,6 +172,7 @@ code_refs:
   - packages/db/prisma/migrations/20261218150100_staff_auditor_account_guard/migration.sql
   - packages/db/prisma/sql/functions/app.staff_guard_auditor_account().sql
   - packages/db/prisma/sql/triggers/staff_user.staff_user_auditor_account_guard.sql
+  - packages/db/prisma/migrations/20261229200300_personal_rechte_einstellungen/migration.sql
   - apps/web/src/server/fibu/pruefer-konsole.ts
   - apps/web/src/server/documents/delivery.ts
   - packages/db/prisma/migrations/20261228160500_prueferkonto_funktionen/migration.sql
@@ -181,6 +192,7 @@ test_refs:
   - apps/web/src/app/staff/pruefer/__tests__/seiten.test.tsx
   - apps/web/src/app/staff/pruefer/__tests__/dienstantworten.test.tsx
   - packages/fibu-client/src/__tests__/vertrag-pruefer.test.ts
+  - packages/fibu-client/src/__tests__/vertrag-dienst.test.ts
   - apps/web/src/__tests__/fibu-pruefer-page-authz.test.ts
   - apps/web/src/__tests__/fibu-route-authz.test.ts
   - apps/web/src/__tests__/dienstrouten-einstieg.test.ts
@@ -277,6 +289,7 @@ Kanzleipersonen, Prüferkonten und Portal-Kontakte. Nicht für den Systemakteur 
 | Kritische Aktion ohne frische, offene Bestätigung dieser Aktion      | Kein Aufruf (`STEP_UP_REQUIRED`)                                 | Erneute Anmeldung vor kritischen Aktionen                |
 | Bestätigung älter als 270 Sekunden                                   | Nicht einlösen, Bestätigung bleibt offen                         | Puffer vor der Höchstgrenze des Vertrags (300 s)         |
 | Aufruf scheitert nach dem Einlösen                                   | Transaktion rollt zurück, Bestätigung bleibt offen               | Einlösen nur zusammen mit der Akteursbestätigung         |
+| Akteursart passt nicht zum Schlüssel des Prozesses                   | fibu weist ab, bevor es etwas ändert (`ZUGANG_NICHT_ZUGELASSEN`) | Portal bestätigt nur Mandantenkontakte                   |
 
 ## Ausnahmen und Grenzfälle
 
@@ -309,14 +322,16 @@ Sitzung weichen vom Bestand ab; es gibt keine Bestätigung und keinen Aufruf.
 ## Umsetzung in TaxTronik
 
 `server/fibu/akteur.ts` baut die Bestätigung für Kanzleipersonen, Prüferkonten und Portal-Kontakte,
-`aktion.ts`, `seite.ts` und `route.ts` sind die einzigen Einstiege. Die Tabelle
+`aktion.ts`, `seite.ts` und `route.ts` sind die einzigen Einstiege der Kanzlei,
+`portal-aktion.ts`, `portal-seite.ts` und `portal-route.ts` die des Portals. Letztere erreichen die
+erneute Anmeldung (`erneute-anmeldung.ts`) nicht; `portal-importgrenze.test.ts` prüft das. Die Tabelle
 `staff_step_up_grant` (RLS nur eigene Zeilen, einmaliges Einlösen per Trigger) hält die
 Bestätigungen; die Kontoart ist per Trigger unveränderlich, Prüferkonten können weder Rollen noch
 Einzelrechte erhalten.
 
 ### Oberflächen (Nachtrag 17. Dezember 2026, F6)
 
-- **Einstiege.** Jede fibu-Seite beginnt mit genau einem Einstieg aus `seite.ts`
+- **Einstiege.** Jede fibu-Seite beginnt mit genau einem Einstieg aus `seite.ts` oder `portal-seite.ts`
   (`fibuMandantSeite`, `fibuKanzleiSeite`, `fibuPortalSeite`, `fibuPrueferSeite`), Aktionen laufen
   über `fibuKanzleiAktion` bzw. `fibuPortalAktion`, Dateien über die Routen-Helfer. Die
   Struktur-Guards prüfen das für Seiten, Aktionen und Routen. Die taxone-Bereiche (Portal und
@@ -439,7 +454,10 @@ Mitgliedern der Konsole zugewiesen wird. Umsetzung (Prüfbericht
   implizit, aktiver Akteur im Tenant des Kontexts). Die eigene Zeile darf ein Konto ohne das Recht
   ändern (Anmeldung), aber nicht Status, Name, Adresse oder Tenant. Ohne Akteurskontext (Owner:
   Anmeldung, Sperrzähler, CLI, Seeds) und als Systemakteur gilt er nicht; jeder andere Akteur wird
-  abgewiesen.
+  abgewiesen. Ungeprüfter Entwurf (29. Dezember 2026): Die Policies engen das weiter ein. Ein
+  Prüferkonto sieht nur die eigene Zeile, der Systemprozess ändert kein Konto, und über die
+  App-Rolle löscht niemand eines. Am eigenen Konto ändert es nur Kennwort, zweiten Faktor und
+  Anzeige (`ACCESS-STAFF-PERMISSION-001`).
 - **Übergang.** Die Migration vergibt das Recht niemandem. ADMIN und PARTNER verlieren nichts.
   Personen nur mit FIBU_ADMIN legen keine neuen Prüferkonten mehr an (Zweck von E18); die Leitung
   weist ihnen das Recht bei Bedarf zu.
@@ -448,8 +466,18 @@ Ungeprüfter Entwurf (28. Dezember 2026): Ein Akteur ohne Mandantenbezug entsteh
 ausdrücklichem `mandantId: null`. Fehlt der Wert, etwa weil eine Server Action ihn nicht
 erhalten hat, wird er wie ein fremder Mandant behandelt und abgewiesen.
 
+### Schlüssel je Aufrufer (Nachtrag 29. Dezember 2026)
+
+Ungeprüfter Entwurf, von der Kanzlei noch zu bestätigen. Bis dahin durfte jeder Schlüssel der
+Konsole jede Akteursart bestätigen. Jetzt trägt fibu zu jedem Schlüssel den Aufrufer und die
+Akteursarten ein: `KANZLEI`, `PRUEFER` und `SYSTEM` für die Kanzlei, `MANDANT` allein für das Portal.
+Wer nur den Schlüssel des Portals hat, kann sich damit nicht als Kanzleiperson, Prüfer oder Systemakteur
+ausgeben (`vertrag-dienst.test.ts`, „Zugang je Aufrufer“).
+
 ## Bekannte Abweichungen und Grenzen
 
+- Der Schlüssel des Portals ist nicht an einen Mandanten gebunden. Wer ihn hat, kann Kontakte jedes
+  Mandanten bestätigen. Dagegen schützt nur, dass das Portal den Mandanten aus der Sitzung nimmt.
 - Konflikt (gemeldet, nicht aufgelöst; Prüfbericht `docs/reviews/2026-12-17-fibu-oberflaeche.md`):
   Die Entscheidungstabelle sagt für „Aufruf scheitert nach dem Einlösen“, die Transaktion rolle
   zurück und die Bestätigung bleibe offen. `server/fibu/aktion.ts` löst die Bestätigung in der
@@ -524,8 +552,8 @@ jeder Route.
 
 Seit E18: `staff-auditor-account-guard.test.ts` (packages/db) prüft den Trigger gegen PostgreSQL
 über die App-Rolle mit Gegenproben (ohne Recht auch mit FIBU_ADMIN, inaktiver Akteur, Akteur eines
-anderen Tenants, Prüferkonto, Portal-Kontakt abgewiesen; Recht, ADMIN, PARTNER erlaubt; eigene
-Anmeldung ja, eigener Status nein; Owner und Systemakteur; Konten der Kanzlei unberührt).
+anderen Tenants, Prüferkonto, Portal-Kontakt abgewiesen; Recht, ADMIN, PARTNER erlaubt; eigenes
+Kennwort ja, eigener Status nein; Owner erlaubt, Systemakteur nicht; Löschen für niemanden).
 `prueferkonto-verwaltung-db.test.ts` prüft dieselbe Grenze über die Funktionen der Anwendung
 (Anlegen nach der Freigabe, Sperren, Zugang neu, Prüfeinträge), `prueferkonto-verwaltung.test.ts`
 die Funktionen ohne Datenbank, `prueferkonten/__tests__` Gate, Seite (notFound() ohne Recht),

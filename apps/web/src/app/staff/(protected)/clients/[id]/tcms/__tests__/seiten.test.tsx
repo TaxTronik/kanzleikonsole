@@ -56,7 +56,7 @@ const SEITE = {
   session: { user: { tenantId: DEMO.tenant, staffId: DEMO.anna } },
   akteur: {},
   mandantId: DEMO.talwind,
-  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH', datevNo: null },
+  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH' },
   basis: BASIS,
 };
 const NAMEN: Record<string, string> = {
@@ -351,7 +351,7 @@ describe('Kontakte & Rollen', () => {
     ]);
   });
 
-  it('kk-tcms-s11: aktiver Kontakt ohne Portalzugang behält Rollen, mit Hinweis „kann nicht freigeben“', async () => {
+  it('aktiver Kontakt ohne Portalzugang behält Rollen, mit Hinweis „kann nicht freigeben“', async () => {
     await renderServer(TcmsKontaktePage({ params }));
     const zeilen = screen.getAllByRole('row').slice(1);
     // Jana (Zugang): kein Hinweis; Murat (inaktiv): nur „inaktiv“; Neu Kontakt: Hinweis.
@@ -447,7 +447,7 @@ describe('Kontakte & Rollen', () => {
   });
 });
 
-// kk-tcms-qual (s9-Rest): Texte des Dienstes im Cockpit und in den
+// Texte des Dienstes im Cockpit und in den
 // Kontaktrollen (Funktion) mit Richtungsmarken bleiben isoliert.
 describe('Cockpit und Kontakte – Richtungsisolation', () => {
   it('Cockpit', async () => {

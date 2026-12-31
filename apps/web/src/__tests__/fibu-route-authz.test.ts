@@ -2,7 +2,7 @@
 // Struktur-Guardrail (F6, Muster: tcms-route-authz.test.ts): Route Handler der
 // Finanzbuchführung (Datei-Abrufe, JSON für Client-Komponenten, Upload in den
 // taxone-Eingang) beginnen mit dem gemeinsamen Einstieg aus
-// server/fibu/route.ts.
+// server/fibu/route.ts (Kanzlei) bzw. portal-route.ts (Portal).
 //
 // Jede `route.ts` unter einem Verzeichnis `fibu` oder `taxone` im App-Router
 //   1. liegt unter `app/api/staff/` oder `app/api/portal/` (dort greift
@@ -14,7 +14,7 @@
 //   3. ruft in jedem Handler nach dem Auflösen der Route-Params als ERSTES
 //      `await fibuMandantRoute(<id aus params>)` (Staff) bzw.
 //      `await fibuPortalRoute(<mandantId aus params>)` (Portal), importiert
-//      nur aus `@/server/fibu/route`. Im Portal ist die ID der angezeigte
+//      nur aus dem Modul seiner Oberfläche. Im Portal ist die ID der angezeigte
 //      Mandant und dient nur dem Vergleich mit der Sitzung (K-N01); jede
 //      Portalroute liegt deshalb unter `api/portal/taxone/[mandantId]/`,
 //   4. greift nicht selbst auf Client, Akteur, Dienst, Seiten-/Aktions-Helfer
@@ -37,7 +37,11 @@ import { describe, expect, it } from 'vitest';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..');
 const APP_DIR = join(SRC, 'app');
-const ROUTE_MODUL = '@/server/fibu/route';
+/** Einstieg je Oberfläche und sein kanonisches Modul. */
+const EINSTIEG = {
+  staff: { name: 'fibuMandantRoute', modul: '@/server/fibu/route' },
+  portal: { name: 'fibuPortalRoute', modul: '@/server/fibu/portal-route' },
+} as const;
 const HERKUNFT_MODUL = '@/server/http/assert-same-origin';
 
 /** Direkte Zugänge, die ein fibu-Route-Handler nicht selbst nutzen darf. */
@@ -46,7 +50,9 @@ const VERBOTENE_IMPORTE = [
   '@/server/fibu/dienst',
   '@/server/fibu/akteur',
   '@/server/fibu/seite',
+  '@/server/fibu/portal-seite',
   '@/server/fibu/aktion',
+  '@/server/fibu/portal-aktion',
   '@/server/auth/staff',
   '@/server/auth/portal',
 ] as const;
@@ -238,7 +244,7 @@ function dateiVerstoesse(relPfad: string, source: ts.SourceFile): string[] {
   const verstoesse: string[] = [];
   for (const modul of importe(source).module_) {
     if ((VERBOTENE_IMPORTE as readonly string[]).includes(modul)) {
-      verstoesse.push(`${relPfad}: direkter Import von ${modul} (nur über ${ROUTE_MODUL})`);
+      verstoesse.push(`${relPfad}: direkter Import von ${modul} (nur über den Einstieg)`);
     }
   }
   const erlaubt = new Set(['GET', ...(SCHREIBENDE_ROUTEN[relPfad]?.methoden ?? [])]);
@@ -298,14 +304,14 @@ function einstiegVerstoesse(
   staff: boolean,
   vorab: (node: ts.Node) => boolean,
 ): string[] {
-  const einstieg = staff ? 'fibuMandantRoute' : 'fibuPortalRoute';
-  const erlaubt = importe(source).lokal(ROUTE_MODUL, einstieg);
+  const { name: einstieg, modul } = staff ? EINSTIEG.staff : EINSTIEG.portal;
+  const erlaubt = importe(source).lokal(modul, einstieg);
   const params = paramsAusdruecke(handler);
   const nodes = ausgefuehrt(handler.body);
   const aufruf = nodes.find(
     (n): n is ts.CallExpression => erlaubt.has(aufrufName(n) ?? '') && ts.isCallExpression(n),
   );
-  if (!aufruf) return [`${ort}: ruft ${einstieg} aus ${ROUTE_MODUL} nicht`];
+  if (!aufruf) return [`${ort}: ruft ${einstieg} aus ${modul} nicht`];
   const verstoesse: string[] = [];
   const istAufloesung = (n: ts.Node) =>
     ts.isAwaitExpression(n) && params.has(n.expression.getText());
@@ -403,8 +409,8 @@ describe('Guard erkennt Verstöße (Selbsttest)', () => {
   const STAFF = 'api/staff/clients/[id]/fibu/dateien/[dateiId]/route.ts';
   const PORTAL = 'api/portal/taxone/[mandantId]/belege/[id]/route.ts';
   const UPLOAD = 'api/portal/taxone/[mandantId]/eingang/route.ts';
-  const importStaff = `import { fibuMandantRoute } from '${ROUTE_MODUL}';\n`;
-  const importPortal = `import { fibuPortalRoute } from '${ROUTE_MODUL}';\n`;
+  const importStaff = `import { fibuMandantRoute } from '${EINSTIEG.staff.modul}';\n`;
+  const importPortal = `import { fibuPortalRoute } from '${EINSTIEG.portal.modul}';\n`;
   const importHerkunft = `import { assertSameOrigin } from '${HERKUNFT_MODUL}';\n`;
   const get = (rumpf: string) =>
     `export async function GET(req: Request, { params }: { params: Promise<{ id: string; dateiId: string }> }) {\n${rumpf}\n}\n`;
@@ -425,16 +431,17 @@ describe('Guard erkennt Verstöße (Selbsttest)', () => {
 
   it('findet fehlenden oder späten Einstieg, falschen Import und falsche ID', () => {
     expect(routeVerstoesse(STAFF, get(gut))).toEqual([
-      `${STAFF}#GET: ruft fibuMandantRoute aus ${ROUTE_MODUL} nicht`,
+      `${STAFF}#GET: ruft fibuMandantRoute aus ${EINSTIEG.staff.modul} nicht`,
     ]);
     for (const kopf of [
       "import { fibuMandantRoute } from './eigen';\n",
       "import { fibuMandantRoute } from '@/server/tcms/route';\n",
-      `import type { fibuMandantRoute } from '${ROUTE_MODUL}';\n`,
-      `import { fibuPortalRoute as fibuMandantRoute } from '${ROUTE_MODUL}';\n`,
+      `import { fibuMandantRoute } from '${EINSTIEG.portal.modul}';\n`,
+      `import type { fibuMandantRoute } from '${EINSTIEG.staff.modul}';\n`,
+      `import { fibuPortalRoute as fibuMandantRoute } from '${EINSTIEG.staff.modul}';\n`,
     ]) {
       expect(routeVerstoesse(STAFF, kopf + get(gut)), kopf).toEqual([
-        `${STAFF}#GET: ruft fibuMandantRoute aus ${ROUTE_MODUL} nicht`,
+        `${STAFF}#GET: ruft fibuMandantRoute aus ${EINSTIEG.staff.modul} nicht`,
       ]);
     }
     expect(
@@ -486,8 +493,8 @@ describe('Guard erkennt Verstöße (Selbsttest)', () => {
       get(gut) +
       'export async function POST() { return null; }\nexport { GET as HEAD };\n';
     expect(routeVerstoesse(STAFF, quelle)).toEqual([
-      `${STAFF}: direkter Import von @/server/fibu/dienst (nur über ${ROUTE_MODUL})`,
-      `${STAFF}: direkter Import von @/server/auth/staff (nur über ${ROUTE_MODUL})`,
+      `${STAFF}: direkter Import von @/server/fibu/dienst (nur über den Einstieg)`,
+      `${STAFF}: direkter Import von @/server/auth/staff (nur über den Einstieg)`,
       `${STAFF}: exportiert POST (fibu-Routen nur GET)`,
       `${STAFF}: exportiert HEAD (fibu-Routen nur GET)`,
     ]);

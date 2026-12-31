@@ -15,9 +15,10 @@ import 'server-only';
 //            Kontakt und Mandat aktiv) → fibu `portalFrageStellen` (Belegbezug)
 //            → Thread unter der ID aus fibu mit der Frage als erster Nachricht
 //            der Mandantin (`createPortalInboxThreadTx`, Hinweis in der Glocke)
-//            → E-Mail an die Betreuung ohne Text (`benachrichtigeBetreuungTx`,
-//            Systemkontext). Scheitert der Thread, nimmt die Konsole die Frage in
-//            fibu sofort zurück, damit keine Frage ohne Text offen bleibt.
+//            → E-Mail an die Betreuung ohne Text (`app.portal_inbox_question_mail`;
+//            Empfänger und Inhalt bestimmt der Worker). Scheitert der Thread, nimmt
+//            die Konsole die Frage in fibu sofort zurück, damit keine Frage ohne Text
+//            offen bleibt.
 //            Geht die Antwort von fibu verloren, sucht die Konsole die Frage in der
 //            Fragenliste (./fragenstand.ts) und legt den Thread dann an.
 //   Kontofrage „Ihre Kanzlei fragen“ zu einer Kontobuchung: ./kontofrage.ts.
@@ -48,8 +49,7 @@ import {
 } from '@/server/inbox/portal-mutations';
 import { replyInboxThreadTx } from '@/server/inbox/staff-mutations';
 import type { StaffSession } from '@/server/auth/staff';
-import { kickMailOutboxDelivery } from '@/server/mail/outbox';
-import { benachrichtigeBetreuungTx } from './benachrichtigung';
+import { kickJob } from '@/server/mail/kick';
 
 /** Feste Texte der Rückfragen (nie Texte des Dienstes). */
 export const RUECKFRAGE_TEXTE = {
@@ -113,22 +113,12 @@ export async function rueckfrageAnlegen(
     return false;
   }
   try {
-    const { empfaenger } = await withTenantContext(
-      { tenantId: actor.tenantId, actorId: null, actorType: 'SYSTEM' },
-      (tx) =>
-        benachrichtigeBetreuungTx(tx, {
-          tenantId: actor.tenantId,
-          clientId: actor.clientId,
-          threadId: frage.threadId,
-        }),
+    // Eigene Transaktion: Der Thread bleibt, auch wenn die Meldung scheitert.
+    await withTenantContext(
+      ctx,
+      (tx) => tx.$executeRaw`SELECT app.portal_inbox_question_mail(${frage.threadId}::uuid)`,
     );
-    // Nach dem Commit anstoßen (Konvention der Mail-Outbox); ohne Anstoß holt der
-    // Worker den Auftrag spätestens im nächsten Minutenlauf.
-    if (empfaenger > 0) kickMailOutboxDelivery();
-    log.info(
-      { komponente: 'taxone-rueckfrage', empfaenger },
-      'Rückfrage: Betreuung benachrichtigt',
-    );
+    kickJob('mailOutboxDeliver');
   } catch (fehler) {
     log.warn(
       {

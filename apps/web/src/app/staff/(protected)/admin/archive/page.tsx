@@ -103,7 +103,7 @@ export default async function AuditArchivePage() {
               ` · Tabelle: die letzten ${data.archives.length}`}
           </span>
           <span>
-            Verifizieren via <code>pnpm verify:chain</code>
+            Prüfen auf dem Server: <code>./taxtronik werkzeug verify-chain</code>
           </span>
         </div>
         {data.archives.length === 0 ? (
@@ -171,9 +171,9 @@ export default async function AuditArchivePage() {
       <p className="text-xs text-disabled mt-4 flex items-center gap-2">
         <ShieldCheck className="h-3 w-3" />
         Jedes Segment ist als NDJSON-Datei in SeaweedFS archiviert (Object-Lock COMPLIANCE 10
-        Jahre); bei konfigurierter TSA zusätzlich mit RFC-3161-Zeitstempel versehen. Die{' '}
-        <code>verify:chain</code>-CLI prüft bei jedem Lauf die Datei-Integrität gegen die
-        Hash-Anker.
+        Jahre); bei konfigurierter TSA zusätzlich mit RFC-3161-Zeitstempel versehen.{' '}
+        <code>./taxtronik werkzeug verify-chain</code> prüft bei jedem Lauf die Datei-Integrität
+        gegen die Hash-Anker.
       </p>
     </div>
   );

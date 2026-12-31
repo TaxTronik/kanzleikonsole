@@ -39,8 +39,10 @@ code_refs:
   - packages/db/prisma/migrations/20260831190000_document_payroll_access/migration.sql
   - apps/web/src/app/api/portal/documents/[id]/download/route.ts
   - apps/web/src/app/api/portal/documents/[id]/preview-url/route.ts
+  - apps/web/src/app/api/staff/documents/[id]/preview-url/route.ts
   - apps/web/src/app/staff/(protected)/documents/actions.ts
   - apps/web/src/server/storage/preview-mime.ts
+  - apps/web/src/lib/datei-csp.ts
   - apps/web/src/components/document-preview.tsx
   - apps/web/src/components/document-preview-kind.ts
   - apps/web/src/app/portal/(protected)/documents/page.tsx
@@ -48,18 +50,25 @@ code_refs:
   - apps/web/src/app/portal/(protected)/requests/[id]/page.tsx
   - apps/web/src/server/inbox/accept-attachment.ts
   - apps/web/src/server/inbox/attachment-delivery.ts
+  - apps/web/src/server/inbox/queries.ts
   - packages/db/prisma/migrations/20260901001000_portal_inbox/migration.sql
   - packages/db/prisma/migrations/20260901006000_portal_inbox_resume_and_routing/migration.sql
   - apps/web/src/server/tcms/abruf/auslieferung.ts
   - apps/web/src/server/tcms/portal/anlagen.ts
   - packages/db/prisma/sql/functions/app.portal_document_is_poa(uuid).sql
+  - packages/db/prisma/migrations/20261230234900_kontakt_nur_eigene_angaben/migration.sql
 test_refs:
   - apps/web/src/server/documents/__tests__/delivery.test.ts
   - apps/web/src/server/documents/__tests__/delivery-readiness.test.ts
+  - apps/web/src/server/actions/__tests__/doppelter-aufruf-db.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/freigabe-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/filings-section.test.tsx
   - apps/web/src/app/api/portal/documents/__tests__/read-rate-limit.test.ts
   - apps/web/src/server/storage/__tests__/preview-mime.test.ts
+  - apps/web/src/__tests__/route-csp-erreicht-browser.test.ts
+  - apps/web/src/__tests__/datei-routen-csp.test.ts
+  - apps/e2e/tests/35-dateivorschau.spec.ts
   - apps/web/src/components/__tests__/document-preview-security.test.ts
   - apps/web/src/components/__tests__/document-preview-text.test.tsx
   - apps/web/src/app/portal/(protected)/__tests__/list-ux.test.ts
@@ -67,10 +76,14 @@ test_refs:
   - packages/db/src/__tests__/portal-inbox-rls.test.ts
   - apps/web/src/server/inbox/__tests__/accept-attachment.test.ts
   - apps/web/src/server/inbox/__tests__/attachment-delivery.test.ts
+  - apps/web/src/server/inbox/__tests__/accept-attachment-db.test.ts
+  - apps/web/src/server/inbox/__tests__/portal-flow-db.test.ts
   - apps/web/src/server/tcms/__tests__/bereich-d-db.test.ts
   - apps/web/src/server/tcms/__tests__/abruf.test.ts
   - apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts
   - apps/web/src/server/storage/__tests__/storage-failure-downloads.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-dokumente.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-anlegen.test.ts
 feature_refs:
   - docs/anwenderdoku/dokumente.md
 related_rules:
@@ -119,6 +132,7 @@ der Abruffilter bleibt gleich.
 | Mandant, Freigabe, Löschstatus und Abschlussstatus der neuesten Version passen | neueste Version laden und Abruf auditieren             | ausdrücklicher Zugriffsscope                            |
 | Staff will kanzleiinternes Dokument freigeben                                  | Aktion blockieren                                      | kein Portal-Empfänger                                   |
 | Staff setzt oder entzieht Freigabe                                             | Mandantenzugriff erneut prüfen und Ereignis auditieren | sensible Zustandsänderung                               |
+| der gewünschte Stand schon besteht                                             | Erfolg melden, nichts ändern und nichts protokollieren | Zeit und Person der ersten Freigabe sind der Nachweis   |
 | MIME ist nicht inline-sicher                                                   | `attachment` und `application/octet-stream` erzwingen  | kein aktiver Inhalt auf der App-Origin                  |
 | Vorschau ist `text/plain`                                                      | zusätzlich CSP `sandbox` setzen                        | Defense in Depth gegen Sniffing                         |
 
@@ -176,15 +190,29 @@ allein öffnet keinen Download einer inzwischen gesperrten Archivfassung.
 Vorhandene S3-Version-IDs werden bei Staging- und Archivabrufen weitergegeben
 (`DOC-VERSION-IMMUTABILITY-001`).
 
+Nachtrag 29. Dezember 2026 (ungeprüfter Entwurf): Der Verlauf im Nachrichtenfach bietet eine
+übernommene Anlage nur an, solange ihr Dokument freigegeben und nicht gelöscht ist. Zuvor blieb der
+Link nach dem Entzug der Freigabe stehen und endete mit „nicht gefunden“.
+
+Nachtrag 30. Dezember 2026 (ungeprüfter Entwurf): Dokument und Steuererklärung behalten Zeit und
+Person einer Freigabe, bis jemand sie entzieht. Das gilt auch für schon freigegebene Dokumente in
+einer Sammelfreigabe und für Uploads des Mandanten, bei denen keine freigebende Person steht. Zuvor
+ersetzte jeder weitere Aufruf beides und schrieb einen zweiten Eintrag. So überschriebene Angaben
+berichtigt die Anwendung nicht; die einzelnen Freigaben stehen im Prüfprotokoll.
+
 Beide Portal-Routen filtern in der tenantgebundenen Transaktion auf
 `clientId`, `deletedAt: null` und `sharedWithClientAt != null`. Die Staff-
 Action erlaubt die Freigabe nur nach aktuellem Mandantenzugriff und auditiert
 Freigabe sowie Entzug. `preview-mime.ts` normalisiert Typen, begrenzt Inline-
-Rendering auf eine Positivliste und setzt sichere Disposition-/CSP-Header. Die
+Rendering auf eine Positivliste und setzt sichere Disposition-/CSP-Header. Die CSP
+kommt auf den Vorschauwegen allein vom Route Handler (`lib/datei-csp.ts`): Der Proxy setzt
+seine dort nicht, weil Next eine vorhandene Kopfzeile nicht ersetzt. Jede Antwort dieser Wege
+trägt eine CSP, ohne `sandbox` eine, die Skripte und Nachladen verbietet. Die
 Vorschau zeigt Textdateien als reinen Text; für Dateien ohne Darstellung bietet
 die Dokumentliste nur den Download an. Ob ein Dokument ohne gespeicherten Typ eine Vollmacht
 und damit eine PDF ist, beantwortet im Portal `app.portal_document_is_poa`, weil ein Kontakt
-nur Vollmachten liest, die er selbst unterzeichnet.
+nur Vollmachten liest, die er selbst unterzeichnet. Zu Dokumenten, die er nicht öffnen darf,
+antwortet die Funktion wie zu unbekannten.
 
 Neue personalbezogene Archivartefakte können zusätzlich requiresPayrollAccess
 tragen. Dieses Merkmal ist nicht nachträglich herabsetzbar. Die allgemeine
@@ -213,6 +241,12 @@ Dokumentauslieferung mit denselben Portalregeln (Sitzungsmandant,
 freigegeben, nicht gelöscht, sauber) und nur bei gleichem SHA-256 und gleicher
 Größe aus.
 
+Ungeprüfter Entwurf (29. Dezember 2026): Ein Dokument, das ein Kontakt anlegt, ist in der
+Datenbank ein Portal-Upload oder die Ausgabe eines Belegassistenten. Freigabevermerke des
+Personals, Ordner, Arbeitsschritt, Analyse und Löschangaben bleiben leer. Danach ändert der
+Kontakt nur den Dateinamen am Beleg eines offenen Formulars; die Freigabe setzt er nur für
+Ausgaben eines Belegassistenten.
+
 ## Bekannte Abweichungen und Grenzen
 
 Keine bekannte technische Abweichung innerhalb des beschriebenen
@@ -234,11 +268,19 @@ Der Portal-Routentest prüft den vollständigen Freigabe-, Mandanten- und
 Soft-Delete-Filter für Download und Vorschau sowie 404 ohne Bytezugriff.
 Er prüft außerdem unvollständige oder gesperrte neueste Versionen trotz
 vorhandenem früherem sauberem Stand, jeweils ohne Audit und Storage-Zugriff.
-MIME-Tests belegen Positivliste, Attachment-Fallback und CSP-Sandbox. Die Tests
+MIME-Tests belegen Positivliste, Attachment-Fallback und CSP-Sandbox.
+`route-csp-erreicht-browser.test.ts` überträgt die Antwort mit dem Schritt von Next über einen
+HTTP-Server und liest die CSP beim Empfänger, `datei-routen-csp.test.ts` prüft alle Route Handler:
+keiner ohne CSP, keiner mit einer eigenen, die der Proxy verdeckt. `35-dateivorschau.spec.ts`
+zeigt Text, Bild, PDF und das Dokument zum Signaturlink im Browser. Die Tests
 bewerten keine Dokumentinhalte und keine fachliche Freigabeentscheidung.
 `freigabe-db.test.ts` vergleicht für Erklärung und Bescheid den Link der
 Portalseite mit dem Ergebnis der echten Download-Route (nicht freigegeben,
 freigegeben, gelöscht, Prüfung läuft).
+`doppelter-aufruf-db.test.ts` gibt Dokument und Steuererklärung zweimal frei und entzieht zweimal,
+nacheinander und gleichzeitig, und nimmt schon freigegebene Dokumente in eine Sammelfreigabe auf.
 `antwort-dokument-db.test.tsx` prüft Annahme und Anzeige an einer Portalantwort.
+`accept-attachment-db.test.ts` prüft Link und Abruf einer übernommenen Anlage vor und nach dem
+Entzug der Freigabe, `portal-flow-db.test.ts` den Abruf durch andere Kontakte.
 Die Inbox-Delivery-Regression belegt die Version-ID-Weitergabe und die erneute
 Scanstatusprüfung akzeptierter Dokumente für Staff und Portal.

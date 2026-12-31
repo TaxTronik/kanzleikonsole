@@ -24,6 +24,8 @@ import { prepareDailyReview } from '../tagesabschluss';
 const clientAccess = {
   OR: [{ vertraulich: false }, { responsibilities: { some: { staffId: 'staff-1' } } }],
 };
+/** Der Mandantenfilter umschließt die Bedingungen der Quelle. */
+const unterRegel = (where: object, client: object = clientAccess) => ({ AND: [where, { client }] });
 
 function createTx() {
   const model = () => ({
@@ -49,6 +51,9 @@ function createTx() {
   };
 }
 
+/** Vollständige Fenster kommen blockweise nach ID. */
+const ERSTER_BLOCK = { orderBy: [{ id: 'asc' }], take: 5_000 };
+
 describe('loadKontrollbuch query bounds', () => {
   // Fachkatalog: TAX-CONTROL-STATUS-001
   beforeEach(() => {
@@ -70,15 +75,18 @@ describe('loadKontrollbuch query bounds', () => {
         some: { role: 'HAUPTBEARBEITER', staffId: 'staff-1' },
       },
     };
+    const eigeneSichtbare = { AND: [clientAccess, responsibleClient] };
     const horizont = new Date('2026-08-15T00:00:00.000Z');
 
     const deadlineArgs = tx.taxDeadline.findMany.mock.calls[0]![0];
     expect(deadlineArgs).toEqual({
-      where: {
-        dueDate: { lte: horizont },
-        OR: [{ completedAt: null }, { completedByStaff: null }],
-        client: { AND: [clientAccess, responsibleClient] },
-      },
+      where: unterRegel(
+        {
+          dueDate: { lte: horizont },
+          OR: [{ completedAt: null }, { completedByStaff: null }],
+        },
+        eigeneSichtbare,
+      ),
       select: {
         id: true,
         clientId: true,
@@ -90,24 +98,29 @@ describe('loadKontrollbuch query bounds', () => {
         completedByStaff: true,
         client: { select: { name: true } },
       },
+      ...ERSTER_BLOCK,
     });
 
     const noticeArgs = tx.taxNotice.findMany.mock.calls[0]![0];
-    expect(noticeArgs.where).toEqual({
-      appealDeadline: { lte: horizont },
-      AND: [
-        { OR: [{ appealFiledAt: null }, { appealFiledBy: null }] },
+    expect(noticeArgs.where).toEqual(
+      unterRegel(
         {
-          OR: [
-            { status: { not: 'BESTANDSKRAEFTIG' } },
-            { legalFinalAt: null },
-            { legalFinalBy: null },
-            { legalFinalReason: null },
+          appealDeadline: { lte: horizont },
+          AND: [
+            { OR: [{ appealFiledAt: null }, { appealFiledBy: null }] },
+            {
+              OR: [
+                { status: { not: 'BESTANDSKRAEFTIG' } },
+                { legalFinalAt: null },
+                { legalFinalBy: null },
+                { legalFinalReason: null },
+              ],
+            },
           ],
         },
-      ],
-      client: { AND: [clientAccess, responsibleClient] },
-    });
+        eigeneSichtbare,
+      ),
+    );
     expect(Object.keys(noticeArgs.select).sort()).toEqual(
       [
         'appealDeadline',
@@ -129,30 +142,34 @@ describe('loadKontrollbuch query bounds', () => {
     );
 
     const klageArgs = tx.taxNotice.findMany.mock.calls[1]![0];
-    expect(klageArgs.where).toEqual({
-      klageDeadline: { lte: horizont },
-      status: {
-        in: [
-          'TEILEINSPRUCHSENTSCHEIDUNG',
-          'ZURUECKGEWIESEN',
-          'ABGEHOLFEN',
-          'KLAGE',
-          'BESTANDSKRAEFTIG',
-        ],
-      },
-      AND: [
-        { OR: [{ klageFiledAt: null }, { klageFiledBy: null }] },
+    expect(klageArgs.where).toEqual(
+      unterRegel(
         {
-          OR: [
-            { status: { not: 'BESTANDSKRAEFTIG' } },
-            { legalFinalAt: null },
-            { legalFinalBy: null },
-            { legalFinalReason: null },
+          klageDeadline: { lte: horizont },
+          status: {
+            in: [
+              'TEILEINSPRUCHSENTSCHEIDUNG',
+              'ZURUECKGEWIESEN',
+              'ABGEHOLFEN',
+              'KLAGE',
+              'BESTANDSKRAEFTIG',
+            ],
+          },
+          AND: [
+            { OR: [{ klageFiledAt: null }, { klageFiledBy: null }] },
+            {
+              OR: [
+                { status: { not: 'BESTANDSKRAEFTIG' } },
+                { legalFinalAt: null },
+                { legalFinalBy: null },
+                { legalFinalReason: null },
+              ],
+            },
           ],
         },
-      ],
-      client: { AND: [clientAccess, responsibleClient] },
-    });
+        eigeneSichtbare,
+      ),
+    );
     expect(Object.keys(klageArgs.select).sort()).toEqual(
       [
         'appealResolvedAt',
@@ -173,12 +190,16 @@ describe('loadKontrollbuch query bounds', () => {
     );
 
     const riskNoticeArgs = tx.taxNotice.findMany.mock.calls[2]![0];
-    expect(riskNoticeArgs.where).toEqual({
-      appealDeadline: null,
-      internalRiskDeadline: { lte: horizont },
-      deadlineCalculationStatus: { in: ['MANUAL_REVIEW', 'RISK_ONLY'] },
-      client: { AND: [clientAccess, responsibleClient] },
-    });
+    expect(riskNoticeArgs.where).toEqual(
+      unterRegel(
+        {
+          appealDeadline: null,
+          internalRiskDeadline: { lte: horizont },
+          deadlineCalculationStatus: { in: ['MANUAL_REVIEW', 'RISK_ONLY'] },
+        },
+        eigeneSichtbare,
+      ),
+    );
     expect(Object.keys(riskNoticeArgs.select).sort()).toEqual(
       [
         'client',
@@ -193,12 +214,14 @@ describe('loadKontrollbuch query bounds', () => {
 
     const requestArgs = tx.request.findMany.mock.calls[0]![0];
     expect(requestArgs).toEqual({
-      where: {
-        // Zeitpunkt-Quelle: bis zum Ende des Horizonttags in Berlin (MESZ).
-        dueAt: { lt: new Date('2026-08-15T22:00:00.000Z') },
-        OR: [{ closedAt: null }, { closedByStaff: null }],
-        client: { AND: [clientAccess, responsibleClient] },
-      },
+      where: unterRegel(
+        {
+          // Zeitpunkt-Quelle: bis zum Ende des Horizonttags in Berlin (MESZ).
+          dueAt: { lt: new Date('2026-08-15T22:00:00.000Z') },
+          OR: [{ closedAt: null }, { closedByStaff: null }],
+        },
+        eigeneSichtbare,
+      ),
       select: {
         id: true,
         clientId: true,
@@ -209,12 +232,12 @@ describe('loadKontrollbuch query bounds', () => {
         closedByStaff: true,
         client: { select: { name: true } },
       },
+      ...ERSTER_BLOCK,
     });
 
     const reminderArgs = tx.clientReminder.findMany.mock.calls[0]![0];
     expect(reminderArgs).toEqual({
-      where: {
-        client: clientAccess,
+      where: unterRegel({
         AND: [
           // Interne Aufgaben (ohne Mandant) gehoeren nicht ins Fristenbuch —
           // als eigener AND-Zweig (fuer Admin/Partner setzt der
@@ -231,7 +254,7 @@ describe('loadKontrollbuch query bounds', () => {
             ],
           },
         ],
-      },
+      }),
       select: {
         id: true,
         clientId: true,
@@ -246,6 +269,7 @@ describe('loadKontrollbuch query bounds', () => {
         doneByStaff: true,
         client: { select: { name: true } },
       },
+      ...ERSTER_BLOCK,
     });
 
     expect(tx.clientResponsibility.findMany).not.toHaveBeenCalled();
@@ -257,7 +281,7 @@ describe('loadKontrollbuch query bounds', () => {
 
     await loadKontrollbuch(tx as never, {} as never, { tage: 30 });
 
-    const deadlineWhere = tx.taxDeadline.findMany.mock.calls[0]![0].where;
+    const deadlineWhere = tx.taxDeadline.findMany.mock.calls[0]![0].where.AND[0];
     expect(deadlineWhere.OR).toHaveLength(2);
     expect(deadlineWhere.OR[1]).toMatchObject({
       status: 'DONE',
@@ -266,7 +290,7 @@ describe('loadKontrollbuch query bounds', () => {
       dueDate: { gte: new Date('2026-06-16T00:00:00.000Z') },
     });
 
-    const reminderWhere = tx.clientReminder.findMany.mock.calls[0]![0].where;
+    const reminderWhere = tx.clientReminder.findMany.mock.calls[0]![0].where.AND[0];
     // [0] schliesst interne Aufgaben aus, [1] ist das Zeitfenster.
     expect(reminderWhere.AND).toHaveLength(2);
     expect(reminderWhere.AND[0]).toEqual({ NOT: { clientId: null } });
@@ -277,7 +301,7 @@ describe('loadKontrollbuch query bounds', () => {
       dueDate: { gte: new Date('2026-06-16T00:00:00.000Z') },
     });
 
-    const klageWhere = tx.taxNotice.findMany.mock.calls[1]![0].where;
+    const klageWhere = tx.taxNotice.findMany.mock.calls[1]![0].where.AND[0];
     expect(klageWhere.OR[0].status.in).toContain('TEILEINSPRUCHSENTSCHEIDUNG');
     expect(klageWhere.OR[0].status.in).toContain('ZURUECKGEWIESEN');
     expect(klageWhere.OR[0].status.in).toContain('ABGEHOLFEN');
@@ -356,7 +380,7 @@ describe('loadKontrollbuch query bounds', () => {
         erledigtVon: 'Ada Partnerin',
       }),
     ]);
-    const klageWhere = tx.taxNotice.findMany.mock.calls[1]![0].where;
+    const klageWhere = tx.taxNotice.findMany.mock.calls[1]![0].where.AND[0];
     expect(klageWhere.OR[1].OR[0]).toEqual({
       klageFiledAt: { not: null },
       klageFiledBy: { not: null },
@@ -528,7 +552,7 @@ describe('loadKontrollbuch query bounds', () => {
         kontrollhinweis: expect.stringContaining('Wiedereinsetzung'),
       }),
     ]);
-    expect(tx.taxNotice.findMany.mock.calls[0]![0].where.AND[0]).toEqual({
+    expect(tx.taxNotice.findMany.mock.calls[0]![0].where.AND[0].AND[0]).toEqual({
       OR: [
         { OR: [{ appealFiledAt: null }, { appealFiledBy: null }] },
         { id: { in: ['notice-late'] } },
@@ -545,7 +569,6 @@ describe('loadKontrollbuchSeite Abfragen', () => {
   const heute = new Date('2026-07-16T00:00:00.000Z');
   const horizont = new Date('2026-08-15T00:00:00.000Z');
   const rueckschau = new Date('2026-06-16T00:00:00.000Z');
-  const visible = { client: clientAccess };
   const filingMissing = { OR: [{ appealFiledAt: null }, { appealFiledBy: null }] };
   const dispositionMissing = {
     OR: [
@@ -586,7 +609,7 @@ describe('loadKontrollbuchSeite Abfragen', () => {
       tagesabschluss: true,
     });
 
-    const sicher = { ...appealOffen, id: { notIn: ['notice-late'] }, ...visible };
+    const sicher = unterRegel({ ...appealOffen, id: { notIn: ['notice-late'] } });
     // Eine Zählung je Quelle liefert gesamt, überfällig und bis zum Stichtag.
     expect(tx.taxNotice.groupBy.mock.calls[0]).toEqual([
       { by: ['appealDeadline'], where: sicher, _count: { _all: true } },
@@ -600,7 +623,7 @@ describe('loadKontrollbuchSeite Abfragen', () => {
     expect(tx.taxDeadline.count).not.toHaveBeenCalled();
     // [0] Vorbehalt vollständig, danach die Seitenabfragen je Bescheidquelle.
     expect(tx.taxNotice.findMany.mock.calls[0]![0]).toEqual({
-      where: { ...appealOffen, id: { in: ['notice-late'] }, ...visible },
+      where: unterRegel({ ...appealOffen, id: { in: ['notice-late'] } }),
       select: expect.any(Object),
     });
     expect(tx.taxNotice.findMany.mock.calls[1]![0]).toEqual({
@@ -651,13 +674,12 @@ describe('loadKontrollbuchSeite Abfragen', () => {
       seitenGroesse: 5,
     });
 
-    const steuerErledigt = {
+    const steuerErledigt = unterRegel({
       status: 'DONE',
       completedAt: { not: null },
       completedByStaff: { not: null },
       dueDate: { gte: rueckschau, lte: horizont },
-      ...visible,
-    };
+    });
     expect(tx.taxDeadline.count).toHaveBeenCalledWith({ where: steuerErledigt });
     // Seite 2 zu je 5: die ersten 10 je Quelle, neueste Fälligkeit zuerst.
     expect(tx.taxDeadline.findMany).toHaveBeenCalledWith({
@@ -668,7 +690,9 @@ describe('loadKontrollbuchSeite Abfragen', () => {
     });
     expect(tx.request.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ status: 'CLOSED', closedByStaff: { not: null } }),
+        where: unterRegel(
+          expect.objectContaining({ status: 'CLOSED', closedByStaff: { not: null } }),
+        ),
         orderBy: [{ dueAt: 'desc' }, { id: 'asc' }],
         take: 10,
       }),
@@ -683,29 +707,26 @@ describe('loadKontrollbuchSeite Abfragen', () => {
       legalFinalReason: { not: null },
     };
     expect(tx.taxNotice.count).toHaveBeenCalledWith({
-      where: {
+      where: unterRegel({
         appealDeadline: { gte: rueckschau, lte: horizont },
         AND: [{ OR: [filingMissing, { id: { in: ['notice-late'] } }] }, dispositionVorhanden],
-        ...visible,
-      },
+      }),
     });
     expect(tx.taxNotice.findMany).toHaveBeenCalledWith({
-      where: {
+      where: unterRegel({
         appealDeadline: { gte: rueckschau, lte: horizont },
         appealFiledAt: { not: null },
         appealFiledBy: { not: null },
         id: { notIn: ['notice-late'] },
-        ...visible,
-      },
+      }),
       select: expect.any(Object),
     });
     expect(tx.taxNotice.findMany).toHaveBeenCalledWith({
-      where: {
+      where: unterRegel({
         klageDeadline: { gte: rueckschau, lte: horizont },
         klageFiledAt: { not: null },
         klageFiledBy: { not: null },
-        ...visible,
-      },
+      }),
       select: expect.any(Object),
     });
     // Einspruch: offener Vorbehalt und Rückschau-Vorbehalt; Klage: Rückschau-Vorbehalt.
@@ -825,14 +846,15 @@ describe('Bescheid-Vorabfragen (Review-Finding K-05, Folgepunkte)', () => {
     expect(entries).toEqual([
       expect.objectContaining({ id: 'notice-blank', erledigt: false, kontrollzustand: 'OPEN' }),
     ]);
-    expect(tx.taxNotice.findMany.mock.calls[0]![0].where).toEqual({
-      appealDeadline: { lte: horizont },
-      AND: [
-        { OR: [{ appealFiledAt: null }, { appealFiledBy: null }] },
-        dispositionOffen(['notice-blank']),
-      ],
-      client: clientAccess,
-    });
+    expect(tx.taxNotice.findMany.mock.calls[0]![0].where).toEqual(
+      unterRegel({
+        appealDeadline: { lte: horizont },
+        AND: [
+          { OR: [{ appealFiledAt: null }, { appealFiledBy: null }] },
+          dispositionOffen(['notice-blank']),
+        ],
+      }),
+    );
 
     const zaehlung = createTx();
     zaehlung.vorab.mockResolvedValueOnce([
@@ -859,7 +881,7 @@ describe('Bescheid-Vorabfragen (Review-Finding K-05, Folgepunkte)', () => {
 
     await loadKontrollbuch(tx as never, {} as never, { tage: 30 });
 
-    const fenster = tx.taxNotice.findMany.mock.calls[0]![0].where;
+    const fenster = tx.taxNotice.findMany.mock.calls[0]![0].where.AND[0];
     const [, erledigt] = fenster.OR;
     expect(erledigt.OR[1]).toEqual({
       status: 'BESTANDSKRAEFTIG',

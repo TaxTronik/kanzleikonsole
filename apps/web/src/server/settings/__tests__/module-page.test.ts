@@ -21,7 +21,10 @@ vi.mock('@/server/auth/staff', () => ({ staffAuth: m.staffAuth }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: m.portalAuth }));
 vi.mock('../modules', () => ({ readModules: m.readModules }));
 
-import { requireModulePage } from '../module-page';
+import { requireStaffModulePage } from '../module-page';
+import { requirePortalModulePage } from '../portal-module-page';
+
+const gate = { staff: requireStaffModulePage, portal: requirePortalModulePage };
 
 const STAFF = { user: { tenantId: 'tenant-1', staffId: 'staff-1' } };
 const PORTAL = { user: { tenantId: 'tenant-1', contactId: 'contact-1', clientId: 'client-1' } };
@@ -32,7 +35,7 @@ beforeEach(() => {
   m.portalAuth.mockResolvedValue(PORTAL);
 });
 
-describe('requireModulePage – Seiten-Gate aus der Modul-Registry', () => {
+describe('Seiten-Gate beider Oberflächen aus der Modul-Registry', () => {
   it.each([
     ['staff', 'phoneNotes', { phoneNotes: false }],
     ['staff', 'timeTracking', { timeTracking: false }],
@@ -46,7 +49,7 @@ describe('requireModulePage – Seiten-Gate aus der Modul-Registry', () => {
     'ein deaktiviertes Modul sperrt den direkten Seitenaufruf (%s, %s)',
     async (surface, area, config) => {
       m.readModules.mockResolvedValue(config);
-      await expect(requireModulePage(surface, area)).rejects.toThrow('NEXT_NOT_FOUND');
+      await expect(gate[surface](area)).rejects.toThrow('NEXT_NOT_FOUND');
       expect(m.notFound).toHaveBeenCalledOnce();
     },
   );
@@ -55,7 +58,7 @@ describe('requireModulePage – Seiten-Gate aus der Modul-Registry', () => {
     const config = { appointments: true, taxNotices: false };
     m.readModules.mockResolvedValue(config);
 
-    await expect(requireModulePage('staff', 'officeCalendar')).resolves.toBe(config);
+    await expect(gate.staff('officeCalendar')).resolves.toBe(config);
     expect(m.readModules).toHaveBeenCalledWith({
       tenantId: 'tenant-1',
       actorId: 'staff-1',
@@ -67,7 +70,7 @@ describe('requireModulePage – Seiten-Gate aus der Modul-Registry', () => {
   it('liest im Portal mit dem Kontakt als Akteur', async () => {
     m.readModules.mockResolvedValue({ bwa: true });
 
-    await requireModulePage('portal', 'bwa');
+    await gate.portal('bwa');
     expect(m.readModules).toHaveBeenCalledWith({
       tenantId: 'tenant-1',
       actorId: 'contact-1',
@@ -86,9 +89,7 @@ describe('requireModulePage – Seiten-Gate aus der Modul-Registry', () => {
       m.staffAuth.mockResolvedValue(null);
       m.portalAuth.mockResolvedValue(null);
 
-      await expect(requireModulePage(surface, 'forms')).rejects.toThrow(
-        new Error(`redirect:${target}`),
-      );
+      await expect(gate[surface]('forms')).rejects.toThrow(new Error(`redirect:${target}`));
       expect(m.readModules).not.toHaveBeenCalled();
     },
   );

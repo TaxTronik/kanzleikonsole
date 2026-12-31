@@ -217,7 +217,6 @@ export function RemindersOverview({
                           run(() =>
                             cloneReminderAction({
                               id: row.id,
-                              alsNachfrage: false,
                               dueDate: inZweiWochen(),
                             }),
                           )

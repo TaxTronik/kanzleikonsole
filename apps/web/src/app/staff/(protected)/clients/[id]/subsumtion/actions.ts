@@ -3,12 +3,8 @@
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { headers } from 'next/headers';
-import {
-  ActionError,
-  ForbiddenError,
-  requireStaffSession,
-  toActionError,
-} from '@/server/auth/rbac';
+import { ActionError, ForbiddenError, toActionError } from '@/server/auth/rbac';
+import { requireStaffSession } from '@/server/auth/staff-gate';
 import { parseActionInput } from '@/server/actions/form-data';
 import { withTenantContext } from '@taxtronik/db';
 import { documentVersionMime } from '@taxtronik/db/document-version-mime';

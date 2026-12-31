@@ -1,9 +1,9 @@
 // =============================================================================
-// Object-Lock einer Objektversion verlängern (RT3D-K-01, kk-tcms-fix5).
+// Object-Lock einer Objektversion verlängern (RT3D-K-01).
 //
 // GwG-Belege erhalten einen GOVERNANCE-Lock bis zum Ablauf von fünf vollen
 // Jahren nach dem deutschen Uploadjahr. Gilt ein Beleg als steuerliche Unterlage
-// (Verweis des Tax-CMS, TCMS-NACHWEIS-001), steigt sein Aufbewahrungsende in
+// (TCMS-NACHWEIS-001, FIBU-NACHWEIS-001), steigt sein Aufbewahrungsende in
 // der Datenbank auf die Steuerfrist bzw. das Ende der GwG-Frist. Der Worker-Job
 // gwg-object-lock-extend zieht den Lock jeder Objektversion bis zu diesem Ende
 // nach, damit nicht allein die Datenbank die Frist hält (zweite Linie).

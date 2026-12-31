@@ -18,7 +18,7 @@ vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: 
 vi.mock('@/server/mail/send', () => ({ sendTestMail: h.sendTestMail }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
-import { prismaOwner as owner } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { decryptSecret, encryptSecret, SECRET_SLOTS, secretSlotContext } from '@taxtronik/crypto';
 import { formRevision } from '@/server/actions/form-revision';
 import { readSmtpFormConfig } from '@/server/settings/smtp';

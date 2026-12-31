@@ -48,8 +48,22 @@ code_refs:
   - packages/storage/src/object-lock-extension.ts
   - apps/web/src/server/documents/retag.ts
   - packages/storage/src/client.ts
+  - packages/storage/src/errors.ts
   - packages/storage/src/deploy-readiness.ts
+  - packages/storage/src/tiers.ts
+  - apps/worker/src/jobs/upload-abschluss.ts
+  - apps/worker/src/jobs/interne-ablage-umzug.ts
+  - apps/worker/src/interne-ablage-zurueck.ts
+  - apps/worker/src/scheduler.ts
+  - scripts/ops/rollback.sh
+  - packages/db/prisma/migrations/20261231340000_uploads_prueft_der_worker/migration.sql
+  - scripts/ops/werkzeug.sh
 test_refs:
+  - packages/storage/src/__tests__/angriff-portal-buckets.test.ts
+  - apps/worker/src/jobs/__tests__/upload-abschluss-db.test.ts
+  - apps/worker/src/jobs/__tests__/interne-ablage-umzug-db.test.ts
+  - apps/worker/src/__tests__/scheduler.test.ts
+  - apps/worker/src/__tests__/queue-bestand.redis.test.ts
   - scripts/release/tests/check-release-gates.test.mjs
   - scripts/tests/s3-zugaenge-compose.test.mjs
   - apps/worker/src/jobs/__tests__/storage-orphan-cleanup-db.test.ts
@@ -61,6 +75,10 @@ test_refs:
   - packages/db/src/__tests__/journaled-upload-core.test.ts
   - apps/web/src/server/documents/__tests__/retag-db.test.ts
   - packages/storage/src/__tests__/deploy-readiness.test.ts
+  - packages/storage/src/__tests__/lazy-config.test.ts
+  - packages/storage/src/__tests__/portal-buckets.test.ts
+  - packages/storage/src/__tests__/tiers.test.ts
+  - scripts/tests/seaweedfs-rueckweg.test.mjs
 feature_refs:
   - docs/development/module/dokumentenarchiv.md
   - docs/compliance/gobd.md
@@ -119,7 +137,7 @@ konfigurierte Versionierung und Lock-Semantik korrekt durchsetzt.
 Ein korrekt gesetzter Lock schützt falsche Klassifikation oder falschen
 Fristanker ebenfalls und kann dadurch eine unzulässige Überaufbewahrung
 festschreiben. `GOVERNANCE` hängt für eine vorzeitige kontrollierte Löschung an
-besonderen Berechtigungen; sie haben nur die Zugänge des Webdienstes und des
+besonderen Berechtigungen; sie haben nur die Zugänge der Kanzlei, des Workers und des
 Betriebs. Emulatoren und S3-kompatible Produkte können von
 der erwarteten Semantik abweichen; die Deployment-Prüfung muss den konkreten
 Speicher testen. Backups und Replikate besitzen eigene Schutzanforderungen.
@@ -167,10 +185,38 @@ vorgegebene IDs von Dokument und Version und Folgeversionen
 (`createDocumentVersion`) nutzen dieselben Felder der Version; die Frist
 bleibt die des Dokuments.
 
-Ungeprüfter Entwurf (28. Dezember 2026): Webdienst, Worker, Bucket-Einrichtung und
+Ungeprüfter Entwurf (28. und 29. Dezember 2026): Kanzlei, Mandantenportal, Worker, Bucket-Einrichtung und
 Betrieb haben getrennte S3-Zugänge. Nur die Einrichtung darf Buckets und ihre
 Sperrvorgaben ändern. Kein dauerhaft laufender Dienst kann damit den Schutz neuer
 Dokumente abschalten.
+
+Ungeprüfter Entwurf (30. Dezember 2026):
+
+- Das Portal liest einzelne Dateien in `gobd`, `gwg` und `general`, deren Schlüssel es kennt, und
+  schreibt nur in den Bucket `eingang`. Es listet nichts auf, löscht nichts und setzt oder hebt
+  keine Sperre. Bis dahin konnte ein übernommener Portalprozess fremde Dateien auf Jahrzehnte
+  sperren, denn eine Sperre unter `COMPLIANCE` hebt niemand auf.
+- Alles, was das Portal im Eingang ablegen kann, findet und entfernt der Worker auch: Schlüssel mit
+  Steuerzeichen räumt er unter ihrem genauen Namen, und wofür der Objektspeicher keine Liste
+  führt, weist der Eingang ab.
+- Den Lock eines Uploads aus dem Portal setzt der Worker, wenn er die geprüfte Datei an ihren Ort
+  legt (`DOC-UPLOAD-JOURNAL-001`).
+- Interne Dokumente der Kanzlei (`STAFF_PRIVATE`, `PERSONNEL`) und Auskunftspakete liegen in
+  `staff-private`, das dem Portal verschlossen ist. Vorhandene Dateien zieht der Worker um; SHA-256
+  und Größe werden dabei geprüft. Eine gleichzeitige Umklassifizierung wartet auf ihn oder er auf
+  sie. Eine fehlende oder veränderte Datei hält die übrigen nicht auf; `./taxtronik doctor` zählt,
+  was noch in `general` steht. Nach einer Rücksicherung auf einen Stand vor dem Umzug bleiben die
+  Dateien erreichbar: Der Worker stellt den Eintrag auf die Datei in `staff-private` um, und der
+  Wechsel auf eine Version ohne diesen Bucket legt sie vorher geprüft nach `general` zurück.
+- Was eine ältere Version nach dem Rückweg löscht, ist auch gelöscht: Die Kopien in
+  `staff-private` sind zum Löschen vorgemerkt, und die Versionierung von `general` ist ausgesetzt,
+  denn diese Versionen löschen ohne Angabe der Fassung (ungeprüfter Entwurf, 30. Dezember 2026).
+  Die Bereitschaftsprüfung verlangt das Aussetzen nur am Ende dieses Rückwegs und nur in `general`;
+  sonst ist ein Bucket ohne laufende Versionierung ein Fehler. Scheitert der Rückweg, wird sie
+  wieder eingeschaltet, ebenso beim nächsten Update. Endete das Update, bevor es den Objektspeicher
+  neu erzeugte, ist nichts umgezogen: Der Rückweg lässt ihn, wie er ist.
+- Auch `general`, `staff-private` und `eingang` sind versioniert: Ein Überschreiben legt eine neue
+  Fassung an und zerstört nichts. Gelesen wird die in der Datenbank gebundene Fassung.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -192,12 +238,14 @@ GwG-Frühvernichtung mit Governance-Bypass.
 
 Der Release-Smoke führt die reguläre Bucket-Initialisierung vor dem Start
 von Web und Worker aus. Ein Regressionstest prüft diese Reihenfolge.
-Ein eigenes Readiness-Gate prüft die tatsächlichen Bucket-Schutzmodi.
+Ein eigenes Readiness-Gate prüft die tatsächlichen Bucket-Schutzmodi und die Versionierung.
+`ops-lib.test.sh` fährt den Rollback auf Versionen mit und ohne `staff-private`, auch gescheitert
+und abgebrochen.
 
 `s3-zugaenge.ts` versucht am laufenden SeaweedFS die dort aufgeführten Vorgänge mit
-jedem der vier Zugänge, darunter das Ändern der Sperrvorgabe, das Verkürzen einer Frist,
-das Löschen einer gesperrten Version sowie Policy und Ablaufregel an jedem Bucket
-(CI-Job `deploy-readiness`).
+jedem der fünf Zugänge, darunter das Ändern der Sperrvorgabe, das Verkürzen einer Frist,
+das Löschen einer gesperrten Version, Auflisten, Überschreiben, Sammellöschung und Multipart
+sowie Policy und Ablaufregel an jedem Bucket (CI-Job `deploy-readiness`).
 `s3-zugaenge-compose.test.mjs` prüft, dass jeder Dienst nur seinen Zugang erhält.
 
 Object-Lock-Policy-Tests prüfen Modus und Defaultlaufzeit. Storage-Tests

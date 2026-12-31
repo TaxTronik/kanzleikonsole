@@ -142,7 +142,11 @@ Release-Registry existieren und das passende Versionslabel tragen
 Release: Er ist ein Geheimnis der Installation, entsteht bei `tcms setup`,
 `deploy` oder `update` in der `.env` und wird vor den TCMS-Images und den
 Migrationen geprüft. Details:
-[Tax-CMS-Betrieb](tcms-betrieb.md#3-images-und-release).
+[Tax-CMS-Betrieb](tcms-betrieb.md#3-images-und-release). Für fibu gilt dasselbe mit
+`infra/compose/fibu-release.env` und `scripts/release/verify-fibu-pins.sh`
+([fibu-Betrieb](fibu-betrieb.md#3-images-und-release)). Keines der beiden Skripte prüft den
+Vertragsstand: Die gepinnten Images müssen aus dem Commit stammen, den `VENDOR.json` in
+`packages/tcms-contract` und `packages/fibu-contract` nennt.
 
 Der Image-Job besitzt die harte Abhängigkeit
 `needs: [preflight, full-ci, security-gate]` und hat keinen
@@ -186,6 +190,10 @@ Image-Job bekommt `packages: write`.
 
 ## 2. Update einspielen (Betreiber-Seite)
 
+Von `v0.2.1` und von jedem Stand von `main` ohne eigenen Dienst `portal` aus zuerst den
+[einmaligen Umstieg](#24-einmaliger-umstieg-von-v021) lesen: Er braucht Vorarbeit, vor allem eine
+eigene Adresse für das Mandantenportal.
+
 In der `.env` des Servers einmalig den Registry-Modus aktivieren und pro
 Update die Version pinnen:
 
@@ -215,11 +223,24 @@ unverändert. Danach vervollständigt es die Konfiguration aus dem neuen Stand,
 zieht die Images, prüft die Konfiguration mit dem Schema des Ziel-Images
 (Abbruch vor der Migration, siehe
 [day-2-operations.md](day-2-operations.md#updates)), migriert über den
-One-Shot-`migrate`-Container und startet App/Worker/n8n neu. Die Images werden gepullt, **bevor** die alten
-Container stoppen — die Downtime ist der reine Container-Neustart.
+One-Shot-`migrate`-Container und startet Kanzlei, Portal, Worker und n8n neu. Die Images werden gepullt, **bevor** die alten
+Container stoppen. Ohne neue Migrationen dauert die Unterbrechung so lange wie der
+Neustart der Container; mit Migrationen stehen die Dienste zusätzlich, solange diese laufen.
 
 Private Registry: einmalig `docker login git.hirschmann-koxha.de` auf dem
 Server (Token mit `read:package` genügt).
+
+Verwaltetes Tax-CMS und fibu wechseln im selben Lauf mit; ihre Zugänge stellt die CLI
+um ([Tax-CMS](tcms-betrieb.md#3-images-und-release), [fibu](fibu-betrieb.md#3-images-und-release)).
+Mit verwaltetem fibu bricht das Pflichtbackup älterer Stände ab, deren CLI `pnpm` auf dem Host
+braucht: `FIBU_DEPLOYMENT managed/external verlangt FIBU_SERVICE_TOKEN …`. Dann bekommt der
+Aufruf die beiden Dateien mit, ebenso `backup` und `backup-full` vor dem Update:
+
+```bash
+FIBU_SERVICE_TOKEN_FILE="$PWD/.taxtronik/fibu-geheim/dienst-token" \
+FIBU_ACTOR_PRIVATE_KEY_FILE="$PWD/.taxtronik/fibu-geheim/akteur-privat" \
+  ./taxtronik update
+```
 
 Produktion wird ausschließlich über den Release-Kanal installiert und
 aktualisiert. Der Source-Kanal (`TAXTRONIK_DEPLOY_CHANNEL=source`) baut lokal
@@ -358,7 +379,9 @@ und sollte auf einen vollständigen Commit-SHA zeigen (siehe
 ### 2.3 Wechsel vom Source- auf den Release-Kanal
 
 Eine Produktivinstallation im Source-Kanal wechselt mit einem regulären
-Release-Update:
+Release-Update. Findet `grep '^  portal:' infra/compose/docker-compose.app.yml` im
+installierten Stand nichts, gehört die Vorarbeit aus
+[2.4](#24-einmaliger-umstieg-von-v021) dazu, vor Schritt 4.
 
 1. Ein veröffentlichtes Release `X.Y.Z` wählen, dessen Tag-Commit den
    installierten Source-Commit enthält (`current_commit` in
@@ -392,12 +415,193 @@ warten. Verlangt das Manifest eine Mindestvorversion
 (`minPreviousVersion`), ist ein Source-Stand ohne SemVer nicht direkt
 aktualisierbar.
 
+### 2.4 Einmaliger Umstieg von v0.2.1
+
+Seit `v0.2.1` läuft das Mandantenportal als eigener Dienst mit eigener Adresse und
+eigenen Zugängen, und die Container stehen in getrennten Netzen. Dieses eine Update
+braucht deshalb Vorarbeit. Was fehlt, bemerkt die CLI nur zum Teil
+([Tabelle](#was-passiert-wenn-ein-schritt-fehlt)).
+
+Von einem Stand von `main` ohne eigenen Dienst `portal` aus gelten dieselben Schritte. Zurück geht
+es dann nach [9.2](disaster-recovery.md#92-rollback-über-migrationen-hinweg-letzte-option) statt 9.4.
+
+**Vorher:**
+
+1. Im Source-Kanal zuerst [2.3](#23-wechsel-vom-source--auf-den-release-kanal) lesen.
+2. Server prüfen: Docker Compose ab 2.24.4 und Node.js 24
+   ([Voraussetzungen](initial-deploy.md#voraussetzungen)). Portal, Lesedienst und das
+   Redis des Portals dürfen zusammen rund 3,6 GB Arbeitsspeicher mehr belegen, mit
+   verwaltetem Traefik rund 5 GB.
+3. Portaladresse: DNS-Name und Zertifikat einrichten, `PORTAL_PUBLIC_URL` eintragen,
+   Port 3001 frei halten oder `PORTAL_BIND_PORT` setzen, einen eigenen Reverse-Proxy
+   umstellen. Reihenfolge und Beispiele:
+   [Umstieg von einem Webdienst](subdomain-trennung.md#umstieg-von-einem-webdienst).
+   Aus einer früher kopierten nginx-Datei im Block `location /api/` die Zeilen
+   `proxy_set_header Upgrade` und `proxy_set_header Connection` entfernen oder die
+   [Vorlage](../../infra/nginx/taxtronik.conf.example) neu übernehmen: Mit ihnen
+   erhält die App `Host` und `X-Forwarded-For` ungeprüft vom Client.
+4. Sofort und unabhängig vom Termin des Updates [prüfen, wem n8n gehört](#eigentümer-von-n8n-prüfen).
+   Mit eigenem Proxy außerdem die Sperre für `/rest/owner/setup` von Hand übernehmen; das Update
+   ändert keinen fremden Proxy.
+5. Nur mit verwaltetem Traefik: AAAA-Records von Kanzlei, Portal und n8n löschen. Prüfen, dass
+   Port 80 aller drei Adressen aus dem Internet erreichbar ist: Traefik holt beim ersten Start
+   nach dem Update neue Zertifikate mit EC-Schlüssel.
+6. Nur mit eric-bridge: [Datenschutzhinweis hinterlegen](day-2-operations.md#elster-eric-bridge).
+7. Nur mit eigenen n8n-Workflows: Ziele im eigenen Netz
+   [freigeben](day-2-operations.md#ziele-im-eigenen-netz-n8n-ssrf-schutz), Recherche-Workflows
+   auf `/api/integrations/n8n/v1/research-result` [umstellen](day-2-operations.md#n8n) und das
+   [n8n-Major-Update](day-2-operations.md#n8n-major-update) lesen.
+8. Proxy im Container, eigene Werkzeuge auf Host-Ports und Firewall-Regeln:
+   [Update auf getrennte Container-Netze](day-2-operations.md#update-auf-getrennte-container-netze).
+9. [Bestand prüfen](day-2-operations.md#bestand-vor-dem-update-prüfen). Die Abfragen lesen nur
+   und zeigen, woran eine Migration abbrechen würde.
+10. `./taxtronik doctor` ausführen. Er gehört noch zu `v0.2.1` und lässt eine fehlende
+    Portaladresse und einen leeren `SECRET_BOX_KEY` durchgehen.
+11. `./taxtronik backup-full` ausführen; es hält die Dienste an und erzeugt sie danach mit der
+    aktuellen `.env` neu. Ohne eingerichtetes [Full-Backup](day-2-operations.md#updates)
+    mindestens `./taxtronik backup`.
+    Bricht `backup-full` mit „Plaintext-Staging konnte nicht entfernt werden“ ab, fehlen `v0.2.1`
+    die Rechte an den gesicherten Dateien; unverschlüsselte Reste liegen dann unter
+    `backups/full/`. `sudo ./taxtronik backup-full` räumt sie weg und erstellt die Sicherung;
+    der Ordner ohne `manifest.json` ist unvollständig und kann gelöscht werden.
+    Danach `sudo chown -R "$USER" backups/full backups/.full-backup.lock`, nicht ganz `backups/`:
+    Dort braucht der App-Container seine Rechte.
+12. Wer den [Zugriff je Person](day-2-operations.md#zugriff-je-person-prüfen) mit vorher
+    vergleichen will, legt jetzt die Kopie der Datenbank an.
+13. Erst jetzt `SECRET_BOX_KEY` in `.env` nachsehen. Ist er leer, nach
+    [Zusammen mit dem Update setzen](secret-rotation.md#zusammen-mit-dem-update-setzen)
+    eintragen. Danach auf `v0.2.1` nur noch `./taxtronik update` ausführen.
+
+**Update:** in `.env` `TAXTRONIK_VERSION` auf das neue Release setzen, dann
+`./taxtronik update`, am besten im Terminal: Dort fragt es fehlende Adressen ab. Übrige
+Passwörter und Schlüssel erzeugt es selbst. Kanzlei, Portal, Worker und n8n stehen still,
+solange die Migrationen laufen. Bricht es ab, die genannte Ursache beheben und denselben
+Befehl wiederholen, auch nach einem
+[Abbruch in einer Migration](day-2-operations.md#abgebrochene-migration).
+
+**Danach:**
+
+1. `./taxtronik doctor` ohne `FEHLT`; die `WARN`-Zeilen lesen. `N8N_EIGENTUEMER` warnt, solange
+   n8n noch niemandem gehört.
+2. Den Ersatz auf Port 3000 aus dem eigenen Proxy entfernen, einen Proxy im Container an die
+   neuen Netze hängen.
+3. Nur mit eric-bridge: `./taxtronik compose --profile elster up -d eric-bridge`.
+4. `./taxtronik werkzeug secret-box-rewrap --dry-run`. Nennt es nicht entschlüsselbare Werte,
+   hängen sie noch an `AUTH_SECRET`
+   ([Abhilfe](secret-rotation.md#erstmaliges-setzen-in-einer-bestehenden-installation)).
+5. Mandanten sagen, dass sie sich neu anmelden und ihren Kalender neu abonnieren.
+6. Auf Wunsch den [Zugriff je Person prüfen](day-2-operations.md#zugriff-je-person-prüfen).
+7. Nur mit verwaltetem Traefik: Im Volume `traefik_acme` liegt noch die `acme.json` von
+   `v0.2.1` mit dem privaten RSA-Schlüssel der alten Zertifikate. Der neue Stand benutzt sie nicht,
+   `v0.2.1` schon. Deshalb erst löschen, wenn kein Weg zurück mehr nötig ist:
+   `docker exec taxtronik-traefik rm /letsencrypt/acme.json`. Full-Backups von vorher enthalten
+   sie weiter.
+8. Die [Grenze je Adresse](initial-deploy.md#verbindungen-je-adresse-in-der-firewall-begrenzen) in
+   der Firewall des Hosts einrichten.
+
+Zurück geht es nur über das Backup von vor dem Update:
+[Zurück auf v0.2.1](disaster-recovery.md#94-zurück-auf-v021). Das braucht pnpm auf dem Host;
+es also erst entfernen, wenn dieser Weg nicht mehr nötig ist. `v0.2.1` sperrt die Ersteinrichtung
+von n8n nicht: Vor dem Rückweg muss das Eigentümerkonto angelegt sein.
+
+#### Eigentümer von n8n prüfen
+
+Bis n8n einen Eigentümer hat, wird es der erste, der die Seite erreicht. Bei `v0.2.1` und bei jedem
+Stand von `main` ohne eigenen Dienst `portal` steht diese Ersteinrichtung unter der öffentlichen
+n8n-Adresse offen. Den Eigentümer nennt:
+
+```bash
+docker exec taxtronik-postgres psql -U taxtronik -d n8n -Atc \
+  "SELECT email FROM \"user\" WHERE \"roleSlug\" = 'global:owner'"
+```
+
+- **Leer:** Das Konto fehlt. Sofort über den Server anlegen
+  ([Nach der Installation](initial-deploy.md#nach-der-installation), Punkt 1).
+- **Eigene Adresse:** damit anmelden. Gelingt es, ist alles in Ordnung. n8n prüft die Adresse bei der
+  Anlage nicht, ein Fremder kann also auch die der Kanzlei eingetragen haben: Gelingt die Anmeldung
+  nicht und hat niemand das Passwort geändert, wie bei einer fremden Adresse vorgehen.
+- **Fremde Adresse:** als Sicherheitsvorfall behandeln und sofort
+  [das fremde Konto entfernen](#fremdes-konto-aus-n8n-entfernen). Anhalten allein genügt nicht:
+  `backup-full`, `update` und `deploy` starten n8n wieder, und `doctor` meldet nur, dass es einen
+  Eigentümer gibt.
+
+Ein eigener Proxy bekommt die Sperre nur von Hand: bei nginx den Block für `/rest/owner/setup` aus der
+[Vorlage](../../infra/nginx/taxtronik.conf.example), sonst eine gleichwertige Regel.
+
+#### Fremdes Konto aus n8n entfernen
+
+Wer das Konto hat, konnte Workflows lesen und ändern und jeden in n8n hinterlegten Zugang benutzen.
+`n8n user-management:reset` entfernt ihn nicht: Sein API-Key gilt weiter, seine Workflows laufen
+weiter, und sein zweiter Faktor sperrt die Kanzlei aus. n8n bekommt deshalb eine leere Datenbank. Die
+Schritte gelten für `v0.2.1`, `main` und den aktuellen Stand:
+
+1. n8n anhalten: `./taxtronik stop n8n`.
+2. Den Rückkanal sperren: in der Kanzleikonsole unter Administration → Einstellungen →
+   n8n-Automatisierung **Callback-Token rotieren**. Mit dem alten Token lassen sich auch ohne n8n
+   Namen und E-Mail-Adressen von Mandanten abrufen. Das neue erscheint nur einmal und wird in
+   Schritt 7 gebraucht. Ist dort kein Token eingerichtet, entfällt der Schritt.
+3. Die n8n-Adresse von außen sperren, wenn der Proxy `/rest/owner/setup` noch nicht abweist: beim
+   verwalteten Traefik eines Stands ohne eigenen Dienst `portal` mit `./taxtronik stop traefik`
+   (Kanzlei und Portal sind solange ebenfalls nicht erreichbar), beim eigenen Proxy die n8n-Domain
+   abschalten.
+4. Die alte Datenbank für die Aufklärung beiseitelegen und eine leere anlegen:
+
+   ```bash
+   docker exec taxtronik-postgres psql -U taxtronik -d postgres \
+     -c 'ALTER DATABASE n8n RENAME TO n8n_fremd' \
+     -c 'CREATE DATABASE n8n OWNER n8n' \
+     -c 'REVOKE ALL ON DATABASE n8n FROM PUBLIC'
+   ```
+
+5. `./taxtronik up -d n8n`, dann sofort das eigene Konto über den Server anlegen
+   ([Nach der Installation](initial-deploy.md#nach-der-installation), Punkt 1). Die Abfrage oben muss
+   jetzt die eigene Adresse nennen.
+6. Die Adresse wieder freigeben: `./taxtronik up -d traefik` oder die n8n-Domain im eigenen Proxy.
+7. Jeden Zugang wechseln, der in n8n lag, auch wenn kein Missbrauch zu sehen ist
+   ([Anleitung](secret-rotation.md#n8n-secrets)). Von der Kanzleikonsole sind das der n8n-API-Key,
+   das Outbound-Signatur-Secret (dazu `N8N_HMAC_SECRET`, wenn gesetzt) und das SMTP-Passwort, mit dem
+   n8n Mails verschickt. Dazu kommen alle Zugänge eigener Workflows, etwa zu Postfach oder DMS. Das
+   Callback-Token aus Schritt 2 in n8n von Hand als Credential anlegen.
+8. Die Vorlagen aus der Kanzleikonsole neu importieren. Eigene Workflows aus der alten Datenbank
+   holen, jeden auf fremde Änderungen durchsehen und in n8n mit **Import from File** einlesen:
+
+   ```bash
+   docker exec -u node -e DB_POSTGRESDB_DATABASE=n8n_fremd taxtronik-n8n \
+     n8n export:workflow --all --separate --output=/tmp/workflows/
+   docker cp taxtronik-n8n:/tmp/workflows ./n8n-workflows
+   ```
+
+9. Ist der Vorfall aufgeklärt, die alte Datenbank löschen:
+   `docker exec taxtronik-postgres psql -U taxtronik -d postgres -c 'DROP DATABASE n8n_fremd'`.
+   Backups von vorher enthalten das fremde Konto noch. Nach einem Restore von n8n daraus die Schritte
+   wiederholen.
+
+#### Was passiert, wenn ein Schritt fehlt
+
+| Fehlt                                                     | Folge                                                                                                                                                                                       |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORTAL_PUBLIC_URL`                                       | Im Terminal fragt das Update danach. Ohne Terminal bricht es vor der Migration ab, der bisherige Stand läuft weiter                                                                         |
+| `SECRET_BOX_KEY`                                          | Abbruch vor der Migration, die Meldung nennt den Wert; `doctor --fix` erzeugt ihn nicht                                                                                                     |
+| Port 3001 frei                                            | Abbruch vor der Migration mit Hinweis auf `PORTAL_BIND_PORT`                                                                                                                                |
+| `PORTAL_COOKIE_DOMAIN` angepasst                          | Abbruch vor der Migration, wenn sie noch die gemeinsame Adresse nennt                                                                                                                       |
+| Portal-VHost auf Port 3001                                | Mandanten sehen eine 404-Seite. Mit `TRUST_PROXY_REQUIRED=true` gilt das Update als fehlgeschlagen, sonst warnt es nur                                                                      |
+| Proxy-Container in den neuen Netzen                       | Kanzlei und Portal sind von außen nicht erreichbar, bis er umgehängt ist                                                                                                                    |
+| AAAA-Records gelöscht (verwaltetes Traefik)               | Seiten laden über IPv6 langsam oder gar nicht; `doctor` warnt                                                                                                                               |
+| Port 80 aus dem Internet erreichbar (verwaltetes Traefik) | Browser warnen vor einem selbst ausgestellten Zertifikat, das Update gilt als fehlgeschlagen. Port öffnen und `./taxtronik update` wiederholen; von allein versucht es Traefik nicht erneut |
+| Datenschutzhinweis (ELSTER)                               | Kontoabfragen sind gesperrt, die Seite nennt `ELSTER_PRIVACY_NOTICE_FILE`                                                                                                                   |
+| eric-bridge neu erstellt                                  | Kontoabfragen scheitern; `doctor` nennt den Befehl                                                                                                                                          |
+| Eigentümer von n8n angelegt                               | Mit eigenem Proxy ohne Sperre kann ihn weiter jeder anlegen, der die Adresse kennt; `doctor` warnt                                                                                          |
+| n8n-Ziele freigegeben, Recherche-Rückruf umgestellt       | **Keine Meldung beim Update.** Der Knoten schlägt erst bei der nächsten Ausführung fehl, sichtbar in n8n unter „Executions“                                                                 |
+| Kopie für den Zugriffsvergleich                           | Kein Vergleich mit vorher; `client-access` prüft dann nur den neuen Stand                                                                                                                   |
+
 ## 3. Rollback
 
 **App-Rollback (keine neuen Migrationen seit dem letzten Update):**
 `./taxtronik rollback` verwendet den vollständigen vorherigen Last-Good-Vertrag
 aus `.taxtronik.state` (Version, Commit sowie Web- und Worker-Digest) und startet
-App/Worker neu. Der State enthält zusätzlich, ob beim Übergang in den aktuellen
+Kanzlei, Portal und Worker neu. Kennt der Zielstand nur einen Webdienst, entfernt
+der Lauf den Container `taxtronik-portal`; die Portaladresse muss dann wieder auf
+Port 3000 zeigen ([Rückweg](subdomain-trennung.md#umstieg-von-einem-webdienst)). Der State enthält zusätzlich, ob beim Übergang in den aktuellen
 Stand DB-Migrationen angewendet wurden. Nur ein explizit als kompatibel
 gespeicherter Übergang darf alten Code starten; Legacy-/Fehlerzustände gelten
 als `unknown` und werden blockiert. Ein beliebiger älterer Tag ist ohne vorher
@@ -458,6 +662,7 @@ Ein verwaltetes Tax-CMS folgt dem Rollback: `tcms-api` wechselt vor App und
 Worker auf die Images, die der Ziel-Commit verankert (ohne TCMS-Migration);
 ein Ziel ohne TCMS-Unterstützung wird mit Verweis auf `./taxtronik tcms
 disable` abgewiesen ([Tax-CMS-Betrieb](tcms-betrieb.md#3-images-und-release)).
+Ein verwaltetes fibu folgt ebenso.
 
 Der Guard gilt für `./taxtronik` und alle internen Aufrufe des gemeinsamen
 Compose-Wrappers. Ein direkter Aufruf von `docker compose` umgeht die
@@ -482,14 +687,15 @@ mit dem Image `1.4.x` funktionieren. Der CI-Job `upgrade-path` testet die
 Hinrichtung (alter Migrationsstand → HEAD); die Rückwärts-Verträglichkeit ist
 Review-Disziplin beim Schreiben der Migration.
 
-**Sperren kurz halten:** `./taxtronik deploy` und `update` migrieren, während
-`app`, `worker` und `n8n` weiterlaufen. Die Migration hat weder `lock_timeout`
-noch `statement_timeout`; Anfragen der App brechen dagegen nach 5 Sekunden
-Wartezeit auf eine Sperre ab. Ein `ALTER TABLE` sperrt die Tabelle bis zum
-`COMMIT` auch für Leser. Aufwendige Prüfungen des Bestands gehören deshalb vor
-das `ALTER TABLE` (Muster:
-`20261222108000_inbound_message_body_truncated`). Migrationen auf großen
-Tabellen vor dem Release an einem entsprechend großen Bestand messen.
+**Migrationen kurz halten:** `./taxtronik deploy` und `update` halten `app`,
+`portal`, `worker` und `n8n` an, sobald Migrationen anstehen, und starten sie erst
+nach der letzten wieder (`scripts/ops/migration.sh`). So lange ist die Kanzlei nicht
+erreichbar. Die Migration hat weder `lock_timeout` noch `statement_timeout`; eine
+langsame verlängert den Ausfall, statt abzubrechen. Migrationen auf großen Tabellen
+deshalb vor dem Release an einem entsprechend großen Bestand messen und aufwendige
+Prüfungen des Bestands vor das `ALTER TABLE` stellen (Muster:
+`20261222108000_inbound_message_body_truncated`): Weist die Prüfung den Bestand ab,
+ist noch keine Tabelle umgeschrieben.
 
 ## 5. Update-Benachrichtigung (signiertes Manifest)
 

@@ -272,7 +272,7 @@ describeWithDatabase('RLS-Ressourcensuche per UUID: Datenbank', () => {
                app.document_payroll_scope_allowed(${tenantId}::uuid, '12345') AS payroll
       `,
     );
-    expect(allowed[0]).toEqual({ artifact: true, payroll: true });
+    expect(allowed[0]).toEqual({ artifact: false, payroll: false });
   });
 
   it('liefert das Dokument über die unveränderten Policies weiter aus', async () => {

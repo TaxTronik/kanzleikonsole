@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { completeStaffLogin } from '@/server/auth/staff-login';
 import { staffSessionFactory, staffSessionToken } from '@/server/auth/staff-session';
 import { checkPasswordAction } from '../actions';
+import { ANMELDEGRENZEN } from '@/lib/anfragegrenzen';
 import { DEFAULT_RETURN_TO, safeReturnTo } from '@/lib/return-to';
+import { formularPasst } from '@/server/actions/form-data';
 import { getClientIp } from '@/server/rate-limit';
 import { isRequestBodyTooLargeError, parseFormDataBounded } from '@/server/http/bounded-form-data';
 import { relativeRedirect } from '@/server/http/relative-redirect';
@@ -27,6 +29,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       return NextResponse.json({ error: 'request_too_large' }, { status: 413 });
     }
     return NextResponse.json({ error: 'invalid_form' }, { status: 400 });
+  }
+  if (!formularPasst(formData, ANMELDEGRENZEN)) {
+    return NextResponse.json({ error: 'request_too_large' }, { status: 413 });
   }
   const email = String(formData.get('email') ?? '');
   const password = String(formData.get('password') ?? '');

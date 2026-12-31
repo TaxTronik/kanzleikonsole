@@ -30,8 +30,10 @@
 -- Kanonische Quellen (docs/development/kanonische-sql-quellen.md):
 --   entfällt: functions/app.enforce_tenant_client_pair_integrity().sql
 --   entfällt: triggers/<55 Tabellen>.00_tenant_client_pair_integrity.sql
-BEGIN;
 
+-- Die Prüfung steht vor BEGIN: Scheitert sie in einer offenen Transaktion, zeigt `prisma
+-- migrate deploy` nur „current transaction is aborted“ statt dieser Meldung.
+--
 -- Abweichungen nie selbst umhängen oder löschen: Eine Zeile mit fremdem oder fehlendem
 -- Mandanten ist eine Störung der Mandantentrennung und wird von Hand geklärt.
 DO $$
@@ -59,7 +61,7 @@ BEGIN
       tabelle
     ) INTO anzahl;
     IF anzahl > 0 THEN
-      abweichungen := abweichungen || format('%s=%s', tabelle, anzahl);
+      abweichungen := abweichungen || format('%s.client_id=%s', tabelle, anzahl);
     END IF;
   END LOOP;
 
@@ -67,17 +69,19 @@ BEGIN
     FROM public.time_entry zeit
    WHERE NOT EXISTS (SELECT 1 FROM public.tenant kanzlei WHERE kanzlei.id = zeit.tenant_id);
   IF anzahl > 0 THEN
-    abweichungen := abweichungen || format('time_entry ohne Kanzlei=%s', anzahl);
+    abweichungen := abweichungen || format('time_entry.tenant_id=%s', anzahl);
   END IF;
 
   IF cardinality(abweichungen) > 0 THEN
     RAISE EXCEPTION 'Zeilen ohne passenden Mandanten derselben Kanzlei: %.',
       array_to_string(abweichungen, ', ')
       USING ERRCODE = 'foreign_key_violation',
-            HINT = 'Betroffene Zeilen fachlich klären und bereinigen, danach die Migration erneut ausführen.';
+            HINT = 'Jede Zeile fachlich klären und den richtigen Mandanten eintragen. Schutztrigger halten ihn an Hinweisen und verknüpften Dokumenten fest; Suche und Änderung nennt docs/operations/day-2-operations.md, Abschnitt „Abgebrochene Migration“.';
   END IF;
 END
 $$;
+
+BEGIN;
 
 LOCK TABLE public.client, public.tenant,
   public.appointment, public.appointment_request, public.bwa_period, public.bwa_plan,

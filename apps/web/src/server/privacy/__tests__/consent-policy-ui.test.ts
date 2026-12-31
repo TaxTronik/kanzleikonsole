@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // Einwilligungsrichtlinien in der Oberfläche als Render- und Verhaltenstests
 // (B-08, Welle 15). Der Dateiname bleibt, weil DSGVO-CONSENT-SNAPSHOT-001 ihn
-// als test_ref führt; daher createElement statt JSX. Nur die Phasenreihenfolge
-// der serverseitigen Einreichungstransaktion bleibt ein Strukturguard (letzter
+// als test_ref führt; daher createElement statt JSX. Nur die Reihenfolge der
+// Einreichung in der Datenbank bleibt ein Strukturguard (letzter
 // describe-Block). Pflichtoptionen und Anzeige-Revision im Wizard prüft
 // app/gwg-onboarding/__tests__/wizard-flow.test.tsx.
 import { readFileSync } from 'node:fs';
@@ -19,7 +19,6 @@ import {
   type ConsentSelections,
   type ResolvedConsentOption,
 } from '../consent';
-import { consentDisplayRevision, visibleConsentOptions } from '../consent-display';
 
 const h = vi.hoisted(() => ({
   saveOptions: vi.fn(),
@@ -64,11 +63,20 @@ vi.mock('@/server/gwg-onboarding/service', () => ({
   loadInviteByRawToken: vi.fn(async () => ({
     ok: true,
     invite: {
-      tenant: { id: 'tenant-1', name: 'Kanzlei Muster' },
       inviteName: 'Max Muster',
       client: { id: 'client-1', name: 'Muster GmbH', kind: 'JURPERS' },
       draft: null,
     },
+  })),
+  loadOnboardingDisplay: vi.fn(async () => ({
+    privacy: {
+      instanzName: 'Kanzlei Muster',
+      notice: h.notice,
+      options: h.options,
+      visibleOptions: h.options.slice(1),
+      displayRevision: 'anzeige-revision',
+    },
+    savedDraft: null,
   })),
 }));
 vi.mock('@/server/privacy/service', () => ({
@@ -126,13 +134,6 @@ vi.mock('@/app/staff/(protected)/clients/[id]/privacy/actions', () => ({
   revokeAllConsentAction: vi.fn(),
 }));
 vi.mock('@taxtronik/db', () => ({
-  // Onboarding-Seite: keine Uploads und kein Zwischenstand (GWG-SELF-ONBOARDING-001).
-  withSystemContext: vi.fn(async (_tenant: unknown, fn: (tx: unknown) => unknown) =>
-    fn({
-      document: { findMany: vi.fn(async () => []) },
-      gwgOnboardingDraft: { findUnique: vi.fn(async () => null) },
-    }),
-  ),
   withTenantContext: vi.fn(async (_ctx: unknown, fn: (tx: unknown) => unknown) =>
     fn({
       clientContact: {
@@ -407,17 +408,14 @@ describe('Einwilligungsrichtlinien in der UI', () => {
     );
   });
 
-  it('bindet die angezeigte Auswahl im öffentlichen Onboarding an eine Anzeige-Revision', async () => {
-    // Eine deaktivierte Option ist nicht sichtbar und geht nicht in die Revision ein.
-    h.options = optionsWithRequiredSections().map((option, index) =>
-      index === 0 ? { ...option, active: false } : option,
-    );
+  it('zeigt im öffentlichen Onboarding nur die sichtbare Auswahl samt ihrer Anzeige-Revision', async () => {
+    h.options = optionsWithRequiredSections();
     await renderServer(GwgOnboardingPage({ searchParams: Promise.resolve({ token: 'tok' }) }));
-    const visible = visibleConsentOptions(h.options as ResolvedConsentOption[]);
+    // Was sichtbar ist und in die Revision eingeht, prüft gwg-onboarding/service.test.ts.
     expect(h.wizardProps).toEqual([
       expect.objectContaining({
-        consentOptions: visible,
-        consentDisplayRevision: consentDisplayRevision(h.notice as never, visible),
+        consentOptions: h.options.slice(1),
+        consentDisplayRevision: 'anzeige-revision',
       }),
     ]);
   });
@@ -546,46 +544,37 @@ describe('Einwilligungsrichtlinien in der UI', () => {
   });
 });
 
-// Strukturguard (bewusst Quelltext): Phasenreihenfolge und Lock-Fenster der
-// serverseitigen Einreichungstransaktion; ein Verhaltenstest braucht die
-// echte Datenbank (siehe submission-transaction-structure.test.ts).
-describe('Einreichungstransaktion: Pflichtoptionen und Lock-Fenster', () => {
-  it('erzwingt Pflichtoptionen im öffentlichen Onboarding auch serverseitig', () => {
-    const transaction = read('server/gwg-onboarding/submission-transaction.ts');
+// Strukturguard (bewusst Quelltext): Pflichtoptionen prüft die Anwendung, die Sperre auf den
+// Katalog hält die Datenbank erst im letzten Schritt der Einreichung. Das Verhalten prüfen
+// gwg-gasteinreichung.test.ts und einladung-db.test.ts.
+describe('Einreichung der Selbstauskunft: Pflichtoptionen und Lock-Fenster', () => {
+  const sql = (name: string) => read(`../../../packages/db/prisma/sql/functions/${name}`);
 
-    expect(transaction).toContain('enforceRequired: true');
-    expect(transaction).toContain('expectedDisplay:');
-    expect(transaction).toContain('await lockConsentCatalogTx(tx, input.invite.tenantId)');
-    expect(transaction).toContain('noticeSnapshot: notice.body');
+  it('erzwingt Pflichtoptionen im öffentlichen Onboarding auch serverseitig', () => {
+    const submission = read('server/gwg-onboarding/submission-transaction.ts');
+    expect(submission).toContain('enforceRequired: true');
+    expect(submission).toContain('expectedDisplay:');
+    expect(submission).toContain('noticeSnapshot: notice.body');
   });
 
   it('hält den exklusiven Tenant-Lock nur im finalen Display-CAS-Fenster', () => {
-    const transaction = read('server/gwg-onboarding/submission-transaction.ts');
-    const scriptAt = transaction.indexOf(
-      'export async function runOnboardingSubmissionTransactionTx',
+    const apply = sql(
+      'app.gwg_guest_apply_submission(public.gwg_onboarding_invite,jsonb,inet,text).sql',
     );
-    const notifyAt = transaction.indexOf('await notifySubmissionTx(', scriptAt);
-    const finalizationAt = transaction.indexOf(
-      'await persistSubmissionConsentFinalizationTx(',
-      notifyAt,
-    );
+    expect(apply).not.toContain('privacy.consent_options');
+    const notify = apply.indexOf('app.gwg_guest_notify_submission(');
+    const consent = apply.indexOf('app.gwg_guest_save_consent(');
+    expect(notify).toBeGreaterThan(-1);
+    expect(consent).toBeGreaterThan(notify);
+    expect(apply.slice(consent)).not.toMatch(/INSERT|UPDATE|DELETE|PERFORM/);
 
-    expect(notifyAt).toBeGreaterThan(-1);
-    expect(finalizationAt).toBeGreaterThan(notifyAt);
-
-    const finalizationStart = transaction.indexOf(
-      'async function persistSubmissionConsentFinalizationTx',
-    );
-    const finalizationEnd = transaction.indexOf(
-      '/**\n * The transaction body stays as a readable phase script.',
-      finalizationStart,
-    );
-    const lockedWindow = transaction.slice(finalizationStart, finalizationEnd);
-    expect(lockedWindow).toContain('await lockConsentCatalogTx(tx, input.invite.tenantId)');
-    expect(lockedWindow).toContain('renderNoticeForTenantTx');
-    expect(lockedWindow).toContain('resolveConsentSelectionsTx');
-    expect(lockedWindow).toContain('tx.clientConsent.create');
-    expect(lockedWindow).not.toContain('tx.gwg');
-    expect(lockedWindow).not.toContain('notifyMany');
+    const save = sql('app.gwg_guest_save_consent(public.gwg_onboarding_invite,jsonb).sql');
+    const steps = [
+      'privacy.consent_options:',
+      'app.gwg_guest_privacy_revision(',
+      'INSERT INTO public.client_consent',
+    ].map((step) => save.indexOf(step));
+    expect(steps.every((step) => step > -1)).toBe(true);
+    expect(steps).toEqual([...steps].sort((a, b) => a - b));
   });
 });

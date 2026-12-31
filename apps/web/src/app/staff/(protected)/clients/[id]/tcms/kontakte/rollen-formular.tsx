@@ -54,12 +54,7 @@ export function RollenFormular({
   );
   const fieldErrors = ergebnis && !ergebnis.ok ? ergebnis.fieldErrors : undefined;
   return (
-    <form
-      {...formular}
-      className="space-y-2"
-      aria-label={`Tax-CMS-Rollen von ${kontaktName}`}
-      autoComplete="off"
-    >
+    <form {...formular} className="space-y-2" aria-label={`Tax-CMS-Rollen von ${kontaktName}`}>
       <FormRevision revision={revision} result={ergebnis} />
       <input type="hidden" name="kontaktId" value={kontaktId} />
       {ergebnis && !ergebnis.ok ? (

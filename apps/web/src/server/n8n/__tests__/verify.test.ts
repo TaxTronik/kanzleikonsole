@@ -118,7 +118,7 @@ describe('verifyN8nSignature — begrenzter Inhalt', () => {
     [N8N_CALLBACK_MAX_BODY_BYTES + 1, { ok: false, error: 'body too large', status: 401 }],
   ])('liest höchstens die Grenze (%i Bytes)', async (size, expected) => {
     const req = buildRequest({
-      url: 'http://localhost/api/n8n/research-result',
+      url: 'http://localhost/api/n8n/request-inbound',
       method: 'POST',
       body: 'x'.repeat(size),
     });

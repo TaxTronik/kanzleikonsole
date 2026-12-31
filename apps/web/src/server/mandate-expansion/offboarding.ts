@@ -134,6 +134,9 @@ export async function offboardingSourceTx(tx: TxClient, session: StaffSession, c
           gwgDestructionRequestedAt: null,
           gwgDestroyedAt: null,
           mandateArtifact: null,
+          // Ungeprüfte Dokumente legt das Portal ohne Mengengrenze an (docs/adr/0027). Die
+          // neueste Fassung entscheidet unten.
+          versions: { some: { scanStatus: 'CLEAN' } },
         },
         include: { versions: { orderBy: { versionNo: 'desc' }, take: 1 } },
         orderBy: { id: 'asc' },
@@ -380,5 +383,5 @@ export async function finishOffboardingTx(
       retentionDecision: 'manual_review_only',
     },
   });
-  return { clientId: run.clientId, contactIds: source.snapshot.contactIds };
+  return { clientId: run.clientId };
 }

@@ -65,7 +65,7 @@ describe('GwG-Lifecycle-Lock – Aufrufer-Reihenfolge', () => {
       'tx.gwgCheck.updateMany(',
     );
     expectOrdered(
-      section(lifecycle, 'async function createFreshGwgDraftTx', '/**\n * Beansprucht'),
+      section(lifecycle, 'async function createFreshGwgDraftTx', '\n}\n'),
       'nextGwgCheckCreatedAtTx(',
       'tx.gwgCheck.create(',
     );
@@ -124,35 +124,27 @@ describe('GwG-Lifecycle-Lock – Aufrufer-Reihenfolge', () => {
       'requireGwgReverificationTx(',
     );
 
-    const publicOnboardingTransaction = source('../../gwg-onboarding/submission-transaction.ts');
-    expectOrdered(
-      section(
-        publicOnboardingTransaction,
-        'export async function runOnboardingSubmissionTransactionTx',
-      ),
-      'claimCurrentGwgInviteSubmitTx(',
-      'resolveSubmissionReviewTx(',
-      'loadSubmissionClientTx(',
-      'persistClientMasterPhaseTx(',
+    // Die Selbstauskunft läuft ganz in der Datenbank.
+    const submit = source(
+      '../../../../../../packages/db/prisma/sql/functions/app.gwg_guest_submit(jsonb,inet,text).sql',
     );
     expectOrdered(
-      section(
-        publicOnboardingTransaction,
-        'async function resolveSubmissionReviewTx',
-        'async function loadSubmissionClientTx',
-      ),
-      'canStartUnboundGwgInviteTx(',
-      'startFreshGwgReviewTx(',
+      submit,
+      'app.gwg_guest_lock_lifecycle(',
+      'FOR UPDATE',
+      'app.gwg_guest_binding_is_current(',
+      'app.gwg_guest_cancel_stale(',
+      'app.gwg_guest_apply_submission(',
     );
-
-    const inviteLifecycle = source('../../gwg-onboarding/invite-lifecycle.ts');
+    const apply = source(
+      '../../../../../../packages/db/prisma/sql/functions/app.gwg_guest_apply_submission(public.gwg_onboarding_invite,jsonb,inet,text).sql',
+    );
     expectOrdered(
-      section(inviteLifecycle, 'export async function claimCurrentGwgInviteSubmitTx'),
-      'lockGwgCheckLifecycleTx(',
-      'tx.gwgOnboardingInvite.findFirst(',
-      'resolveCurrentGwgInviteRevisionTx(',
-      'claimGwgOnboardingSubmitTx(',
-      'tx.gwgOnboardingInvite.updateMany(',
+      apply,
+      "SET status = 'SUBMITTED'",
+      'app.gwg_guest_start_review(',
+      'UPDATE public.client mandant',
+      'app.gwg_guest_replace_people(',
     );
   });
 

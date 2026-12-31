@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF assignee_staff_id, skill_id ON public.workflow_item FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('assignee_staff_id', 'staff_user', 'skill_id', 'staff_skill');

@@ -12,11 +12,12 @@
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { alsPortalkontakt, portalClient } from '@taxtronik/db/testing/portalanmeldung';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TxClient } from '@taxtronik/db';
 import { insertStaffStepUpGrant } from '@taxtronik/db/staff-step-up';
-import { erwarteAnwendungsfehler } from '@taxtronik/db/testing/db-fehler';
+import { dbAbgewiesen, erwarteAnwendungsfehler } from '@taxtronik/db/testing/db-fehler';
 import { AkteurClaimsSchema, STP_MAX_ALTER_S } from '@taxtronik/fibu-contract';
 import type { FibuAkteurAngaben } from '@taxtronik/fibu-client';
 import type { StaffCtx } from '@/server/actions/staff-action';
@@ -41,14 +42,13 @@ vi.mock('@/server/actions/audit', () => ({
 import { StepUpRequiredError, stepUpSessionRef } from '@/server/auth/step-up-grant';
 import {
   FibuAkteurVerweigert,
-  STP_PUFFER_S,
-  erneuteAnmeldungTx,
   kanzleiAkteurTx,
   kanzleiMandantenListeTx,
   portalAkteurTx,
   prueferAkteurTx,
   type FibuVerweigerungsGrund,
 } from '../akteur';
+import { STP_PUFFER_S, erneuteAnmeldungTx } from '../erneute-anmeldung';
 import { fibuDienstZuruecksetzen } from '../dienst';
 
 const IN_EINER_STUNDE = () => new Date(Date.now() + 3_600_000).toISOString();
@@ -75,6 +75,7 @@ dbSuite('fibu-Akteursabbildung (F5)', () => {
   const app = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_APP_URL)),
   });
+  const portalApp = portalClient();
   const ORIGINAL_ENV = process.env;
   const tenants: string[] = [];
   let tenantId = '';
@@ -216,7 +217,7 @@ dbSuite('fibu-Akteursabbildung (F5)', () => {
       await owner.staffStepUpGrant.deleteMany({ where: { tenantId: { in: tenants } } });
       for (const id of tenants) await owner.tenant.delete({ where: { id } });
     } finally {
-      await Promise.all([owner.$disconnect(), app.$disconnect()]);
+      await Promise.all([owner.$disconnect(), app.$disconnect(), portalApp.$disconnect()]);
     }
   }, 60_000);
 
@@ -262,31 +263,31 @@ dbSuite('fibu-Akteursabbildung (F5)', () => {
 
   function portalSitzung(
     key: string,
-    aenderung: { clientId?: string; email?: string; expires?: string } = {},
+    aenderung: { clientId?: string; expires?: string } = {},
   ): PortalSession {
     const k = kontakt[key]!;
     return {
       user: {
         id: k.id,
-        email: aenderung.email ?? k.email,
+        email: k.email,
         name: key,
         fullName: key,
         tenantId,
         contactId: k.id,
         clientId: aenderung.clientId ?? k.clientId,
         sessionIssuedAt: 0,
-        sessionOriginContactId: k.id,
       },
       expires: aenderung.expires ?? IN_EINER_STUNDE(),
     } as PortalSession;
   }
 
-  /** Transaktion der App-Rolle im Tenant-Kontext, wie withTenantContext. */
+  /** Wie withTenantContext: Kanzlei als taxtronik_app, Kontakt als taxtronik_portal. */
   function imTenant<T>(
     tenant: string,
     actor: { id: string; type: 'STAFF' | 'CLIENT_CONTACT' },
     run: (tx: TxClient) => Promise<T>,
   ): Promise<T> {
+    if (actor.type === 'CLIENT_CONTACT') return alsPortalkontakt(portalApp, owner, actor.id, run);
     return app.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${tenant}, true),
         set_config('app.current_actor_id', ${actor.id}, true),
@@ -308,6 +309,8 @@ dbSuite('fibu-Akteursabbildung (F5)', () => {
     imTenant(tenantId, { id: s.user.contactId, type: 'CLIENT_CONTACT' }, (tx) =>
       portalAkteurTx(tx, s),
     );
+
+  const KONTAKT_FEHLT = { sqlState: '42501', meldung: 'Kein aktiver Portalkontakt im Kontext' };
 
   async function grund(p: Promise<unknown>): Promise<FibuVerweigerungsGrund> {
     try {
@@ -640,26 +643,22 @@ dbSuite('fibu-Akteursabbildung (F5)', () => {
       expect(vertragsgemaess(akteur)).toBe(true);
     });
 
-    it('Red Team: inaktiver Kontakt, nicht zugelassener und fremder Mandant, andere E-Mail', async () => {
-      expect(await grund(portal(portalSitzung('inaktiv')))).toBe('KEIN_PORTALZUGANG');
-      expect(await grund(portal(portalSitzung('nichtZugelassen')))).toBe('KEIN_PORTALZUGANG');
+    it('Red Team: inaktiver Kontakt, nicht zugelassener und fremder Mandant', async () => {
+      for (const key of ['inaktiv', 'nichtZugelassen'])
+        await dbAbgewiesen(portal(portalSitzung(key)), KONTAKT_FEHLT);
       expect(await grund(portal(portalSitzung('aktiv', { clientId: mandant.vertraulich })))).toBe(
-        'KEIN_PORTALZUGANG',
-      );
-      expect(await grund(portal(portalSitzung('aktiv', { email: 'anders@example.test' })))).toBe(
         'KEIN_PORTALZUGANG',
       );
     });
 
     it('Red Team: anonymisierter Mandant gibt keinen Portalzugang', async () => {
-      await owner.client.update({
-        where: { id: mandant.offen! },
-        data: { anonymizedAt: new Date() },
-      });
+      const setze = (data: { allowActive: boolean; anonymizedAt: Date | null }) =>
+        owner.client.update({ where: { id: mandant.offen! }, data });
+      await setze({ allowActive: false, anonymizedAt: new Date() });
       try {
-        expect(await grund(portal(portalSitzung('aktiv')))).toBe('KEIN_PORTALZUGANG');
+        await dbAbgewiesen(portal(portalSitzung('aktiv')), KONTAKT_FEHLT);
       } finally {
-        await owner.client.update({ where: { id: mandant.offen! }, data: { anonymizedAt: null } });
+        await setze({ allowActive: true, anonymizedAt: null });
       }
     });
   });

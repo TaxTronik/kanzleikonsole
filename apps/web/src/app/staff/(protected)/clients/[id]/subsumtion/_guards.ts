@@ -12,12 +12,8 @@
 // Jede Transaktion kostet BEGIN + set_config + COMMIT — reine Verwaltung.
 // =============================================================================
 
-import {
-  ForbiddenError,
-  assertClientAccessTx,
-  isStaffAdmin,
-  requireStaffSession,
-} from '@/server/auth/rbac';
+import { ForbiddenError, assertClientAccessTx, isStaffAdmin } from '@/server/auth/rbac';
+import { requireStaffSession } from '@/server/auth/staff-gate';
 import type { ActionErrorResult } from '@/server/auth/rbac';
 import type { StaffSession } from '@/server/auth/staff';
 import { withTenantContext, type TenantContext, type TxClient } from '@taxtronik/db';

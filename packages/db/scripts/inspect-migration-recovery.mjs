@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { URL } from 'node:url';
 import pg from 'pg';
+import { inspectOpenMigration } from './open-migration.mjs';
 
 const { Client } = pg;
 const migration = '20260801003400_gwg_fail_closed_and_destruction';
@@ -12,6 +16,28 @@ if (!databaseUrl) {
 }
 
 const client = new Client({ connectionString: databaseUrl });
+
+function readMigration(name) {
+  const file = new URL(`../prisma/migrations/${name}/migration.sql`, import.meta.url);
+  if (!existsSync(file)) return null;
+  const sql = readFileSync(file, 'utf8');
+  return { sql, checksum: createHash('sha256').update(sql).digest('hex') };
+}
+
+/** Der offene Eintrag eines abgebrochenen Laufs, sobald dessen letzte Anweisung zu Ende ist. */
+async function openMigration() {
+  // Diese Sperre hält Prisma während eines Laufs.
+  await client.query("SET lock_timeout = '120s'");
+  await client.query('SELECT pg_advisory_lock(72707369)');
+  try {
+    const open = await inspectOpenMigration(client, readMigration);
+    if (open?.verdict !== 'unclear') return open;
+    console.error(`[migration-recovery] ${open.name}: Stand unklar (${open.reason}).`);
+    return null;
+  } finally {
+    await client.query('SELECT pg_advisory_unlock(72707369)');
+  }
+}
 
 try {
   await client.connect();
@@ -53,7 +79,10 @@ try {
          ) AS recoverable`,
       [migration],
     );
-    console.log(result.rows[0]?.recoverable ? 'recoverable' : 'not-recoverable');
+    const open = result.rows[0]?.recoverable
+      ? { name: migration, verdict: 'rolled-back' }
+      : await openMigration();
+    console.log(open ? `${open.verdict} ${open.name}` : 'nothing-to-resolve');
   }
 } catch (error) {
   console.error('[migration-recovery] Datenbankpruefung fehlgeschlagen:', error);

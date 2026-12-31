@@ -1,5 +1,5 @@
 // =============================================================================
-// Angriffsdurchlauf RT3D (kk-tcms-s11 Punkt 4): gemeinsame Regel „aktiver
+// Angriffsdurchlauf RT3D: gemeinsame Regel „aktiver
 // Portalzugang“. Freigaben, Risikoakzeptanzen und Codes gehen nur an Kontakte,
 // deren Adresse per Portal-Anmeldung bestätigt ist und deren Mandant offen ist.
 //
@@ -8,10 +8,10 @@
 // über die Adresse, mehrere Adressen, Vorrang der Mandantsperre, fehlende
 // Anmeldung) als grüne Regression.
 //
-// Beobachtung (kein Befund, s11 offener Punkt 5): packages/mail prüfte dieselbe
+// Beobachtung (kein Befund): packages/mail prüfte dieselbe
 // Mitteilung vor dem Versand mit einer EIGENEN Kopie der Regel
-// (tcmsMitteilungAktuell); die Adressform prüfte nur portal-zugang. Seit
-// kk-tcms-fix5 nutzt auch packages/mail diese Regel und prüft zusätzlich die
+// (tcmsMitteilungAktuell); die Adressform prüfte nur portal-zugang. Heute
+// nutzt auch packages/mail diese Regel und prüft zusätzlich die
 // Adressgleichheit (to) – belegt in packages/mail outbox-relevance.test.ts.
 //
 // Fachkatalog: TCMS-AKTEUR-001, MAIL-OUTBOX-001

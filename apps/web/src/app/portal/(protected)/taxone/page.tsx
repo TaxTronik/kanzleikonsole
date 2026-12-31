@@ -9,7 +9,7 @@ import { Suspense } from 'react';
 import { hourInGermany } from '@taxone/core/client';
 import { HealthCard, HomeView } from '@taxone/ui';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite, type FibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite, type FibuPortalSeite } from '@/server/fibu/portal-seite';
 import { taxoneLesen, taxoneLesenOptional } from '@/server/fibu/taxone/sichten';
 import { setChecklistHidden, setSetupStepChecked } from './_aktionen/stammdaten';
 import { stoerung } from './_components/seite';

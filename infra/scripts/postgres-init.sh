@@ -8,6 +8,7 @@
 #   POSTGRES_USER          (default: 'taxtronik', vom docker-Image gesetzt)
 #   POSTGRES_DB            (default: 'taxtronik')
 #   TAXTRONIK_APP_PASSWORD  — Passwort für die eingeschränkte App-Rolle
+#   TAXTRONIK_PORTAL_PASSWORD — Rolle des Portalprozesses, optional
 #   TAXTRONIK_OWNER_PASSWORD — Owner-Verbindung von app/worker (S-01), optional
 #   TAXTRONIK_DRILL_PASSWORD — Restore-Drill-Rolle des Workers (S-01), optional
 #   N8N_DB_PASSWORD        — Passwort für n8n's eigene DB (nur produktiv aktiv)
@@ -56,6 +57,23 @@ psql -v ON_ERROR_STOP=1 \
 
   -- App-Role darf KEINE Tabellen umgehen (BYPASSRLS bleibt absichtlich aus).
 EOSQL
+
+# Der Portalprozess meldet sich als taxtronik_portal an. Die Rolle kann nie als
+# Personal oder System handeln (app.current_actor_type) und hat keine
+# Default-Privilegien; ihre Rechte vergeben die Migrationen ab
+# 20261231100000_portalrolle. Ohne Passwort entsteht sie hier nicht, siehe unten.
+if [[ -n "${TAXTRONIK_PORTAL_PASSWORD:-}" ]]; then
+  psql -v ON_ERROR_STOP=1 \
+       -v pw="$TAXTRONIK_PORTAL_PASSWORD" \
+       --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-'EOSQL'
+    SELECT format('CREATE ROLE taxtronik_portal LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'pw')
+    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'taxtronik_portal')
+    \gexec
+    SELECT format('ALTER ROLE taxtronik_portal WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD %L', :'pw')
+    WHERE EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'taxtronik_portal')
+    \gexec
+EOSQL
+fi
 
 # S-01: Die Owner-Verbindung der Container app/worker ist NICHT der Superuser.
 # taxtronik_owner umgeht RLS (BYPASSRLS), darf aber nur Daten lesen/schreiben;

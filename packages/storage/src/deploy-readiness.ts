@@ -6,7 +6,9 @@
 // prod-spezifischen KONFIGURATIONS-Fehler, die sonst erst beim Kunden auffallen
 // (z. B. der GwG-Upload, der nach einem Deploy still nicht mehr ging):
 //
-//   1. Alle S3-Buckets existieren (gobd, gwg, general, staff-private, backups).
+//   1. Alle S3-Buckets existieren (gobd, gwg, general, staff-private, eingang, backups);
+//      was Fassungen braucht, ist versioniert: Sonst zerstörte ein Überschreiben die Datei.
+//      Ausnahme: `general` nach dem Rollback auf einen Stand ohne `staff-private`.
 //   2. Object-Lock folgt exakt der fachlichen Policy: gobd COMPLIANCE/10 Jahre,
 //      gwg GOVERNANCE/5 Jahre mit kontrolliertem Bypass nur im bestätigten
 //      Vernichtungsworkflow. Jede Abweichung ist ein Retention-Fehler.
@@ -16,14 +18,17 @@
 //   4. ClamAV hat Signaturen geladen: der EICAR-Testvirus MUSS als INFECTED
 //      erkannt werden — ohne Signaturen liefe jeder Scan „clean" und echte
 //      Malware landete im GwG-/GoBD-Store.
+//      Beenden, Neuladen und Abfragen lehnt clamd ab: Er kennt keine Anmeldung, und
+//      auch das Portal erreicht ihn (infra/clamav/clamd.conf).
 //   5. Echter Storage-Roundtrip (put → get → delete) im `general`-Bucket —
 //      beweist Schreiben/Lesen/Löschen mit den konfigurierten Credentials. Ein
 //      abgelehntes Löschen ist ein Fehler: Das Löschrecht fehlt dann auch im
 //      Betrieb, und das Testobjekt bleibt liegen.
-//   6. Webdienst und Worker erreichen mit ihren eigenen Zugängen genau ihre
-//      Buckets; der Webdienst wird am Bucket der Sicherungen abgewiesen. Läuft
-//      SeaweedFS noch mit alter Rechtevorlage, fällt es hier auf. Die volle
-//      Rechtematrix prüft die CI (scripts/s3-zugaenge.ts).
+//   6. Kanzlei und Worker erreichen mit ihren eigenen Zugängen genau ihre
+//      Buckets. Das Portal darf einzelne Dateien lesen und im Eingang ablegen,
+//      aber keinen Bucket auflisten. Läuft SeaweedFS noch mit alter
+//      Rechtevorlage, fällt es hier auf. Die volle Rechtematrix prüft die CI
+//      (scripts/s3-zugaenge.ts).
 //
 // Read-only bei den geschützten Buckets: Es wird NIE in gobd/gwg geschrieben,
 // weil Testobjekte dort eine langfristige Retention erhielten. Der kontrollierte
@@ -33,11 +38,14 @@
 
 import { randomUUID } from 'node:crypto';
 import {
+  GetBucketVersioningCommand,
+  GetObjectCommand,
   HeadBucketCommand,
   GetObjectLockConfigurationCommand,
   PutObjectCommand,
 } from '@aws-sdk/client-s3';
-import { createS3Client, s3 } from './client';
+import { askClamAv } from './clamav-ping';
+import { createS3Client, EINGANG_BUCKET, s3 } from './client';
 import { storageConfig } from './config';
 import { fetchObjectBytes, deleteObject, scanBytes, MAX_UPLOAD_BYTES } from './service';
 import { evaluateObjectLockConfiguration, type RequiredLockMode } from './object-lock-policy';
@@ -67,6 +75,12 @@ export interface ReadinessOptions {
    * kleiner setzbar (schneller), sollte in CI/Prod aber beim Default bleiben.
    */
   clamavScanBytes?: number;
+  /**
+   * Nur im Rollback auf einen Stand, der `staff-private` nicht kennt: Er löscht in `general` ohne
+   * Angabe der Fassung. Der Rollback setzt die Versionierung dort deshalb aus
+   * (scripts/ops/werkzeug.sh), und genau das wird dann verlangt.
+   */
+  generalAusgesetzt?: boolean;
 }
 
 /** Bucket-Name des Backup-Stores (nicht in @taxtronik/config; Ops-verwaltet). */
@@ -106,16 +120,42 @@ async function checkBucketExists(bucket: string): Promise<ReadinessCheck> {
   });
 }
 
+async function checkVersioning(bucket: string, ausgesetzt = false): Promise<ReadinessCheck> {
+  return timed(`versionierung:${bucket}`, async () => {
+    const { Status } = await s3.send(new GetBucketVersioningCommand({ Bucket: bucket }));
+    if (ausgesetzt) {
+      return Status === 'Suspended'
+        ? { status: 'ok', detail: 'für den älteren Stand ausgesetzt' }
+        : {
+            status: 'fail',
+            detail: 'Nicht ausgesetzt: Was der ältere Stand löscht, bliebe im Speicher liegen.',
+          };
+    }
+    return Status === 'Enabled'
+      ? { status: 'ok', detail: 'eingeschaltet' }
+      : {
+          status: 'fail',
+          detail:
+            'Nicht versioniert: Überschreiben zerstörte die Datei. (./taxtronik --infra up -d --force-recreate seaweedfs-init)',
+        };
+  });
+}
+
 const errorText = (e: unknown): string =>
   e instanceof Error ? `${e.name}: ${e.message}` : String(e);
 
 interface Zugang {
   /** Endung des Zugangsnamens, zugleich Name der Prüfung. */
-  name: 'web' | 'worker';
+  name: 'web' | 'portal' | 'worker';
   schluessel: string;
   erlaubt: string[];
   gesperrt: string[];
+  /** Weitere Probe mit diesem Zugang; Meldung oder null. */
+  probe?: (client: ReturnType<typeof createS3Client>) => Promise<string | null>;
 }
+
+const httpStatus = (e: unknown) =>
+  (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
 
 /** Meldung, wenn HeadBucket anders ausgeht als vorgesehen; sonst null. */
 async function zugangProblem(
@@ -127,13 +167,47 @@ async function zugangProblem(
     await client.send(new HeadBucketCommand({ Bucket: bucket }));
     return erlaubt ? null : `${bucket} ist erreichbar, muss aber gesperrt sein.`;
   } catch (e) {
-    const status = (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
-    if (!erlaubt && status === 403) return null;
+    if (!erlaubt && httpStatus(e) === 403) return null;
     return `${bucket} nicht prüfbar oder abgewiesen (${errorText(e)}).`;
   }
 }
 
-/** Rechte eines Dienstes mit dessen eigenen Zugangsdaten; schreibt nichts. */
+/** Schlüssel, unter dem nie eine Datei liegt; der Bereich entspricht der Schutzstufe. */
+const probenSchluessel = (bereich: string) => `tenants/bereitschaft/${bereich}/${randomUUID()}.bin`;
+
+/** Lesen erlaubt heißt hier: Die fehlende Datei wird als fehlend gemeldet, nicht verweigert. */
+async function leseProblem(
+  client: ReturnType<typeof createS3Client>,
+  bucket: string,
+  bereich: string,
+): Promise<string | null> {
+  try {
+    await client.send(new GetObjectCommand({ Bucket: bucket, Key: probenSchluessel(bereich) }));
+    return `${bucket} liefert eine Datei, die es nicht gibt.`;
+  } catch (e) {
+    return httpStatus(e) === 404 ? null : `Lesen in ${bucket} abgewiesen (${errorText(e)}).`;
+  }
+}
+
+/** Das Portal liest einzelne Dateien und legt nur im Eingang ab; aufräumen darf es nicht. */
+async function portalProblem(client: ReturnType<typeof createS3Client>): Promise<string | null> {
+  const config = storageConfig();
+  const problems = await Promise.all([
+    leseProblem(client, config.S3_BUCKET_GOBD, 'gobd'),
+    leseProblem(client, config.S3_BUCKET_GWG, 'gwg'),
+    leseProblem(client, config.S3_BUCKET_GENERAL, 'none'),
+  ]);
+  const Key = probenSchluessel('none');
+  try {
+    await client.send(new PutObjectCommand({ Bucket: EINGANG_BUCKET, Key, Body: 'Probe' }));
+    problems.push(await deleteProblem(EINGANG_BUCKET, Key));
+  } catch (e) {
+    problems.push(`Ablegen in ${EINGANG_BUCKET} abgewiesen (${errorText(e)}).`);
+  }
+  return problems.filter((problem) => problem !== null).join(' ') || null;
+}
+
+/** Rechte eines Dienstes mit dessen eigenen Zugangsdaten; Kanzleidateien schreibt sie nicht. */
 async function checkZugang(zugang: Zugang): Promise<ReadinessCheck> {
   return timed(`s3-zugang:${zugang.name}`, async () => {
     const secretAccessKey = process.env[zugang.schluessel];
@@ -148,6 +222,7 @@ async function checkZugang(zugang: Zugang): Promise<ReadinessCheck> {
       await Promise.all([
         ...zugang.erlaubt.map((bucket) => zugangProblem(client, bucket, true)),
         ...zugang.gesperrt.map((bucket) => zugangProblem(client, bucket, false)),
+        zugang.probe?.(client) ?? null,
       ])
     ).filter((problem) => problem !== null);
     return problems.length > 0
@@ -157,7 +232,12 @@ async function checkZugang(zugang: Zugang): Promise<ReadinessCheck> {
         }
       : {
           status: 'ok',
-          detail: `erreicht ${zugang.erlaubt.length} Buckets${zugang.gesperrt.length > 0 ? `, abgewiesen an ${zugang.gesperrt.join(', ')}` : ''}`,
+          detail: [
+            zugang.probe
+              ? 'liest Dateien, legt nur im Eingang ab'
+              : `erreicht ${zugang.erlaubt.length} Buckets`,
+            ...(zugang.gesperrt.length > 0 ? [`abgewiesen an ${zugang.gesperrt.join(', ')}`] : []),
+          ].join(', '),
         };
   });
 }
@@ -224,6 +304,21 @@ async function checkClamavEicar(): Promise<ReadinessCheck> {
   });
 }
 
+/** STATS steht für alle drei gesperrten Kommandos; SHUTDOWN träfe bei alter Konfiguration den Scanner. */
+async function checkClamavCommands(): Promise<ReadinessCheck> {
+  return timed('clamav:kommandos', async () => {
+    const { CLAMAV_HOST, CLAMAV_PORT } = storageConfig();
+    const reply = await askClamAv(CLAMAV_HOST, CLAMAV_PORT, 'STATS', 5_000);
+    return reply === 'COMMAND UNAVAILABLE'
+      ? { status: 'ok', detail: 'STATS abgelehnt' }
+      : {
+          status: 'fail',
+          detail:
+            'clamd nimmt Betriebskommandos an. Läuft er mit infra/clamav/clamd.conf? (./taxtronik --infra up -d --force-recreate clamav)',
+        };
+  });
+}
+
 /** Meldung, wenn das Testobjekt nicht mit denselben Bytes zurückkommt; sonst null. */
 async function readBackProblem(bucket: string, key: string, payload: Buffer) {
   try {
@@ -284,18 +379,32 @@ export async function checkDeployReadiness(opts: ReadinessOptions = {}): Promise
     config.S3_BUCKET_GENERAL,
     config.S3_BUCKET_STAFF_PRIVATE,
   ];
-  const appBuckets = [...ablage, backupsBucket()];
+  const appBuckets = [...ablage, EINGANG_BUCKET, backupsBucket()];
 
   const checks: ReadinessCheck[] = [];
   for (const b of appBuckets) checks.push(await checkBucketExists(b));
   checks.push(await checkObjectLock(config.S3_BUCKET_GOBD, { mode: 'COMPLIANCE', years: 10 }));
   checks.push(await checkObjectLock(config.S3_BUCKET_GWG, { mode: 'GOVERNANCE', years: 5 }));
+  checks.push(await checkVersioning(config.S3_BUCKET_GENERAL, opts.generalAusgesetzt));
+  for (const b of [config.S3_BUCKET_STAFF_PRIVATE, EINGANG_BUCKET]) {
+    checks.push(await checkVersioning(b));
+  }
   checks.push(
     await checkZugang({
       name: 'web',
       schluessel: 'S3_SECRET_KEY_WEB',
       erlaubt: ablage,
-      gesperrt: [backupsBucket()],
+      gesperrt: [EINGANG_BUCKET, backupsBucket()],
+    }),
+  );
+  checks.push(
+    await checkZugang({
+      name: 'portal',
+      schluessel: 'S3_SECRET_KEY_PORTAL',
+      erlaubt: [],
+      // HeadBucket verlangt das Recht zum Auflisten; das Portal hat es nirgends.
+      gesperrt: appBuckets,
+      probe: portalProblem,
     }),
   );
   checks.push(
@@ -307,6 +416,7 @@ export async function checkDeployReadiness(opts: ReadinessOptions = {}): Promise
     }),
   );
   checks.push(await checkStorageRoundtrip());
+  checks.push(await checkClamavCommands());
   checks.push(await checkClamavEicar());
   checks.push(await checkClamavSize(opts.clamavScanBytes ?? MAX_UPLOAD_BYTES));
 

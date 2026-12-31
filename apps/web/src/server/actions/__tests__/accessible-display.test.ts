@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: mocks.evidenceRecord } }));
+vi.mock('@/server/actions/action-error', () => ({ ActionError: mocks.ActionError }));
 vi.mock('@/server/actions/staff-action', () => ({
   ActionError: mocks.ActionError,
   withStaff: mocks.withStaff,
@@ -25,10 +26,12 @@ vi.mock('@/server/actions/portal-action', () => ({ withPortalContext: mocks.with
 
 import {
   savePortalAccessibleDisplayAction,
+  savePortalAccessibleDisplayOptionsAction,
+} from '../accessible-display-portal';
+import {
   saveStaffAccessibleDisplayAction,
   saveStaffAccessibleDisplayOptionsAction,
-  savePortalAccessibleDisplayOptionsAction,
-} from '../accessible-display';
+} from '../accessible-display-staff';
 import { DISPLAY_OPTIONS_SELECT, type DisplayOptionsPatch } from '@/lib/accessible-display-options';
 
 const STAFF_CONTEXT = { tenantId: 'tenant-a', staffId: 'staff-a' };
@@ -83,6 +86,7 @@ const surfaces = [
     updateMany: mocks.staffUpdateMany,
     otherUpdate: mocks.contactUpdateMany,
     where: { id: 'staff-a', tenantId: 'tenant-a', active: true },
+    updateWhere: { id: 'staff-a', tenantId: 'tenant-a', active: true },
     actorType: 'STAFF',
     actorId: 'staff-a',
     resourceType: 'staff_user',
@@ -98,6 +102,8 @@ const surfaces = [
     updateMany: mocks.contactUpdateMany,
     otherUpdate: mocks.staffUpdateMany,
     where: { id: 'contact-a', tenantId: 'tenant-a', clientId: 'client-a', active: true },
+    // Einen gesperrten Kontakt verbirgt die Datenbank: Seine Sitzung ist beendet.
+    updateWhere: { id: 'contact-a', tenantId: 'tenant-a', clientId: 'client-a' },
     actorType: 'CLIENT_CONTACT',
     actorId: 'contact-a',
     resourceType: 'client_contact',
@@ -135,7 +141,7 @@ describe.each(surfaces)('$name individual display options — ACCESS-TENANT-RLS-
       select: DISPLAY_OPTIONS_SELECT,
     });
     expect(surface.updateMany).toHaveBeenCalledWith({
-      where: surface.where,
+      where: surface.updateWhere,
       data: { accessibleDisplayFontSize: 'extra-large', accessibleDisplayReduceMotion: false },
     });
     expect(surface.otherUpdate).not.toHaveBeenCalled();
@@ -175,7 +181,7 @@ describe.each(surfaces)('$name individual display options — ACCESS-TENANT-RLS-
     expect(mocks.evidenceRecord).not.toHaveBeenCalled();
     expect(await save({ fontSize: 'standard' })).toEqual({ ok: true });
     expect(surface.updateMany).toHaveBeenCalledWith({
-      where: surface.where,
+      where: surface.updateWhere,
       data: { accessibleDisplayFontSize: 'standard' },
     });
   });
@@ -232,7 +238,7 @@ describe.each(surfaces)('$name accessible display action', (surface) => {
       select: { accessibleDisplay: true },
     });
     expect(surface.updateMany).toHaveBeenCalledWith({
-      where: surface.where,
+      where: surface.updateWhere,
       data: { accessibleDisplay: true },
     });
     expect(surface.otherUpdate).not.toHaveBeenCalled();
@@ -257,7 +263,7 @@ describe.each(surfaces)('$name accessible display action', (surface) => {
 
     expect(await save(false)).toEqual({ ok: true });
     expect(surface.updateMany).toHaveBeenCalledWith({
-      where: surface.where,
+      where: surface.updateWhere,
       data: { accessibleDisplay: false },
     });
   });
@@ -359,8 +365,7 @@ describe.each(surfaces)('$name accessible display action', (surface) => {
       where: {
         id: nextActorId,
         tenantId: 'tenant-a',
-        active: true,
-        ...(surface.name === 'portal' ? { clientId: 'client-b' } : {}),
+        ...(surface.name === 'portal' ? { clientId: 'client-b' } : { active: true }),
       },
       data: { accessibleDisplay: true },
     });

@@ -39,6 +39,7 @@ const FAELLE: ReadonlyArray<[string, string, string]> = [
 
 dbSuite('Anforderungen nach Berliner Kalendertag gegen PostgreSQL', () => {
   let db: typeof import('@taxtronik/db');
+  let owner: typeof import('@taxtronik/db/owner-client').prismaOwner;
   let tenantId: string;
   let staffId: string;
   const ctx = (): TenantContext => ({ tenantId, actorId: staffId, actorType: 'STAFF' });
@@ -49,13 +50,14 @@ dbSuite('Anforderungen nach Berliner Kalendertag gegen PostgreSQL', () => {
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
-      await db.prismaOwner.tenant.create({
+      await owner.tenant.create({
         data: { slug: `fristen-anforderung-${randomUUID()}`, name: 'Fristen-Anforderungen' },
       })
     ).id;
     staffId = (
-      await db.prismaOwner.staffUser.create({
+      await owner.staffUser.create({
         data: {
           tenantId,
           email: `${randomUUID()}@example.test`,
@@ -66,21 +68,21 @@ dbSuite('Anforderungen nach Berliner Kalendertag gegen PostgreSQL', () => {
       })
     ).id;
     const clientId = (
-      await db.prismaOwner.client.create({
+      await owner.client.create({
         data: { tenantId, kind: 'JURPERS', name: 'Fristen-Testmandant GmbH' },
       })
     ).id;
     // GwG-Schranke: Anforderungen sind nur für einen aktiven Mandanten zulässig.
     const { createVerifiedLegalEntityGwgFixture } =
       await import('@taxtronik/db/testing/gwg-fixture');
-    await createVerifiedLegalEntityGwgFixture(db.prismaOwner as never, {
+    await createVerifiedLegalEntityGwgFixture(owner as never, {
       tenantId,
       clientId,
       verifiedBy: staffId,
     });
-    await db.prismaOwner.client.update({ where: { id: clientId }, data: { allowActive: true } });
+    await owner.client.update({ where: { id: clientId }, data: { allowActive: true } });
     for (const [title, dueAt] of FAELLE) {
-      await db.prismaOwner.request.create({
+      await owner.request.create({
         data: {
           tenantId,
           clientId,
@@ -96,8 +98,8 @@ dbSuite('Anforderungen nach Berliner Kalendertag gegen PostgreSQL', () => {
 
   afterAll(async () => {
     if (!db) return;
-    if (tenantId) await db.prismaOwner.tenant.delete({ where: { id: tenantId } });
-    await Promise.all([db.prisma.$disconnect(), db.prismaOwner.$disconnect()]);
+    if (tenantId) await owner.tenant.delete({ where: { id: tenantId } });
+    await Promise.all([db.prisma.$disconnect(), owner.$disconnect()]);
   });
 
   it.each([

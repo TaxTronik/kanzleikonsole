@@ -5,27 +5,26 @@
 // nicht). Hier zentral, damit Drift unmöglich wird und alle Actions denselben
 // Fehlermeldungs-Text liefern.
 //
-// Konvention:
-//  - `requireStaffSession()` — wirft `UnauthorizedError`, wenn nicht eingeloggt
-//  - `isStaffAdmin(session)` — Boolean-Check für UI-Filter
+// Reine Regeln: Die Sitzung kommt als Argument. Die Einstiege, die sie selbst
+// lesen (`requireStaffSession`, `requireClientAccess`), stehen in ./staff-gate.
+// Dieses Modul lädt die Staff-Anmeldung deshalb nicht; auch gemeinsame Module und
+// das Portal dürfen es benutzen (portal-importgrenze.test.ts).
 //
 // Server Actions, die per `_prev/formData`-Pattern Ergebnis-Objekte liefern,
 // fangen die Errors und mappen sie auf `{ ok: false, error }`. API-Routen
 // können sie zu 401/403 mappen.
 // =============================================================================
 
-import type { Prisma as PrismaTypes } from '@prisma/client';
-// Subpath statt Barrel: vermeidet, dass owner-client (verlangt DATABASE_URL beim
-// Import) in reine Unit-Tests gezogen wird, die rbac.ts transitiv importieren.
-import { withTenantContext } from '@taxtronik/db/tenant-context';
-// type-only: wird zur Compile-Zeit gelöscht, zieht den Owner-Client NICHT rein.
+import { cache } from 'react';
+import type { ClientResponsibilityRole, Prisma as PrismaTypes } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
 import { filterStaffAccessClientTx as filterStaffAccessClientSharedTx } from '@taxtronik/db/staff-client-access';
-import { ForbiddenError, UnauthorizedError } from '@/server/actions/action-error';
-import { readAccessPolicyTx, decideClientAccess } from '@/server/settings/access-policy';
+import { ForbiddenError } from '@/server/actions/action-error';
+import { decideClientAccess, readAccessPolicyTx } from '@/server/settings/access-policy';
+import { readLayoutSettingsSourceWith } from '@/server/settings/layout-settings';
 import { isUuid } from '@/lib/uuid';
 import type { ClientAccessWhere } from './client-access-filter';
-import { staffAuth, type StaffSession } from './staff';
+import type { StaffSession } from './staff';
 
 // Fehlerklassen und Fehler-Mapping liegen ohne Auth-/Session-Imports in
 // server/actions (testbar mit dem echten Mapping); hier re-exportiert, damit
@@ -70,15 +69,6 @@ export function hasStaffPermission(
 }
 
 /**
- * Liefert die aktive StaffSession oder wirft `UnauthorizedError`.
- */
-export async function requireStaffSession(): Promise<StaffSession> {
-  const session = await staffAuth();
-  if (!session?.user) throw new UnauthorizedError();
-  return session;
-}
-
-/**
  * Zentrale Mandanten-Zugriffsprüfung (alle Module). Entkoppelt „zuarbeiten" von
  * „verantwortlich sein": im OPEN-Modell (Default) darf jeder aktive Mitarbeiter
  * an jedem nicht-vertraulichen Mandanten arbeiten; `ClientResponsibility` ist nur
@@ -89,16 +79,43 @@ export async function requireStaffSession(): Promise<StaffSession> {
  * verlassen: Subsumtions-Workspace/-Export sowie die Staff-API-Routen für
  * Dokument-Download/-Preview, Bulk-ZIP, DATEV-Belege-Export, XRechnung/ZUGFeRD,
  * globale Suche und CSV-Exporte (Mandanten/Rechnungen/Anforderungen).
+ *
+ * Diese Fassung ist für Seiten: Sie läuft in der Transaktion der Layout-Einstellungen,
+ * aus denen auch das Zugriffsmodell kommt. Actions und Routen prüfen mit
+ * `canAccessClientTx` oder `requireClientAccess`.
  */
 export async function canAccessClient(session: StaffSession, clientId: string): Promise<boolean> {
   const { tenantId, staffId } = session.user;
-  return withTenantContext({ tenantId, actorId: staffId, actorType: 'STAFF' }, (tx) =>
-    canAccessClientTx(tx, session, clientId),
+  const { extra } = await readLayoutSettingsSourceWith(
+    { tenantId, actorId: staffId, actorType: 'STAFF' },
+    (tx) => canAccessClientTx(tx, session, clientId),
   );
+  viewDecision(tenantId, staffId, clientId).allowed = extra;
+  return extra;
+}
+
+/** Urteil von `canAccessClient` in dieser Anfrage. Ohne Render ist es immer leer. */
+const viewDecision = cache(
+  (_tenantId: string, _staffId: string, _clientId: string): { allowed?: boolean } => ({}),
+);
+
+/**
+ * Backstop der Loader einer Mandantenseite: das Urteil des Seiten-Guards aus derselben
+ * Anfrage; hat er nicht geprüft, prüft dieser Aufruf selbst. Nur zum Anzeigen, schreibende
+ * Wege nehmen `assertClientAccessTx`.
+ */
+export async function canViewClientTx(
+  tx: TxClient,
+  session: StaffSession,
+  clientId: string,
+): Promise<boolean> {
+  const { tenantId, staffId } = session.user;
+  const { allowed } = viewDecision(tenantId, staffId, clientId);
+  return allowed ?? (await canAccessClientTx(tx, session, clientId));
 }
 
 /**
- * Variante von `canAccessClient` auf einer BESTEHENDEN Tx — für Routen, die den
+ * Dieselbe Prüfung auf einer BESTEHENDEN Tx — für Actions und Routen, die den
  * Check in dieselbe Transaktion wie ihren Objekt-Lookup legen wollen (kein
  * zweiter Tenant-Kontext, und der Audit-Eintrag entsteht erst NACH bestandenem
  * Check).
@@ -110,27 +127,29 @@ export async function canAccessClientTx(
 ): Promise<boolean> {
   if (!isUuid(clientId)) return false;
   const { tenantId, staffId } = session.user;
+  const isAdmin = isStaffAdmin(session);
+  const mode = isAdmin
+    ? 'OPEN'
+    : (await readAccessPolicyTx(tx, tenantId, staffId)).clientAccessMode;
+  const isResponsible = async () =>
+    (await tx.clientResponsibility.findFirst({
+      where: { tenantId, clientId, staffId, role: { in: RESPONSIBLE_ROLES } },
+      select: { id: true },
+    })) !== null;
+  // RESTRICTED entscheidet allein die Zuordnung; ihr Fremdschlüssel belegt den Mandanten
+  // in dieser Kanzlei.
+  if (mode === 'RESTRICTED') return isResponsible();
   const client = await tx.client.findUnique({
     where: { id: clientId, tenantId },
     select: { vertraulich: true },
   });
   if (!client) return false;
-  if (isStaffAdmin(session)) return true;
-  const policy = await readAccessPolicyTx(tx, tenantId);
-  // Responsibility nur abfragen, wenn sie überhaupt entscheiden kann
-  // (RESTRICTED oder vertraulicher Mandant) — spart im OPEN-Normalfall eine Query.
-  const needResponsibility = policy.clientAccessMode === 'RESTRICTED' || client.vertraulich;
-  const isResponsible = needResponsibility
-    ? (await tx.clientResponsibility.findFirst({
-        where: { clientId, staffId, role: { in: ['BERUFSTRAEGER', 'HAUPTBEARBEITER'] } },
-        select: { id: true },
-      })) !== null
-    : false;
   return decideClientAccess({
-    isAdmin: false,
-    mode: policy.clientAccessMode,
+    isAdmin,
+    mode,
     vertraulich: client.vertraulich,
-    isResponsible,
+    // Nur abfragen, wenn die Zuordnung entscheiden kann.
+    isResponsible: !isAdmin && client.vertraulich && (await isResponsible()),
   });
 }
 
@@ -159,8 +178,8 @@ export async function canOtherStaffAccessClientTx(
  * Mitarbeiter-IDs auf einmal, wer den Mandanten sehen darf.
  *
  * Der Subsumtions-Guard filtert damit die Zuweisungs-Liste mit einer Abfrage,
- * unabhaengig von der Teamgroesse. Das Urteil haengt nicht davon ab, ob die
- * handelnde Person den Mandanten selbst sieht.
+ * unabhaengig von der Teamgroesse. Zu einem Mandanten, den die handelnde Person
+ * selbst nicht oeffnen darf, bleibt die Antwort leer.
  */
 export async function filterStaffAccessClientTx(
   tx: TxClient,
@@ -171,20 +190,65 @@ export async function filterStaffAccessClientTx(
   return filterStaffAccessClientSharedTx(tx, tenantId, staffIds, clientId);
 }
 
+/** Längere Listen gehen als Relationsfilter an die Datenbank. */
+export const CLIENT_ACCESS_LIST_LIMIT = 1000;
+
+const RESPONSIBLE_ROLES: ClientResponsibilityRole[] = ['BERUFSTRAEGER', 'HAUPTBEARBEITER'];
+
+async function ownClientIdsTx(tx: TxClient, tenantId: string, staffId: string): Promise<string[]> {
+  // Gruppiert statt gelistet: Damit reicht der Index ohne Blick in die Tabelle.
+  const rows = await tx.clientResponsibility.groupBy({
+    by: ['clientId'],
+    where: { tenantId, staffId, role: { in: RESPONSIBLE_ROLES } },
+    orderBy: { clientId: 'asc' },
+    take: CLIENT_ACCESS_LIST_LIMIT + 1,
+  });
+  return rows.map((row) => row.clientId);
+}
+
 /**
- * Sichtbare Mandanten als positive Prisma-Bedingung auf `client` — für
- * Mengen-Endpunkte (Listen, Suche, CSV-Exporte, Bulk-ZIP, Dashboard), die nicht
- * pro Treffer `canAccessClient` rufen können. Mandantengebundene Modelle hängen
- * sie über `clientAccessFilter`/`optionalClientAccessFilter` an
- * (client-access-filter.ts). Eine leichte Query pro Request (Policy):
+ * Gesperrte Mandanten im Modus OPEN: vertraulich ohne eigene Zuordnung. RLS verbirgt sie
+ * auch vor dieser Abfrage, darum kommt die Liste der Datenbank dazu. Beide Quellen
+ * zusammen, damit der Filter auch dann sperrt, wenn eine der beiden versagt. `null`, wenn
+ * die Datenbank einen anderen Umfang sieht als OPEN; dann entscheidet der Relationsfilter.
+ */
+async function lockedClientIdsTx(
+  tx: TxClient,
+  tenantId: string,
+  staffId: string,
+): Promise<string[] | null> {
+  const [row] = await tx.$queryRaw<Array<{ scope: string | null; ids: string[] }>>`
+    SELECT app.client_scope() AS scope, (
+      app.client_scope_list() || ARRAY(
+        SELECT client.id
+          FROM client
+         WHERE client.tenant_id = ${tenantId}::uuid
+           AND client.vertraulich
+           AND client.id <> ALL (ARRAY(
+             SELECT responsibility.client_id
+               FROM client_responsibility responsibility
+              WHERE responsibility.tenant_id = ${tenantId}::uuid
+                AND responsibility.staff_id = ${staffId}::uuid
+                AND responsibility.role IN ('BERUFSTRAEGER', 'HAUPTBEARBEITER')
+           ))
+      )
+    )::text[] AS ids`;
+  return row?.scope === 'EXCEPT' || row?.scope === 'ALL' ? [...new Set(row.ids)] : null;
+}
+
+/**
+ * Sichtbare Mandanten als Prisma-Bedingung auf `client` — für Mengen-Endpunkte
+ * (Listen, Suche, CSV-Exporte, Bulk-ZIP, Dashboard), die nicht pro Treffer
+ * `canAccessClient` rufen können. Mandantengebundene Modelle hängen sie über
+ * die Helfer aus client-access-filter.ts an:
  *  - Admin/Partner → `{}` (keine Einschränkung, keine Query).
- *  - OPEN: nicht vertrauliche Mandanten oder eigene Zuordnung.
+ *  - OPEN: alle außer vertraulichen Mandanten ohne eigene Zuordnung.
  *  - RESTRICTED: nur Mandanten mit eigener Zuordnung.
  * Semantik exakt wie `decideClientAccess` (Zuordnung = Berufsträger/
- * Hauptbearbeiter via ClientResponsibility). Anders als eine Liste gesperrter
- * IDs materialisiert sie im RESTRICTED-Modus nicht den nahezu gesamten Bestand
- * als tausende `NOT IN`-Parameter, sondern lässt PostgreSQL die vorhandene
- * Responsibility-Relation direkt filtern.
+ * Hauptbearbeiter via ClientResponsibility). Beide Listen sind kurz, weil im Modus
+ * RESTRICTED die eigenen und nicht die gesperrten Mandanten darin stehen; ab
+ * `CLIENT_ACCESS_LIST_LIMIT` filtert PostgreSQL über die Responsibility-Relation. Die
+ * Liste gilt nur für die laufende Anfrage und nie anstelle der Policies.
  */
 export async function accessibleClientsWhereFor(
   tx: TxClient,
@@ -192,24 +256,18 @@ export async function accessibleClientsWhereFor(
 ): Promise<ClientAccessWhere> {
   if (isStaffAdmin(session)) return {};
   const { tenantId, staffId } = session.user;
-  const policy = await readAccessPolicyTx(tx, tenantId);
+  const policy = await readAccessPolicyTx(tx, tenantId, staffId);
   const responsibility: PrismaTypes.ClientWhereInput = {
-    responsibilities: {
-      some: { staffId, role: { in: ['BERUFSTRAEGER', 'HAUPTBEARBEITER'] } },
-    },
+    responsibilities: { some: { staffId, role: { in: RESPONSIBLE_ROLES } } },
   };
-  return policy.clientAccessMode === 'RESTRICTED'
-    ? responsibility
-    : { OR: [{ vertraulich: false }, responsibility] };
-}
-
-/** Wirft `ForbiddenError`, wenn kein Zugriff auf den Mandanten besteht. */
-export async function requireClientAccess(clientId: string): Promise<StaffSession> {
-  const session = await requireStaffSession();
-  if (!(await canAccessClient(session, clientId))) {
-    throw new ForbiddenError('Kein Zugriff auf diesen Mandanten.');
+  if (policy.clientAccessMode === 'RESTRICTED') {
+    const own = await ownClientIdsTx(tx, tenantId, staffId);
+    return own.length <= CLIENT_ACCESS_LIST_LIMIT ? { id: { in: own } } : responsibility;
   }
-  return session;
+  const locked = await lockedClientIdsTx(tx, tenantId, staffId);
+  return locked && locked.length <= CLIENT_ACCESS_LIST_LIMIT
+    ? { id: { notIn: locked } }
+    : { OR: [{ vertraulich: false }, responsibility] };
 }
 
 /**
@@ -218,7 +276,8 @@ export async function requireClientAccess(clientId: string): Promise<StaffSessio
  * Vertraulich-/RESTRICTED-Ventil (Mandantentrennung INNERHALB der Kanzlei)
  * durchsetzen müssen. Der Layout-Guard (`canAccessClient` im Seiten-Layout)
  * schützt Server-Actions NICHT, weil diese als direkte POSTs am Layout
- * vorbeilaufen; RLS scoped nur pro Tenant, nicht pro Vertraulichkeit. Daher als
+ * vorbeilaufen. Die Datenbank verbirgt gesperrte Mandanten zwar auch, liefert dann
+ * aber weniger Zeilen statt einer Meldung (`updateMany` ändert 0). Daher als
  * ERSTE Anweisung im Tenant-Tx-Callback jeder mutierenden Client-Action rufen,
  * bevor Zielobjekte gelesen/geschrieben werden. Wirft `ForbiddenError`
  * (→ `toActionError` mappt es auf `{ ok:false, error }`).
@@ -231,16 +290,6 @@ export async function assertClientAccessTx(
   if (!(await canAccessClientTx(tx, session, clientId))) {
     throw new ForbiddenError('Kein Zugriff auf diesen Mandanten.');
   }
-}
-
-/**
- * Subsumtions-Workspace-Zugang. Nutzt jetzt die zentrale `canAccessClient`-Policy
- * (OPEN-Default + Vertraulich-Ventil) statt einer eigenen Responsibility-Prüfung —
- * damit Mitarbeiter mandantenübergreifend mitarbeiten können. Name bleibt für die
- * bestehenden Call-Sites.
- */
-export async function requireSubsumtionAccess(clientId: string): Promise<StaffSession> {
-  return requireClientAccess(clientId);
 }
 
 /**

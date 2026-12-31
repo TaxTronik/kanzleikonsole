@@ -4,14 +4,19 @@ import { ArrowLeft, ClipboardList, CheckCircle2 } from 'lucide-react';
 import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
-import { findPortalProfilesForContact } from '@/server/auth/portal-profiles';
+import { findRequestProfile } from '@/server/auth/portal-profiles';
 import { AutoProfileSwitch } from './auto-profile-switch';
 import { readModules } from '@/server/settings/modules';
 import { PORTAL_FORM_OPEN_STATUSES } from '@/server/portal/form-open';
+import { fileRejected, fileRejectedText, FORM_FILES } from '@/server/portal/rejected-answer';
+import { ListCapNote } from '@/components/list-cap-note';
 import { portalPage } from '@/components/portal-page';
 import { withTenantContext } from '@taxtronik/db';
+import { NEUESTE_FASSUNG } from '@taxtronik/db/document-version-ready';
+import { DocumentScanState } from '@/components/scan-state';
 import { PortalResponseForm } from './response-form';
 import { fmtDateShort, fmtDateTimeShort } from '@/lib/fmt';
+import { cappedTotal, RESPONSES_CAP } from '@/lib/list-cap';
 import { isUuid } from '@/lib/uuid';
 import { REQUEST_STATUS_LABELS } from '@/lib/domain-labels';
 
@@ -81,53 +86,50 @@ async function PortalRequestDetailPage({ params }: { params: Promise<{ id: strin
 
   const reqRow = await withTenantContext(
     { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
-    (tx) =>
-      tx.request.findFirst({
+    async (tx) => {
+      const row = await tx.request.findFirst({
         where: { id, clientId },
-        include: {
-          responses: {
-            orderBy: { createdAt: 'asc' },
-            include: {
-              document: {
-                select: { title: true, clientId: true, deletedAt: true, sharedWithClientAt: true },
-              },
-            },
-          },
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          status: true,
+          dueAt: true,
           formSubmission: {
-            select: { id: true, name: true, status: true, submittedAt: true },
+            select: { id: true, name: true, status: true, ...FORM_FILES },
           },
         },
-      }),
+      });
+      if (!row) return null;
+      const where = { requestId: id };
+      const responses = await tx.requestResponse.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        take: RESPONSES_CAP,
+        include: {
+          document: {
+            select: {
+              title: true,
+              clientId: true,
+              deletedAt: true,
+              sharedWithClientAt: true,
+              versions: NEUESTE_FASSUNG,
+            },
+          },
+        },
+      });
+      const responseCount = await cappedTotal(responses, RESPONSES_CAP, () =>
+        tx.requestResponse.count({ where }),
+      );
+      return { ...row, responses: responses.reverse(), responseCount };
+    },
   );
 
   if (!reqRow) {
     // Häufigster 404-Grund bei Mehrfach-Mandaten: der E-Mail-Link gehört zu
-    // einem anderen Mandantenprofil derselben Person. Das besitzende Profil
-    // wird über dessen EIGENEN Tenant-Kontext ermittelt (kein RLS-Bypass —
-    // die Person ist ohnehin berechtigt, in dieses Profil zu wechseln) und
-    // der Wechsel mit sichtbarem Warnhinweis automatisch angestoßen.
-    const profiles = await findPortalProfilesForContact({
-      tenantId,
-      contactId,
-      email: session.user.email,
-    });
-    const otherProfiles = profiles.filter((profile) => profile.clientId !== clientId);
-
-    let owningProfile: (typeof otherProfiles)[number] | null = null;
-    for (const profile of otherProfiles) {
-      const owned = await withTenantContext(
-        { tenantId, actorId: profile.contactId, actorType: 'CLIENT_CONTACT' },
-        (tx) =>
-          tx.request.findFirst({
-            where: { id, clientId: profile.clientId },
-            select: { id: true },
-          }),
-      );
-      if (owned) {
-        owningProfile = profile;
-        break;
-      }
-    }
+    // einem anderen Mandantenprofil derselben Person. Sie darf dorthin
+    // wechseln; der Wechsel wird mit sichtbarem Warnhinweis angestoßen.
+    const owningProfile = await findRequestProfile({ tenantId, contactId }, id);
     if (!owningProfile) notFound();
 
     return (
@@ -198,6 +200,7 @@ async function PortalRequestDetailPage({ params }: { params: Promise<{ id: strin
           <div className="px-6 py-4 border-b border-default">
             <h2 className="text-sm font-medium text-primary">Verlauf</h2>
           </div>
+          <ListCapNote shown={reqRow.responses.length} total={reqRow.responseCount} />
           <div className="divide-y divide-border-subtle">
             {reqRow.responses.map((r) => (
               <div key={r.id} className="px-6 py-4">
@@ -216,9 +219,13 @@ async function PortalRequestDetailPage({ params }: { params: Promise<{ id: strin
                     Beigefügtes Dokument:{' '}
                     {r.document?.clientId === clientId &&
                     r.document.sharedWithClientAt &&
-                    !r.document.deletedAt
-                      ? r.document.title
-                      : 'nicht mehr freigegeben'}
+                    !r.document.deletedAt ? (
+                      <>
+                        {r.document.title} <DocumentScanState versions={r.document.versions} />
+                      </>
+                    ) : (
+                      'nicht mehr freigegeben'
+                    )}
                   </p>
                 )}
               </div>
@@ -238,6 +245,9 @@ async function PortalRequestDetailPage({ params }: { params: Promise<{ id: strin
           )}
           <PortalResponseForm requestId={reqRow.id} instanzName={instanzName} />
         </div>
+      ) : reqRow.status === 'RESPONDED' &&
+        fileRejected(reqRow.responses.at(-1), reqRow.formSubmission) ? (
+        <p className="alert-warning">{fileRejectedText(instanzName)}</p>
       ) : (
         <div className="rounded-md bg-gray-50 p-4 text-sm text-secondary text-center">
           Diese Anforderung ist abgeschlossen.

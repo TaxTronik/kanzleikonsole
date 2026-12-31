@@ -19,6 +19,7 @@ import {
   TcmsNichtBerechtigt,
   TcmsNichtGefunden,
   TcmsNichtVerfuegbar,
+  TcmsNichtZugelassen,
   TcmsProtokollFehler,
   TcmsUngueltig,
 } from '../fehler';
@@ -350,6 +351,31 @@ describe('Antwortgrenzen', () => {
 describe('Fehlerabbildung', () => {
   const GEHEIM = 'Sachverhalt-Mandant-Geheim';
 
+  it('trennt den nicht zugelassenen Zugang vom fehlenden Recht der Person (TCMS-DIENST-001)', async () => {
+    const srv = await mitServer(() => undefined);
+    const client = new ProbeClient(clientOptionen(srv.url, neueSchluessel()));
+    const antwortAuf = (fehler: Record<string, unknown>) => {
+      srv.setze((_a, res) => json(res, 403, { ok: false, fehler }));
+      return fehlerVon(
+        client.aufruf({
+          methode: 'GET',
+          pfad: '/v1/audit',
+          antwortSchema: Daten,
+          akteur: OHNE_CLI,
+        }),
+      );
+    };
+    const zugang = await antwortAuf({ code: 'ZUGANG_NICHT_ZUGELASSEN' });
+    expect(zugang).toBeInstanceOf(TcmsNichtZugelassen);
+    expect(zugang).not.toBeInstanceOf(TcmsNichtBerechtigt);
+    expect(zugang.message).toBe(
+      'TCMS: Zugang nicht zugelassen, Dienst-Token und Akteursschlüssel dieses Prozesses prüfen (HTTP 403, ZUGANG_NICHT_ZUGELASSEN)',
+    );
+    // Der Dienst nennt den Anlass nie: Ein Grund an diesem Code verletzt den Vertrag.
+    const mitGrund = await antwortAuf({ code: 'ZUGANG_NICHT_ZUGELASSEN', grund: 'VIER_AUGEN' });
+    expect(mitGrund).toBeInstanceOf(TcmsProtokollFehler);
+  });
+
   it('bildet jeden Fehlercode typisiert ab, ohne Rohkörper in message', async () => {
     const srv = await mitServer(() => undefined);
     const client = new ProbeClient(clientOptionen(srv.url, neueSchluessel()));
@@ -361,6 +387,7 @@ describe('Fehlerabbildung', () => {
         { code: 'NICHT_BERECHTIGT', meldung: GEHEIM, grund: 'VIER_AUGEN' },
         TcmsNichtBerechtigt,
       ],
+      [403, { code: 'ZUGANG_NICHT_ZUGELASSEN', meldung: GEHEIM }, TcmsNichtZugelassen],
       [404, { code: 'NICHT_GEFUNDEN' }, TcmsNichtGefunden],
       [409, { code: 'KONFLIKT', meldung: GEHEIM }, TcmsKonflikt],
       [500, { code: 'INTERN' }, TcmsNichtVerfuegbar],

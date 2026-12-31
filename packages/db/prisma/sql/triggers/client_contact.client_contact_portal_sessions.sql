@@ -1,0 +1,1 @@
+CREATE TRIGGER client_contact_portal_sessions AFTER UPDATE OF active, email, client_id ON public.client_contact FOR EACH ROW WHEN (((old.active AND (NOT new.active)) OR (lower((old.email)::text) IS DISTINCT FROM lower((new.email)::text)) OR (old.client_id IS DISTINCT FROM new.client_id))) EXECUTE FUNCTION app.end_portal_sessions();

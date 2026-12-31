@@ -1,5 +1,5 @@
 // =============================================================================
-// Angriffsdurchlauf RT3D (kk-tcms-s11 Punkt 2): Zustell-Zustandsmaschine der
+// Angriffsdurchlauf RT3D: Zustell-Zustandsmaschine der
 // Tax-CMS-Mitteilungen. Reine Abbildung (keine DB): „zugestellt“ darf nie ohne
 // Annahme durch den Mailserver gemeldet werden, der gueltigBis-Fensterschluss
 // ist fail closed, und ein Drift-Status endet als unklar, nicht als zugestellt.

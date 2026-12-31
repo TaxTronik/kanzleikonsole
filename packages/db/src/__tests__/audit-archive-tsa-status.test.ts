@@ -162,7 +162,7 @@ describeWithDatabase('audit_archive tsa_status: Datenbank', () => {
            first_prev_hash, last_this_hash, file_sha256, file_size_bytes, storage_bucket,
            storage_key, tsa_response_blob)
         VALUES ($1::uuid, $2::bigint, $2::bigint + 9, now(), now(), 10, '\\x00', '\\x01', '\\x02',
-                100, 'gobd', 'k' || $2::text, $3::bytea)
+                100, 'gobd', 'tenants/' || $1::text || '/audit-archive/' || $2::text || '.ndjson', $3::bytea)
         RETURNING id`;
       const withoutToken = (await db.query(legacy, [tenantId, 1, null])).rows[0].id;
       const withToken = (await db.query(legacy, [tenantId, 11, Buffer.from('token')])).rows[0].id;

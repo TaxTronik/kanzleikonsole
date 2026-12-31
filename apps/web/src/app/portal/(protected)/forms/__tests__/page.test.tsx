@@ -13,7 +13,7 @@ vi.mock('@/server/auth/portal', () => ({
     user: { tenantId: 'tenant-1', contactId: 'contact-1', clientId: 'client-1' },
   }),
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn() }));
+vi.mock('@/server/settings/portal-module-page', () => ({ requirePortalModulePage: vi.fn() }));
 vi.mock('@/server/settings/instanz-name', () => ({ readInstanzName: async () => 'Kanzlei' }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: async (_ctx: unknown, run: (tx: unknown) => unknown) => run(h.tx),

@@ -8,8 +8,11 @@
 #
 #   bash scripts/ci/restore-altstand.sh
 #
-# Faehrt den echten Weg des Betreibers: run_restore (scripts/ops/restore.sh) ->
-# pnpm -> restore.ts -> pg_restore, mit echtem pg_dump. Geprueft werden:
+# Faehrt den Weg des Betreibers: run_restore (scripts/ops/restore.sh) ->
+# restore.ts -> pg_restore, mit echtem pg_dump. restore.ts laeuft hier aus dem
+# Checkout statt im Werkzeug-Container: Die Datenbank des Jobs liegt auf einem
+# Port, den der Container nicht erreicht. Den Aufruf des Containers pruefen die
+# Ops-Tests (ops-lib.test.sh, werkzeug-compose.test.mjs). Geprueft werden:
 #   1. ohne --confirm-overwrite bleibt die gefuellte Datenbank unveraendert,
 #   2. ein Absturz (SIGKILL) mitten in pg_restore laesst sie unveraendert,
 #   3. derselbe Aufruf laeuft danach durch, der Rest des Absturzes ist weg,
@@ -59,14 +62,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Operator-Funktion ohne .env und Docker: Der Prisma-Client ist gebaut, die
-# Verbindung kommt aus der Umgebung.
+# Operator-Funktion ohne .env und Docker; die Verbindung kommt aus der Umgebung.
 restore() {
   (
     # shellcheck source=../ops-lib.sh
     source "$root/scripts/ops-lib.sh"
-    # shellcheck disable=SC2317,SC2329 # ersetzt den Generatorlauf in run_restore
-    generate_prisma_client_for_host_tools() { :; }
+    # shellcheck source=../tests/werkzeug-ersatz.sh
+    source "$root/scripts/tests/werkzeug-ersatz.sh"
+    # shellcheck disable=SC2034 # liest werkzeug_aus_dem_checkout
+    REPO_ROOT="$root"
+    # shellcheck disable=SC2317,SC2329 # ersetzen den Container in run_restore
+    werkzeug() { werkzeug_aus_dem_checkout "$@"; }
+    # shellcheck disable=SC2317,SC2329
+    restore_target_url() { printf '%s' "$1"; }
     run_restore "$@"
   )
 }

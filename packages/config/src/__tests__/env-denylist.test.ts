@@ -7,7 +7,7 @@
 //   - „passwortmanager-ähnliche" Wiederholungs-/Wörterbuch-Werte abgelehnt werden
 //   - schwache Defaults für N8N_HMAC_SECRET in production blockieren
 //   - NEXTAUTH_TRUST_HOST in production explizit sein muss
-//   - DATABASE_APP_URL in production Pflicht ist (RLS-Backstop)
+//   - DATABASE_APP_URL Pflicht ist und DATABASE_URL in production abgelehnt wird
 //
 // Die Tests rufen `parseEnvFrom` mit einem kontrollierten Pseudo-ENV.
 // Dynamischer Import, damit die initiale Modul-Load-Validierung mit
@@ -18,9 +18,10 @@ import { describe, it, expect, beforeAll } from 'vitest';
 
 const VALID_BASE: NodeJS.ProcessEnv = {
   NODE_ENV: 'development',
-  DATABASE_URL: 'postgres://owner:pw@localhost:5432/taxtronik',
+  DATABASE_APP_URL: 'postgres://app:pw@localhost:5432/taxtronik',
   REDIS_URL: 'redis://localhost:6379',
   AUTH_SECRET: 'a-securely-generated-secret-of-at-least-32-chars',
+  SECRET_BOX_KEY: 'a-securely-generated-box-key-of-at-least-32-chars',
   NEXTAUTH_URL: 'http://localhost:3000',
   S3_ENDPOINT: 'http://localhost:9000',
   S3_ACCESS_KEY: 'seaweedfs',
@@ -33,7 +34,7 @@ const VALID_BASE: NodeJS.ProcessEnv = {
 const PROD_BASE: NodeJS.ProcessEnv = {
   ...VALID_BASE,
   NODE_ENV: 'production',
-  DATABASE_APP_URL: 'postgres://app:pw@localhost:5432/taxtronik',
+  TAXTRONIK_PROZESS: 'kanzlei',
   N8N_HMAC_SECRET: 'a-securely-generated-hmac-secret-of-at-least-32-chars',
   NEXTAUTH_URL: 'https://staff.example.de',
   PORTAL_PUBLIC_URL: 'https://portal.example.de',
@@ -110,10 +111,20 @@ describe('ENV — Dev-Default-Denylist (Audit Round 14, Finding 7)', () => {
     ).toThrow();
   });
 
-  it('production OHNE DATABASE_APP_URL → throw (RLS-Backstop-Pflicht)', () => {
-    const broken = { ...PROD_BASE };
-    delete broken.DATABASE_APP_URL;
-    expect(() => parseEnvFrom(broken)).toThrow(/DATABASE_APP_URL/);
+  it('OHNE DATABASE_APP_URL → throw, auch außerhalb der Produktion (RLS)', () => {
+    for (const basis of [VALID_BASE, PROD_BASE]) {
+      const broken = { ...basis };
+      delete broken.DATABASE_APP_URL;
+      expect(() => parseEnvFrom(broken)).toThrow(/ENV-Validierung/);
+    }
+  });
+
+  it('OHNE SECRET_BOX_KEY → throw, auch außerhalb der Produktion (kein Ersatz)', () => {
+    for (const basis of [VALID_BASE, PROD_BASE]) {
+      for (const wert of [undefined, '', 'zu-kurz']) {
+        expect(() => parseEnvFrom({ ...basis, SECRET_BOX_KEY: wert })).toThrow(/ENV-Validierung/);
+      }
+    }
   });
 
   it('production ohne globalen Legacy-Pfad benötigt kein globales N8N_HMAC_SECRET', () => {
@@ -203,25 +214,24 @@ describe('ENV — Dev-Default-Denylist (Audit Round 14, Finding 7)', () => {
         STAFF_COOKIE_DOMAIN: 'kanzlei.example.de',
         PORTAL_COOKIE_DOMAIN: 'kanzlei.example.de',
       }),
-    ).toThrow(/STAFF_COOKIE_DOMAIN.*PORTAL_COOKIE_DOMAIN/);
+    ).toThrow(/STAFF_COOKIE_DOMAIN muss der Host aus NEXTAUTH_URL sein/);
   });
 
-  it('production ohne Cookie-Domains warnt, schmeißt aber nicht', () => {
-    // Single-Host-Deploy ist erlaubt (Warnung im Log, kein Fail).
+  it('production ohne Cookie-Domains ist gültig (host-only)', () => {
     const noDomains = { ...PROD_BASE };
     delete noDomains.STAFF_COOKIE_DOMAIN;
     delete noDomains.PORTAL_COOKIE_DOMAIN;
     expect(() => parseEnvFrom(noDomains)).not.toThrow();
   });
 
-  it('production mit invalid DATABASE_URL-Scheme → throw (Zod-Refinement)', () => {
+  it('production mit invalid DATABASE_APP_URL-Scheme → throw (Zod-Refinement)', () => {
     // Zod-Issues werden in env-schema.ts auf der Konsole geloggt und der Throw selbst
     // ist eine generische Sammelmeldung — wir prüfen also nur, dass es
     // überhaupt schmeißt. Field-Detail siehe console.error.
     expect(() =>
       parseEnvFrom({
         ...PROD_BASE,
-        DATABASE_URL: 'mysql://owner:pw@localhost:3306/taxtronik',
+        DATABASE_APP_URL: 'mysql://app:pw@localhost:3306/taxtronik',
       }),
     ).toThrow(/ENV-Validierung/);
   });

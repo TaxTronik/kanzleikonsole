@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF client_id, thread_id ON public.portal_inbox_message FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('client_id', 'client', 'thread_id', 'portal_inbox_thread');

@@ -23,9 +23,15 @@ import {
 } from '../protokoll';
 import { liesImProzess, type Prozessergebnis } from './prozess';
 
-/** Zwei Dateien zugleich; der Container fasst zweimal die größte Speichergrenze. */
-const PLAETZE = 2;
-/** Wartende halten nur ihre Verbindung, die Datei bleibt bis dahin beim Absender. */
+/** Drei Dateien zugleich; der Container fasst dreimal die größte Speichergrenze. */
+const PLAETZE = 3;
+/**
+ * Kanzlei und Portal fragen aus getrennten Netzen (docker-compose.app.yml). Aus einem Netz liest
+ * der Dienst höchstens zwei Dateien zugleich: Wer das Portal übernimmt, belegt der Kanzlei nicht
+ * alle Plätze.
+ */
+const PLAETZE_JE_NETZ = 2;
+/** Je Netz. Wartende halten nur ihre Verbindung, die Datei bleibt bis dahin beim Absender. */
 const MAX_WARTENDE = 8;
 
 export interface Lesedienst {
@@ -60,34 +66,36 @@ const ABLEHNUNGEN: Record<Exclude<Prozessergebnis['ausgang'], 'fertig'>, Ablehnu
   verlassen: { grund: 'gestoert' },
 };
 
-/** Plätze in der Reihenfolge der Anfragen. */
+/** Plätze in der Reihenfolge der Anfragen, soweit das Netz noch einen haben darf. */
 function platzvergabe() {
-  let frei = PLAETZE;
-  const wartende = new Set<() => void>();
-  const gibFrei = () => {
-    const [naechster] = wartende;
-    if (naechster) naechster();
-    else frei += 1;
+  /** Je belegtem Platz sein Netz. */
+  const belegt: string[] = [];
+  const wartende = new Set<{ netz: string; bekommt: () => void }>();
+  const istFrei = (netz: string) =>
+    belegt.length < PLAETZE && belegt.filter((n) => n === netz).length < PLAETZE_JE_NETZ;
+  const belege = (netz: string) => {
+    belegt.push(netz);
+    return () => {
+      belegt.splice(belegt.indexOf(netz), 1);
+      [...wartende].find((wartender) => istFrei(wartender.netz))?.bekommt();
+    };
   };
   /** Freigabe des Platzes oder `null`, wenn keiner frei wird. */
-  return async (verlassen: AbortSignal): Promise<(() => void) | null> => {
-    if (frei > 0) {
-      frei -= 1;
-      return gibFrei;
-    }
-    if (wartende.size >= MAX_WARTENDE) return null;
+  return async (netz: string, verlassen: AbortSignal): Promise<(() => void) | null> => {
+    if (istFrei(netz)) return belege(netz);
+    if ([...wartende].filter((w) => w.netz === netz).length >= MAX_WARTENDE) return null;
     return new Promise((fertig) => {
       const ende = (platz: (() => void) | null) => {
         clearTimeout(frist);
         verlassen.removeEventListener('abort', aufgeben);
-        wartende.delete(bekommt);
+        wartende.delete(wartender);
         fertig(platz);
       };
-      const bekommt = () => ende(gibFrei);
+      const wartender = { netz, bekommt: () => ende(belege(netz)) };
       const aufgeben = () => ende(null);
       const frist = setTimeout(aufgeben, WARTEZEIT_MS);
       verlassen.addEventListener('abort', aufgeben);
-      wartende.add(bekommt);
+      wartende.add(wartender);
     });
   };
 }
@@ -123,7 +131,8 @@ export async function starteLesedienst(optionen: LesedienstOptionen = {}): Promi
     const verlassen = new AbortController();
     res.once('close', () => verlassen.abort());
     const beginn = performance.now();
-    const gibFrei = await belegePlatz(verlassen.signal);
+    // Die eigene Adresse der Verbindung nennt das Netz, aus dem sie kommt.
+    const gibFrei = await belegePlatz(req.socket.localAddress ?? '', verlassen.signal);
     if (!gibFrei) {
       log.warn({ auftrag, bytes }, 'Kein freier Platz, Datei abgewiesen');
       // Schlösse der Dienst die Verbindung mitten im Upload, verlöre der Absender die Antwort

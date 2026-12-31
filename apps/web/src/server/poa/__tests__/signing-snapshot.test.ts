@@ -1,11 +1,7 @@
 // Fachkatalog: POA-SIGNING-SNAPSHOT-001
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import {
-  buildPoaSigningSnapshot,
-  isPoaExpired,
-  readPoaSigningSnapshot,
-  snapshotDocumentMatches,
-} from '../signing-snapshot';
+import { buildPoaSigningSnapshot, isPoaExpired } from '../signing-snapshot';
 
 const DOCUMENT_ID = '11111111-1111-4111-8111-111111111111';
 const VERSION_ID = '22222222-2222-4222-8222-222222222222';
@@ -27,40 +23,21 @@ describe('PoA-Versand-Snapshot', () => {
       },
     });
 
-    const parsed = readPoaSigningSnapshot(built.serialized, built.sha256);
-    expect(parsed?.document).toEqual({
-      documentId: DOCUMENT_ID,
-      versionId: VERSION_ID,
-      sha256: documentSha256.toString('hex'),
-    });
-    expect(
-      snapshotDocumentMatches(parsed!, {
-        id: VERSION_ID,
-        documentId: DOCUMENT_ID,
-        sha256: documentSha256,
-      }),
-    ).toBe(true);
-    expect(
-      snapshotDocumentMatches(parsed!, {
-        id: VERSION_ID,
-        documentId: DOCUMENT_ID,
-        sha256: Buffer.alloc(32, 0xcd),
-      }),
-    ).toBe(false);
-  });
-
-  it('verwirft jede nachträgliche Änderung des serialisierten Inhalts', () => {
-    const built = buildPoaSigningSnapshot({
+    expect(JSON.parse(built.serialized)).toEqual({
+      schemaVersion: 1,
       subject: 'Vollmacht Finanzamt',
       signerName: 'Sina Signer',
       signerEmail: 'signer@example.de',
-      validFrom: new Date('2026-08-01T00:00:00.000Z'),
-      validUntil: null,
-      scope: 'Vertretung gegenüber dem Finanzamt',
-      document: null,
+      validFrom: '2026-08-01',
+      validUntil: '2027-08-01',
+      scope: null,
+      document: {
+        documentId: DOCUMENT_ID,
+        versionId: VERSION_ID,
+        sha256: documentSha256.toString('hex'),
+      },
     });
-    const tampered = built.serialized.replace('Finanzamt', 'Finanzgericht');
-    expect(readPoaSigningSnapshot(tampered, built.sha256)).toBeNull();
+    expect(built.sha256).toEqual(createHash('sha256').update(built.serialized, 'utf8').digest());
   });
 });
 

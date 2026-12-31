@@ -9,7 +9,11 @@
 
 import { berlinerKalendertag, kalendertag } from '@taxtronik/fibu-contract/anzeige';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
-import { fibuLesenOptional, fibuTenantLesen, type FibuPortalSeite } from '@/server/fibu/seite';
+import {
+  fibuLesenOptional,
+  fibuTenantLesen,
+  type FibuPortalSeite,
+} from '@/server/fibu/portal-seite';
 import { auszugskontoHinweis } from '@/server/fibu/taxone/auszugskonto';
 import { belegmeldungenTx, type Belegmeldungen } from '@/server/fibu/taxone/belegstand';
 

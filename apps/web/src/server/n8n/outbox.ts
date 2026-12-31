@@ -4,23 +4,23 @@
 // Die Zielauflösung (Connection/Subscription/Legacy-Routing) lebt jetzt in
 // @taxtronik/n8n-shared/outbox-enqueue, damit auch der Worker Events
 // emittieren kann (Auto-Anforderungen aus Steuerterminen). Hier bleibt nur
-// die Web-Infrastruktur: prismaOwner-Singleton, Web-Logger und der
-// withTimeout-gedeckelte BullMQ-Add.
+// die Web-Infrastruktur: der Systemkontext der Kanzlei (App-Rolle, RLS),
+// Web-Logger und der withTimeout-gedeckelte BullMQ-Add.
 //
-// S-01: Der Enqueue-Kern schreibt auch tenantlose Ereignisse und prüft global
-// eindeutige Dedupe-Schlüssel; beides geht unter der Tenant-RLS nicht, daher
-// Owner-Client.
+// Erst nach dem Commit der fachlichen Transaktion aufrufen: Die Outbox öffnet
+// eigene Transaktionen und wartete innerhalb einer offenen auf eine zweite
+// Verbindung aus demselben Pool.
 // =============================================================================
 
 import type { N8nEventName } from '@taxtronik/n8n-shared';
 import {
   enqueueN8nEventCore,
-  n8nDeliveryJob,
   type N8nEnqueueOptions,
   type N8nEnqueueResult,
   type N8nEnqueueStatus,
 } from '@taxtronik/n8n-shared/outbox-enqueue';
-import { prismaOwner } from '@/server/db/prisma-owner';
+import { n8nDeliveryJob } from '@taxtronik/n8n-shared/delivery-job';
+import { withSystemContext } from '@taxtronik/db/tenant-context';
 import { log } from '@/server/logger';
 import { withTimeout } from '@/lib/with-timeout';
 import { getN8nDeliverQueue } from './queue';
@@ -30,11 +30,11 @@ export type { N8nEnqueueOptions, N8nEnqueueResult, N8nEnqueueStatus };
 export async function enqueueN8nEvent(
   event: N8nEventName,
   payload: Record<string, unknown>,
-  opts: N8nEnqueueOptions = {},
+  opts: N8nEnqueueOptions,
 ): Promise<N8nEnqueueResult> {
   return enqueueN8nEventCore(
     {
-      db: prismaOwner,
+      transaction: withSystemContext,
       log,
       // Timeout-gedeckelt: bei Redis-Ausfall/Reconnect parkt ioredis den
       // Befehl in der Offline-Queue und das add()-Promise resolved/rejected

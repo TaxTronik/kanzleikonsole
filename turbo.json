@@ -3,6 +3,7 @@
   "globalDependencies": ["tsconfig.base.json"],
   "globalEnv": [
     "NODE_ENV",
+    "TAXTRONIK_PROZESS",
     "DATABASE_URL",
     "DATABASE_APP_URL",
     "DATABASE_CONNECTION_LIMIT",
@@ -75,6 +76,7 @@
         "$TURBO_ROOT$/.env",
         "$TURBO_ROOT$/eslint.config.mjs",
         "$TURBO_ROOT$/infra/n8n/workflows/*.json",
+        "$TURBO_ROOT$/scripts/ci/check-prozesstrennung.mjs",
         "$TURBO_ROOT$/scripts/ci/db-suites.mjs",
         "$TURBO_ROOT$/scripts/ci/redis-zugaenge.mjs"
       ],
@@ -101,6 +103,7 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/eslint.config.mjs",
         "$TURBO_ROOT$/infra/n8n/workflows/*.json",
+        "$TURBO_ROOT$/scripts/ci/check-prozesstrennung.mjs",
         "$TURBO_ROOT$/scripts/ci/db-suites.mjs",
         "$TURBO_ROOT$/scripts/ci/redis-zugaenge.mjs"
       ]

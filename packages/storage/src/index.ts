@@ -14,6 +14,7 @@ export {
   streamVerifiedObject,
   fetchObjectHead,
   bytesResponseBody,
+  assertBucketReachable,
   StoredObjectError,
   UploadRejectedError,
   OBJECT_HEAD_BYTES,
@@ -46,6 +47,13 @@ export {
   type VerifiedObjectStream,
   type ScanResult,
 } from './service';
+export {
+  legeInEingang,
+  liesAusEingang,
+  loescheAusEingang,
+  eingangSchluessel,
+  type EingangObjekt,
+} from './eingang';
 export {
   extendObjectLockRetention,
   readObjectLock,

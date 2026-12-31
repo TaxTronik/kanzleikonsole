@@ -66,12 +66,14 @@ vi.mock('@/server/fibu/dienst', () => ({ fibuClient: mocks.fibuClient }));
 import {
   TcmsNichtAuthentifiziert,
   TcmsNichtVerfuegbar,
+  TcmsNichtZugelassen,
   TcmsProtokollFehler,
 } from '@taxtronik/tcms-client';
 import { mitLesedienst } from '@taxtronik/lesedienst/testing';
 import {
   FibuNichtAuthentifiziert,
   FibuNichtVerfuegbar,
+  FibuNichtZugelassen,
   FibuProtokollFehler,
 } from '@taxtronik/fibu-client';
 import {
@@ -334,6 +336,10 @@ describe('checkTcms', () => {
     const faelle: Array<[unknown, string]> = [
       [{ daten: { version: '0.1.0', datenbank: 'fehler' } }, 'TCMS meldet einen Datenbankfehler.'],
       [new TcmsNichtAuthentifiziert({ status: 401 }), 'TCMS hat das Dienst-Token abgewiesen.'],
+      [
+        new TcmsNichtZugelassen({ status: 403 }),
+        'TCMS lässt diesen Zugang nicht zu. Bitte Dienst-Token und Schlüssel prüfen.',
+      ],
       [new TcmsNichtVerfuegbar('ZEITLIMIT'), 'TCMS hat nicht rechtzeitig geantwortet.'],
       [
         new TcmsNichtVerfuegbar('TRANSPORT', { systemCode: 'ECONNREFUSED' }),
@@ -437,6 +443,10 @@ describe('checkFibu', () => {
         'fibu meldet einen Datenbankfehler.',
       ],
       [new FibuNichtAuthentifiziert({ status: 401 }), 'fibu hat das Dienst-Token abgewiesen.'],
+      [
+        new FibuNichtZugelassen({ status: 403 }),
+        'fibu lässt diesen Zugang nicht zu. Bitte Dienst-Token und Schlüssel prüfen.',
+      ],
       [new FibuNichtVerfuegbar('ZEITLIMIT'), 'fibu hat nicht rechtzeitig geantwortet.'],
       [
         new FibuNichtVerfuegbar('TRANSPORT', { systemCode: 'ECONNREFUSED' }),

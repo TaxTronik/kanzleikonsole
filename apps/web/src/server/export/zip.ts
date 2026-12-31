@@ -296,7 +296,7 @@ export const ZIP32_MAX_ARCHIVE_BYTES = 0xffffffff;
  * Nimmt der Client so lange keine Daten ab, bricht der Export ab und gibt seinen
  * Slot frei — sonst blockierte ein hängender oder nie lesender Client einen
  * Export-Slot unbegrenzt. Hängende S3-Lesezugriffe begrenzt bereits der
- * socketTimeout des S3-Clients (30 s).
+ * socketTimeout des S3-Clients (Sammel-Download 5 s, DATEV-Belegexport 30 s).
  */
 export const ZIP_STREAM_IDLE_TIMEOUT_MS = 120_000;
 
@@ -306,13 +306,6 @@ export interface ZipStreamEntry {
   /** Kleine, bereits erzeugte Bytes oder ein Quell-Stream (S3), erst beim Schreiben gelesen. */
   data: Uint8Array | ReadableStream<Uint8Array>;
   modifiedAt?: Date;
-  /**
-   * Nur für Stream-Quellen: Scheitert das Lesen oder überschreitet die Quelle
-   * maxEntryBytes, wird der Eintrag ausgelassen statt den Export abzubrechen,
-   * und dieser Rückruf erhält den Grund. Möglich, weil ein Eintrag erst nach dem
-   * vollständigen Lesen geschrieben wird (DATEV: Beleg im Index als „FEHLT“).
-   */
-  onReadError?: (error: unknown) => void;
 }
 
 export type ZipStreamOutcome = 'completed' | 'failed' | 'cancelled';
@@ -350,7 +343,7 @@ export class ZipStreamError extends Error {
  * und vollständig gelesen, bevor sie mit exaktem Local Header geschrieben werden;
  * der nächste Eintrag folgt erst, wenn der Konsument den vorherigen abgenommen
  * hat. Es entsteht kein Gesamtpuffer. Verletzt eine Quelle eine Grenze oder
- * schlägt sie fehl (ohne onReadError), endet der Stream mit einem Fehler — nie
+ * schlägt sie fehl, endet der Stream mit einem Fehler — nie
  * mit einem still unvollständigen Archiv.
  */
 export function createZipStream(
@@ -439,19 +432,13 @@ class StreamingZipWriter {
   private async step(): Promise<void> {
     const current = this.current;
     if (current) {
-      let result: ReadableStreamReadResult<Uint8Array>;
-      try {
-        result = await current.reader.read();
-        if (this.settled) return;
-        if (!result.done) this.buffer(current, result.value);
-      } catch (error) {
-        if (this.settled) return;
-        this.skipOrThrow(current, error);
-        return;
-      }
+      const result = await current.reader.read();
+      if (this.settled) return;
       if (result.done) {
         this.current = null;
         this.emit(current.entry, current.chunks, current.bytes, current.crc);
+      } else {
+        this.buffer(current, result.value);
       }
       return;
     }
@@ -495,16 +482,6 @@ class StreamingZipWriter {
     if (chunk.byteLength === 0) return;
     current.crc = crc32(chunk, current.crc);
     current.chunks.push(chunk);
-  }
-
-  /** Lesefehler/Größe einer Quelle: Eintrag auslassen (onReadError) oder Export abbrechen. */
-  private skipOrThrow(current: BufferingEntry, error: unknown): void {
-    // Die Summengrenze (P-2-Backstop) bricht immer ab — wie früher der 413.
-    if (!current.entry.onReadError || error instanceof ZipTooLargeError) throw error;
-    this.current = null;
-    this.sourceBytes -= current.bytes;
-    void current.reader.cancel(error).catch(() => undefined);
-    current.entry.onReadError(error);
   }
 
   /** Eintrag mit exaktem Local Header (CRC, Größen) in die Ausgabe legen. */

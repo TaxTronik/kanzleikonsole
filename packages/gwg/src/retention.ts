@@ -154,7 +154,7 @@ export function gwgDeletionDueStartCutoff(now: Date): Date {
 }
 
 /**
- * kk-tcms-s11 (TCMS-NACHWEIS-001, Produktentscheidung Rey Koxha, 21.10.2026):
+ * TCMS-NACHWEIS-001, Produktentscheidung Rey Koxha, 21.10.2026:
  * Ein Beleg ist erst löschreif, wenn auch sein Aufbewahrungsende
  * (`document.retention_until`) erreicht ist – dieselbe Grenze prüfen die
  * Vernichtungsaktion und der Claim der Datenbank. Sie trägt neben dem
@@ -184,7 +184,7 @@ export function dueGwgDeletionDocsWhere(now: Date = new Date()): Prisma.Document
   return {
     classification: 'GWG_EVIDENCE',
     deletedAt: null,
-    // kk-tcms-s11: fällig erst nach Ablauf des Aufbewahrungsendes
+    // Fällig erst nach Ablauf des Aufbewahrungsendes
     // (gwgAufbewahrungAbgelaufen).
     AND: [
       { OR: [{ retentionUntil: null }, { retentionUntil: { lte: now } }] },

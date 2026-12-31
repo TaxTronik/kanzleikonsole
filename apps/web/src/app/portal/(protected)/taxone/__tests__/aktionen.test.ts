@@ -31,7 +31,6 @@ const m = vi.hoisted(() => ({
 }));
 
 vi.mock('@/server/logger', () => ({ log: m.log }));
-vi.mock('@/server/actions/audit', () => ({ audit: vi.fn() }));
 vi.mock('@/server/auth/staff', () => ({
   staffAuth: async () => null,
   fibuAuditorAuth: async () => null,
@@ -68,6 +67,8 @@ vi.mock('@taxtronik/db/tenant-context', () => ({
     m.kontexte.push(ctx);
     return fn({
       $queryRaw: async () => [{ gefunden: true }],
+      $executeRaw: async (sql: TemplateStringsArray, ...werte: unknown[]) =>
+        m.betreuung(sql.join('?'), ...werte),
       portalInboxThread: { findFirst: m.threadFinden, findMany: m.threadsFinden },
     });
   },
@@ -79,10 +80,7 @@ vi.mock('@/server/inbox/portal-mutations', () => ({
   createPortalInboxThreadTx: (...a: unknown[]) => m.threadAnlegen(...a),
   addPortalInboxMessageTx: (...a: unknown[]) => m.nachricht(...a),
 }));
-vi.mock('@/server/fibu/taxone/benachrichtigung', () => ({
-  benachrichtigeBetreuungTx: (...a: unknown[]) => m.betreuung(...a),
-}));
-vi.mock('@/server/mail/outbox', () => ({ kickMailOutboxDelivery: () => m.kick() }));
+vi.mock('@/server/mail/kick', () => ({ kickJob: (queue: string) => m.kick(queue) }));
 vi.mock('@/server/fibu/dienst', async (original) => ({
   ...(await original<typeof import('@/server/fibu/dienst')>()),
   fibuClient: () => ({ rufe: m.rufe }),
@@ -133,7 +131,7 @@ beforeEach(() => {
   m.nachricht.mockResolvedValue({ threadId: ID, messageId: ID2, idempotent: false });
   m.threadFinden.mockResolvedValue({ id: ID });
   m.threadsFinden.mockResolvedValue([]);
-  m.betreuung.mockResolvedValue({ empfaenger: 2 });
+  m.betreuung.mockResolvedValue(1);
 });
 
 type Fall = [string, () => Promise<unknown>, Endpunkt, Record<string, unknown>];
@@ -979,14 +977,16 @@ describe('Rückfragen über das Postfach der Konsole (E3, K-T01)', () => {
       topic: 'GENERAL',
       body: 'Wie geht das?',
     });
-    expect(m.betreuung).toHaveBeenCalledWith(expect.anything(), {
-      tenantId: TENANT,
-      clientId: MANDANT,
-      threadId: ID,
-    });
-    expect(m.kontexte).toContainEqual({ tenantId: TENANT, actorId: null, actorType: 'SYSTEM' });
+    expect(m.betreuung).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('app.portal_inbox_question_mail('),
+      ID,
+    );
+    // Empfänger und Inhalt der E-Mail bestimmt der Worker; das Portal bleibt beim Kontakt.
+    for (const ctx of m.kontexte) {
+      expect(ctx).toEqual({ tenantId: TENANT, actorId: KONTAKT, actorType: 'CLIENT_CONTACT' });
+    }
     // Zustellung nach dem Commit anstoßen (Konvention der Mail-Outbox).
-    expect(m.kick).toHaveBeenCalledTimes(1);
+    expect(m.kick).toHaveBeenCalledExactlyOnceWith('mailOutboxDeliver');
   });
 
   it('Frage zu einem Beleg: nur der Belegbezug geht an fibu, Thema „Dokumente“', async () => {
@@ -1034,8 +1034,9 @@ describe('Rückfragen über das Postfach der Konsole (E3, K-T01)', () => {
 
   it('E-Mail an die Betreuung scheitert: die Frage bleibt gestellt', async () => {
     fibu.mockResolvedValue({ daten: { threadId: ID }, requestId: 'r', status: 200 });
-    m.betreuung.mockRejectedValue(new Error('smtp'));
+    m.betreuung.mockRejectedValue(new Error('db'));
     expect(await fragen.askAdvisor(MANDANT, { text: 'Wie geht das?' })).toEqual({ ok: true });
+    expect(m.kick).not.toHaveBeenCalled();
   });
 
   it('Postfach aus oder Kontakt inaktiv: Text der Konsole, kein Aufruf von fibu', async () => {
@@ -1178,11 +1179,10 @@ describe('Fragen, die fibu ohne Nennung ihrer ID anlegt (K-T01)', () => {
       topic: 'GENERAL',
       body: TEXT.replace(' €', '\u00a0€'),
     });
-    expect(m.betreuung).toHaveBeenCalledWith(expect.anything(), {
-      tenantId: TENANT,
-      clientId: MANDANT,
-      threadId: FRAGE,
-    });
+    expect(m.betreuung).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('app.portal_inbox_question_mail('),
+      FRAGE,
+    );
     expect(m.revalidate).toHaveBeenCalled();
   });
 

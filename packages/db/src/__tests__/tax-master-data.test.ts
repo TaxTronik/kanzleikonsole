@@ -4,6 +4,7 @@ import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import type { TxClient } from '../tenant-context';
 import { dbAbgewiesen } from '../testing/db-fehler';
+import { openPortalFixture } from '../testing/gwg-fixture';
 
 const owner = new PrismaClient({
   adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
@@ -41,7 +42,7 @@ beforeAll(async () => {
   ).id;
   clientId = (
     await owner.client.create({
-      data: { tenantId, kind: 'NATPERS', name: 'Private client', vertraulich: true },
+      data: { tenantId, kind: 'JURPERS', name: 'Private client', vertraulich: true },
     })
   ).id;
   otherClientId = (
@@ -57,6 +58,7 @@ beforeAll(async () => {
       },
     })
   ).id;
+  await openPortalFixture(owner, { tenantId, clientId, verifiedBy: staffId });
   otherStaffId = (
     await owner.staffUser.create({
       data: {

@@ -3,8 +3,8 @@
 //
 // Ein Profil wirkt nur, wenn es vor jeder Auswertung von @taxtronik/config
 // gewählt ist: als erster Import des Einstiegsmoduls. Die Regel in
-// eslint.config.mjs erzwingt das; geprüft mit der echten Konfiguration. Jedes
-// Profil außer `web` hat genau einen so geschützten Einstieg.
+// eslint.config.mjs erzwingt das; geprüft mit der echten Konfiguration. `web` und
+// `portal` wählt Next.js über TAXTRONIK_PROZESS (./profile.ts).
 // =============================================================================
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -47,10 +47,11 @@ async function meldungen(file: string, code?: string): Promise<string[]> {
 }
 
 describe('ENV-Profilwahl als erster Import', { timeout: LINT_TIMEOUT_MS }, () => {
-  it('schützt für jedes Prozessprofil außer web genau einen Einstieg', async () => {
+  it('schützt für jedes Worker- und CLI-Profil mindestens einen Einstieg', async () => {
     const liste = await einstiege();
-    const profile = Object.keys(ENV_PROFILES).filter((p) => p !== 'web');
-    expect(liste.map((e) => e.profile).sort()).toEqual(profile.sort());
+    const profile = Object.keys(ENV_PROFILES).filter((p) => p !== 'web' && p !== 'portal');
+    expect([...new Set(liste.map((e) => e.profile))].sort()).toEqual(profile.sort());
+    expect(new Set(liste.map((e) => e.file)).size).toBe(liste.length);
 
     const exports = (
       JSON.parse(readFileSync(join(ROOT, 'packages/config/package.json'), 'utf8')) as {

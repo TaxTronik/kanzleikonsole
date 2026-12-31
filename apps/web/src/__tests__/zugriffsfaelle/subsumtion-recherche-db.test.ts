@@ -90,7 +90,7 @@ const fremdeMarkierung = (k: Kanzlei, v: AnBeiden, clientId: string) => ({
   clientId,
   markingId: v.vertraulich.markingId,
 });
-const FREMDE_MARKIERUNG = /Kein Zugriff|Markierung gehört nicht zu dieser Analyse/;
+const FREMDE_MARKIERUNG = /Ergebnis nicht gefunden|Markierung gehört nicht zu dieser Analyse/;
 
 /** Eigene Vorlage der zuständigen Person; eine andere dürfte nur die Leitung löschen. */
 const vorlage = async ({ owner, tenantId, personen }: Kanzlei) =>
@@ -161,7 +161,11 @@ pruefeZugriff('Subsumtion: Recherche', [
       const ids = await amVertraulichen(k);
       await k.owner.riskAnalysis.update({
         where: { id: ids.analysisId },
-        data: { archivedAt: new Date(), archiveBucket: 'gobd', archiveKey: 'test' },
+        data: {
+          archivedAt: new Date(),
+          archiveBucket: 'gobd',
+          archiveKey: `tenants/${k.tenantId}/gobd/test`,
+        },
       });
       return ids;
     },

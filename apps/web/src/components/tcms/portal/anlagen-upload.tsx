@@ -52,7 +52,7 @@ export function AnlagenUpload({
 }) {
   const id = useId();
   const [auswahl, setAuswahl] = useState<Array<{ name: string; size: number }>>([]);
-  const { ergebnis, laeuft, onSubmit } = useTcmsFormular(
+  const { ergebnis, laeuft, formular } = useTcmsFormular(
     async (vorher, formData) => {
       const r = await aktion(vorher, formData);
       // Die Anzeige folgt dem Dateifeld: `useTcmsFormular` leert es nach Erfolg
@@ -65,7 +65,7 @@ export function AnlagenUpload({
   );
   const problem = auswahlProblem(auswahl, { maxDateien, maxBytes, maxGesamt });
   return (
-    <form onSubmit={onSubmit} className="space-y-2">
+    <form {...formular} className="space-y-2">
       <div className="rounded border border-dashed border-default p-4 text-center space-y-2">
         <Upload className="h-6 w-6 text-muted mx-auto" aria-hidden="true" />
         <label htmlFor={`${id}-dateien`} className="block text-sm font-medium text-secondary">

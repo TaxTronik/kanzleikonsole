@@ -69,6 +69,7 @@ code_refs:
   - apps/web/src/server/gwg/editable-check.ts
   - packages/gwg/src/check-lifecycle.ts
 test_refs:
+  - apps/e2e/tests/33-zurueck.spec.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
   - apps/web/src/__tests__/verbindungsabbruch.test.tsx
   - apps/web/src/app/staff/(protected)/__tests__/eingaben-nach-ablehnung.test.tsx
@@ -231,6 +232,12 @@ gespeicherte Bewertung. Auch die erste Bewertung, Einreichung und Entscheidung g
 Mandantenart, mit der die Seite geladen ist. Setzt eine Änderung an Personen oder Rechtsträger die Bewertung zurück,
 bleiben die gewählten Antworten wie bisher zur erneuten Prüfung stehen.
 
+Nach „Zurück“ oder Neuladen zeigt jedes Formular der GwG-Prüfung den gespeicherten Stand;
+ungespeicherte Eingaben sind dann verworfen. Bis zur Behebung vom 30.12.2026 setzte Chromium
+frühere Kreuze und Auswahlen in die neu geladene Seite ein: Die Bestätigung der Freigabe stand
+wieder an einem inzwischen geänderten Prüfstand, und „kein Registereintrag“ löschte beim
+Speichern eine neu erfasste Registernummer.
+
 Ist eine Vertretung als PEP angegeben und der PEP-Faktor verneint, nennt schon das
 Risikoformular einer offenen Prüfung die Person, und vor der Entscheidung steht ein Hinweis. Score, Stufe
 und Freigabegate ändern sich dadurch nicht. Ist der Mandant inzwischen eine natürliche Person,
@@ -314,6 +321,8 @@ einen neuen Prüfzyklus, eine fremde Änderung mit und ohne eigene Eingabe, den
 Reset und die PEP-Angabe einer Vertretung. `zwei-bearbeiter-db.test.tsx` belegt gegen
 PostgreSQL, dass eine zweite Bewertung die erste nicht überschreibt und ein Häkchen nicht für
 einen geänderten Prüfstand gilt.
+`33-zurueck.spec.ts` belegt im Browser, dass nach „Zurück“ weder ein altes Kreuz noch eine
+alte Auswahl stehen bleibt; `page-render.test.tsx` prüft die Sperre an jedem Formular der Seite.
 PostgreSQL-Tests prüfen konkurrierenden Merkmalsentzug und Zuordnungs-/Rollenlöschung
 gegen die tatsächlich verwendeten Lesesperren, ohne fachliche Freigaben zu erzeugen.
 Kein Test belegt die fachliche Eignung der Risikomatrix oder die Erfüllung

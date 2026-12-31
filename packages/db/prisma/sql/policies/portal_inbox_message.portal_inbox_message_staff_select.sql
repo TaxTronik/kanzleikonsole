@@ -6,6 +6,6 @@ CREATE POLICY portal_inbox_message_staff_select ON public.portal_inbox_message
 CASE ( SELECT app.client_scope() AS client_scope)
     WHEN 'ALL'::text THEN true
     WHEN 'EXCEPT'::text THEN (client_id <> ALL (( SELECT app.client_scope_list() AS client_scope_list)::uuid[]))
-    WHEN 'ONLY'::text THEN (client_id = ANY (( SELECT app.client_scope_list() AS client_scope_list)::uuid[]))
+    WHEN 'ONLY'::text THEN (client_id IN ( SELECT app.own_client_id_set() AS own_client_id_set))
     ELSE false
 END));

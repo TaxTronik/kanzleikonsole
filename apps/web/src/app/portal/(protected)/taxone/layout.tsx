@@ -22,7 +22,7 @@ import type { ReactNode } from 'react';
 import { DEFAULT_SETTINGS } from '@taxone/core';
 import '@taxone/ui/styles/taxone.css';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite } from '@/server/fibu/portal-seite';
 import { TAXONE_PORTAL_BASE } from '@/server/fibu/taxone/pfade';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { dismissHint } from './_aktionen/stammdaten';

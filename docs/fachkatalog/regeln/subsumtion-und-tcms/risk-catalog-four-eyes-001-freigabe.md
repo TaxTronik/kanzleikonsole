@@ -37,6 +37,7 @@ code_refs:
 test_refs:
   - apps/web/src/server/risk/__tests__/catalog-review.test.ts
   - apps/web/src/server/risk/__tests__/catalog-norms.test.ts
+  - apps/web/src/server/risk/__tests__/angriff-portal-vieraugen-db.test.ts
 feature_refs:
   - docs/anwenderdoku/subsumtion-tcms-quantenlos.md
   - docs/compliance/idw-ps980-tcms.md
@@ -121,7 +122,8 @@ Vier-Augen-Prinzip nicht aus dieser Quelle beweisen.
 
 `catalog-review.ts` ermittelt reviewbare geteilte Einträge, sucht den frühesten
 lokalen Definitionsnachweis, blockiert den bekannten Autor und ruft dann den
-Engine-Review auf. Nur nach Erfolg wird `risk.catalog.reviewed` verankert.
+Engine-Review auf. Als Nachweis zählen nur Einträge des Personals (ungeprüfter Entwurf, 30. Dezember 2026): Ein übernommenes Portal wählt Aktion und Inhalt seiner Einträge frei und
+könnte sonst einen anderen Autor vorgeben. Nur nach Erfolg wird `risk.catalog.reviewed` verankert.
 `catalog-norms.ts` folgt für Katalognorm-Kuratierungen derselben Reihenfolge:
 Zustand lesen, Engine außerhalb der Transaktion aufrufen und nur Erfolg
 auditieren.

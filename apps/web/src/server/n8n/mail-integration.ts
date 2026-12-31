@@ -9,7 +9,8 @@
 // das Mail-Paket den Versand mit MailN8nEmitterMissingError ab.
 // =============================================================================
 
-import { setMailLogger, setN8nEmitter } from '@taxtronik/mail';
+import { setMailLogger } from '@taxtronik/mail/logger';
+import { setN8nEmitter } from '@taxtronik/mail/n8n-emitter';
 import { emitN8nEvent } from './emit';
 import { log } from '@/server/logger';
 

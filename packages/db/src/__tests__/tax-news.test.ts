@@ -2,7 +2,8 @@
 // gegen PostgreSQL über die App-Rolle, wie im Dashboard.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { prismaOwner, withTenantContext, type TenantContext } from '../index';
+import { withTenantContext, type TenantContext } from '../index';
+import { prismaOwner } from '../owner-client';
 import { storeTaxNewsItems, type RunTaxNewsDb, type TaxNewsEntry } from '../tax-news';
 import { dbAbgewiesen } from '../testing/db-fehler';
 
@@ -35,7 +36,18 @@ if (process.env['CI'] === 'true' && !hasDatabase) {
         data: { slug: `tax-news-store-${randomUUID()}`, name: 'Nachrichten-Cache' },
       })
     ).id;
-    ctx = { tenantId, actorType: 'SYSTEM', actorId: null };
+    const staff = await prismaOwner.staffUser.create({
+      data: {
+        tenantId,
+        email: `tax-news-store-${randomUUID()}@example.test`,
+        fullName: 'Anna Muster',
+        passwordHash: 'x',
+      },
+    });
+    await prismaOwner.rssFeed.create({
+      data: { tenantId, staffId: staff.id, name: 'Probe', url: source },
+    });
+    ctx = { tenantId, actorType: 'STAFF', actorId: staff.id };
   });
 
   afterAll(async () => {

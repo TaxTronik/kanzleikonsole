@@ -1,6 +1,6 @@
 // =============================================================================
 // Empfänger von Anforderungen, die ein Kontakt im Portal per Code bestätigt
-// (Freigabe, Risikoakzeptanz, Kenntnisnahme, Zielfreigabe; kk-tcms-s11 Punkt 4,
+// (Freigabe, Risikoakzeptanz, Kenntnisnahme, Zielfreigabe,
 // Produktentscheidung Rey Koxha, 21.10.2026): Kontakte ohne aktiven
 // Portalzugang dürfen Rollen haben, erscheinen in Auswahllisten aber nur
 // gesperrt und mit festem Hinweis. Die Aktion prüft dasselbe erneut

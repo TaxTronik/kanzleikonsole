@@ -1,5 +1,5 @@
 ﻿import { requireStaffPage } from '@/server/auth/staff-page';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 
@@ -24,7 +24,7 @@ export default async function PhoneNotesPage({
   searchParams: Promise<{ clientId?: string; page?: ListParam }>;
 }) {
   const session = await requireStaffPage();
-  await requireModulePage('staff', 'phoneNotes');
+  await requireStaffModulePage('phoneNotes');
 
   const { clientId, page } = await searchParams;
   if (clientId && !isUuid(clientId)) notFound();

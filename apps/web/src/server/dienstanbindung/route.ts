@@ -11,6 +11,7 @@ import 'server-only';
 //     (ACCESS-CLIENT-MODE-001), Dienst aktiv, Akteur mit diesem Mandanten.
 //   Portal: Modulbereich → Dienst konfiguriert → Dienst aktiv, Akteur; der
 //     Mandant kommt nur aus der Sitzung.
+//   Beide zuerst: Bedient dieser Prozess die Oberfläche (lib/prozess.ts)? Sonst 404.
 //
 // Danach liest der Handler nur GET-Endpunkte mit Mandant im Pfad, deren `akteure`
 // die Art der Route nennen; Akteur und `mandantId` setzt der Rahmen. Belege und
@@ -36,6 +37,7 @@ import type {
   Eingang,
 } from '@taxtronik/http-utils/dienst-client';
 import { isModuleAreaEnabled } from '@/lib/module-registry';
+import { bedient } from '@/lib/prozess';
 import { PROFILE_SWITCHED } from '@/lib/shown-client';
 import { isUuid } from '@/lib/uuid';
 import { canAccessClientTx } from '@/server/auth/rbac';
@@ -144,7 +146,7 @@ export function routenantworten(
     return { ok: false, antwort: antwort(art, requestId) };
   }
 
-  return { tabelle, antwort, abbruch };
+  return { antwort, abbruch };
 }
 
 type Akteur = DienstAkteur;
@@ -194,6 +196,7 @@ export async function mandantRoute<
   akteurTx: (tx: TxClient, session: StaffSession, mandantId: string) => Promise<A>,
 ): Promise<MandantRoute<A> | RouteAbbruch> {
   const { anbindung, antworten } = dienst;
+  if (!bedient('kanzlei')) return antworten.abbruch('NICHT_GEFUNDEN');
   if (!session?.user) return antworten.abbruch('NICHT_ANGEMELDET');
   if (typeof clientId !== 'string' || !isUuid(clientId)) return antworten.abbruch('NICHT_GEFUNDEN');
   const mandantId = clientId.toLowerCase();
@@ -219,6 +222,7 @@ export async function portalRoute<E extends WebEndpunkt, A extends Akteur, Z ext
   session: PortalSession | null,
   akteurTx: (tx: TxClient, session: PortalSession) => Promise<A>,
 ): Promise<PortalRoute<A> | RouteAbbruch> {
+  if (!bedient('portal')) return dienst.antworten.abbruch('NICHT_GEFUNDEN');
   if (!session?.user) return dienst.antworten.abbruch('NICHT_ANGEMELDET');
   const { tenantId, contactId } = session.user;
   const kontext = { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' } as const;

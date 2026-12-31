@@ -48,7 +48,8 @@ vi.mock('@taxtronik/config', () => ({
   },
 }));
 vi.mock('../magic-link', () => ({ verifyMagicLink: h.verifyMagicLink }));
-vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: {} }));
+vi.mock('@taxtronik/db/owner-client', () => ({ prismaOwner: {} }));
+vi.mock('@taxtronik/db/tenant-context', () => ({}));
 vi.mock('@/server/redis', () => ({ getRedis: () => null }));
 vi.mock('@/server/logger', () => ({ log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 
@@ -64,6 +65,7 @@ const nowSec = () => Math.floor(Date.now() / 1000);
 
 function factory(overrides: Partial<SessionFactorySpec> = {}) {
   return createSessionFactory({
+    prozess: 'kanzlei',
     cookieName: '__Host-fixture_session',
     cookieBase: 'fixture_session',
     secure: true,
@@ -87,6 +89,18 @@ afterEach(() => {
 });
 
 describe('S-05: Session-Fabrik', () => {
+  it('liest und stellt Sitzungen nur im Prozess ihrer Oberfläche aus', async () => {
+    const claims = { sub: 'staff-1', staffId: 'staff-1', sessionIssuedAt: nowSec() };
+    vi.stubEnv('TAXTRONIK_PROZESS', 'kanzlei');
+    await factory().issue(claims);
+    await expect(factory().read()).resolves.toMatchObject({ staffId: 'staff-1' });
+
+    vi.stubEnv('TAXTRONIK_PROZESS', 'portal');
+    await expect(factory().read()).resolves.toBeNull();
+    await expect(factory().issue(claims)).rejects.toThrow('läuft hier nicht');
+    expect(h.jar.writes).toHaveLength(1);
+  });
+
   it('stellt das Cookie mit den Auth.js-Optionen aus und liest es mit demselben Codec', async () => {
     const sessions = factory();
     await sessions.issue({ sub: 'staff-1', staffId: 'staff-1', sessionIssuedAt: nowSec() });
@@ -297,6 +311,7 @@ describe('S-05: Production akzeptiert serverseitig nur die konfigurierten Namen'
   }
 
   it.each(['staff', 'portal'] as const)('%s: gleiche Regel wie der Proxy', async (surface) => {
+    vi.stubEnv('TAXTRONIK_PROZESS', surface === 'staff' ? 'kanzlei' : 'portal');
     const production = await load('production');
     const sessions =
       surface === 'staff' ? production.staffSessionFactory : production.portalSessionFactory;
@@ -380,12 +395,12 @@ describe('S-05: Portal-Auth.js stellt keine Session mehr aus', () => {
     vi.resetModules();
     await import('../portal');
     const jwt = h.portalConfig.callbacks!.jwt!;
-    await expect(
-      jwt({
+    expect(
+      await jwt({
         token: { sub: 'contact-1' } as JWT,
         user: { id: 'contact-1' },
         account: null,
       } as Parameters<typeof jwt>[0]),
-    ).resolves.toBeNull();
+    ).toBeNull();
   });
 });

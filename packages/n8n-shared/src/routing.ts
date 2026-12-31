@@ -16,7 +16,6 @@
 // =============================================================================
 
 import { env, n8nDeliveryMode, type N8nDeliveryMode } from '@taxtronik/config';
-import type { N8nDeliverJob } from '@taxtronik/config/job-queues';
 
 export type N8nRoutingMode = 'DISABLED' | 'LEGACY' | 'EXPLICIT';
 
@@ -120,7 +119,7 @@ export type N8nSigningSecretSource =
   | { kind: 'ENV'; plain: string | null };
 
 export interface N8nDeliveryConfigInput {
-  tenantId: string | null;
+  tenantId: string;
   connection: N8nRoutingConnection | null;
   /**
    * Wert des Legacy-Eintrags; `undefined` = kein Eintrag vorhanden. Wird bei
@@ -149,7 +148,7 @@ function optionalString(value: unknown): string | null {
 /** Wendet die Vorrangregel auf bereits geladene Zeilen an (rein funktional). */
 export function n8nDeliveryConfigFrom(input: N8nDeliveryConfigInput): N8nDeliveryConfig {
   const { tenantId, connection } = input;
-  if (tenantId && connection) {
+  if (connection) {
     return {
       connection,
       secretSource: {
@@ -161,7 +160,7 @@ export function n8nDeliveryConfigFrom(input: N8nDeliveryConfigInput): N8nDeliver
       legacyWebhookBaseUrl: connection.webhookBaseUrl?.trim() || '',
     };
   }
-  if (tenantId && input.legacySetting !== undefined) {
+  if (input.legacySetting !== undefined) {
     const legacy = asLegacySetting(input.legacySetting);
     return {
       connection: null,
@@ -379,87 +378,5 @@ export function checkPlannedN8nRoute(
     ok: true,
     targetUrl: delivery.targetUrl,
     useTestUrl: endpoint ? plannedN8nTarget(endpoint, mode).useTestUrl : mode === 'test',
-  };
-}
-
-// ---------------------------------------------------------------------------
-// BullMQ-Jobs der n8n-deliver-Queue
-// ---------------------------------------------------------------------------
-
-export const N8N_DELIVER_JOB_NAME = 'deliver';
-
-export const DELIVERY_JOB_OPTIONS = {
-  attempts: 6,
-  backoff: { type: 'exponential' as const, delay: 60_000 },
-  removeOnComplete: { age: 24 * 60 * 60 },
-  removeOnFail: { age: 7 * 24 * 60 * 60 },
-};
-
-/**
- * Reconcile läuft alle fünf Minuten. Liegt unter der ursprünglichen Kennung
- * schon ein beendeter Job (abgelaufener PROCESSING-Lease oder PENDING ohne
- * lebenden Job), gilt ein zeitgebundener Job-Key: Neben dem beendeten Job nähme
- * BullMQ sonst nichts an. Er dedupliziert parallele Reconcile-Läufe desselben
- * Fensters. Wartende PENDING-Jobs behalten ihren Backoff.
- */
-export const N8N_RECONCILE_JOB_BUCKET_MS = 5 * 60_000;
-
-export type N8nDeliveryJobVariant =
-  /** Erstplanung und Reconcile alter PENDING-Deliveries: `delivery-<id>` (dedupliziert). */
-  | { kind: 'initial' }
-  /** Admin-Retry: eigener Key je Klick, damit der alte failed-Tombstone nicht blockiert. */
-  | { kind: 'manual-retry'; nonce: string }
-  /** Reconcile neben einem beendeten Job: Key je Fünf-Minuten-Fenster. */
-  | { kind: 'recovery'; now: Date };
-
-export interface N8nDeliverQueueJob {
-  name: typeof N8N_DELIVER_JOB_NAME;
-  data: N8nDeliverJob;
-  opts: typeof DELIVERY_JOB_OPTIONS & { jobId: string };
-}
-
-export function n8nDeliveryJobId(
-  deliveryId: string,
-  variant: N8nDeliveryJobVariant = { kind: 'initial' },
-): string {
-  switch (variant.kind) {
-    case 'initial':
-      return `delivery-${deliveryId}`;
-    case 'manual-retry':
-      return `manual-retry-${deliveryId}-${variant.nonce}`;
-    case 'recovery':
-      return recoveryJobId(n8nDeliveryJobId(deliveryId), variant.now);
-  }
-}
-
-function recoveryJobId(jobId: string, now: Date): string {
-  return `recovery-${jobId}-${Math.floor(now.getTime() / N8N_RECONCILE_JOB_BUCKET_MS)}`;
-}
-
-/** Job einer Delivery — Name, Daten und Optionen für `queue.add(name, data, opts)`. */
-export function n8nDeliveryJob(
-  deliveryId: string,
-  variant: N8nDeliveryJobVariant = { kind: 'initial' },
-): N8nDeliverQueueJob {
-  return {
-    name: N8N_DELIVER_JOB_NAME,
-    data: { deliveryId },
-    opts: { ...DELIVERY_JOB_OPTIONS, jobId: n8nDeliveryJobId(deliveryId, variant) },
-  };
-}
-
-/** Rolling-Deploy-Altjob `{ outboxId }`; der Worker materialisiert daraus eine Legacy-Delivery. */
-export function n8nLegacyOutboxJob(
-  outboxId: string,
-  variant: Extract<N8nDeliveryJobVariant, { kind: 'initial' | 'recovery' }> = { kind: 'initial' },
-): N8nDeliverQueueJob {
-  const jobId = `outbox-${outboxId}`;
-  return {
-    name: N8N_DELIVER_JOB_NAME,
-    data: { outboxId },
-    opts: {
-      ...DELIVERY_JOB_OPTIONS,
-      jobId: variant.kind === 'recovery' ? recoveryJobId(jobId, variant.now) : jobId,
-    },
   };
 }

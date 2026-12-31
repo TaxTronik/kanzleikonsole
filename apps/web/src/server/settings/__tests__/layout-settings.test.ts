@@ -32,18 +32,23 @@ const m = vi.hoisted(() => ({
   contactFindFirst: vi.fn(),
   portalProfiles: vi.fn(),
   clientFindUnique: vi.fn(),
+  responsibility: vi.fn(),
+  settingFindUnique: vi.fn(),
   aggregate: vi.fn(),
 }));
 
 vi.mock('@taxtronik/db/tenant-context', () => ({ withTenantContext: m.withTenantContext }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: m.withTenantContext }));
-vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: {} }));
+vi.mock('@/server/auth/staff', () => ({ staffAuth: vi.fn() }));
 
 import { readStaffLayoutData, readPortalLayoutData } from '../layout-data';
 import { invalidateBrandingCache, BRANDING_CACHE_TTL_MS } from '../layout-settings';
 import { readModules, DEFAULT_MODULES } from '../modules';
 import { readBranding } from '../branding';
 import { readPortalFeatures } from '../portal-features';
+import { readAccessPolicyTx } from '../access-policy';
+import { readClientLayout } from '../client-layout';
+import { canAccessClient, canViewClientTx } from '@/server/auth/rbac';
 
 const STAFF = { tenantId: 'tenant-a', actorId: 'staff-a', actorType: 'STAFF' } as const;
 const CONTACT = {
@@ -51,22 +56,30 @@ const CONTACT = {
   actorId: 'contact-a',
   actorType: 'CLIENT_CONTACT',
 } as const;
+const CLIENT = '11111111-1111-4111-8111-111111111111';
+const OTHER_CLIENT = '22222222-2222-4222-8222-222222222222';
 
 const tx = {
   tenantSetting: {
     findMany: m.findMany,
-    findUnique: async ({ where }: { where: { tenantId_key: { key: string } } }) =>
-      m.settings.has(where.tenantId_key.key)
+    findUnique: async ({ where }: { where: { tenantId_key: { key: string } } }) => {
+      m.settingFindUnique(where.tenantId_key.key);
+      return m.settings.has(where.tenantId_key.key)
         ? { value: m.settings.get(where.tenantId_key.key) }
-        : null,
+        : null;
+    },
   },
   tenant: { findUnique: m.tenantFindUnique },
   staffUser: { findFirst: m.staffFindFirst },
   clientContact: { findFirst: m.contactFindFirst },
   $queryRaw: m.portalProfiles,
   client: { findUnique: m.clientFindUnique },
+  clientResponsibility: { findFirst: m.responsibility },
   notification: { aggregate: m.aggregate },
 };
+
+/** Für Personen der Kanzlei gelesene Schlüssel; Kontakte brauchen die beiden zusätzlichen nicht. */
+const STAFF_KEYS = ['access', 'branding', 'client_detail.layout', 'modules', 'portal.features'];
 
 function newRequest() {
   request.caches = new WeakMap();
@@ -113,7 +126,7 @@ describe('Staff-Layout (P-06)', () => {
     const data = await readStaffLayoutData(STAFF);
 
     expect(m.withTenantContext).toHaveBeenCalledTimes(1);
-    expect(readKeys()).toEqual([['branding', 'modules', 'portal.features']]);
+    expect(readKeys()).toEqual([STAFF_KEYS]);
     expect(data.branding.displayName).toBe('Kanzlei Beispiel');
     expect(data.modules.forms).toBe(false);
     expect(data.portalFeatures.clientInbox).toBe(true);
@@ -172,14 +185,14 @@ describe('Branding-Prozess-Cache', () => {
     newRequest();
     const cached = await readStaffLayoutData(STAFF);
 
-    expect(readKeys()[1]).toEqual(['modules', 'portal.features']);
+    expect(readKeys()[1]).toEqual(STAFF_KEYS.filter((key) => key !== 'branding'));
     expect(cached.branding.displayName).toBe('Kanzlei Beispiel');
 
     invalidateBrandingCache('tenant-a');
     newRequest();
     const fresh = await readStaffLayoutData(STAFF);
 
-    expect(readKeys()[2]).toEqual(['branding', 'modules', 'portal.features']);
+    expect(readKeys()[2]).toEqual(STAFF_KEYS);
     expect(fresh.branding.displayName).toBe('Neu');
   });
 
@@ -193,10 +206,7 @@ describe('Branding-Prozess-Cache', () => {
     } finally {
       now.mockRestore();
     }
-    expect(readKeys()).toEqual([
-      ['branding', 'modules', 'portal.features'],
-      ['branding', 'modules', 'portal.features'],
-    ]);
+    expect(readKeys()).toEqual([STAFF_KEYS, STAFF_KEYS]);
   });
 
   it('ist je Tenant getrennt und nutzt ohne gespeichertes Branding den Tenant-Namen', async () => {
@@ -222,14 +232,12 @@ describe('Portal-Layout (P-06)', () => {
       },
     ]);
 
-    const data = await readPortalLayoutData(CONTACT, {
-      clientId: 'client-a',
-      email: 'mandant@example.test',
-    });
+    const data = await readPortalLayoutData(CONTACT, { clientId: 'client-a' });
     const pageModules = await readModules({ ...CONTACT });
 
     expect(m.withTenantContext).toHaveBeenCalledTimes(1);
     expect(m.withTenantContext).toHaveBeenCalledWith(CONTACT, expect.any(Function));
+    expect(readKeys()).toEqual([['branding', 'modules', 'portal.features']]);
     expect(data.clientName).toBe('Mandant GmbH');
     expect(data.profiles.map((p) => p.contactId)).toEqual(['contact-a']);
     expect(data.accessibleDisplay).toBe(false);
@@ -238,6 +246,81 @@ describe('Portal-Layout (P-06)', () => {
       where: { id: 'client-a' },
       select: { name: true },
     });
+  });
+});
+
+// Fachkatalog: ACCESS-CLIENT-MODE-001. Was über Zugriff entscheidet, darf eine Anfrage
+// teilen, aber keine zweite erreichen.
+describe('Zugriffsmodell einer Anfrage', () => {
+  const session = { user: { tenantId: 'tenant-a', staffId: 'staff-a', roles: ['STAFF'] } } as never;
+  const txOf = tx as never;
+
+  beforeEach(() => {
+    m.settings.set('access', { clientAccessMode: 'RESTRICTED' });
+    m.clientFindUnique.mockResolvedValue({ vertraulich: false });
+    m.responsibility.mockResolvedValue(null);
+  });
+
+  it('kommt aus den schon gelesenen Einstellungen, in der nächsten Anfrage neu', async () => {
+    await readModules(STAFF);
+    m.settings.set('access', { clientAccessMode: 'OPEN' });
+
+    await expect(readAccessPolicyTx(txOf, 'tenant-a', 'staff-a')).resolves.toEqual({
+      clientAccessMode: 'RESTRICTED',
+    });
+    newRequest();
+    await expect(readAccessPolicyTx(txOf, 'tenant-a', 'staff-a')).resolves.toEqual({
+      clientAccessMode: 'OPEN',
+    });
+  });
+
+  it('gilt nur für die Person, für die es gelesen wurde', async () => {
+    await readModules(STAFF);
+    m.settings.set('access', { clientAccessMode: 'OPEN' });
+
+    await expect(readAccessPolicyTx(txOf, 'tenant-a', 'staff-b')).resolves.toEqual({
+      clientAccessMode: 'OPEN',
+    });
+    await expect(readAccessPolicyTx(txOf, 'tenant-a')).resolves.toEqual({
+      clientAccessMode: 'OPEN',
+    });
+  });
+
+  it('wartet in einer Transaktion nicht auf eine laufende Abfrage der Einstellungen', async () => {
+    m.withTenantContext.mockReturnValueOnce(new Promise(() => undefined));
+    void readModules(STAFF);
+
+    await expect(readAccessPolicyTx(txOf, 'tenant-a', 'staff-a')).resolves.toEqual({
+      clientAccessMode: 'RESTRICTED',
+    });
+  });
+
+  it('teilt das Urteil des Seiten-Guards mit den Loadern derselben Anfrage', async () => {
+    await expect(canAccessClient(session, CLIENT)).resolves.toBe(false);
+    m.settings.set('access', { clientAccessMode: 'OPEN' });
+    // RESTRICTED fragt die Zuordnung, OPEN den Mandanten.
+    const urteile = () => m.clientFindUnique.mock.calls.length + m.responsibility.mock.calls.length;
+    const gelesen = urteile();
+
+    await expect(canViewClientTx(txOf, session, CLIENT)).resolves.toBe(false);
+    expect(urteile()).toBe(gelesen);
+    // Ein anderer Mandant und die nächste Anfrage werden selbst geprüft.
+    await canViewClientTx(txOf, session, OTHER_CLIENT);
+    expect(urteile()).toBe(gelesen + 1);
+    newRequest();
+    await expect(canViewClientTx(txOf, session, CLIENT)).resolves.toBe(true);
+    expect(urteile()).toBe(gelesen + 2);
+  });
+
+  it('liest für Guard, Module und Anordnung der Akte die Einstellungen einmal', async () => {
+    m.settings.set('client_detail.layout', { v: 3, items: [], hidden: [] });
+
+    await canAccessClient(session, CLIENT);
+    await readModules(STAFF);
+    await readClientLayout(STAFF);
+
+    expect(readKeys()).toEqual([STAFF_KEYS]);
+    expect(m.settingFindUnique).not.toHaveBeenCalled();
   });
 });
 

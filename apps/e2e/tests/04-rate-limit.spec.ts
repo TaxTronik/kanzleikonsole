@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { portalUrl } from './helpers/adressen';
 import { flushRedisDb } from './helpers/redis';
 
 const TARGET_EMAIL = 'rate-limit-test@taxtronik.local';
@@ -15,7 +16,7 @@ test.describe('Rate-Limit', () => {
     // Das Limit ist 5 Magic-Link-Anfragen pro 15 Minuten pro IP (actions.ts:32).
     // 5 Anfragen laufen durch, die 6. MUSS blockiert werden.
     for (let i = 0; i < 5; i++) {
-      await page.goto('/portal/login', { waitUntil: 'domcontentloaded' });
+      await page.goto(portalUrl('/portal/login'), { waitUntil: 'domcontentloaded' });
       await page.getByLabel('E-Mail-Adresse').fill(TARGET_EMAIL);
       // Deterministisch statt fixem Sleep: auf die POST-Antwort der Server-Action
       // warten — sie beweist, dass die Anfrage serverseitig verarbeitet (der
@@ -30,7 +31,7 @@ test.describe('Rate-Limit', () => {
     }
 
     // 6th request MUST trigger rate limiting
-    await page.goto('/portal/login', { waitUntil: 'domcontentloaded' });
+    await page.goto(portalUrl('/portal/login'), { waitUntil: 'domcontentloaded' });
     await page.getByLabel('E-Mail-Adresse').fill(TARGET_EMAIL);
     await page.getByRole('button', { name: /Login-Link anfordern/i }).click();
 

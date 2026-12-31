@@ -1,17 +1,15 @@
 import 'server-only';
 
 // =============================================================================
-// Seiten-Helfer der fibu-Oberflächen (F5, ADR 0016).
+// Seiten-Helfer der fibu-Oberflächen der Kanzlei und des Prüfers (F5, ADR 0016); das
+// Gegenstück des Portals ist ./portal-seite.ts.
 //
 // Jede fibu-Seite beginnt mit genau einem dieser Einstiege:
 //
 //   /staff/clients/[id]/fibu/**  fibuMandantSeite(id)
-//     requireClientPageAccess(id) ZUERST, dann requireModulePage('staff','fibu')
+//     requireClientPageAccess(id) ZUERST, dann requireStaffModulePage('fibu')
 //   /staff/fibu/**               fibuKanzleiSeite()  (Arbeitsliste: Akteur +
 //     Mandantenliste über kanzleiMandantenListeTx)
-//   /portal/taxone/**            fibuPortalSeite()
-//     portalAuth → requireModulePage('portal','fibu'); der Mandant kommt nur aus
-//     der Sitzung
 //   /staff/pruefer/**            fibuPrueferSeite(freigabeId?)
 //     requireFibuAuditorPage → Akteur PRUEFER (Konto, Kontoart, Modul,
 //     Dienst), mit Freigabe samt `pfg`. fibu nennt dazu genau diese Freigabe
@@ -19,15 +17,15 @@ import 'server-only';
 //     nicht anonymisiert sein, erst dann entsteht die Seite. Die Liste aller
 //     Freigaben liest nur die Seite der Freigaben: Der Abruf steht in der
 //     Prüfkette jedes Mandanten, für den das Konto eine hat (FP-A9-14). Das
-//     Modul prüft prueferAkteurTx selbst: requireModulePage kennt nur Staff-
-//     und Portal-Sitzungen.
+//     Modul prüft prueferAkteurTx selbst: requireStaffModulePage kennt nur
+//     Kanzleisitzungen.
 //
 // Danach liest die Seite über `fibuLesen(seite, ENDPUNKTE.x, …)`. Prüfkette nach
 // dem Einstieg, Bindung, Wartezeit und Fehlerfälle: server/dienstanbindung/seite.ts.
 // =============================================================================
 
 import { cache } from 'react';
-import { notFound, redirect } from 'next/navigation';
+import { notFound } from 'next/navigation';
 import { withTenantContext } from '@taxtronik/db/tenant-context';
 import type { FibuAkteurAngaben } from '@taxtronik/fibu-client';
 import { ENDPUNKTE, type EigeneFreigabenAntwortSchema } from '@taxtronik/fibu-contract';
@@ -35,51 +33,37 @@ import type { z } from 'zod';
 import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { requireFibuAuditorPage } from '@/server/auth/fibu-auditor-page';
-import { loginPath } from '@/server/auth/login-path';
-import { portalAuth } from '@/server/auth/portal';
 import type { StaffSession } from '@/server/auth/staff';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { Einbaufehler } from '@/server/dienstanbindung/anbindung';
-import {
-  kennungMoeglich,
-  seitenrahmen,
-  staffKontext,
-  tenantLesen,
-  type KanzleiSeite,
-  type LeseErgebnis,
-  type MandantSeite,
-  type PortalSeite,
-  type PrueferSeite,
-  type SeitenErgebnis,
-} from '@/server/dienstanbindung/seite';
-import { requireModulePage } from '@/server/settings/module-page';
+import { kennungMoeglich, staffKontext } from '@/server/dienstanbindung/seite';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import {
   FibuAkteurVerweigert,
   kanzleiAkteurTx,
   kanzleiMandantenListeTx,
-  portalAkteurTx,
   prueferAkteurTx,
 } from './akteur';
-import { FIBU } from './anbindung';
 import { fibuClient, FibuInaktivError } from './dienst';
 import { prueferMandantenTx } from './pruefer-konsole';
-import type { FibuSeitenZustand } from './zustand';
+import {
+  FIBU_SEITENRAHMEN,
+  fibuLesen,
+  type FibuKanzleiSeite,
+  type FibuLeseErgebnis,
+  type FibuMandantSeite,
+  type FibuPrueferSeite,
+  type FibuSeitenErgebnis,
+} from './seitenabruf';
 
-export type { LeseEingabe as FibuLeseEingabe } from '@/server/dienstanbindung/seite';
-
-/** Mandantenbereich der Kanzlei (`/staff/clients/[id]/fibu/**`). */
-export type FibuMandantSeite = MandantSeite<FibuAkteurAngaben>;
-/** Kanzleiweite Seite mit Mandantenliste (Arbeitsliste). */
-export type FibuKanzleiSeite = KanzleiSeite<FibuAkteurAngaben, { mandantIds: string[] }>;
-/** Portal (`/portal/taxone/**`): Mandant ausschließlich aus der Sitzung. */
-export type FibuPortalSeite = PortalSeite<FibuAkteurAngaben>;
-/** Prüferansicht (`/staff/pruefer/**`): mit oder ohne Freigabe. */
-export type FibuPrueferSeite = PrueferSeite<FibuAkteurAngaben>;
-export type FibuSeite = FibuMandantSeite | FibuKanzleiSeite | FibuPortalSeite | FibuPrueferSeite;
-export type FibuLeseErgebnis<T> = LeseErgebnis<T, FibuSeitenZustand>;
-type Ergebnis<S> = SeitenErgebnis<S, FibuSeitenZustand>;
-
-const rahmen = seitenrahmen(FIBU);
+export {
+  fibuLesen,
+  fibuLesenOptional,
+  fibuTenantLesen,
+  type FibuLeseErgebnis,
+  type FibuMandantSeite,
+  type FibuPrueferSeite,
+} from './seitenabruf';
 
 /**
  * Einstieg für `/staff/clients/[id]/fibu/**`. Muss der erste Aufruf der
@@ -87,34 +71,24 @@ const rahmen = seitenrahmen(FIBU);
  */
 export const fibuMandantSeite = cache(async function fibuMandantSeite(
   clientId: string,
-): Promise<Ergebnis<FibuMandantSeite>> {
+): Promise<FibuSeitenErgebnis<FibuMandantSeite>> {
   const session = await requireClientPageAccess(clientId);
-  await requireModulePage('staff', 'fibu');
-  return rahmen.mandantSeite(session, clientId, (tx, mandantId) =>
+  await requireStaffModulePage('fibu');
+  return FIBU_SEITENRAHMEN.mandantSeite(session, clientId, (tx, mandantId) =>
     kanzleiAkteurTx(tx, session, { mandantId }),
   );
 });
 
 /** Einstieg für `/staff/fibu/**` (Arbeitsliste über alle zugreifbaren Mandanten). */
 export const fibuKanzleiSeite = cache(async function fibuKanzleiSeite(): Promise<
-  Ergebnis<FibuKanzleiSeite>
+  FibuSeitenErgebnis<FibuKanzleiSeite>
 > {
   const session = await requireStaffPage();
-  await requireModulePage('staff', 'fibu');
-  return rahmen.kanzleiSeite<FibuKanzleiSeite>(session, async (tx) => ({
+  await requireStaffModulePage('fibu');
+  return FIBU_SEITENRAHMEN.kanzleiSeite<FibuKanzleiSeite>(session, async (tx) => ({
     art: 'KANZLEI',
     ...(await kanzleiMandantenListeTx(tx, session)),
   }));
-});
-
-/** Einstieg für `/portal/taxone/**`. */
-export const fibuPortalSeite = cache(async function fibuPortalSeite(): Promise<
-  Ergebnis<FibuPortalSeite>
-> {
-  const session = await portalAuth();
-  if (!session?.user) redirect(await loginPath('portal'));
-  await requireModulePage('portal', 'fibu');
-  return rahmen.portalSeite(session, (tx) => portalAkteurTx(tx, session));
 });
 
 /** Welche Mandanten ein Prüfer sehen darf: im Tenant vorhanden und nicht anonymisiert. */
@@ -155,10 +129,10 @@ async function freigabeDerSeite(
  */
 export const fibuPrueferSeite = cache(async function fibuPrueferSeite(
   freigabeId?: string,
-): Promise<Ergebnis<FibuPrueferSeite>> {
+): Promise<FibuSeitenErgebnis<FibuPrueferSeite>> {
   const session = await requireFibuAuditorPage();
   if (freigabeId !== undefined) notFoundUnlessUuid(freigabeId);
-  return rahmen.mitZustand(async () => {
+  return FIBU_SEITENRAHMEN.mitZustand(async () => {
     const id = freigabeId?.toLowerCase();
     const akteur = await withTenantContext(staffKontext(session), (tx) =>
       prueferAkteurTx(tx, session, id === undefined ? {} : { freigabeId: id }),
@@ -198,10 +172,3 @@ export async function fibuPrueferFreigaben(
   const daten = grants.filter((g) => erlaubt.has(g.mandantId.toLowerCase()));
   return { ok: true, daten, requestId: null };
 }
-
-export const fibuLesen = rahmen.lesen;
-
-/** 404 ergibt `daten: null` (z. B. Buchhaltung noch nicht eingerichtet). */
-export const fibuLesenOptional = rahmen.lesenOptional;
-
-export const fibuTenantLesen = tenantLesen;

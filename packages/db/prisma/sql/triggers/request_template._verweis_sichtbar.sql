@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF form_template_id ON public.request_template FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('form_template_id', 'form_template');

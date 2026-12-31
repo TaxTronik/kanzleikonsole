@@ -24,9 +24,9 @@ vi.mock('@taxtronik/storage', async () => {
     commitPreparedBytes: storageJournal.commit,
   };
 });
-vi.mock('@/server/db/prisma-owner', async () => {
+vi.mock('@taxtronik/db/tenant-context', async () => {
   const { storageJournal } = await import('@/server/documents/__tests__/storage-journal-fake');
-  return { prismaOwner: storageJournal.owner };
+  return storageJournal.tenantContext;
 });
 vi.mock('@/server/db/prisma-bytes', () => ({ prismaBytes: (value: Uint8Array) => value }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.evidenceRecord } }));
@@ -96,6 +96,7 @@ function pdfUpload(
 function tx(existingFiling: { id: string } | null = null) {
   return {
     $executeRaw: storageJournal.executeRaw,
+    client: { findFirst: vi.fn().mockResolvedValue({ allowActive: true }) },
     taxFiling: {
       findUnique: vi.fn().mockResolvedValue(existingFiling),
       create: vi.fn().mockResolvedValue({ id: 'filing-1' }),

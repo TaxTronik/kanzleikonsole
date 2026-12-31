@@ -77,6 +77,7 @@ test_refs:
   - apps/web/src/app/staff/(protected)/phone-notes/__tests__/telefonzettel-db.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/__tests__/phone-notes-list-zustaendige.test.tsx
   - apps/web/src/server/actions/__tests__/calendar-date-input.test.ts
+  - apps/web/src/server/actions/__tests__/doppelter-aufruf-db.test.ts
   - apps/web/src/__tests__/zugriffsfaelle/workflows-wiedervorlagen-db.test.ts
   - apps/web/src/lib/__tests__/reminder-ticket-references.test.ts
   - apps/web/src/server/reminders/__tests__/upload-guard.test.ts
@@ -157,6 +158,7 @@ gesonderte Funktionen.
 | Ein Ticket archiviert ist                                                                                    | Lesen erlauben, neue Kommentare, Zuweisungen und Anhänge ablehnen          | Ablage ist kein aktiver Arbeitsvorgang                              |
 | Ein archiviertes Ticket zurückgeholt wird                                                                    | Archivfelder leeren, Erledigungsnachweis behalten                          | Wiederöffnung bleibt eine eigene Handlung                           |
 | Ein Prüferkonto (`FIBU_AUDITOR`) soll zuständig, erwähnt oder benachrichtigt werden (F6)                     | Nicht auswählbar; die Zuweisung wird abgelehnt, die Erwähnung entfällt     | Prüferkonten sind keine Personen der Kanzlei                        |
+| Ein Telefonzettel mit gleicher Frist und Person erneut übernommen wird, solange die erste Aufgabe offen ist  | Keine weitere Wiedervorlage und keinen Protokolleintrag anlegen            | Ein Doppelklick ist kein zweiter Auftrag                            |
 
 ## Ausnahmen und Grenzfälle
 
@@ -167,9 +169,9 @@ unterschiedliche Tickets bezeichnen. Es gibt keine tenantübergreifenden
 Verweise.
 
 Eine reine Rückfrage wird als Kommentar erfasst. Eine eigenständige neue
-Aufgabe kann separat verknüpft werden; vorhandene Vorgängerbeziehungen bleiben
-lesbar. Fälligkeiten werden dabei nicht automatisch vererbt oder als
-rechtliche Frist bewertet.
+Aufgabe kann separat verknüpft werden. Verkettete Nachfragen legt die Anwendung
+nicht mehr an; vorhandene Vorgängerbeziehungen bleiben lesbar. Fälligkeiten werden
+dabei nicht automatisch vererbt oder als rechtliche Frist bewertet.
 
 ## Beispiele
 
@@ -207,7 +209,10 @@ ausdrückliche Auswahl übernimmt nur Personen, die aktiv sind und den Mandanten
 Die Mandantenakte nennt deaktivierte Zuständige weiter beim Namen. Ist die
 zuständige Person eines Telefonzettels nicht mehr wählbar, verlangt die
 Übernahme als Wiedervorlage eine ausdrückliche Auswahl. Die Beschreibung nennt
-den Berliner Kalendertag, an dem die Notiz erfasst wurde.
+den Berliner Kalendertag, an dem die Notiz erfasst wurde. Ein Telefonzettel kann
+mehrere Wiedervorlagen erhalten, wenn Frist oder Person abweichen oder die frühere
+erledigt ist. Die Übernahme sperrt die Notiz, damit auch zwei gleichzeitige Aufrufe
+nur eine Wiedervorlage ergeben.
 
 Vor dem Deaktivieren nennt die Benutzerverwaltung, was der Person noch zugewiesen
 ist: Wiedervorlagen, Workflow-Schritte, Telefonzettel, künftige Termine,
@@ -314,6 +319,8 @@ Texterhaltung. Uploadregressionen prüfen interne Beteiligung, Mandantenrechte
 und erneute Archivkontrolle. Die Delegationsregression prüft die Herkunft bei
 erneuter Zuweisung. Echte PostgreSQL-Tests belegen Nummernvergabe, Backfill,
 Rechte, gegenseitige Verweise ohne Deadlock, Archivkonkurrenz und Restore-ACLs.
+`doppelter-aufruf-db.test.ts` übernimmt denselben Telefonzettel zweimal nacheinander
+und gleichzeitig sowie mit anderer Frist und anderer Person.
 Sechs Fälle führen die tatsächlichen Produktionsloader und Referenzdienste
 mit der App-Rolle aus, einschließlich 201 Kommentaren auf zwei Seiten.
 Browserregressionen prüfen die Komponenten sowie den vollständigen Ablauf

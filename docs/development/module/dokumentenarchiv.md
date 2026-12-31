@@ -20,7 +20,7 @@ Jahresfrist bei Anlage fixiert, 7 Kern-Typen read-only).
 
 | Kontrolle          | Umsetzung                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Annahme-Pipeline   | zentral `packages/storage/src/service.ts`: ClamAV-Scan **synchron vor** jedem Upload (INFECTED→422, Scanner-Fehler→502, fail-closed — nichts wird gespeichert), SHA-256, Magic-Byte-MIME-Vorrang, 25-MiB-Cap (`MAX_UPLOAD_BYTES`; Teilbereiche 10 MB)                                                                                                                                                                               |
+| Annahme-Pipeline   | zentral `packages/storage/src/service.ts`: ClamAV-Scan **synchron vor** jedem Upload der Kanzlei (INFECTED→422, Scanner-Fehler→502, fail-closed — nichts wird gespeichert), SHA-256, Magic-Byte-MIME-Vorrang, 25-MiB-Cap (`MAX_UPLOAD_BYTES`; Teilbereiche 10 MB)                                                                                                                                                                   |
 | Unveränderlichkeit | Object-Lock je Stufe: GOBD→COMPLIANCE mit typabhängig 6/8/10 J. (§ 147 AO/§ 14b UStG), GWG→GOVERNANCE und fachlicher Lösch-Queue; DB-Trigger `document_version_immutable_protect` (auch Owner); Herabstufung/Fristverkürzung sowie GWG→GOBD blockiert; Höherstufung aus NONE legt alle Versionen im gelockten Bucket ab, eine GOBD-Fristverlängerung fügt die neueste Version mit neuem Lock an und verlängert den Lock der übrigen |
 | Soft-Delete        | nur Sichtbarkeit (Papierkorb, wiederherstellbar), keine S3-Löschung; endgültige Vernichtung ausschließlich im GwG-Verfahren (Admin-Review-Queue, je Beleg bestätigt, Audit `gwg.evidence.destroy`)                                                                                                                                                                                                                                  |
 | Freigabe           | serverseitig erzwungen: Portal-Liste/-Download/-Preview filtern `sharedWithClientAt != null` + Session-clientId; Staff-Freigabe nur für Mandanten-Dokumente, auditiert                                                                                                                                                                                                                                                              |
@@ -74,26 +74,37 @@ Auslieferung genau einen Abrufnachweis in der Audit-Hash-Chain. Diese
 Nachweisform hat der Product Owner am 2026-10-07 bestätigt (Review-Finding A10,
 Folgepunkt aus P-12).
 
-| Ausgabe                | Ereignis                 | Ressource    | Nachher-Zustand                                                                                                                                        |
-| ---------------------- | ------------------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Einzeldownload         | `document.download`      | Dokument-ID  | —                                                                                                                                                      |
-| Vorschau               | `document.preview`       | Dokument-ID  | — (nur der Byte-Request `?stream=1`, nicht der Metadaten-Request)                                                                                      |
-| Sammeldownload als ZIP | `document.download.bulk` | leer         | `documentCount`, `documentIds` (Archivreihenfolge, jedes Dokument einmal), `folderIds`                                                                 |
-| DATEV-Belegexport      | `client.belege.export`   | Mandanten-ID | `documents` (Anzahl), `documentIds` (Archivreihenfolge = laufende Nummer in `index.csv`), `omittedInTrash`, `omittedNotReady` (Anzahlen), `from`, `to` |
+| Ausgabe                | Ereignis                       | Ressource    | Nachher-Zustand                                                                                                                                                         |
+| ---------------------- | ------------------------------ | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Einzeldownload         | `document.download`            | Dokument-ID  | —                                                                                                                                                                       |
+| Vorschau               | `document.preview`             | Dokument-ID  | — (nur der Byte-Request `?stream=1`, nicht der Metadaten-Request)                                                                                                       |
+| Sammeldownload als ZIP | `document.download.bulk`       | leer         | `documentCount`, `documentIds` (Archivreihenfolge, jedes Dokument einmal), `folderIds`                                                                                  |
+| DATEV-Belegexport      | `client.belege.export`         | Mandanten-ID | `documents` (Anzahl), `documentIds` (Archivreihenfolge = laufende Nummer in `index.csv`), `omittedInTrash`, `omittedNotReady`, `omittedHidden` (Anzahlen), `from`, `to` |
+| DATEV-Export, Abbruch  | `client.belege.export.aborted` | Mandanten-ID | `documents`, `delivered` (an den Stream gegebene Belege), `outcome` (`failed`, `cancelled`); zusätzlich zu `client.belege.export`                                       |
 
 - Sammeldownload und DATEV-Export schreiben ihren Nachweis erst nach Größen-,
-  Eintrags- und Slot-Prüfung und vor dem ersten Objektabruf; ein mit 413 oder
+  Eintrags- und Slot-Prüfung und vor dem ersten ausgelieferten Byte; ein mit 413 oder
   429 abgelehnter Export erzeugt keinen. Eine einzelne lose Datei bleibt ein
   `document.download`.
 - Die ID-Liste wird nicht gekürzt. Die Eintragsprüfung vor dem Nachweis begrenzt
-  sie auf `ZIP_MAX_ENTRIES` (65.535; beim DATEV-Export abzüglich `index.csv` und
-  `manifest.txt`), rund 2,5 MB JSON; `packages/evidence` kennt keine
-  Größengrenze für den Nachher-Zustand.
+  sie auf `ZIP_MAX_ENTRIES` (65.535), beim DATEV-Export auf 40.000 Belege, rund
+  2,5 MB JSON; `packages/evidence` kennt keine Größengrenze für den Nachher-Zustand.
+- Der DATEV-Export belegt seinen Slot vor dem Laden und prüft Anzahl
+  (`MAX_BELEGE`) und Umfang der Angaben (`MAX_ANGABEN_BYTES`) in der Datenbank,
+  im selben Stand, den er danach in Blöcken lädt. Belege, die die Person nicht
+  sehen darf, zählt nur die Datenbank (`omittedHidden`). Die Werte sind mit vier
+  gleichzeitigen Exporten bei 2 GB gemessen; wer mehr je Beleg lädt, misst neu
+  ([Messwerte](../../reviews/2026-12-30-belegexport-und-anonymisierte-verbindungen.md)).
 - Die Liste nennt die zur Auslieferung ausgewählten, zugriffsberechtigten und
   fertig geprüften Dokumente (neueste Version `CLEAN` mit `scanCompletedAt`).
   Fehlt beim DATEV-Export ein Objekt erst beim Streamen, bleibt die ID im
   Nachweis; `index.csv` markiert den Beleg als `FEHLT` und `manifest.txt` nennt
   die tatsächlich gelieferte Anzahl.
+- `FEHLT` heißt, dass der Object Store geantwortet hat und der Beleg nicht da oder beschädigt ist.
+  Antwortet er nicht, liest der DATEV-Export alle fünf Sekunden erneut, beginnt nach insgesamt zwei Minuten
+  keinen weiteren Versuch und bricht das Archiv ab (spätestens nach dreieinhalb Minuten). Er liest über `getGeduldigerS3Client` (30 Sekunden Zeitlimit, keine
+  gemeinsame Pause). Der erste Beleg ist vor Antwort und Nachweis gelesen; scheitert er, kommt eine 503
+  ohne Nachweis ([Messwerte](../../reviews/2026-12-31-belegexport-bei-gestoertem-speicher.md)).
 - Belege im Papierkorb und Belege, deren neueste Version die Virenprüfung nicht
   bestanden hat, exportiert der DATEV-Export nicht. `manifest.txt` nennt je
   Gruppe Anzahl und Titel. `from` und `to` sind Kalendertage in Europe/Berlin;
@@ -105,7 +116,7 @@ Folgepunkt aus P-12).
 
 Nachweise: `bulk-download-audit.test.ts` (2.000 Ordnerdokumente in einem
 Ereignis, Doppelauswahl einmal, Einzeldatei), der DATEV-Export-Routentest
-(Reihenfolge, fehlender Beleg, 2.000 Belege ohne Kürzung, kein Nachweis bei
+(Reihenfolge, fehlender Beleg, gestörter Speicher, 2.000 Belege ohne Kürzung, kein Nachweis bei
 413/429) und der Audit-Exporttest (Spalte „Details“).
 
 ## Dateityp je Version
@@ -191,9 +202,12 @@ GwG-Onboarding (anonym per Token, GWG-Bucket), Rechnungs-PDFs
 
 - Magic-Bytes überschreiben den Client-MIME, lehnen unbekannte Formate aber
   nicht ab (Preview-Whitelist mildert).
-- K-06: Direkte Upload-Pfade (Staff-/Portal-Upload, neue Version,
+- Uploads aus dem Portal legt `server/documents/portal-upload.ts` ungeprüft im Bucket `eingang`
+  ab. Der Worker-Job `upload-abschluss` prüft sie auf Viren und legt sie mit Frist am Zielort ab; bis
+  dahin gelten sie als ungeprüft (DOC-UPLOAD-JOURNAL-001).
+- K-06: Direkte Upload-Pfade der Kanzlei (Upload, neue Version,
   Wissensanhang, Umklassifizierung, Fremdrechnung, Erklärungs-PDF,
-  Formular-Upload, Rechercheablage, Rechnungsarchiv) laufen über
+  Rechercheablage, Rechnungsarchiv) laufen über
   `server/documents/journaled-upload.ts`: gemeinsame Vorprüfung vor Scan und
   Write, Speicherabsicht (`storage_orphan.intent`) vor dem PUT, Nachprüfung und
   atomarer Abschluss (`app.settle_storage_intent`) in der Commit-Transaktion.
@@ -207,7 +221,7 @@ GwG-Onboarding (anonym per Token, GWG-Bucket), Rechnungs-PDFs
   Ablauf, Journal, Freigabe, Kompensation und `createDocumentWithVersion`
   liegen gemeinsam für Web und Worker in `@taxtronik/db`
   (`journaled-upload`, `storage-intent`); die Web-Module binden sie nur an
-  Transaktion, Owner-Verbindung, Logger und PUT. Die fibu-Abholung im Worker
+  Transaktion, SYSTEM-Kontext der Kanzlei, Logger und PUT. Die fibu-Abholung im Worker
   nutzt denselben Weg (Logfelder dort mit Fehlerklasse statt Meldung).
   Risiko-Archiv und Engine-Rohergebnisse der Risikoanalyse
   (`server/risk/archive.ts`, `server/risk/raw-store.ts`) journalisieren ebenso

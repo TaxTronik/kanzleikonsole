@@ -134,7 +134,7 @@ export function AdminFieldsForm({ clientId, revision, children }: RevisionFormPr
   const { state, pending: isPending, formProps } = useStammdatenForm(saveAdminFieldsAction);
 
   return (
-    <form {...formProps} autoComplete="off" className="card p-6 mb-6">
+    <form {...formProps} className="card p-6 mb-6">
       <h2 className="text-sm font-medium text-primary mb-4">Verwaltung (frei änderbar)</h2>
       <input type="hidden" name="clientId" value={clientId} />
       <FormRevision revision={revision} result={state} />
@@ -162,7 +162,7 @@ export function ResponsibilitiesForm({ clientId, revision, children }: RevisionF
   const { state, pending: isPending, formProps } = useStammdatenForm(setResponsibilitiesAction);
 
   return (
-    <form {...formProps} autoComplete="off" className="card p-6 mb-6">
+    <form {...formProps} className="card p-6 mb-6">
       <h2 className="text-sm font-medium text-primary mb-1">Zuständigkeit</h2>
       <p className="text-xs text-muted mb-4">
         Berufsträger: verantwortliche/r Steuerberater/in (§ 32 StBerG) — mehrere möglich bei
@@ -230,7 +230,7 @@ export function GwgFieldsForm({ clientId, revision, children }: RevisionFormProp
   const { state, pending: isPending, formProps } = useStammdatenForm(saveGwgFieldsAction);
 
   return (
-    <form {...formProps} autoComplete="off" className="card p-6 mb-6 border-amber-200">
+    <form {...formProps} className="card p-6 mb-6 border-amber-200">
       <input type="hidden" name="clientId" value={clientId} />
       <FormRevision revision={revision} result={state} />
       <FieldErrorsProvider fieldErrors={state?.fieldErrors}>{children}</FieldErrorsProvider>

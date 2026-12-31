@@ -80,8 +80,8 @@ beforeAll(async () => {
     data: {
       documentId,
       versionNo: 1,
-      storageBucket: 'test',
-      storageKey: `${tenantId}/poa/v1.pdf`,
+      storageBucket: 'general',
+      storageKey: `tenants/${tenantId}/none/poa/v1.pdf`,
       sha256: VERSION_SHA256,
       sizeBytes: 123n,
       immutable: false,
@@ -336,7 +336,7 @@ describeWithDatabase('PoA-DB-Invarianten: Versand-Snapshot', () => {
     const poa = await makeDraft();
     await dbAbgewiesen(
       owner.powerOfAttorney.update({ where: { id: poa.id }, data: { status: 'SENT' } }),
-      // kk-tcms-qual: genau diese Regel; „Snapshot|SHA-256“ traf auch die
+      // Genau diese Regel; „Snapshot|SHA-256“ traf auch die
       // nachgelagerten Prüfungen (unvollständiger Snapshot, Hashlänge).
       { sqlState: '23514', meldung: 'PoA-Versand erfordert Snapshot und SHA-256.' },
     );

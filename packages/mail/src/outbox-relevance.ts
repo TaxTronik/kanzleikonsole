@@ -18,8 +18,8 @@
 // angekündigtes Gültigkeitsende, nach seinem Ablauf, mit fremdem Vorgangstyp
 // oder wenn der Empfänger nicht mehr bestätigt zu diesem Mandanten gehört,
 // geht nichts hinaus (MAIL-OUTBOX-001). „Bestätigt“ heißt aktiver
-// Portalzugang nach der gemeinsamen Regel @taxtronik/db/portal-zugang
-// (kk-tcms-fix5, s11 offener Punkt 5), dieselbe wie bei der Einplanung.
+// Portalzugang nach der gemeinsamen Regel @taxtronik/db/portal-zugang,
+// dieselbe wie bei der Einplanung.
 //
 // taxone (F6): Der Hinweis an die Betreuung zu einer neuen Rückfrage der
 // Mandantin prüft ebenfalls fail-closed: nur solange die Rückfrage offen und
@@ -104,7 +104,7 @@ export function mailOutboxSkipVermerk(reason: string): string {
 const SKIP_PRAEFIX = 'Nicht versendet: ';
 
 /**
- * kk-tcms-s11 (MAIL-OUTBOX-001): feste Gründe, aus denen die
+ * MAIL-OUTBOX-001: feste Gründe, aus denen die
  * Aktualitätsprüfung eine Mitteilung des Tax-CMS verwirft (SKIPPED), ohne
  * personenbezogene Angaben. Der Zustell-Worker meldet dem Tax-CMS eine
  * verworfene Mitteilung als unzustellbar und liest den Grund dafür aus dem
@@ -400,7 +400,7 @@ function payloadTo(payload: unknown): string | null {
 }
 
 /**
- * kk-tcms-fix5: Grund eines verworfenen Auftrags je Mangel der gemeinsamen
+ * Grund eines verworfenen Auftrags je Mangel der gemeinsamen
  * Regel „aktiver Portalzugang“ (@taxtronik/db/portal-zugang; Reihenfolge der
  * Prüfung wie dort: Mandant, Kontakt, Adressform, Anmeldung).
  */

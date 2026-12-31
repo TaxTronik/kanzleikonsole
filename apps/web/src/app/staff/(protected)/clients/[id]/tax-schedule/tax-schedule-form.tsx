@@ -49,7 +49,7 @@ export function TaxScheduleForm({
   const byKind = new Map(configs.map((c) => [c.kind, c]));
 
   return (
-    <form {...formProps} className="space-y-3" autoComplete="off">
+    <form {...formProps} className="space-y-3">
       <FormRevision revision={revision} result={state} ownState />
       <input type="hidden" name="clientId" value={clientId} />
       {/* overflow-x-auto statt -hidden: die 7 Spalten sollen auf schmalen

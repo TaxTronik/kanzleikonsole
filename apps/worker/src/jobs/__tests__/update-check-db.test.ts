@@ -31,8 +31,8 @@ vi.mock('../../queues', () => ({ connection: {} }));
 vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
-vi.mock('@taxtronik/db', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@taxtronik/db')>();
+vi.mock('@taxtronik/db/owner-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@taxtronik/db/owner-client')>();
   const { guardOwnerClient } = await import('../../__tests__/app-role-db');
   return {
     ...actual,
@@ -54,7 +54,11 @@ dbSuite('S-01 update-check via the app role', () => {
   const foreignValue = { checkedAt: '2026-01-01T00:00:00.000Z', ok: false, error: 'fremd' };
 
   beforeAll(async () => {
-    owner = (await vi.importActual<typeof import('@taxtronik/db')>('@taxtronik/db')).prismaOwner;
+    owner = (
+      await vi.importActual<typeof import('@taxtronik/db/owner-client')>(
+        '@taxtronik/db/owner-client',
+      )
+    ).prismaOwner;
     expect(await assertAppRoleConnection(prisma)).toBe('taxtronik_app');
     a = await createTenantFixture(owner, 'update-check-a');
     b = await createTenantFixture(owner, 'update-check-b');

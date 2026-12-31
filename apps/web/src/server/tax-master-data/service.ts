@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { TxClient } from '@taxtronik/db';
 import { normalizeTaxNumber, type TaxMasterDraft } from '@/lib/tax-registration';
-import { ActionError } from '@/server/actions/staff-action';
+import { ActionError } from '@/server/actions/action-error';
 import { evidenceService } from '@/server/container';
 import { TaxMasterDataSchema } from './schema';
 

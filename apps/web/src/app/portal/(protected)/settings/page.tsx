@@ -40,7 +40,7 @@ async function PortalSettingsPage() {
       if (!contact) return null;
       const consent = await tx.clientConsent.findFirst({
         where: { clientId: contact.clientId },
-        select: { consents: true, createdAt: true, isRevocation: true, signedByContact: true },
+        select: { consents: true, createdAt: true, signedByContact: true },
         orderBy: { createdAt: 'desc' },
       });
       return { contact, consent };

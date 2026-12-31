@@ -5,7 +5,7 @@
 //
 // `useActionForm` liefert Zustand und Formular-Props, `ActionForm` ist die
 // fertige Komponente darauf (Felder als children, auch aus einer
-// Server-Component). Beide lösen dieselben fünf Aufgaben:
+// Server-Component). Beide lösen dieselben sechs Aufgaben:
 //
 //   - Eingaben bleiben nach einer Fehlermeldung stehen. React 19 setzt nach
 //     `<form action={fn}>` jedes unkontrollierte Feld zurück, auch wenn die
@@ -20,6 +20,12 @@
 //   - Ein Doppelklick sendet nur einmal, auch während einer offenen Rückfrage.
 //   - Das Absenden eines Formulars in einem Portal-Dialog steigt im React-Baum
 //     auf und erreicht sonst das umgebende Formular; es wird hier ignoriert.
+//   - Nach „Zurück“ oder Neuladen gilt der gespeicherte Stand. Ohne
+//     `autoComplete="off"` setzt der Browser frühere Eingaben in die neu geladene
+//     Seite ein: neben die neue Revision und am Zustand des Formulars vorbei. Eine
+//     alte Angabe überschreibt dann eine neuere, eine Bestätigung gilt für einen
+//     Stand, den niemand geprüft hat. Felder mit eigenem `autoComplete` (Anmeldung,
+//     Kennwörter) füllt der Browser weiter aus.
 //
 // `action` bleibt am Formular, damit die Server-Action ohne JavaScript weiter
 // per POST erreichbar ist. `useActionState` direkt zu verwenden verhindert
@@ -231,8 +237,13 @@ export function useActionForm<R extends ActionResult = ActionResult>(
   return {
     state,
     pending,
-    /** Für `<form>`: action (ohne JavaScript), onSubmit, aria-busy. */
-    formProps: { action: dispatch, onSubmit, 'aria-busy': pending || undefined },
+    /** Für `<form>`: action (ohne JavaScript), onSubmit, aria-busy, autoComplete. */
+    formProps: {
+      action: dispatch,
+      onSubmit,
+      'aria-busy': pending || undefined,
+      autoComplete: 'off' as const,
+    },
   };
 }
 
@@ -288,7 +299,7 @@ function SuccessLine({
 
 type ActionFormProps<R extends ActionResult> = Omit<
   ComponentPropsWithoutRef<'form'>,
-  'action' | 'onSubmit' | 'children'
+  'action' | 'onSubmit' | 'children' | 'autoComplete'
 > &
   ActionFormOptions<R> & {
     children?: ReactNode;

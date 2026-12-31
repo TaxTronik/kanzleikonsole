@@ -15,7 +15,7 @@ vi.mock('../../logger', () => ({
 }));
 
 import type { Prisma } from '@prisma/client';
-import { prismaOwner } from '@taxtronik/db';
+import { prismaOwner } from '@taxtronik/db/owner-client';
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { N8N_PING_CHALLENGE, N8N_PING_EVENT } from '@taxtronik/n8n-shared/probe';
 import {

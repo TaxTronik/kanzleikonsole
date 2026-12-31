@@ -1,6 +1,6 @@
 // Fachkatalog: ACCESS-SEARCH-SCOPE-001
-// Review-Befund F-14: Kennzahlen der Steuertermin-Liste per count() mit exakt
-// dem Filter der jeweiligen (seitenweise begrenzten) Liste.
+// Review-Befund F-14: Kennzahlen der Steuertermin-Liste mit exakt dem Filter der
+// jeweiligen (seitenweise begrenzten) Liste.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TxClient } from '@taxtronik/db';
@@ -12,15 +12,20 @@ import {
 } from '../_list-data';
 
 const tx = {
-  taxDeadline: { count: vi.fn(), findMany: vi.fn() },
+  taxDeadline: { groupBy: vi.fn(), findMany: vi.fn() },
 };
 const visible = {
   client: { AND: [{ OR: [{ vertraulich: false }] }, { name: { contains: 'x' } }] },
 };
+const tag = (n: number) => new Date(Date.UTC(2026, 0, n));
+const zeile = (status: string, n: number, anzahl: number) => ({
+  status,
+  dueDate: tag(n),
+  _count: { _all: anzahl },
+});
+const laden = (overdue: number, upcoming: number) =>
+  loadDeadlineListTx(tx as unknown as TxClient, visible, { overdue, upcoming });
 
-function countWhere(index: number) {
-  return tx.taxDeadline.count.mock.calls[index]![0].where;
-}
 function findManyArgs(index: number) {
   return tx.taxDeadline.findMany.mock.calls[index]![0];
 }
@@ -31,22 +36,36 @@ beforeEach(() => {
 });
 
 describe('loadDeadlineListTx', () => {
-  it('zählt Überfällige und Anstehende mit genau dem Filter ihrer Liste', async () => {
-    tx.taxDeadline.count
-      .mockResolvedValueOnce(312)
-      .mockResolvedValueOnce(845)
-      .mockResolvedValueOnce(17);
+  it('zählt Überfällige, Anstehende und Erledigte mit dem Filter ihrer Liste', async () => {
+    tx.taxDeadline.groupBy.mockResolvedValue([
+      zeile('DONE', 1, 17),
+      zeile('OVERDUE', 2, 300),
+      zeile('OVERDUE', 3, 12),
+      zeile('PLANNED', 3, 800),
+      zeile('SUBMITTED', 3, 40),
+      zeile('IN_PROGRESS', 4, 5),
+    ]);
 
-    const result = await loadDeadlineListTx(tx as unknown as TxClient, visible, {
-      overdue: 1,
-      upcoming: 1,
+    const result = await laden(1, 1);
+
+    const { by, where } = tx.taxDeadline.groupBy.mock.calls[0]![0];
+    expect(by).toEqual(['status', 'dueDate']);
+    expect(where).toEqual({
+      AND: [
+        visible,
+        {
+          OR: [
+            { status: { in: ['OVERDUE', ...UPCOMING_STATUSES] } },
+            { status: 'DONE', completedAt: { not: null } },
+          ],
+        },
+      ],
     });
-
-    expect(countWhere(0)).toEqual({ ...visible, status: 'OVERDUE' });
-    expect(countWhere(1)).toEqual({ ...visible, status: { in: [...UPCOMING_STATUSES] } });
-    expect(countWhere(2)).toEqual({ ...visible, status: 'DONE', completedAt: { not: null } });
-    expect(findManyArgs(0).where).toEqual(countWhere(0));
-    expect(findManyArgs(1).where).toEqual(countWhere(1));
+    expect(findManyArgs(0).where).toMatchObject({ ...visible, status: 'OVERDUE' });
+    expect(findManyArgs(1).where).toMatchObject({
+      ...visible,
+      status: { in: [...UPCOMING_STATUSES] },
+    });
     expect(result).toMatchObject({
       overdueCount: 312,
       upcomingCount: 845,
@@ -56,18 +75,30 @@ describe('loadDeadlineListTx', () => {
   });
 
   it('bleibt bei den bisherigen Kappungen als Seitengröße und sortiert stabil', async () => {
-    tx.taxDeadline.count.mockResolvedValue(1000);
+    tx.taxDeadline.groupBy.mockResolvedValue([
+      zeile('OVERDUE', 1, 150),
+      zeile('OVERDUE', 2, 90),
+      zeile('OVERDUE', 3, 760),
+      zeile('PLANNED', 5, 100),
+      zeile('REMINDED', 5, 100),
+      zeile('PLANNED', 6, 199),
+      zeile('PLANNED', 7, 601),
+    ]);
 
-    await loadDeadlineListTx(tx as unknown as TxClient, visible, { overdue: 3, upcoming: 2 });
+    await laden(3, 2);
 
+    // Zeile 201 liegt am zweiten Tag (151 bis 240), Zeile 300 am dritten.
     expect(findManyArgs(0)).toMatchObject({
-      skip: 2 * OVERDUE_PAGE_SIZE,
+      where: { dueDate: { gte: tag(2), lte: tag(3) } },
+      skip: 50,
       take: OVERDUE_PAGE_SIZE,
       orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
       include: { client: { select: { id: true, name: true } } },
     });
+    // Tag 5 zählt beide Status; die zweite Seite beginnt genau mit Tag 6.
     expect(findManyArgs(1)).toMatchObject({
-      skip: UPCOMING_PAGE_SIZE,
+      where: { dueDate: { gte: tag(6), lte: tag(7) } },
+      skip: 0,
       take: UPCOMING_PAGE_SIZE,
       orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
     });
@@ -76,18 +107,16 @@ describe('loadDeadlineListTx', () => {
   });
 
   it('klemmt Seiten jenseits des Endes an die letzte vorhandene Seite', async () => {
-    tx.taxDeadline.count
-      .mockResolvedValueOnce(101)
-      .mockResolvedValueOnce(0)
-      .mockResolvedValueOnce(0);
+    tx.taxDeadline.groupBy.mockResolvedValue([zeile('OVERDUE', 1, 101)]);
 
-    const result = await loadDeadlineListTx(tx as unknown as TxClient, visible, {
-      overdue: 99,
-      upcoming: 7,
-    });
+    const result = await laden(99, 7);
 
     expect(result.pages).toEqual({ overdue: 2, upcoming: 1 });
-    expect(findManyArgs(0).skip).toBe(OVERDUE_PAGE_SIZE);
-    expect(findManyArgs(1).skip).toBe(0);
+    expect(tx.taxDeadline.findMany).toHaveBeenCalledTimes(1);
+    expect(findManyArgs(0)).toMatchObject({
+      where: { dueDate: { gte: tag(1), lte: tag(1) } },
+      skip: OVERDUE_PAGE_SIZE,
+    });
+    expect(result.upcoming).toEqual([]);
   });
 });

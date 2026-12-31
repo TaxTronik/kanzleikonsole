@@ -19,7 +19,7 @@ export function PrivacyConfigForm({
   } = useActionForm(savePrivacyConfigAction, { afterSuccess: 'keep' });
 
   return (
-    <form {...formProps} className="card p-6 space-y-4" autoComplete="off">
+    <form {...formProps} className="card p-6 space-y-4">
       <FormRevision revision={revision} result={state} />
       <div>
         <label className="label-sm" htmlFor="privacy-responsible-body">

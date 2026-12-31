@@ -1,0 +1,14 @@
+id: FK-EXC-20261231-911
+date: '2026-12-31'
+paths:
+  - scripts/ops/backup.sh
+rule_ids:
+  - BACKUP-DRILL-INTEGRITY-001
+reason: >-
+  backup-full prüft das Programm age, den Empfänger und beide Manifest-Schlüssel, bevor es Dienste
+  anhält; bisher scheiterte es daran erst nach Dumps und Snapshots. Inhalt, Verschlüsselung,
+  Signatur und Prüfung der Sicherung bleiben unverändert. Den Ablauf prüft
+  scripts/tests/ops-lib.test.sh. Keine fachliche Freigabe.
+tests:
+  - scripts/tests/backup-rechte-compose.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

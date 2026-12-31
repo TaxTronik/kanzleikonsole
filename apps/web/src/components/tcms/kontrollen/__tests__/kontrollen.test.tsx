@@ -55,6 +55,8 @@ describe('ZustaendigkeitFormular', () => {
       />,
     );
     const form = screen.getByRole('form', { name: 'Zuständigkeiten ändern' });
+    // Nach „Zurück“ setzt der Browser keine alte Auswahl neben den neuen Stand (33-zurueck.spec.ts).
+    expect(form.getAttribute('autocomplete')).toBe('off');
     const gegen = within(form).getByRole('combobox', {
       name: /Gegenzeichnung/,
     }) as HTMLSelectElement;

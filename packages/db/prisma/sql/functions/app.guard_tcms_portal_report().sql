@@ -4,11 +4,11 @@ CREATE OR REPLACE FUNCTION app.guard_tcms_portal_report()
  SET search_path TO 'pg_catalog', 'public', 'app', 'pg_temp'
 AS $function$
 BEGIN
-  -- TCMS-NACHWEIS-001 (kk-tcms-s10nach): Meldevorgang einer Ereignismeldung
+  -- TCMS-NACHWEIS-001: Meldevorgang einer Ereignismeldung
   -- aus dem Portal mit Idempotenzschlüssel (TCMS s10). Eine Zeile entsteht vor
   -- dem Ablegen der Anlagen (noch nicht gesendet); unmittelbar vor dem ersten
   -- Senden kommen Sendezeitpunkt und der verschlüsselte Inhalt dazu (CHECK:
-  -- beides oder keines, nur im Format der Secret-Box). Kontakt, Mandant,
+  -- beides oder keines, nur im Format v3 der Secret-Box). Kontakt, Mandant,
   -- Schlüssel und Anlage sind unveränderlich, der Sendezeitpunkt wird genau
   -- einmal gesetzt. Gelöscht wird die Zeile nach der Klärung (angenommen,
   -- eindeutig abgelehnt) bzw. nach Ablauf des Wiederholungsfensters.
@@ -42,30 +42,12 @@ BEGIN
     RAISE EXCEPTION 'tcms_portal_report: der Sendezeitpunkt wird nur einmal gesetzt'
       USING ERRCODE = 'check_violation';
   END IF;
-  -- kk-tcms-fix4 (Härtung): Der gespeicherte Inhalt ändert sich nur mit dem
-  -- ersten Senden (sent_at wird im selben Statement gesetzt) oder durch den
-  -- Re-Wrap der Secret-Box (`pnpm secret-box:rewrap`, secret-box-rewrap.ts):
-  -- nur payload_enc neu verschlüsselt, die Zeile gesendet, alles andere
-  -- unverändert, über DATABASE_URL (Superuser `taxtronik` laut
-  -- secret-rotation.md bzw. Owner-Verbindung). Der Re-Wrap liest alle Tenants
-  -- dieser Tabelle mit FORCE RLS und braucht dafür BYPASSRLS; die App-Rolle
-  -- (RLS) ändert einen gespeicherten Inhalt deshalb nie.
+  -- Der gespeicherte Inhalt ändert sich nur mit dem ersten Senden (sent_at wird
+  -- im selben Statement gesetzt), auch nicht durch eine Rolle mit BYPASSRLS: Ihn
+  -- schreibt und liest allein der Portalprozess mit seinem eigenen Schlüssel.
   IF NEW.payload_enc IS DISTINCT FROM OLD.payload_enc
-     AND NOT (OLD.sent_at IS NULL AND NEW.sent_at IS NOT NULL)
-     AND NOT (
-       OLD.sent_at IS NOT NULL
-       AND OLD.payload_enc IS NOT NULL
-       AND NEW.payload_enc IS NOT NULL
-       AND app.festschreibung_abweichungen(
-             to_jsonb(OLD), to_jsonb(NEW), ARRAY['payload_enc']) = '{}'
-       AND EXISTS (
-         SELECT 1
-           FROM pg_catalog.pg_roles r
-          WHERE r.rolname = current_user
-            AND (r.rolsuper OR r.rolbypassrls)
-       )
-     ) THEN
-    RAISE EXCEPTION 'tcms_portal_report: der Inhalt ändert sich nur mit dem ersten Senden oder durch den Re-Wrap'
+     AND NOT (OLD.sent_at IS NULL AND NEW.sent_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'tcms_portal_report: der Inhalt ändert sich nur mit dem ersten Senden'
       USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;

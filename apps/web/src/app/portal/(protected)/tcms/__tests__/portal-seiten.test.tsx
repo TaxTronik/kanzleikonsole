@@ -22,7 +22,7 @@ const h = vi.hoisted(() => ({
   /** Dokumente der eigenen Ablage (Dateinamen der Anlagen, RT3B-K-04). */
   dokumente: vi.fn(),
   upload: true,
-  /** Eigene Meldevorgänge mit offenem Ausgang (kk-tcms-s10nach). */
+  /** Eigene Meldevorgänge mit offenem Ausgang. */
   offen: vi.fn(),
   klaeren: vi.fn(),
 }));
@@ -50,7 +50,7 @@ vi.mock('next/navigation', () => ({
   },
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
 }));
-vi.mock('@/server/tcms/seite', () => ({
+vi.mock('@/server/tcms/portal-seite', () => ({
   tcmsPortalSeite: h.seite,
   tcmsLesen: h.lesen,
   tcmsNamenLesen: h.namen,
@@ -119,9 +119,30 @@ function seiteFuer(contactId: string) {
     session: { user: { tenantId: DEMO.tenant, contactId, clientId: DEMO.talwind } },
     akteur: {},
     mandantId: DEMO.talwind,
-    mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH', datevNo: null },
+    mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH' },
   };
 }
+
+/** Eigene Ablage zu den Nachweisen des Dienstes; ohne Angabe geprüft und unverändert. */
+const ablage = (
+  nachweise: ReturnType<typeof tcmsFixtures.portalAufgabeK23Murat>['nachweise'],
+  titel: (n: (typeof nachweise)[number]) => string = (n) => n.dateiname.replace(/\.\w+$/, ''),
+  scanStatus = 'CLEAN',
+) =>
+  nachweise.map((n) => ({
+    id: n.dokumentId.toLowerCase(),
+    title: titel(n),
+    mimeType: n.mime,
+    versions: [
+      {
+        mimeType: n.mime,
+        sha256: Buffer.from(n.sha256, 'hex'),
+        sizeBytes: BigInt(n.groesse),
+        scanStatus,
+        scanCompletedAt: scanStatus === 'CLEAN' ? new Date('2026-10-01T08:00:00Z') : null,
+      },
+    ],
+  }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -155,6 +176,7 @@ describe('Kontrollaufgabe im Portal', () => {
 
   beforeEach(() => {
     aufgabe = tcmsFixtures.portalAufgabeK23Murat();
+    h.dokumente.mockResolvedValue(ablage(aufgabe.nachweise));
     h.seite.mockResolvedValue(seiteFuer(DEMO.murat));
   });
 
@@ -165,7 +187,7 @@ describe('Kontrollaufgabe im Portal', () => {
       expect.objectContaining({ name: 'portalAufgabeLesen' }),
       { params: { durchfuehrungId: AUFGABE }, query: {} },
     );
-    // Jeder Mangel des Dienstes steht in <bdi> (kk-tcms-qual): Abgleich auf den Absatz.
+    // Jeder Mangel des Dienstes steht in <bdi>: Abgleich auf den Absatz.
     const offen = `Noch offen: ${aufgabe.pruefung.maengel.join(' · ')}`;
     expect(
       screen.getByText((_, e) => e?.tagName === 'P' && !!e.textContent?.startsWith(offen)),
@@ -180,6 +202,14 @@ describe('Kontrollaufgabe im Portal', () => {
     }
     expect(screen.getByLabelText('Dateien auswählen')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: /Entfernen/ })).toHaveLength(2);
+  });
+
+  it('bietet eine Anlage erst nach der Virenprüfung zum Abruf an', async () => {
+    h.dokumente.mockResolvedValue(ablage(aufgabe.nachweise, undefined, 'PENDING'));
+    await seite();
+    const anlagen = within(screen.getByRole('region', { name: 'Anlagen' }));
+    expect(anlagen.queryAllByRole('link')).toEqual([]);
+    expect(anlagen.getAllByText('Virenprüfung läuft')).toHaveLength(aufgabe.nachweise.length);
   });
 
   it('Entwurf speichern lässt begonnene Anlagen samt Hinweis und den Fokus stehen', async () => {
@@ -216,14 +246,8 @@ describe('Kontrollaufgabe im Portal', () => {
     const [eins, zwei] = aufgabe.nachweise;
     eins!.dateiname = 'Rechnung\u202efdp.exe';
     zwei!.dateiname = 'Liste\u2066/../\u2069x.csv';
-    h.dokumente.mockResolvedValue([
-      {
-        id: eins!.dokumentId.toLowerCase(),
-        title: 'Kassenbericht Oktober',
-        mimeType: 'application/pdf',
-        versions: [],
-      },
-    ]);
+    eins!.mime = 'application/pdf';
+    h.dokumente.mockResolvedValue(ablage([eins!], () => 'Kassenbericht Oktober'));
     await seite();
     // Nur freigegebene Dokumente des Sitzungsmandanten (wie die Auslieferung im Portal).
     expect(h.dokumente).toHaveBeenCalledWith(
@@ -241,7 +265,9 @@ describe('Kontrollaufgabe im Portal', () => {
       screen.getAllByRole('link', { name: /Kassenbericht Oktober\.pdf/ })[0]!.getAttribute('href'),
     ).toBe(`/api/portal/tcms/aufgaben/${AUFGABE}/anlagen/${eins!.id}`);
     expect(html).not.toContain('fdp.exe');
-    expect(screen.getAllByRole('link', { name: /Liste_\.\._x\.csv/ }).length).toBeGreaterThan(0);
+    // Ohne Dokument in der eigenen Ablage gibt es nichts abzurufen.
+    expect(screen.getAllByText('Liste_.._x.csv').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('link', { name: /Liste_/ })).toBeNull();
   });
 
   it('Kennzahlen laut Dienst (TCMS s7): Differenz und Lage statt „wird berechnet“', async () => {
@@ -402,7 +428,7 @@ describe('Ereignis melden', () => {
     expect(await hinweis(20)).toEqual({ hinweis: true, zahl: false });
   });
 
-  it('Idempotenzschlüssel je Formular als verstecktes Feld (kk-tcms-s10nach)', async () => {
+  it('Idempotenzschlüssel je Formular als verstecktes Feld', async () => {
     lesen();
     await renderServer(PortalEreignisPage({ searchParams: Promise.resolve({}) }));
     const form = screen.getByRole('form', { name: 'Ereignis melden' }) as HTMLFormElement;
@@ -601,7 +627,7 @@ describe('FreigabeCodeFormular', () => {
   });
 });
 
-// kk-tcms-qual (s9-Rest): Texte des Dienstes im Portal (Aufgabe, Anlagen,
+// Texte des Dienstes im Portal (Aufgabe, Anlagen,
 // Meldungen, Freigaben samt vorgelegter Beschreibung) bleiben isoliert.
 describe('Portal – Richtungsisolation', () => {
   it('Kontrollaufgabe mit Anlagen', async () => {
@@ -614,6 +640,7 @@ describe('Portal – Richtungsisolation', () => {
       ),
       requestId: 'r',
     });
+    h.dokumente.mockResolvedValue(ablage(tcmsFixtures.portalAufgabeK23Murat().nachweise));
     const { container } = await renderServer(
       PortalKontrollaufgabePage({
         params: Promise.resolve({ id: AUFGABE }),

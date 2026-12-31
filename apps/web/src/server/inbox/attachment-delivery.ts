@@ -125,7 +125,9 @@ async function loadPortalAttachment(
           messageId: { not: null },
           scanStatus: 'CLEAN',
           decision: { in: ['PENDING_REVIEW', 'ACCEPTED'] },
-          batch: { status: 'CONSUMED' },
+          // Dass der Upload abgesendet ist, verlangt schon die Policy der Anlage. Ein
+          // Filter über `batch` träfe nur eigene Uploads: Den Upload eines Kollegen
+          // sieht der Kontakt nicht, dessen Anlage im gemeinsamen Verlauf schon.
         },
         select: ATTACHMENT_SELECT,
       });

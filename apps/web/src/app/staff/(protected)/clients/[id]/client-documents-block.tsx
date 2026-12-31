@@ -59,14 +59,28 @@ export async function ClientDocumentsBlock({
           Dokumente
         </h2>
         {data.hasDatevDocuments && (
-          <a
-            href={`/api/staff/clients/${client.id}/datev-belege-export`}
-            className="btn-secondary text-xs"
-            title="Alle GoBD-Belege als ZIP mit Begleitliste"
+          // Eigener Tab: Lehnt der Export ab, steht dort der Grund, und die Akte bleibt offen.
+          <form
+            action={`/api/staff/clients/${client.id}/datev-belege-export`}
+            target="_blank"
+            className="flex flex-wrap items-center justify-end gap-2 text-xs text-muted"
           >
-            <Archive className="h-4 w-4" />
-            DATEV-Belege (ZIP)
-          </a>
+            <label className="flex items-center gap-1">
+              Abgelegt von
+              <input className="input w-auto text-xs" type="date" name="from" />
+            </label>
+            <label className="flex items-center gap-1">
+              bis
+              <input className="input w-auto text-xs" type="date" name="to" />
+            </label>
+            <button
+              className="btn-secondary text-xs"
+              title="GoBD-Belege als ZIP mit Begleitliste, ohne Angabe alle"
+            >
+              <Archive className="h-4 w-4" />
+              DATEV-Belege (ZIP)
+            </button>
+          </form>
         )}
       </div>
 

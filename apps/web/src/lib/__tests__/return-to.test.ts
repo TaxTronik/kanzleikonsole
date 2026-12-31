@@ -45,6 +45,10 @@ describe.each([
     ['Schnittstelle über Punktsegmente', '/%s/../api/auth/signout'],
     ['Punktsegmente vor fremdem Host', '/%s/..//evil.example.de'],
     ['kodierte Punktsegmente', '/%s/%2e%2e//evil.example.de'],
+    ['doppelt kodierte Punktsegmente', `/%s/%252e%252e/${other}/settings`],
+    ['kodierter Schrägstrich', '/%s/%2F%2Fevil.example.de'],
+    ['kodierter Rückstrich', '/%s/..%5c..%5cevil.example.de'],
+    ['Rückstrich in der Abfrage', '/%s/x?y=\\evil.example.de'],
     ['Zeilenumbruch in den Punktsegmenten', '/%s/.\n.//evil.example.de'],
   ])('Angriff %s: Dashboard', (_case, pattern) => {
     expect(safeReturnTo(surface, pattern.replace('%s', surface))).toBe(fallback);

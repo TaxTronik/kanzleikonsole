@@ -24,8 +24,10 @@ vi.mock('@/server/container', async () => {
   return { evidenceService: new EvidenceService(new LocalTimestampAdapter()) };
 });
 
-import { prisma, prismaOwner as owner, withTenantContext } from '@taxtronik/db';
+import { prisma, withTenantContext } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
+import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { deleteFolderAction } from '../folder-actions';
 
 const VERBORGEN = [
@@ -100,7 +102,7 @@ dbSuite('Ordner mit verborgenen Dokumenten löschen', () => {
         documentId: id,
         versionNo: 1,
         storageBucket: 'general',
-        storageKey: `tenants/${f.tenantId}/${id}`,
+        storageKey: `tenants/${f.tenantId}/none/${id}`,
         sha256,
         sizeBytes: 1n,
         immutable: false,
@@ -248,5 +250,32 @@ dbSuite('Ordner mit verborgenen Dokumenten löschen', () => {
     const fremd = await folder('Kind', await folder('Eltern', null, clientId), clientId);
     await owner.documentFolder.deleteMany({ where: { clientId } });
     expect(await owner.documentFolder.count({ where: { id: fremd } })).toBe(0);
+  });
+
+  it('hat keinen Unterordner eines anderen Bereichs, den das Löschen mitnähme', async () => {
+    const { clientId: anderer } = await createInboxClient(
+      owner,
+      f.tenantId,
+      f.adminId,
+      'Beispiel GmbH',
+    );
+    const eltern = await folder('Eltern');
+    const kind = await folder('Kind', null, anderer);
+    // Fehlender und fremder übergeordneter Ordner klingen gleich.
+    const keiner = {
+      sqlState: '23514',
+      meldung: 'document_folder: kein übergeordneter Ordner in diesem Bereich',
+    };
+    await dbAbgewiesen(folder('Kind', eltern, anderer), keiner);
+    await dbAbgewiesen(folder('Kind', randomUUID(), anderer), keiner);
+    const aendern = (data: { parentId?: string; clientId?: string | null }) =>
+      owner.documentFolder.update({ where: { id: kind }, data });
+    await dbAbgewiesen(aendern({ parentId: eltern }), keiner);
+    for (const clientId of [f.clientId, null]) {
+      await dbAbgewiesen(aendern({ clientId }), {
+        sqlState: '23514',
+        meldung: 'document_folder: Ein Ordner wechselt seinen Bereich nicht',
+      });
+    }
   });
 });

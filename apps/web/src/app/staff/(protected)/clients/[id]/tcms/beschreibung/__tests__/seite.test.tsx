@@ -7,7 +7,7 @@
 // bieten keine Bearbeitung an; lebende Bausteine zeigen Namen der
 // kanzleikonsole; Aktionen je Status, Vier-Augen-Hinweis, Empfänger der
 // Freigabe nur gesetzliche Vertretungen dieses Mandanten; ohne aktiven
-// Portalzugang nicht wählbar, mit Hinweis (kk-tcms-s11).
+// Portalzugang nicht wählbar, mit Hinweis.
 // Fachkatalog: TCMS-DIENST-001, TCMS-AKTEUR-001
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -67,7 +67,7 @@ const SEITE = {
   session: { user: { tenantId: DEMO.tenant, staffId: DEMO.anna, roles: ['EMPLOYEE'] } },
   akteur: {},
   mandantId: DEMO.talwind,
-  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH', datevNo: null },
+  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH' },
   basis: BASIS,
 };
 const NAMEN: Record<string, string> = {
@@ -372,7 +372,7 @@ describe('CMS-Beschreibung', () => {
     expect((dialog.querySelector('input[name="versionId"]') as HTMLInputElement).value).toBe(V13);
   });
 
-  it('kk-tcms-s11: gesetzliche Vertretung ohne Portalzugang nicht wählbar, mit Hinweis', async () => {
+  it('gesetzliche Vertretung ohne Portalzugang nicht wählbar, mit Hinweis', async () => {
     const { b, kontext } = daten();
     Object.assign(b.versionen.at(-1)!, {
       status: 'KANZLEI_REVIEW',
@@ -407,7 +407,7 @@ describe('CMS-Beschreibung', () => {
     expect(auswahl.value).toBe(DEMO.jana);
   });
 
-  it('kk-tcms-s11: ohne Portalzugang aller gesetzlichen Vertretungen ist „Freigabe anfordern“ gesperrt', async () => {
+  it('ohne Portalzugang aller gesetzlichen Vertretungen ist „Freigabe anfordern“ gesperrt', async () => {
     const { b } = daten();
     Object.assign(b.versionen.at(-1)!, {
       status: 'KANZLEI_REVIEW',
@@ -514,7 +514,7 @@ describe('CMS-Beschreibung', () => {
   });
 });
 
-// kk-tcms-qual (s9-Rest): Texte der Beschreibung (Abschnitte, Bausteine,
+// Texte der Beschreibung (Abschnitte, Bausteine,
 // eingefrorene Namen, Versionen) mit Richtungsmarken bleiben isoliert.
 describe('CMS-Beschreibung – Richtungsisolation', () => {
   function markierteDaten() {

@@ -17,6 +17,7 @@ export const {
   Konflikt: FibuKonflikt,
   Ungueltig: FibuUngueltig,
   NichtAuthentifiziert: FibuNichtAuthentifiziert,
+  NichtZugelassen: FibuNichtZugelassen,
   NichtVerfuegbar: FibuNichtVerfuegbar,
   ProtokollFehler: FibuProtokollFehler,
 } = FIBU_FEHLER;
@@ -26,5 +27,6 @@ export type FibuNichtBerechtigt = InstanceType<typeof FibuNichtBerechtigt>;
 export type FibuKonflikt = InstanceType<typeof FibuKonflikt>;
 export type FibuUngueltig = InstanceType<typeof FibuUngueltig>;
 export type FibuNichtAuthentifiziert = InstanceType<typeof FibuNichtAuthentifiziert>;
+export type FibuNichtZugelassen = InstanceType<typeof FibuNichtZugelassen>;
 export type FibuNichtVerfuegbar = InstanceType<typeof FibuNichtVerfuegbar>;
 export type FibuProtokollFehler = InstanceType<typeof FibuProtokollFehler>;

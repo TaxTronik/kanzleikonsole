@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF external_version_id, source_version_id ON public.client_assistance_revision FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('external_version_id', 'document_version', 'source_version_id', 'document_version');

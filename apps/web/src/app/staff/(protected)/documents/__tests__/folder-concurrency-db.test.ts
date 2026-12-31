@@ -34,7 +34,8 @@ vi.mock('@/server/container', async () => {
   return { evidenceService: { record } };
 });
 
-import { prisma, prismaOwner as owner, withTenantContext, type TxClient } from '@taxtronik/db';
+import { prisma, withTenantContext, type TxClient } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { sitzung, wartetAufSperre } from '@taxtronik/db/testing/sperren';
 import { lockUploadFolderTx } from '@/server/documents/folder-lock';
 import { ensureGwgPersonFolderTx } from '@/server/gwg/document-folders';
@@ -87,7 +88,7 @@ dbSuite('Gleichzeitige Änderungen am Ordnerbaum', () => {
       create: {
         versionNo: 1,
         storageBucket: 'general',
-        storageKey: `tenants/${f.tenantId}/${randomUUID()}`,
+        storageKey: `tenants/${f.tenantId}/none/${randomUUID()}`,
         sha256: createHash('sha256').update('x').digest(),
         sizeBytes: 1n,
         scanStatus: 'CLEAN' as const,

@@ -1,13 +1,13 @@
 // =============================================================================
-// kk-tcms-fix4 (RT3C-K-01 und zweites Fenster derselben Klasse): Wettläufe der
-// idempotenten Portal-Meldung gegen echtes PostgreSQL (App-Rolle unter RLS,
+// RT3C-K-01 und zweites Fenster derselben Klasse: Wettläufe der
+// idempotenten Portal-Meldung gegen echtes PostgreSQL (App- und Portalrolle unter RLS,
 // Tenant-Kontext des Kontakts). Taktgeber sind Zeilensperren einer gehaltenen
 // Owner-Transaktion (wie im Angriffstest redteam-meldevorgang-db): Wer an der
 // Sperre wartet, steht in der Warteschlange der Zeile (Tupelsperre in
 // pg_locks), die Reihenfolge der Wartenden ist die der Ankunft. Wo kein
 // Datenbankzugriff zu takten ist (Dienstaufruf, Ablage), hält ein Tor.
 //
-// Schutzbedingungen (jede durch eine Mutation belegt, Bericht kk-tcms-fix4):
+// Schutzbedingungen (jede durch eine Mutation belegt):
 //   S1  Klärung beansprucht „nie gesendet“ nur mit `sent_at IS NULL` in der
 //       Bedingung (ein inzwischen gesendeter Vorgang bleibt unberührt).
 //   S2  Als gesendet markiert nur der Besitzer der Lease (Token): nach fremder
@@ -28,6 +28,7 @@
 //     src/server/tcms/__tests__/meldevorgang-wettlauf-db.test.ts
 // Fachkatalog: TCMS-NACHWEIS-001
 // =============================================================================
+import '@taxtronik/db/testing/portalprozess';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
@@ -54,7 +55,6 @@ vi.mock('@/server/tcms/portal/anlagen', () => ({
 }));
 
 import { withTenantContext } from '@taxtronik/db/tenant-context';
-import { encryptSecret, SECRET_SLOTS, secretSlotContext } from '@/server/crypto/secret-box';
 import { meldungsAnlageVerknuepfenTx } from '../durchfuehrung/verweis';
 import { meldungErfassen } from '../portal/meldung';
 import {
@@ -62,6 +62,7 @@ import {
   meldevorgangBeanspruchen,
   offeneMeldungenKlaeren,
 } from '../portal/meldevorgang';
+import { inhaltVerschluesseln } from '../portal/meldungsinhalt';
 
 const INHALT = {
   typ: 'T-01',
@@ -271,12 +272,9 @@ dbSuite('Meldevorgang: Wettläufe und Lease-Besitz (RT3C-K-01)', () => {
       (tx) => tx.$queryRaw`SELECT 1 FROM tcms_portal_report WHERE id = ${id}::uuid FOR UPDATE`,
     );
 
-  /** Gültiger Secret-Box-Inhalt der Zeile (wie `meldevorgangGesendet` ihn speichert). */
+  /** Gültiger verschlüsselter Inhalt der Zeile (wie `meldevorgangGesendet` ihn speichert). */
   const inhaltFuer = (id: string) =>
-    encryptSecret(
-      JSON.stringify({ ...INHALT, anlagen: [] }),
-      secretSlotContext(SECRET_SLOTS.tcmsPortalReportPayload, { tenantId, rowId: id }),
-    );
+    inhaltVerschluesseln(tenantId, id, JSON.stringify({ ...INHALT, anlagen: [] }));
 
   /** Senden einer Altinstanz ohne Lease-Besitz (nur `sent_at IS NULL`), unter der gehaltenen Sperre. */
   const fremdGesendet = (id: string) =>
@@ -296,7 +294,7 @@ dbSuite('Meldevorgang: Wettläufe und Lease-Besitz (RT3C-K-01)', () => {
   }
 
   beforeAll(async () => {
-    ({ prismaOwner: owner } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({
         data: { slug: `tcms-wettlauf-${randomUUID()}`, name: 'TCMS Wettlauf' },

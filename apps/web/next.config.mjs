@@ -135,8 +135,8 @@ const nextConfig = {
   // real module.
   serverExternalPackages: ['pdfkit', 'bcryptjs'],
 
-  // Die App nutzt next/image nicht. Ohne diese Zeile nähme /_next/image trotzdem
-  // Anfragen an und gäbe Bilder an sharp/libvips weiter. Next nimmt sharp auch
+  // Die App nutzt next/image nicht; /_next/image beantwortet der Proxy mit 404
+  // (src/lib/prozess-routen.ts). Next nimmt sharp auch
   // dann in den Server-Trace auf; outputFileTracingExcludes lässt es weg.
   images: { unoptimized: true },
 
@@ -207,9 +207,12 @@ const nextConfig = {
       // `no-referrer` verhindert, dass der Token via Referer-Header an
       // externe Origins leakt (z. B. wenn der User auf einen externen Link
       // klickt oder die Page externe Ressourcen lädt).
+      // Der Anmeldelink nennt statt nichts seinen Host, nie Pfad oder Query: Sein
+      // Formular sendet der Browser auch ohne Skripte, unter `no-referrer` mit
+      // `Origin: null`, und das weist Next ab.
       {
         source: '/portal/login/verify/:path*',
-        headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }],
+        headers: [{ key: 'Referrer-Policy', value: 'strict-origin' }],
       },
       {
         source: '/poa/sign/:path*',

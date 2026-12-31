@@ -106,11 +106,7 @@ describe('Filter mit Auswahl und Häkchen nach „Zurücksetzen“', () => {
 
   it('Audit-Protokoll', () => {
     const formular = (sp: Record<string, string>) => (
-      <AuditFilters
-        sp={sp}
-        filters={parseAuditPageQuery(sp)}
-        resourceTypeRows={[{ resourceType: 'client' }]}
-      />
+      <AuditFilters sp={sp} filters={parseAuditPageQuery(sp)} />
     );
     const alt = { category: '', sort: 'oldest', actorType: 'STAFF', resourceType: 'client' };
     const { container, rerender } = render(formular(alt));

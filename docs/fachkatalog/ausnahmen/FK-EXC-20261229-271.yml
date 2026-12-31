@@ -1,0 +1,22 @@
+id: FK-EXC-20261229-271
+date: '2026-12-29'
+paths:
+  - apps/web/src/server/dsgvo/client-data-register.ts
+  - apps/web/src/server/poa/__tests__/signaturprobe.ts
+  - packages/db/prisma/rollback/20261229100100_mandantengrenze_akte.sql
+rule_ids:
+  - ACCESS-CLIENT-MODE-001
+  - DSGVO-MANDATE-ANONYMIZATION-001
+  - POA-SIGNING-CONFIRMATION-001
+reason: >-
+  Das Register der Mandantendaten nennt die neue Tabelle poa_signing_code als technisch: Sie hängt
+  an der Vollmacht und enthält nur Kennungen, Prüfsummen, Zeitpunkte und Zähler, keine Angaben
+  einer Person. Anonymisierung und Löschung eines Mandanten ändern sich nicht. Die zweite Datei
+  enthält gemeinsame Fixtures der Tests zum Signaturlink. Die Rücknahme der Policies zur Akte
+  verträgt, dass der Kontakt keine Policies an der Vollmacht mehr hat; ihr Ergebnis bleibt gleich.
+  Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/dsgvo/__tests__/client-data-register-db.test.ts
+  - apps/web/src/server/poa/__tests__/signing-link-db.test.ts
+  - packages/db/src/__tests__/mandantengrenze-ruecknahme.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

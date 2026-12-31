@@ -1,11 +1,10 @@
 import 'server-only';
 
 // =============================================================================
-// n8n-Ereignis `document.uploaded` für Dokumente, die im Tax-CMS-Kontext
-// abgelegt werden (kk-tcms-s11 Punkt 5): Nachweise einer Durchführung (Kanzlei
-// und Kontrollaufgabe im Portal, Quelle `tcms-nachweis`) und Anlagen einer
-// Ereignismeldung im Portal (Quelle `tcms-meldung`). Sie lösen dasselbe
-// Ereignis aus wie jeder andere Upload – mit denselben Schlüsseln wie die
+// n8n-Ereignis `document.uploaded` für Nachweise, die die Kanzlei an einer
+// Durchführung ablegt (Quelle `tcms-nachweis`). Uploads
+// aus dem Portal meldet server/n8n/portal-events.ts. Es ist dasselbe
+// Ereignis wie bei jedem anderen Upload – mit denselben Schlüsseln wie die
 // Upload-Routen (`tenantId`, `documentId`, `clientId`, `classification`,
 // `isGobd`) und der Quelle. Nie im Ereignis: Titel bzw. Dateiname, Inhalt,
 // IDs oder Texte des Tax-CMS (Durchführung, Ereignis, Meldung).
@@ -19,14 +18,11 @@ import 'server-only';
 import { isGobdClassification } from '@taxtronik/storage';
 import { emitN8nEvent } from '@/server/n8n/emit';
 
-export type TcmsUploadQuelle = 'tcms-nachweis' | 'tcms-meldung';
-
 export async function tcmsDokumentHochgeladen(a: {
   tenantId: string;
   mandantId: string;
   dokumentId: string;
   classification: string;
-  quelle: TcmsUploadQuelle;
 }): Promise<void> {
   await emitN8nEvent(
     'document.uploaded',
@@ -36,7 +32,7 @@ export async function tcmsDokumentHochgeladen(a: {
       classification: a.classification,
       clientId: a.mandantId,
       isGobd: isGobdClassification(a.classification),
-      source: a.quelle,
+      source: 'tcms-nachweis',
     },
     { tenantId: a.tenantId, dedupeKey: `document.uploaded:${a.dokumentId}` },
   );

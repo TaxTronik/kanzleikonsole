@@ -1,9 +1,7 @@
 // Fachkatalog: GWG-SELF-ONBOARDING-001, GWG-IDENTIFICATION-EVIDENCE-001
 import { describe, expect, it } from 'vitest';
-import { fullIdentityViewport } from '@/lib/gwg/identity-viewport';
 import {
   inviteIdentityProblems,
-  inviteIdentitySides,
   naturalClientPerson,
   type InviteIdentityRow,
 } from '../invite-identity';
@@ -11,10 +9,7 @@ import {
 const row = (id: string, values: Partial<InviteIdentityRow> = {}): InviteIdentityRow => ({
   id,
   type: 'PERSONALAUSWEIS',
-  documentId: `datei-${id}`,
   documentSetId: 'satz-1',
-  notes: null,
-  viewports: null,
   naturalClientSubjectId: null,
   beneficialOwnerSubjectId: null,
   representativeSubjectId: null,
@@ -68,28 +63,5 @@ describe('inviteIdentityProblems', () => {
     ];
     expect(problems(NATURAL, documents)).toEqual(['MULTIPLE_SETS']);
     expect(problems({ ...NATURAL, name: 'Erika Beispiel' }, documents)).toEqual([]);
-  });
-});
-
-describe('inviteIdentitySides', () => {
-  const version = '00000000-0000-4000-8000-000000000010';
-
-  it('zeigt ein PDF mit beiden Seiten auf beiden Seiten', () => {
-    const pdf = row('b', {
-      viewports: [
-        fullIdentityViewport(version, 'front'),
-        { ...fullIdentityViewport(version, 'back'), page: 2 },
-      ],
-    });
-    expect(inviteIdentitySides([row('a'), pdf])).toEqual({ front: pdf, back: pdf });
-  });
-
-  it('ordnet nach Ausschnitt, Vermerk und zuletzt nach der Kennung', () => {
-    const back = row('a', { viewports: [fullIdentityViewport(version, 'back')] });
-    const front = row('b', { notes: 'Vorderseite (durch Mandant hochgeladen)' });
-    expect(inviteIdentitySides([back, front])).toEqual({ front, back });
-    expect(inviteIdentitySides([row('b'), row('a')])).toEqual({ front: row('a'), back: row('b') });
-    expect(inviteIdentitySides([row('a')])).toEqual({ front: row('a'), back: undefined });
-    expect(inviteIdentitySides([])).toEqual({ front: undefined, back: undefined });
   });
 });

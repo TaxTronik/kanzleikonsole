@@ -265,7 +265,7 @@ BEGIN
   -- (tcms_subject = 'EVENT') binden das Dokument ebenso. Die Ereignis-ID
   -- vergibt das Tax-CMS erst mit der Meldung; sie wird höchstens einmal
   -- gesetzt, der Bezug (Durchführung oder Ereignis) nie geändert.
-  -- kk-tcms-s10nach: Der Idempotenzschlüssel der Meldung (tcms_report_key,
+  -- Der Idempotenzschlüssel der Meldung (tcms_report_key,
   -- nur EVENT) verbindet die Anlagen mit ihrem Meldevorgang
   -- (tcms_portal_report); er steht ab der Anlage fest.
   IF TG_OP = 'INSERT' THEN
@@ -343,7 +343,7 @@ CREATE OR REPLACE FUNCTION app.guard_tcms_portal_report()
  SET search_path TO 'pg_catalog', 'public', 'app', 'pg_temp'
 AS $function$
 BEGIN
-  -- TCMS-NACHWEIS-001 (kk-tcms-s10nach): Meldevorgang einer Ereignismeldung
+  -- TCMS-NACHWEIS-001: Meldevorgang einer Ereignismeldung
   -- aus dem Portal mit Idempotenzschlüssel (TCMS s10). Eine Zeile entsteht vor
   -- dem Ablegen der Anlagen (noch nicht gesendet); unmittelbar vor dem ersten
   -- Senden kommen Sendezeitpunkt und der verschlüsselte Inhalt dazu (CHECK:
@@ -381,7 +381,7 @@ BEGIN
     RAISE EXCEPTION 'tcms_portal_report: der Sendezeitpunkt wird nur einmal gesetzt'
       USING ERRCODE = 'check_violation';
   END IF;
-  -- kk-tcms-fix4 (Härtung): Der gespeicherte Inhalt ändert sich nur mit dem
+  -- Härtung: Der gespeicherte Inhalt ändert sich nur mit dem
   -- ersten Senden (sent_at wird im selben Statement gesetzt) oder durch den
   -- Re-Wrap der Secret-Box (`pnpm secret-box:rewrap`, secret-box-rewrap.ts):
   -- nur payload_enc neu verschlüsselt, die Zeile gesendet, alles andere

@@ -36,7 +36,7 @@ describe('PAYROLL-INTAKE-001 getrennte Teile in der Datenbank', () => {
   function context<T>(
     tenant: string,
     actorId: string | null,
-    type: 'STAFF' | 'CLIENT_CONTACT',
+    type: 'STAFF' | 'CLIENT_CONTACT' | 'SYSTEM',
     fn: (tx: Prisma.TransactionClient) => Promise<T>,
   ): Promise<T> {
     return app.$transaction(async (tx) => {
@@ -50,6 +50,8 @@ describe('PAYROLL-INTAKE-001 getrennte Teile in der Datenbank', () => {
     context(tenantId, employerId, 'CLIENT_CONTACT', fn);
   const asGuest = <T>(fn: (tx: Prisma.TransactionClient) => Promise<T>) =>
     context(EMPTY_TENANT, null, 'STAFF', fn);
+  const asWorker = <T>(fn: (tx: Prisma.TransactionClient) => Promise<T>) =>
+    context(tenantId, null, 'SYSTEM', fn);
 
   async function intake(): Promise<string> {
     const { id } = await owner.payrollIntake.create({
@@ -306,18 +308,41 @@ describe('PAYROLL-INTAKE-001 getrennte Teile in der Datenbank', () => {
       await guestSession(id);
       const reopen = (data: Prisma.PayrollEmployeeInviteUpdateManyMutationInput) =>
         asEmployer((tx) => tx.payrollEmployeeInvite.updateMany({ where: { intakeId: id }, data }));
-      await dbAbgewiesen(reopen({ redeemedAt: null }), {
-        meldung: 'Used or revoked payroll link cannot be reopened',
+      await dbAbgewiesen(reopen({ redeemedAt: new Date() }), {
+        sqlState: '42501',
+        meldung: 'Ein Kontakt ändert in payroll_employee_invite nicht: redeemed_at',
       });
+      await dbAbgewiesen(reopen({ redeemedAt: null }), {
+        sqlState: '42501',
+        meldung: 'Ein Kontakt setzt payroll_employee_invite.redeemed_at nur auf die aktuelle Zeit.',
+      });
+      await dbAbgewiesen(
+        asStaff((tx) =>
+          tx.payrollEmployeeInvite.updateMany({
+            where: { intakeId: id },
+            data: { redeemedAt: null },
+          }),
+        ),
+        { meldung: 'Used or revoked payroll link cannot be reopened' },
+      );
       await reopen({ revokedAt: new Date() });
       await dbAbgewiesen(reopen({ revokedAt: null }), {
-        meldung: 'Used or revoked payroll link cannot be reopened',
+        sqlState: '42501',
+        meldung: 'Ein Kontakt setzt payroll_employee_invite.revoked_at nur auf die aktuelle Zeit.',
       });
-      const unused = await asEmployer((tx) => issue(tx, id));
       await dbAbgewiesen(
-        asEmployer((tx) => tx.payrollEmployeeInvite.delete({ where: { id: unused.id } })),
-        { meldung: 'Payroll links are revoked, not deleted' },
+        asStaff((tx) =>
+          tx.payrollEmployeeInvite.updateMany({
+            where: { intakeId: id },
+            data: { revokedAt: null },
+          }),
+        ),
+        { meldung: 'Used or revoked payroll link cannot be reopened' },
       );
+      const unused = await asEmployer((tx) => issue(tx, id));
+      expect(
+        await asEmployer((tx) => tx.payrollEmployeeInvite.deleteMany({ where: { id: unused.id } })),
+      ).toEqual({ count: 0 });
     });
   });
 
@@ -460,33 +485,23 @@ describe('PAYROLL-INTAKE-001 getrennte Teile in der Datenbank', () => {
   });
 
   describe('nicht versionierter Bucket', () => {
-    it('schließt Kanzlei- und Arbeitnehmeranlagen ohne Objektversion ab', async () => {
+    it.each([
+      ['die Kanzlei ihre Anlage', 'STAFF', asStaff],
+      ['der Worker eine aus dem Portal', 'EMPLOYEE', asWorker],
+    ] as const)('schließt %s ohne Objektversion ab', async (_wer, audience, als) => {
       const id = await intake();
-      const session = await guestSession(id);
-      const [staffFile, employeeFile] = [
-        await owner.payrollAttachment.create({ data: attachmentData(id, 'STAFF') }),
-        await owner.payrollAttachment.create({ data: attachmentData(id, 'EMPLOYEE') }),
-      ];
-      await asStaff((tx) =>
+      const { id: fileId } = await owner.payrollAttachment.create({
+        data: attachmentData(id, audience),
+      });
+      await als((tx) =>
         tx.payrollAttachment.update({
-          where: { id: staffFile.id },
+          where: { id: fileId },
           data: { status: 'COMPLETE', storageVersionId: null },
         }),
       );
-      const finish = (version: string | null) =>
-        asGuest(
-          (tx) =>
-            tx.$queryRaw<
-              Array<{ done: boolean }>
-            >`SELECT app.payroll_guest_upload_finish(${session},${employeeFile.id}::uuid,${version}::text) AS done`,
-        );
-      expect(await finish(' ')).toEqual([{ done: false }]);
-      expect(await finish(null)).toEqual([{ done: true }]);
-      const rows = await owner.payrollAttachment.findMany({ where: { intakeId: id } });
-      expect(rows.map((row) => [row.status, row.storageVersionId])).toEqual([
-        ['COMPLETE', null],
-        ['COMPLETE', null],
-      ]);
+      expect(
+        await owner.payrollAttachment.findUniqueOrThrow({ where: { id: fileId } }),
+      ).toMatchObject({ status: 'COMPLETE', storageVersionId: null });
     });
 
     it('nimmt weder leere Kennungen noch eine Version vor dem Abschluss an', async () => {

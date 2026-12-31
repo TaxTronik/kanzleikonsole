@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF document_version_id ON public.form_submission_revision_file FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('document_version_id', 'document_version');

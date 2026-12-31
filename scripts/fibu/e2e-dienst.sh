@@ -13,10 +13,15 @@
 # Dienst `fibu-api:3300` (packages/config, checkFibu); der Job trägt
 # `fibu-api` in /etc/hosts auf 127.0.0.1 ein.
 #
-# Für die Konsole legt `start` Dienst-Token und privaten Akteursschlüssel als
-# Dateien (0600) im genannten Verzeichnis ab und schreibt die Umgebung der
-# Web-App nach stdout (FIBU_DEPLOYMENT=managed, FIBU_URL, *_FILE, kid), zum
-# Anhängen an $GITHUB_ENV. Alles sind Wegwerfwerte dieses Laufs. Präfix
+# Kanzlei und Worker nutzen den Zugang `kanzlei` (KANZLEI, PRUEFER, SYSTEM), das
+# Mandantenportal den Zugang `portal` (MANDANT) mit eigenem Token und Schlüssel;
+# mit dem der Kanzlei weist fibu seine Anfragen ab.
+#
+# Für beide legt `start` Dienst-Token und privaten Akteursschlüssel als Dateien
+# (0600) im genannten Verzeichnis ab und schreibt die Umgebung nach stdout, zum
+# Anhängen an $GITHUB_ENV: FIBU_DEPLOYMENT=managed, FIBU_URL, *_FILE und kid für
+# die Kanzlei, dieselben Angaben des Portals als FIBU_PORTAL_*. Der Portalprozess
+# bekommt sie unter den Namen ohne PORTAL. Alles sind Wegwerfwerte dieses Laufs. Präfix
 # FIBU_E2E_PRAEFIX (Standard fibu-e2e); `stop` entfernt Container, Volume,
 # Netz und Images. FIBU_E2E_PORT (Standard 3300) nur für lokale Prüfstacks;
 # dann zeigt FIBU_URL auf 127.0.0.1 (nur außerhalb von NODE_ENV=production
@@ -55,6 +60,8 @@ case "${1:-}" in
     mkdir -p "$ZIEL"
     install -m 0600 "$TMP/konsole/token" "$ZIEL/fibu-dienst-token"
     install -m 0600 "$TMP/konsole/schluessel.b64" "$ZIEL/fibu-akteur-schluessel"
+    install -m 0600 "$TMP/portal/token" "$ZIEL/fibu-portal-dienst-token"
+    install -m 0600 "$TMP/portal/schluessel.b64" "$ZIEL/fibu-portal-akteur-schluessel"
     ziel="$(cd -- "$ZIEL" && pwd -P)"
     printf 'e2e-dienst: fibu-api gesund auf 127.0.0.1:%s, worker läuft\n' "$PORT" >&2
     printf 'FIBU_DEPLOYMENT=managed\n'
@@ -66,6 +73,9 @@ case "${1:-}" in
     printf 'FIBU_SERVICE_TOKEN_FILE=%s/fibu-dienst-token\n' "$ziel"
     printf 'FIBU_ACTOR_PRIVATE_KEY_FILE=%s/fibu-akteur-schluessel\n' "$ziel"
     printf 'FIBU_ACTOR_KEY_ID=%s\n' "$KID"
+    printf 'FIBU_PORTAL_SERVICE_TOKEN_FILE=%s/fibu-portal-dienst-token\n' "$ziel"
+    printf 'FIBU_PORTAL_ACTOR_PRIVATE_KEY_FILE=%s/fibu-portal-akteur-schluessel\n' "$ziel"
+    printf 'FIBU_PORTAL_ACTOR_KEY_ID=%s-portal\n' "$KID"
     ;;
   stop)
     fibu_aufraeumen "$P" "$COMMIT"

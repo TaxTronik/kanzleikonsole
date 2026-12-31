@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF contact_id, decided_by ON public.client_master_change_request FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('contact_id', 'client_contact', 'decided_by', 'staff_user');

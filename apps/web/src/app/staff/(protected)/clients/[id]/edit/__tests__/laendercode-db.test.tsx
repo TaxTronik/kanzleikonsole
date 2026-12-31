@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 // Fachkatalog: GWG-REVERIFICATION-VALIDITY-001
 //
-// Ländercode der Stammdaten gegen PostgreSQL als Rolle taxtronik_app, vom Formular
+// Ländercode der Stammdaten gegen PostgreSQL als Rolle taxtronik_app und taxtronik_portal, vom Formular
 // der Kanzlei bzw. vom Portal-Antrag bis zum gespeicherten Wert: echte Seiten und
 // echte Actions. Ersetzt sind Sitzungen, next/cache, Router und Logger.
 //
 // Unverändertes Speichern und eine andere Schreibweise sind keine Änderung der
 // identifizierten Angaben. Vollprüfung 2026-12-21 (N19, N37).
+import { portalmodul } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -20,6 +21,8 @@ const m = vi.hoisted(() => {
   return { session: null as unknown, portal: null as unknown };
 });
 
+vi.mock('@/app/portal/(protected)/stammdaten/page', (laden) => portalmodul(laden));
+vi.mock('@/app/portal/(protected)/stammdaten/actions', (laden) => portalmodul(laden));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -52,7 +55,7 @@ dbSuite('Ländercode der Stammdaten (PostgreSQL)', () => {
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
-    owner = db.prismaOwner;
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({
         data: { slug: `laendercode-${randomUUID()}`, name: 'Kanzlei Beispiel' },

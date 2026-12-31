@@ -17,6 +17,7 @@ vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 
 dbSuite('Dashboard-Kennzahlen gegen PostgreSQL', () => {
   let db: typeof import('@taxtronik/db');
+  let owner: typeof import('@taxtronik/db/owner-client').prismaOwner;
   let tenantId = '';
   let adminId = '';
   let employeeId = '';
@@ -24,14 +25,15 @@ dbSuite('Dashboard-Kennzahlen gegen PostgreSQL', () => {
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
-      await db.prismaOwner.tenant.create({
+      await owner.tenant.create({
         data: { slug: `kpi-${randomUUID()}`, name: 'Kennzahlen' },
       })
     ).id;
     const person = async (role: 'ADMIN' | 'EMPLOYEE') =>
       (
-        await db.prismaOwner.staffUser.create({
+        await owner.staffUser.create({
           data: {
             tenantId,
             email: `${randomUUID()}@example.test`,
@@ -43,12 +45,12 @@ dbSuite('Dashboard-Kennzahlen gegen PostgreSQL', () => {
       ).id;
     adminId = await person('ADMIN');
     employeeId = await person('EMPLOYEE');
-    const template = await db.prismaOwner.workflowTemplate.create({
+    const template = await owner.workflowTemplate.create({
       data: { tenantId, name: 'Abschluss', createdByStaff: adminId },
     });
 
     const bestand = async (clientId: string | null) => {
-      await db.prismaOwner.phoneNote.create({
+      await owner.phoneNote.create({
         data: {
           tenantId,
           clientId,
@@ -71,7 +73,7 @@ dbSuite('Dashboard-Kennzahlen gegen PostgreSQL', () => {
         });
       });
       if (clientId) {
-        await db.prismaOwner.workflowInstance.create({
+        await owner.workflowInstance.create({
           data: {
             tenantId,
             clientId,
@@ -84,7 +86,7 @@ dbSuite('Dashboard-Kennzahlen gegen PostgreSQL', () => {
       }
     };
     for (const vertraulich of [false, true, true]) {
-      const client = await db.prismaOwner.client.create({
+      const client = await owner.client.create({
         data: { tenantId, kind: 'JURPERS', name: 'Max Beispiel GmbH', vertraulich },
       });
       if (vertraulich) vertraulichId = client.id;
@@ -99,7 +101,7 @@ dbSuite('Dashboard-Kennzahlen gegen PostgreSQL', () => {
   });
 
   afterAll(async () => {
-    if (tenantId) await db.prismaOwner.tenant.delete({ where: { id: tenantId } });
+    if (tenantId) await owner.tenant.delete({ where: { id: tenantId } });
     await db.prisma.$disconnect();
   });
 
@@ -165,7 +167,7 @@ dbSuite('Dashboard-Kennzahlen gegen PostgreSQL', () => {
   });
 
   it('zählen einen vertraulichen Mandanten ab der Zuordnung mit', async () => {
-    await db.prismaOwner.clientResponsibility.create({
+    await owner.clientResponsibility.create({
       data: { tenantId, clientId: vertraulichId, staffId: employeeId, role: 'HAUPTBEARBEITER' },
     });
     expect(await kacheln(employeeId, 'EMPLOYEE')).toEqual({

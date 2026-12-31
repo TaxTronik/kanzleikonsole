@@ -18,7 +18,7 @@
 //      Kontakte über die Mail-Outbox (Transaktionsmail, Code nur als geheime
 //      Variable), Kanzleipersonen als In-App-Hinweis.
 //   3. Erst nach dem Commit melden, und „zugestellt“ erst, wenn zugestellt
-//      ist (kk-tcms-s11, Produktentscheidung Rey Koxha, 21.10.2026): Ein
+//      ist (Produktentscheidung Rey Koxha, 21.10.2026): Ein
 //      Hinweis an eine Kanzleiperson ist mit der Einplanung zugestellt
 //      (ANGENOMMEN). Eine Mail an einen Kontakt bleibt EINGEPLANT, bis ihr
 //      Versandauftrag einen Endstatus hat: PROVIDER_ACCEPTED (der Mailserver
@@ -76,8 +76,11 @@ import { canStaffAccessClientTx } from '@taxtronik/db/staff-client-access';
 import {
   enqueueDirectMailTx,
   tcmsVerwerfGrund,
+  type MailOutboxTarget,
+  type OutboxDirectMail,
   type TcmsVerwerfGrund,
 } from '@taxtronik/mail/outbox';
+import { enqueueSecretMailTx } from '@taxtronik/mail/outbox-secrets';
 import {
   TCMS_FREIGABE_ART_LABEL,
   TCMS_MAIL_VORLAGEN,
@@ -158,7 +161,7 @@ export const TCMS_ZUSTELL_GRUENDE = {
   PERSON_UNBEKANNT: 'Die Kanzleiperson ist in TaxTronik nicht vorhanden.',
   PERSON_INAKTIV: 'Die Kanzleiperson ist deaktiviert.',
   PERSON_OHNE_ZUGRIFF: 'Die Kanzleiperson hat keinen Zugriff auf diesen Mandanten.',
-  // kk-tcms-s11: Versandauftrag ohne Annahme durch den Mailserver (GESCHEITERT).
+  // Versandauftrag ohne Annahme durch den Mailserver (GESCHEITERT).
   VERSAND_GESCHEITERT: 'Der Mailserver hat die Nachricht nicht angenommen.',
   VERSAND_UNKLAR: 'Der Versandversuch wurde abgebrochen; ob die Nachricht ankam, ist unklar.',
   VERSAND_VERWORFEN: 'Der Versandauftrag wurde vor dem Versand verworfen.',
@@ -195,7 +198,7 @@ export const TCMS_MELDEGRUND = {
 } as const satisfies Readonly<Record<TcmsZustellGrund, NachrichtUnzustellbarGrund>>;
 
 /**
- * kk-tcms-s11: Grund der Zeile, wenn die Mail-Outbox den Auftrag vor dem
+ * Grund der Zeile, wenn die Mail-Outbox den Auftrag vor dem
  * Versand verworfen hat (SKIPPED; Vermerk aus outbox-relevance.ts). Wo die
  * Aktualitätsprüfung den Empfänger oder das Fenster nennt, gilt derselbe Grund
  * wie bei der Prüfung vor der Einplanung; sonst VERSAND_VERWORFEN (SONSTIGES).
@@ -205,7 +208,7 @@ const VERWORFEN_GRUND = {
   EMPFAENGER_FREMD: 'KONTAKT_ANDERER_MANDANT',
   EMPFAENGER_INAKTIV: 'KONTAKT_INAKTIV',
   ADRESSE_UNBESTAETIGT: 'KONTAKT_UNBESTAETIGT',
-  // kk-tcms-fix5: Adressform nach der gemeinsamen Regel (portal-zugang).
+  // Adressform nach der gemeinsamen Regel (portal-zugang).
   ADRESSE_UNZUSTELLBAR: 'KONTAKT_OHNE_EMAIL',
   MANDAT_INAKTIV: 'MANDANT_INAKTIV',
   MANDANT_ANONYMISIERT: 'MANDANT_INAKTIV',
@@ -235,7 +238,7 @@ const ABSCHLUSS_JE_STATUS = {
 >;
 
 /**
- * kk-tcms-s11: „Zugestellt“ heißt, der Mailserver des Anbieters hat die
+ * „Zugestellt“ heißt, der Mailserver des Anbieters hat die
  * Nachricht angenommen (PROVIDER_ACCEPTED); ohne Zustellbericht ist mehr
  * nicht feststellbar. Jeder andere Endstatus – auch ein unklarer Ausgang
  * (UNKNOWN) – ist gescheitert, ebenso ein fehlender Auftrag (fail closed).
@@ -318,14 +321,14 @@ export interface TcmsZustellErgebnis {
   zurueckgestellt: number;
   unzustellbar: number;
   gemeldet: number;
-  /** kk-tcms-s11: Mail vom Mailserver angenommen bzw. Hinweis angelegt (ANGENOMMEN). */
+  /** Mail vom Mailserver angenommen bzw. Hinweis angelegt (ANGENOMMEN). */
   angenommen: number;
-  /** kk-tcms-s11: Versandauftrag ohne Annahme beendet (GESCHEITERT). */
+  /** Versandauftrag ohne Annahme beendet (GESCHEITERT). */
   gescheitert: number;
   /** Abruf oder Meldung gescheitert (nächster Lauf). */
   fehler: number;
   bereinigt: number;
-  /** Meldevorgänge des Portals nach Ablauf des Wiederholungsfensters gelöscht (kk-tcms-s10nach). */
+  /** Meldevorgänge des Portals nach Ablauf des Wiederholungsfensters gelöscht. */
   meldungenBereinigt: number;
 }
 
@@ -436,7 +439,7 @@ async function pruefeEmpfaenger(tx: Db, tenantId: string, n: OffeneNachricht): P
   });
   if (!kontakt) return abgelehnt('KONTAKT_UNBEKANNT', true);
   if (kontakt.clientId !== mandant.id) return abgelehnt('KONTAKT_ANDERER_MANDANT', true);
-  // Dieselbe Regel, mit der die Web-App Anforderungen adressiert (kk-tcms-s11).
+  // Dieselbe Regel, mit der die Web-App Anforderungen adressiert.
   const mangel = portalZugangMangel(kontakt);
   if (mangel) return abgelehnt(mangel, true);
   const email = kontakt.email.trim();
@@ -482,30 +485,28 @@ async function planeMailEin(
       : '';
     secretVars = { code: n.daten.code };
   }
-  await enqueueDirectMailTx(
-    tx,
-    {
-      tenantId,
-      clientId: e.mandantId,
-      purpose: anlass,
-      resource: { type: TCMS_NACHRICHT_RESSOURCE, id: zeileId },
-      staffHref: `/staff/clients/${e.mandantId}/tcms`,
+  const ziel: MailOutboxTarget = {
+    tenantId,
+    clientId: e.mandantId,
+    purpose: anlass,
+    resource: { type: TCMS_NACHRICHT_RESSOURCE, id: zeileId },
+    staffHref: `/staff/clients/${e.mandantId}/tcms`,
+  };
+  const mail: OutboxDirectMail = {
+    slug: vorlage.slug,
+    to: e.email,
+    vars: {
+      contact: { fullName: e.name },
+      client: { name: e.mandantName },
+      freigabe,
+      link: `${deps.portalBaseUrl}/portal/tcms/freigaben`,
     },
-    {
-      slug: vorlage.slug,
-      to: e.email,
-      vars: {
-        contact: { fullName: e.name },
-        client: { name: e.mandantName },
-        freigabe,
-        link: `${deps.portalBaseUrl}/portal/tcms/freigaben`,
-      },
-      ...(secretVars ? { secretVars } : {}),
-      fallback: { subject: vorlage.subject, bodyMd: vorlage.bodyMd },
-      // Aktualitätsprüfung vor jedem Versand (outbox-relevance.ts).
-      relevance: { bis: bis.toISOString(), kontaktId: e.kontaktId },
-    },
-  );
+    fallback: { subject: vorlage.subject, bodyMd: vorlage.bodyMd },
+    // Aktualitätsprüfung vor jedem Versand (outbox-relevance.ts).
+    relevance: { bis: bis.toISOString(), kontaktId: e.kontaktId },
+  };
+  if (secretVars) await enqueueSecretMailTx(tx, ziel, { ...mail, secretVars });
+  else await enqueueDirectMailTx(tx, ziel, mail);
 }
 
 /** In-App-Hinweis an die geprüfte Kanzleiperson (Nummer und Titel, kein weiterer Inhalt). */
@@ -745,7 +746,7 @@ async function stelleZurueck(
 }
 
 /**
- * kk-tcms-s11: Eine eingeplante Mail (Zeile gesperrt) übernimmt den Endstatus
+ * Eine eingeplante Mail (Zeile gesperrt) übernimmt den Endstatus
  * ihres Versandauftrags (eindeutig je Zeile, mail_outbox_tcms_nachricht_key):
  * angenommen → ANGENOMMEN, sonst GESCHEITERT mit festem Grund; solange der
  * Versand läuft, bleibt sie offen. Bedingt auf EINGEPLANT: Ein Übergang
@@ -824,7 +825,7 @@ export async function planeTcmsNachrichtEin(
 }
 
 /**
- * kk-tcms-s11: Eine Zeile ohne die Mitteilung nachführen (gesperrt): eine
+ * Eine Zeile ohne die Mitteilung nachführen (gesperrt): eine
  * eingeplante Mail übernimmt den Endstatus ihres Auftrags; eine
  * abgeschlossene, noch nicht gemeldete liefert ihre Meldung. So meldet der
  * Worker auch Mitteilungen, die der Abruf nicht mehr liefert (im Tax-CMS
@@ -885,7 +886,7 @@ async function legeAn(
  * oder fremd) und 409 (im Tax-CMS bereits abgeschlossen: zugestellt bzw.
  * unzustellbar, auch mit anderem Grund, oder verworfen, bevor ausgeliefert)
  * = erledigt; sonst nächster Lauf. Gemeldet wird „zugestellt“ erst nach der
- * Annahme durch den Mailserver (kk-tcms-s11); ein Versandauftrag wartet zu
+ * Annahme durch den Mailserver; ein Versandauftrag wartet zu
  * diesem Zeitpunkt nie mehr.
  */
 async function melde(
@@ -1089,7 +1090,7 @@ export async function blaettereOffene(
 }
 
 /**
- * kk-tcms-s11: offene Zeilen ohne Abruf nachführen (Endstatus des Auftrags,
+ * Offene Zeilen ohne Abruf nachführen (Endstatus des Auftrags,
  * ausstehende Meldungen), am längsten nicht geprüfte zuerst, höchstens
  * TCMS_ZUSTELL_LIMIT Zeilen je Lauf. Jede gelesene Zeile gilt als geprüft: Wartende und nicht
  * meldbare Zeilen verdrängen die übrigen so nicht aus jedem Lauf.
@@ -1178,7 +1179,7 @@ export async function stelleTenantZu(
 }
 
 /**
- * kk-tcms-s10nach (TCMS-NACHWEIS-001): Meldevorgänge einer Portal-Meldung nach
+ * TCMS-NACHWEIS-001: Meldevorgänge einer Portal-Meldung nach
  * Ablauf des Wiederholungsfensters samt verschlüsseltem Inhalt löschen –
  * tenantübergreifend über den Owner-Client und unabhängig davon, ob das
  * Tax-CMS gerade konfiguriert ist (der Inhalt soll nie länger liegen). Die

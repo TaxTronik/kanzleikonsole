@@ -25,15 +25,18 @@ export interface OnboardingExtraDocument {
     | 'SONSTIGES';
 }
 
-export type OnboardingSubmissionValidation =
-  { ok: false; error: string } | { ok: true; linkedOwnerLocalIds: string[] };
+export type OnboardingSubmissionValidation = { ok: false; error: string } | { ok: true };
 
-/** Pure preflight for every cross-reference submitted by the public wizard. */
+/**
+ * Pure preflight for every cross-reference submitted by the public wizard.
+ * Verbindlich prüft `app.gwg_guest_check_references` dieselben Bezüge beim Einreichen.
+ */
 export function validateOnboardingSubmission(input: {
   clientKind: ClientKind;
-  /** Finalisierte Uploads dieser Einladung (document.gwg_onboarding_invite_id, D-08). */
-  inviteDocumentIds: readonly string[];
-  existingCheckDocumentIds: Array<string | null>;
+  /** Geprüfte Uploads dieser Einladung und Nachweise ihres gebundenen Entwurfs. */
+  allowedDocumentIds: readonly string[];
+  /** Uploads, deren Virenprüfung noch läuft. */
+  pendingDocumentIds: readonly string[];
   owners: OnboardingSubmissionOwner[];
   representatives: GwgOnboardingRepresentativeInput[];
   extraDocuments: OnboardingExtraDocument[];
@@ -51,13 +54,7 @@ export function validateOnboardingSubmission(input: {
   );
   if (representativeError) return { ok: false, error: representativeError };
 
-  const linkedOwnerLocalIds = input.representatives.flatMap((representative) =>
-    representative.linkedOwnerLocalId ? [representative.linkedOwnerLocalId] : [],
-  );
-  const allowedDocumentIds = new Set([
-    ...input.inviteDocumentIds,
-    ...input.existingCheckDocumentIds.filter((id): id is string => id !== null),
-  ]);
+  const allowedDocumentIds = new Set(input.allowedDocumentIds);
   const people = [
     ...input.owners,
     ...input.representatives.filter((person) => !person.linkedOwnerLocalId),
@@ -94,10 +91,18 @@ export function validateOnboardingSubmission(input: {
     ),
     ...input.extraDocuments.map((document) => document.documentId),
   ];
+  if (referencedDocumentIds.some((id) => input.pendingDocumentIds.includes(id))) {
+    return {
+      ok: false,
+      error:
+        'Die Virenprüfung Ihrer Dateien läuft noch. Bitte senden Sie die Angaben in einer Minute erneut ab.',
+    };
+  }
   if (referencedDocumentIds.some((id) => !allowedDocumentIds.has(id))) {
     return {
       ok: false,
-      error: 'Referenziertes Dokument wurde nicht über diesen Onboarding-Link hochgeladen.',
+      error:
+        'Eine Datei steht nicht zur Verfügung: Sie gehört nicht zu diesem Onboarding-Link oder hat die Virenprüfung nicht bestanden. Bitte laden Sie sie neu hoch.',
     };
   }
   if (new Set(referencedDocumentIds).size !== referencedDocumentIds.length) {
@@ -111,5 +116,5 @@ export function validateOnboardingSubmission(input: {
   );
   if (entityEvidenceError) return { ok: false, error: entityEvidenceError };
 
-  return { ok: true, linkedOwnerLocalIds };
+  return { ok: true };
 }

@@ -107,7 +107,6 @@ export type { AnonymizeClient, AnonymizeContact, AnonymizeResult } from './anony
 export {
   previewResearch,
   sendResearchToN8n,
-  receiveResearchResult,
   receiveTenantResearchResult,
   assignResultToMarkingTx,
 } from './research';

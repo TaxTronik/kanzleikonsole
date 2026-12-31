@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   recordBacklog: vi.fn(),
   documentVersionFindFirst: vi.fn(),
   riskAnalysisFindFirst: vi.fn(),
+  anlage: vi.fn(),
   deleteObjectVersion: vi.fn(),
   recoverPreparedBytesCommit: vi.fn(),
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -17,9 +18,24 @@ vi.mock('bullmq', () => import('./mocks/bullmq'));
 vi.mock('../../queues', () => ({ connection: {} }));
 vi.mock('../../prisma-owner', () => ({
   prismaOwner: {
-    storageOrphan: { findMany: h.findMany, updateMany: h.updateMany, groupBy: h.groupBy },
+    storageOrphan: {
+      // Jede Vormerkung nennt ihre Herkunft; die Fälle hier kommen aus einem Upload.
+      findMany: async (...args: unknown[]) =>
+        ((await h.findMany(...args)) as object[]).map((row) => ({
+          source: 'portal.document.commit',
+          ...row,
+        })),
+      updateMany: h.updateMany,
+      groupBy: h.groupBy,
+    },
     documentVersion: { findFirst: h.documentVersionFindFirst },
     riskAnalysis: { findFirst: h.riskAnalysisFindFirst },
+    payrollAttachment: { findFirst: (args: unknown) => h.anlage('payroll_attachment', args) },
+    portalInboxAttachment: {
+      findFirst: (args: unknown) => h.anlage('portal_inbox_attachment', args),
+    },
+    dsgvoExport: { findFirst: (args: unknown) => h.anlage('dsgvo_export', args) },
+    auditArchive: { findFirst: (args: unknown) => h.anlage('audit_archive', args) },
   },
 }));
 vi.mock('../../logger', () => ({ log: h.log }));
@@ -75,6 +91,7 @@ describe('storage orphan cleanup', () => {
     h.recordBacklog.mockResolvedValue(STATUS);
     h.documentVersionFindFirst.mockResolvedValue(null);
     h.riskAnalysisFindFirst.mockResolvedValue(null);
+    h.anlage.mockResolvedValue(null);
     h.deleteObjectVersion.mockResolvedValue(undefined);
     h.recoverPreparedBytesCommit.mockResolvedValue(null);
   });
@@ -150,6 +167,7 @@ describe('storage orphan cleanup', () => {
       'general',
       'tenants/t-1/100',
       'healthy-version',
+      { bypassGovernanceRetention: false },
     );
     expect(rows[100]!.cleanedAt).not.toBeNull();
 
@@ -379,6 +397,7 @@ describe('storage orphan cleanup', () => {
       'gobd',
       'tenants/t-1/gobd/file.bin',
       'locked-version-1',
+      { bypassGovernanceRetention: false },
     );
     expect(h.updateMany).toHaveBeenNthCalledWith(1, {
       where: {
@@ -459,6 +478,7 @@ describe('storage orphan cleanup', () => {
       'general',
       'tenants/t-1/general/key',
       'recovered-version-1',
+      { bypassGovernanceRetention: false },
     );
   });
 
@@ -568,6 +588,41 @@ describe('storage orphan cleanup', () => {
     );
   });
 
+  // Anlagen und Pakete nennen ihren Speicherort ohne Dokumentversion.
+  it.each([
+    ['payroll_attachment', 'portal-form-upload-discarded', 'referenced'],
+    ['portal_inbox_attachment', 'portal-form-upload-discarded', 'referenced'],
+    ['dsgvo_export', 'portal-form-upload-discarded', 'referenced'],
+    ['audit_archive', 'portal-form-upload-discarded', 'referenced'],
+    // Der Posteingang räumt seine Zwischenablage auf, solange die Zeile noch steht.
+    ['portal_inbox_attachment', 'portal-inbox-staging-accepted', 'deleted'],
+    ['payroll_attachment', 'portal-inbox-staging-accepted', 'referenced'],
+  ] as const)('Datei aus %s, vorgemerkt durch %s: %s', async (tabelle, source, ergebnis) => {
+    h.findMany.mockResolvedValue([
+      {
+        id: 'orphan-1',
+        tenantId: 't-1',
+        source,
+        storageBucket: 'general',
+        storageKey: 'tenants/t-1/none/2026/10/anlage.bin',
+        storageVersionId: 'version-1',
+      },
+    ]);
+    h.anlage.mockImplementation(async (gefragt: string) =>
+      gefragt === tabelle ? { id: 'anlage-1', tenantId: 't-1' } : null,
+    );
+
+    expect(await runStorageOrphanCleanup(NOW)).toMatchObject({
+      claimed: 1,
+      deleted: 0,
+      referenced: 0,
+      incidents: 0,
+      failed: 0,
+      [ergebnis]: 1,
+    });
+    expect(h.deleteObjectVersion).toHaveBeenCalledTimes(ergebnis === 'deleted' ? 1 : 0);
+  });
+
   it('wertet den Verweis einer fremden Risikoanalyse als Integritätsvorfall', async () => {
     h.findMany.mockResolvedValue([
       {
@@ -668,13 +723,20 @@ describe('storage orphan cleanup', () => {
     );
   });
 
-  it('markiert einen Tenant/Key-Prefix-Mismatch als Integritätsvorfall', async () => {
+  // SeaweedFS fasst doppelte Schrägstriche zusammen: Ein nicht normalisierter Schlüssel träfe eine
+  // Datei, deren Verweis unter dem normalisierten Schlüssel steht.
+  it.each([
+    ['einer anderen Kanzlei', 'tenants/t-2/general/key'],
+    ['mit doppeltem Schrägstrich', 'tenants/t-1//none/key'],
+    ['mit ..', 'tenants/t-1/none/../key'],
+    ['mit . am Ende', 'tenants/t-1/none/.'],
+  ])('markiert einen Schlüssel %s als Integritätsvorfall', async (_name, storageKey) => {
     h.findMany.mockResolvedValue([
       {
         id: 'orphan-1',
         tenantId: 't-1',
         storageBucket: 'general',
-        storageKey: 'tenants/t-2/general/key',
+        storageKey,
         storageVersionId: 'version-1',
       },
     ]);
@@ -753,6 +815,7 @@ describe('storage orphan cleanup', () => {
       'gobd',
       'tenants/t-1/gobd/pending.bin',
       'recovered-version-2',
+      { bypassGovernanceRetention: false },
     );
     expect(h.updateMany).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -826,6 +889,21 @@ describe('storage orphan cleanup', () => {
         'general',
         'tenants/t-1/none/2026/10/upload.bin',
         'crash-version',
+        { bypassGovernanceRetention: false },
+      );
+    });
+
+    it('hebt die technische Sperre nur bei zurückgezogenen Dateien der GwG-Selbstauskunft auf', async () => {
+      h.findMany.mockResolvedValue([
+        { ...intentRow(), source: 'portal.gwg.discard', storageVersionId: 'zurueckgezogen' },
+      ]);
+
+      expect((await runStorageOrphanCleanup(NOW)).deleted).toBe(1);
+      expect(h.deleteObjectVersion).toHaveBeenCalledWith(
+        'general',
+        'tenants/t-1/none/2026/10/upload.bin',
+        'zurueckgezogen',
+        { bypassGovernanceRetention: true },
       );
     });
 

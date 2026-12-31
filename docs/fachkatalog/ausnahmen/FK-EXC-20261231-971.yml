@@ -1,0 +1,13 @@
+id: FK-EXC-20261231-971
+date: '2026-12-31'
+paths:
+  - apps/web/src/server/documents/__tests__/gwg-schranke-db.test.ts
+rule_ids:
+  - GWG-ACTIVATION-GATE-001
+reason: >-
+  Nur ein weiterer Testfall: Vorprüfung und Datenbank-Trigger entscheiden für jede Verbindung aus
+  Einladung, Prüfung und Schutzklasse gleich. Regel und Programm bleiben unverändert. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/server/documents/__tests__/gwg-schranke-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

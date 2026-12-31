@@ -638,7 +638,10 @@ describeWithDatabase('fibu_document_reference: Unveränderlichkeit, Freigabe, L�
     expect(fremd).toEqual([]);
     await dbAbgewiesen(
       imTenant((tx) => tx.fibuDocumentReference.create({ data: abholung(d) }), fremderTenantId),
-      { sqlState: '23514', meldung: 'Dokument dieses Mandanten nicht verfügbar' },
+      {
+        sqlState: '23503',
+        meldung: 'Verweis fibu_document_reference.document_id nicht vorhanden oder ohne Zugriff.',
+      },
       'Anlegen für einen anderen Tenant',
     );
   });

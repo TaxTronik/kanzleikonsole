@@ -40,10 +40,23 @@ services:
         FROM redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         COPY redis-users.template.acl /etc/redis/users.template.acl
         COPY redis-entrypoint.sh /usr/local/bin/taxtronik-redis-entrypoint.sh
-        RUN chmod 0555 /usr/local/bin/taxtronik-redis-entrypoint.sh
+        COPY redis-health.sh /usr/local/bin/taxtronik-redis-health.sh
+        RUN chmod 0555 /usr/local/bin/taxtronik-redis-*.sh
     image: ${TAXTRONIK_SMOKE_REDIS_IMAGE:-taxtronik-redis-ci:latest}
     volumes: !override
       - redis_data:/data
+
+  redis-portal:
+    build:
+      context: ../scripts
+      dockerfile_inline: |
+        FROM redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        COPY redis-portal-users.template.acl /etc/redis/users.template.acl
+        COPY redis-entrypoint.sh /usr/local/bin/taxtronik-redis-entrypoint.sh
+        COPY redis-health.sh /usr/local/bin/taxtronik-redis-health.sh
+        RUN chmod 0555 /usr/local/bin/taxtronik-redis-*.sh
+    image: ${TAXTRONIK_SMOKE_REDIS_PORTAL_IMAGE:-taxtronik-redis-portal-ci:latest}
+    volumes: !override []
 
   seaweedfs:
     build:

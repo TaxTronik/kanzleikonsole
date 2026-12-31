@@ -154,8 +154,8 @@ describe.skipIf(!hasDatabase)('Aktenregal vertraulicher Subsumtionen', () => {
           versions: {
             create: {
               versionNo: 1,
-              storageBucket: 'test',
-              storageKey: `${seed}/${art}`,
+              storageBucket: 'general',
+              storageKey: `tenants/${tenantId}/none/${seed}/${art}`,
               sha256: Buffer.alloc(32, art === 'offen' ? 1 : 2),
               sizeBytes: 1n,
               immutable: false,
@@ -175,16 +175,23 @@ describe.skipIf(!hasDatabase)('Aktenregal vertraulicher Subsumtionen', () => {
       expect(await sichtbar(person[name]!, 'STAFF'), name).toEqual(['geheim', 'offen']);
     }
     expect(await sichtbar(null, 'SYSTEM')).toEqual(['geheim', 'offen']);
-    // Für Kontakte entscheidet weiterhin die ausdrückliche Freigabe im Portal.
+    // Für Kontakte entscheidet die ausdrückliche Freigabe im Portal.
+    expect(await sichtbar(kontaktId, 'CLIENT_CONTACT')).toEqual([]);
+    const freigeben = (sharedWithClientAt: Date | null) =>
+      owner.document.updateMany({ where: { tenantId, clientId }, data: { sharedWithClientAt } });
+    await freigeben(new Date());
     expect(await sichtbar(kontaktId, 'CLIENT_CONTACT')).toEqual(['geheim', 'offen']);
+    await freigeben(null);
   });
 
   it('verbirgt sie vor allen übrigen Kanzleipersonen', async () => {
-    for (const name of ['sachbearbeitung', 'zugewiesen', 'inaktiv']) {
+    for (const name of ['sachbearbeitung', 'zugewiesen']) {
       expect(await sichtbar(person[name]!, 'STAFF'), name).toEqual(['offen']);
     }
-    expect(await sichtbar(null, 'STAFF')).toEqual(['offen']);
-    expect(await sichtbar(null, null)).toEqual(['offen']);
+    // Ohne aktives Konto ist die ganze Akte zu.
+    expect(await sichtbar(person['inaktiv']!, 'STAFF')).toEqual([]);
+    expect(await sichtbar(null, 'STAFF')).toEqual([]);
+    expect(await sichtbar(null, null)).toEqual([]);
     expect(
       await sichtbar(person['admin']!, 'STAFF', '00000000-0000-4000-8000-000000000000'),
     ).toEqual([]);
@@ -208,8 +215,48 @@ describe.skipIf(!hasDatabase)('Aktenregal vertraulicher Subsumtionen', () => {
     await owner.document.delete({ where: { id } });
   });
 
+  it('zeigt Dokumente einer Analyse ohne Mandant wie die Analyse nur der Leitung', async () => {
+    const { id: analysisId } = await owner.riskAnalysis.create({
+      data: {
+        tenantId,
+        clientId: null,
+        vertraulich: false,
+        sourceText: 'Ein Muster ohne Mandant.',
+        textHash: 'hash',
+        katalogVersion: 'test',
+        engineVersion: 'test',
+        createdById: person['sachbearbeitung']!,
+      },
+    });
+    const { id } = await owner.document.create({
+      data: { ...dokument(analysisId), clientId: null },
+    });
+    const lesen = async (name: string) =>
+      als(person[name]!, 'STAFF', async (tx) => ({
+        analyse: await tx.riskAnalysis.count({ where: { id: analysisId } }),
+        dokument: await tx.document.count({ where: { id } }),
+      }));
+    const pruefen = async (stand: string) => {
+      for (const name of ['admin', 'partner']) {
+        expect(await lesen(name), `${name}, ${stand}`).toEqual({ analyse: 1, dokument: 1 });
+      }
+      for (const name of ['berufstraeger', 'sachbearbeitung']) {
+        expect(await lesen(name), `${name}, ${stand}`).toEqual({ analyse: 0, dokument: 0 });
+      }
+    };
+    await pruefen('kein vertraulicher Mandant');
+    // Ein vertraulicher Mandant der Kanzlei ändert daran nichts.
+    const { id: vertraulich } = await owner.client.create({
+      data: { tenantId, kind: 'NATPERS', name: 'Erika Beispiel', vertraulich: true },
+    });
+    await pruefen('mit vertraulichem Mandanten');
+    await owner.client.delete({ where: { id: vertraulich } });
+    await owner.document.delete({ where: { id } });
+    await owner.riskAnalysis.delete({ where: { id: analysisId } });
+  });
+
   it('führt die Sichtbarkeitsprüfung nur für die vorgesehenen Rollen aus', async () => {
-    const signatur = 'app.risk_analysis_documents_visible(uuid,uuid)';
+    const signatur = 'app.visible_risk_analysis_ids()';
     const [rechte] = await owner.$queryRaw<Array<{ app: boolean; oeffentlich: boolean }>>`
       SELECT has_function_privilege('taxtronik_app', p.oid, 'EXECUTE') AS app,
              EXISTS (

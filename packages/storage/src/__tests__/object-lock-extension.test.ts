@@ -1,5 +1,5 @@
 // Fachkatalog: TCMS-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001
-// RT3D-K-01 (kk-tcms-fix5): Object-Lock einer Objektversion nur verlängern, nie
+// RT3D-K-01: Object-Lock einer Objektversion nur verlängern, nie
 // verkürzen, Modus behalten, nachlesen. Speicherschicht-Attrappe (s3.send); ein
 // echter Object Store mit Object Lock (SeaweedFS/MinIO) läuft hier nicht – siehe
 // docs/operations/day-2-operations.md (Abschnitt Object-Lock der GwG-Belege).

@@ -30,6 +30,7 @@ code_refs:
   - apps/web/src/server/backup/restore.ts
   - apps/worker/src/jobs/backup-drill.ts
   - apps/worker/src/jobs/backup-drill-file.ts
+  - packages/db/src/restore-security.ts
   - packages/evidence/src/verify-segments.ts
   - scripts/ops/backup.sh
   - scripts/release/smoke-release-images.sh
@@ -39,6 +40,8 @@ test_refs:
   - apps/worker/src/jobs/__tests__/backup-drill-file.test.ts
   - apps/worker/src/jobs/__tests__/backup-drill-integrity.test.ts
   - apps/worker/src/jobs/__tests__/backup-drill-verify-db.test.ts
+  - apps/worker/src/jobs/__tests__/backup-drill-wegwerfdb-db.test.ts
+  - packages/db/src/__tests__/zusammenfuehrung-drill-rolle.test.ts
   - scripts/tests/backup-rechte-compose.test.mjs
   - scripts/tests/s3-zugaenge-compose.test.mjs
 feature_refs:
@@ -118,9 +121,17 @@ SHA-Vergleich schlägt fehl und pg_restore wird nicht gestartet.
 Datei und Cleanup. Unter POSIX trägt der Laufordner Modus 0700 und die Datei 0600. Compose bindet in den Worker nur das Unterverzeichnis `restore-drill` des
 Backup-Hostpfads ein, wartet auf dessen Rechteinitialisierung und legt den Spool
 außerhalb des 64-MB-tmpfs ab. Die übrigen lokalen Sicherungen sieht der Worker
-nicht. Der Webdienst bindet das Verzeichnis nicht ein, und sein Image enthält
-keinen PostgreSQL-Client. Sein S3-Zugang hat kein Recht am Bucket `backups`; den
+nicht. Kanzlei und Portal binden das Verzeichnis nicht ein, und ihr Image enthält
+keinen PostgreSQL-Client. Ihre S3-Zugänge haben kein Recht am Bucket `backups`; den
 Zugriff haben nur Worker und Betrieb. Das Ergebnis wird weiterhin tenantgebunden protokolliert.
+Den Dump spielt `taxtronik_drill` ohne Superuserrechte ein. Keine Funktion der Datenbank setzt
+deshalb einen eigenen Parameter in ihrer Definition; PostgreSQL ließe sie die Rolle sonst nicht
+anlegen, und der ganze Lauf bräche ab. Die Wegwerf-DB entsteht aus `template0`, damit eine offene
+Sitzung an `template1` den Lauf nicht verhindert, und nimmt erst Anmeldungen an, wenn sie für
+PUBLIC gesperrt ist: Sie enthält alle Kanzleidaten.
+Nach dem Einspielen verlangt der Drill dieselben Rechte wie die Restore-CLI
+(`assertRestoreTargetSecurity`). Eine Sicherung, die sie nicht wiederherstellen ließe, fällt damit im
+Monatslauf auf. Ausgenommen sind die Eigenschaften des Clusters, die nicht im Dump stehen.
 Ein äußerer Cleanup-Block versucht den Drop der eigenen Drill-Datenbank auch
 bei fehlerhafter Ergebnispersistierung, Auditfehler oder Disconnect-Fehler.
 
@@ -156,6 +167,9 @@ eine Namenskollision beim Anlegen und prüft die OID der erhaltenen Datenbank.
 Der gewöhnliche Selbsttest liest seine Quelle und weist ein leeres Audit-Log
 als fehlenden Nachweis einer wiederhergestellten Ereigniskette aus. Jeder Lauf
 räumt ausschließlich die erfolgreich selbst angelegte Wegwerfdatenbank auf.
+Verbinden kann sich mit ihr nur die App-Rolle, deren Rechte der Selbsttest prüft; steht sie einer
+weiteren Rolle offen, bricht er ab. Offene Sitzungen beendet er beim Löschen, damit keine Kopie der
+Daten zurückbleibt (ungeprüfter Entwurf, 30. Dezember 2026).
 Der Test der Zieloption prüft die explizite URL-Übergabe per Umgebungsvariable
 einschließlich fehlender und ungültiger Werte. Der monatliche S3-Drill hat den
 separaten Byte- und Hashnachweis seiner Laufkopie.
@@ -177,8 +191,8 @@ Ein S3-Ergebnis ohne Body wird vor CREATE/Restore verständlich abgewiesen.
 Worker (allein `restore-drill`) und die einmalige Rechteinitialisierung das
 Sicherungsverzeichnis einbinden, dass der Drill-Spool in diesem Mount liegt und
 dass nur das Worker-Image den PostgreSQL-Client enthält.
-`smoke-release-images.sh` startet den Webdienst vor jedem Release ohne dieses
-Verzeichnis und verlangt seine Bereitschaft.
+`smoke-release-images.sh` startet Kanzlei und Portal vor jedem Release ohne dieses
+Verzeichnis und verlangt ihre Bereitschaft.
 Weitere Fälle belegen das Scheitern des Jobs bei Abbruch, den Hinweis erst nach
 dem letzten Versuch und die sofortige Meldung eines Befunds am Inhalt, auch wenn
 die Prüfung einer anderen Kanzlei abbricht.

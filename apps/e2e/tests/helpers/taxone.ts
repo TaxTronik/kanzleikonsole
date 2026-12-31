@@ -1,5 +1,6 @@
 // Gemeinsame Schritte der taxone-Specs („Mein Betrieb“ im Portal, F6, ADR 0016).
 import { expect, type Page } from '@playwright/test';
+import { portalUrl } from './adressen';
 import { ensureLedger } from './fibu';
 import { gotoReady } from './page-ready';
 
@@ -16,7 +17,11 @@ export async function unlockTaxone(lead: Page, clientId: string): Promise<void> 
 
 /** Eingang im Portal, hydriert: Vorher ginge eine Auswahl am Dateifeld verloren. */
 export async function openInbound(page: Page): Promise<void> {
-  await gotoReady(page, '/portal/taxone/eingang', page.getByRole('button', { name: 'Hochladen' }));
+  await gotoReady(
+    page,
+    portalUrl('/portal/taxone/eingang'),
+    page.getByRole('button', { name: 'Hochladen' }),
+  );
 }
 
 export interface UploadFile {

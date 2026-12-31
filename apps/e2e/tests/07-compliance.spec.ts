@@ -18,6 +18,8 @@ import {
   type Page,
   type Response,
 } from '@playwright/test';
+import { createEicarBuffer } from './helpers/eicar';
+import { portalUrl } from './helpers/adressen';
 import { ADMIN_EMAIL, loginAsAdmin } from './helpers/auth';
 import { chooseClient } from './helpers/client-combobox';
 import { expectServerActionResponse, gotoReady } from './helpers/page-ready';
@@ -27,6 +29,7 @@ import {
   loginAsMandant,
   openPortalLogin,
   PORTAL_EMAIL,
+  resetMagicLinkLimits,
 } from './helpers/portal-auth';
 import { flushRedisDb } from './helpers/redis';
 import {
@@ -126,13 +129,6 @@ async function openMustermannDocuments(page: Page): Promise<string> {
     .catch(() => '');
   throw new Error(
     `Mustermann-Dokumenten-Scope nicht gefunden. Sichtbarer Inhalt: ${text.slice(0, 500)}`,
-  );
-}
-
-function createEicarBuffer(): Buffer {
-  return Buffer.from(
-    'X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*',
-    'utf-8',
   );
 }
 
@@ -617,7 +613,7 @@ test.describe.serial('GwG §10-12 — Geldwäschegesetz-Compliance', () => {
   });
 
   test('2.3 GwG-Onboarding public page loads', async ({ page }) => {
-    await page.goto('/gwg-onboarding');
+    await page.goto(portalUrl('/gwg-onboarding'));
     // FIX 2: Kein body-visible — die öffentliche GwG-Onboarding-Seite muss
     // GwG-relevanten Inhalt (Identifizierung/Geldwäsche) rendern.
     const gwgContent = page.getByText(/GwG|Geldwäsche|Identifizierung|identifizieren/i);
@@ -1443,7 +1439,7 @@ test.describe('Magic Link Security', () => {
     // Issue-Limit (1/60s pro Tenant/E-Mail) als auch das IP-Limit (5/15min)
     // duerfen deshalb nicht aus vorherigen, unabhaengigen Tests hineinlecken.
     // Der Hook laeuft auch vor Playwright-Retries und macht diese deterministisch.
-    await flushRedisDb();
+    await resetMagicLinkLimits();
     await clearMailhogMessages(request);
   });
 
@@ -1504,7 +1500,7 @@ test.describe('Magic Link Security', () => {
     // (konsumiert wird weiterhin ausschliesslich per explizitem POST der
     // Profil-Auswahl). Ein ungueltiger Token liefert daher direkt den
     // Fehlerzustand — ohne Bestaetigungs-Button, ohne Session.
-    await page.goto('/portal/login/verify?token=invalid-token-12345');
+    await page.goto(portalUrl('/portal/login/verify?token=invalid-token-12345'));
     await expect(
       page.getByText('Der Link ist ungültig, abgelaufen oder wurde bereits verwendet.', {
         exact: true,
@@ -1520,7 +1516,7 @@ test.describe('Magic Link Security', () => {
 
     // Es darf keine Portal-Session entstanden sein: geschützte Seite leitet
     // zurück zum Login.
-    await page.goto('/portal/dashboard');
+    await page.goto(portalUrl('/portal/dashboard'));
     await expect(page, 'Ungültiger Token darf keine Session erzeugen').toHaveURL(
       /\/portal\/login/,
       { timeout: 10_000 },
@@ -1970,7 +1966,7 @@ test.describe.serial('Portal Compliance — DSGVO Export & Consent', () => {
     const ctx = await browser.newContext({ storageState: MANDANT_AUTH });
     const page = await ctx.newPage();
 
-    await gotoReady(page, '/portal/settings');
+    await gotoReady(page, portalUrl('/portal/settings'));
 
     const settingsContent = page.getByText(/Einstellung|Benachrichtigung|DSGVO/i);
     await expect(
@@ -1988,7 +1984,7 @@ test.describe.serial('Portal Compliance — DSGVO Export & Consent', () => {
     const ctx = await browser.newContext({ storageState: MANDANT_AUTH });
     const page = await ctx.newPage();
 
-    await gotoReady(page, '/portal/documents');
+    await gotoReady(page, portalUrl('/portal/documents'));
 
     // Die Portal-Dokumentenseite rendert ihre Überschrift immer.
     const heading = page.getByRole('heading', { name: /Dokumente/i });

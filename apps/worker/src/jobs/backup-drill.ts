@@ -31,13 +31,15 @@
 //     nur diese Rolle selbst setzen; sie betreffen nur künftig angelegte
 //     Objekte der Wegwerf-DB. Der Drill lässt genau diese TOC-Einträge aus
 //     (pg_restore --list/--use-list) und spielt alle übrigen, inklusive
-//     GRANT/REVOKE, mit den Flags des Produktiv-Restores ein.
+//     GRANT/REVOKE, mit den Flags des Produktiv-Restores ein. Eigene Einträge
+//     der Dienstrollen entfernt auch der Produktiv-Restore (settleRestoredRoles).
 //   - Rolleneinstellungen (pg_db_role_setting, z. B. lock_timeout der App-Rolle)
 //     setzt und prüft der Drill bewusst nicht (Welle 15): Sie sind nicht Teil
 //     des Dumps, die Drill-Rolle hat kein CREATEROLE und darf Einstellungen
 //     anderer Rollen nicht ändern, und die Wegwerf-DB nutzt nie die App-Rolle.
 //     DROP DATABASE entfernt ihre Einstellungen mit. Setzen und prüfen
 //     übernimmt die Restore-CLI (CANONICAL_ROLE_SETTINGS, restore-security.ts).
+//     Alles übrige nimmt der Drill ab wie sie (assertRestoreTargetSecurity).
 // =============================================================================
 
 import { spawn } from 'node:child_process';
@@ -54,6 +56,7 @@ import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { writeTenantSettingValue } from '@taxtronik/db/tenant-settings';
 import { env } from '../env';
 import { createPostgresAdapter } from '@taxtronik/db/prisma-adapter';
+import { assertRestoreTargetSecurity } from '@taxtronik/db/restore-security';
 import {
   EvidenceService,
   LocalTimestampAdapter,
@@ -196,10 +199,10 @@ export function drillRestoreList(toc: string): string {
 }
 
 /** CREATE/DROP DATABASE dürfen nicht in einem Transaktionsblock laufen. */
-async function onDrillServer(drillUrl: string, statement: string): Promise<void> {
+async function onDrillServer(drillUrl: string, ...statements: string[]): Promise<void> {
   const admin = new PrismaClient({ adapter: createPostgresAdapter(drillUrl) });
   try {
-    await admin.$executeRawUnsafe(statement);
+    for (const statement of statements) await admin.$executeRawUnsafe(statement);
   } finally {
     await admin
       .$disconnect()
@@ -209,11 +212,21 @@ async function onDrillServer(drillUrl: string, statement: string): Promise<void>
   }
 }
 
-async function recreateDrillDb(drillUrl: string, database: string): Promise<void> {
-  await onDrillServer(drillUrl, `CREATE DATABASE ${database}`);
+/**
+ * An template0 kann niemand angemeldet sein; eine Sitzung an der üblichen Vorlage hielte das
+ * Anlegen auf. Die Wegwerf-DB öffnet erst, wenn nur noch die Drill-Rolle hineinkommt: Fremde
+ * Sitzungen darf diese nicht beenden, das Löschen scheiterte daran.
+ */
+export async function recreateDrillDb(drillUrl: string, database: string): Promise<void> {
+  await onDrillServer(
+    drillUrl,
+    `CREATE DATABASE ${database} TEMPLATE template0 ALLOW_CONNECTIONS false`,
+    `REVOKE ALL ON DATABASE ${database} FROM PUBLIC`,
+    `ALTER DATABASE ${database} ALLOW_CONNECTIONS true`,
+  );
 }
 
-async function dropDrillDb(drillUrl: string, database: string): Promise<void> {
+export async function dropDrillDb(drillUrl: string, database: string): Promise<void> {
   await onDrillServer(drillUrl, `DROP DATABASE IF EXISTS ${database} WITH (FORCE)`).catch(
     (e: unknown) => log.warn({ err: (e as Error).message }, 'backup-drill: drop drill db failed'),
   );
@@ -243,6 +256,13 @@ async function restoreIntoDrill(
       }
       await recreateDrillDb(drillUrl, database);
       await restoreVerifiedFile(drillUrl, path, database);
+      // Dieselbe Abnahme wie ./taxtronik restore: Was dort abbräche, ist auch hier kein Erfolg.
+      await assertRestoreTargetSecurity(
+        withDbName(drillUrl, database),
+        (url) => new PrismaClient({ adapter: createPostgresAdapter(url) }),
+        'Diese Sicherung ließe sich nicht wiederherstellen.',
+        { drill: true },
+      );
     },
   });
 }
@@ -262,8 +282,8 @@ async function restoreVerifiedFile(
     // R-02: dieselbe Flag-Liste wie der Produktiv-Restore (pgRestoreArgs aus
     // @taxtronik/db/pg-tools), angewendet auf die bereits vollständig gegen den
     // BackupRecord geprüfte Datei. ACLs/REVOKEs gehoeren zum wiederhergestellten
-    // Sicherheitszustand. Die clusterweiten Rollen taxtronik_app und
-    // taxtronik_owner existieren in der Produktivinstanz und muessen deshalb
+    // Sicherheitszustand. Die clusterweiten Rollen taxtronik_app, taxtronik_owner
+    // und taxtronik_portal existieren in der Produktivinstanz und muessen deshalb
     // auch im Drill-Ziel die archivierten Grants erhalten.
     [`--use-list=${listPath}`, ...pgRestoreArgs(conn.args, path)],
     { ...process.env, ...conn.env },

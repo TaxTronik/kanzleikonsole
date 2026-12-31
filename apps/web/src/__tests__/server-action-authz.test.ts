@@ -20,6 +20,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as ts from 'typescript';
+import { pfadZuEintrag, prozessFuer } from '@/lib/prozess-routen';
 import {
   bezeichner,
   hasUseServerDirective,
@@ -37,16 +38,16 @@ const ALLOWLIST_FILES = [
   'app/staff/(auth)/login/actions.ts', // Passwort/TOTP-Login
 ];
 
-// Bewusste Ausnahmen (Funktions-Ebene): token-basierte öffentliche Actions in
-// sonst staff-geschützten Dateien — sie autorisieren über Besitz eines Tokens.
+// Bewusste Ausnahmen (Funktions-Ebene): öffentliche Actions, die über den Besitz eines
+// Tokens autorisieren.
 const ALLOWLIST_FNS = new Set([
   // öffentlicher PoA-Signatur-Flow per rawToken (+ OTP) — keine vorgelagerte
   // Session; autorisiert über Token-Besitz (elektronischer PoA-Bestätigungsprozess).
-  'app/staff/(protected)/poa/sign-actions.ts::signPoaAction',
-  'app/staff/(protected)/poa/sign-actions.ts::requestSigningOtpAction',
+  'app/poa/sign/actions.ts::signPoaAction',
+  'app/poa/sign/actions.ts::requestSigningOtpAction',
   // Lädt die Signaturansicht desselben öffentlichen Flows: Lookup über den Hash
   // des rawToken (Ablauf, Status), rate-limitiert, ebenfalls ohne Session.
-  'app/staff/(protected)/poa/sign-actions.ts::loadPoaForSigning',
+  'app/poa/sign/actions.ts::loadPoaForSigning',
 ]);
 
 // Bekannte Autorisierungs-Primitive (Session/Tenant/Ownership) inkl. der
@@ -71,8 +72,10 @@ const TRUSTED_MODULE_WRAPPER_FACTORIES = new Map<string, ReadonlySet<string>>([
 // gilt für die Aktionen auf einem Datensatz.
 const TRUSTED_GUARD_IMPORTS = new Map<string, ReadonlySet<string>>([
   ['@/server/actions/datensatz-aktion', new Set(['datensatzAktion', 'neuanlageAktion'])],
-  ['@/server/tcms/aktion', new Set(['tcmsKanzleiAktion', 'tcmsPortalAktion'])],
-  ['@/server/fibu/aktion', new Set(['fibuKanzleiAktion', 'fibuPortalAktion'])],
+  ['@/server/tcms/aktion', new Set(['tcmsKanzleiAktion'])],
+  ['@/server/tcms/portal-aktion', new Set(['tcmsPortalAktion'])],
+  ['@/server/fibu/aktion', new Set(['fibuKanzleiAktion'])],
+  ['@/server/fibu/portal-aktion', new Set(['fibuPortalAktion'])],
 ]);
 
 /** Baustein → Datei, Gate-Funktion und Modul (Quelltext), mit dem er das Gate ruft. */
@@ -84,7 +87,7 @@ const BAUSTEINE: ReadonlyArray<{ datei: string; name: string; gate: string; modu
     modul: "'tcms'",
   },
   {
-    datei: 'server/tcms/aktion.ts',
+    datei: 'server/tcms/portal-aktion.ts',
     name: 'tcmsPortalAktion',
     gate: 'portalAction',
     modul: "'tcms'",
@@ -96,7 +99,7 @@ const BAUSTEINE: ReadonlyArray<{ datei: string; name: string; gate: string; modu
     modul: "'fibu'",
   },
   {
-    datei: 'server/fibu/aktion.ts',
+    datei: 'server/fibu/portal-aktion.ts',
     name: 'fibuPortalAktion',
     gate: 'portalAction',
     modul: "'fibu'",
@@ -410,6 +413,58 @@ function delegatesToKnownAction(body: string, self: string): boolean {
   return false;
 }
 
+/** Erste Anweisung der Funktion ist `requireProzess('<prozess>')` aus lib/prozess.ts. */
+function beginntMitProzess(src: ts.SourceFile, name: string, prozess: string): boolean {
+  const importiert = src.statements.some(
+    (s) =>
+      ts.isImportDeclaration(s) &&
+      ts.isStringLiteral(s.moduleSpecifier) &&
+      s.moduleSpecifier.text === '@/lib/prozess' &&
+      /\brequireProzess\b/.test(s.importClause?.getText(src) ?? ''),
+  );
+  const fn = src.statements.find(
+    (s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === name,
+  );
+  return importiert && fn?.body?.statements[0]?.getText(src) === `requireProzess('${prozess}');`;
+}
+
+// Ohne Sitzung gibt es kein Gate, das den Prozess prüft (lib/prozess.ts); diese Actions
+// tun es selbst, noch vor jeder Eingabe.
+describe('Prozessrolle vor jeder Server-Action', () => {
+  it('Einstiege ohne Sitzung beginnen mit requireProzess', () => {
+    const ohneSitzung = parsedFiles.flatMap(({ file, fns }) => {
+      const rel = srcRelative(file);
+      return fns
+        .filter((f) => f.exported)
+        .filter((f) => ALLOWLIST_FILES.includes(rel) || ALLOWLIST_FNS.has(`${rel}::${f.name}`))
+        .map((f) => ({ file, rel, name: f.name }));
+    });
+    expect(ohneSitzung.length).toBeGreaterThanOrEqual(17);
+    const ohneProzess = ohneSitzung.filter(({ file, rel, name }) => {
+      const prozess = prozessFuer(pfadZuEintrag(rel.replace(/^app/u, '')));
+      return !beginntMitProzess(parseSource(file, readFileSync(file, 'utf8')), name, prozess!);
+    });
+    expect(ohneProzess.map(({ rel, name }) => `${rel}::${name}`)).toEqual([]);
+  });
+
+  it('meldet fehlende, späte und fremde Prüfung (Gegenprobe)', () => {
+    const kopf = "import { requireProzess } from '@/lib/prozess';\n";
+    const pruefe = (rumpf: string, imp = kopf) =>
+      beginntMitProzess(
+        parseSource('a.ts', `${imp}export async function a() { ${rumpf} }`),
+        'a',
+        'portal',
+      );
+    expect(pruefe("requireProzess('portal'); lies();")).toBe(true);
+    expect(pruefe('lies();')).toBe(false);
+    expect(pruefe("lies(); requireProzess('portal');")).toBe(false);
+    expect(pruefe("requireProzess('kanzlei'); lies();")).toBe(false);
+    expect(pruefe("requireProzess('portal');", "import { requireProzess } from './x';\n")).toBe(
+      false,
+    );
+  });
+});
+
 describe('Server-Actions sind autorisiert (Struktur-Guardrail)', () => {
   it('recognizes only canonical payroll capability imports, including aliases', () => {
     const parse = (source: string) =>
@@ -437,7 +492,9 @@ describe('Server-Actions sind autorisiert (Struktur-Guardrail)', () => {
       ts.createSourceFile('fixture.ts', source, ts.ScriptTarget.Latest, true);
     expect([
       ...trustedGuardImports(
-        parse("import { tcmsKanzleiAktion, tcmsPortalAktion as p } from '@/server/tcms/aktion';"),
+        parse(
+          "import { tcmsKanzleiAktion } from '@/server/tcms/aktion'; import { tcmsPortalAktion as p } from '@/server/tcms/portal-aktion';",
+        ),
       ),
     ]).toEqual(['tcmsKanzleiAktion', 'p']);
     expect([
@@ -449,9 +506,7 @@ describe('Server-Actions sind autorisiert (Struktur-Guardrail)', () => {
       ),
     ]).toEqual([]);
     expect([
-      ...trustedGuardImports(
-        parse("import { revalidiereTcmsMandant } from '@/server/tcms/aktion';"),
-      ),
+      ...trustedGuardImports(parse("import { ohneSchutz } from '@/server/tcms/aktion';")),
     ]).toEqual([]);
     expect(PRIMITIVE.test('return tcmsKanzleiAktion({ mandantId, aufruf });')).toBe(false);
   });
@@ -461,14 +516,17 @@ describe('Server-Actions sind autorisiert (Struktur-Guardrail)', () => {
       ts.createSourceFile('fixture.ts', source, ts.ScriptTarget.Latest, true);
     expect([
       ...trustedGuardImports(
-        parse("import { fibuKanzleiAktion, fibuPortalAktion as p } from '@/server/fibu/aktion';"),
+        parse(
+          "import { fibuKanzleiAktion } from '@/server/fibu/aktion'; import { fibuPortalAktion as p } from '@/server/fibu/portal-aktion';",
+        ),
       ),
     ]).toEqual(['fibuKanzleiAktion', 'p']);
     for (const quelle of [
       "import { fibuKanzleiAktion } from './eigene-aktion';",
       "import { fibuKanzleiAktion } from '@/server/tcms/aktion';",
-      "import type { fibuPortalAktion } from '@/server/fibu/aktion';",
-      "import { type fibuPortalAktion } from '@/server/fibu/aktion';",
+      "import { fibuPortalAktion } from '@/server/fibu/aktion';",
+      "import type { fibuPortalAktion } from '@/server/fibu/portal-aktion';",
+      "import { type fibuPortalAktion } from '@/server/fibu/portal-aktion';",
       "import { revalidiereFibuMandant } from '@/server/fibu/aktion';",
       "import { fibuPortalAktion } from '@/server/fibu/taxone/aktion';",
     ]) {
@@ -562,7 +620,8 @@ describe('Server-Actions sind autorisiert (Struktur-Guardrail)', () => {
 
     const rels = files.map(srcRelative);
     // Ausserhalb von app/ und ohne *actions.ts-Namen — vor der Umstellung ungeprüft.
-    expect(rels).toContain('server/actions/accessible-display.ts');
+    expect(rels).toContain('server/actions/accessible-display-staff.ts');
+    expect(rels).toContain('server/actions/accessible-display-portal.ts');
     // Helfer, die 'use server' nur im Kommentar nennen, und das Barrel ohne Direktive.
     expect(rels).not.toContain('app/staff/(protected)/clients/[id]/gwg/_action-helpers.ts');
     expect(rels).not.toContain('app/staff/(protected)/admin/settings/actions.ts');

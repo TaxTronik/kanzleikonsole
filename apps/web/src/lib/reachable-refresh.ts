@@ -22,9 +22,9 @@ export const REACHABILITY_PROBES = {
 } as const;
 
 function reachabilityProbe(): string {
-  return window.location.pathname.startsWith('/portal')
-    ? REACHABILITY_PROBES.portal
-    : REACHABILITY_PROBES.staff;
+  return window.location.pathname.startsWith('/staff')
+    ? REACHABILITY_PROBES.staff
+    : REACHABILITY_PROBES.portal;
 }
 
 /** Antwortet die App? Eine Fehlerseite des Proxys zählt nicht als Antwort. */

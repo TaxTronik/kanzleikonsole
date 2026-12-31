@@ -4,18 +4,18 @@
 //
 // Bildet nach, was der Ablauf von Object Store und Storage-Orphan-Journal
 // sieht: Vorbereiten (Hash, fester Schlüssel im Tenant-Präfix), bedingter PUT,
-// Owner-Journal (`storage_orphan`) und den Abschluss über
+// Journal (`storage_orphan`) und den Abschluss über
 // `app.settle_storage_intent` mit denselben Bedingungen wie die DB-Funktion
 // (offen, unbeansprucht, gleiche Identität). Dass die echte Funktion so
 // abschließt, belegt `storage-upload-intent.test.ts` gegen PostgreSQL.
 // =============================================================================
 
 import { createHash } from 'node:crypto';
-import { vi } from 'vitest';
+import { vi, type Mock } from 'vitest';
 import type {
   CommittedStorageWrite,
   PreparedStorageWrite,
-  StorageJournalOwner,
+  StorageJournalTransaction,
 } from '../storage-intent';
 import type { TxClient } from '../tenant-context';
 
@@ -119,8 +119,7 @@ export class SpeicherAttrappe {
     },
   );
 
-  private readonly ownerFake = {
-    $transaction: vi.fn(async (ops: Array<Promise<unknown>>) => Promise.all(ops)),
+  readonly journalTx = {
     storageOrphan: {
       create: vi.fn(async ({ data }: { data: Partial<JournalZeile> }) => {
         this.schritte.push('journal');
@@ -157,14 +156,10 @@ export class SpeicherAttrappe {
     },
   };
 
-  /** Owner-Verbindung mit der Teilmenge von `storage_orphan`, die das Journal nutzt. */
-  get owner(): StorageJournalOwner {
-    return this.ownerFake as unknown as StorageJournalOwner;
-  }
-
-  get ownerMocks() {
-    return this.ownerFake;
-  }
+  /** Eigene Transaktion je Aufruf mit der Teilmenge von `storage_orphan`, die das Journal nutzt. */
+  readonly transaction = vi.fn((_tenantId: string, fn: (tx: unknown) => Promise<unknown>) =>
+    fn(this.journalTx),
+  ) as unknown as StorageJournalTransaction & Mock;
 
   /** `tx.$executeRaw` für `app.settle_storage_intent` (Bedingungen der DB-Funktion). */
   readonly executeRaw = vi.fn(

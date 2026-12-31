@@ -110,8 +110,9 @@ shield_exit_cleanup() {
 # deploy, update, rollback, restore, die Sicherungen und die tcms-Befehle
 # restore, setup, disable und rotate-* starten, stoppen oder ersetzen dieselben
 # Dienste; viele aendern auch die .env, deploy, update und rollback dazu
-# Checkout und $STATE. Deshalb laeuft nur einer davon, und jeder laedt die .env
-# erst mit der Sperre: Ein Lauf davor kann sie geaendert haben.
+# Checkout und $STATE. doctor --fix aendert nur die .env, setzte neben einem
+# Rollback aber wieder die Version des Checkouts. Deshalb laeuft nur einer davon,
+# und jeder laedt die .env erst mit der Sperre: Ein Lauf davor kann sie geaendert haben.
 # Dateideskriptor 6 bleibt bis zum Ende offen, auch im Aufraeumen nach einem
 # Abbruch (notfall_traps) und im aktualisierten Operator, der ein Update
 # fortsetzt (reexec_updated_operator): Beide erben die Sperre. Git startet im
@@ -126,7 +127,7 @@ dienstlauf_sperren() {
   fi
   if flock -n 6; then return 0; fi
   (( frist < 60 )) || info "Ein anderer Betriebslauf ist noch aktiv; bis zu $((frist / 60)) Minuten auf sein Ende warten"
-  flock -w "$frist" 6 || die "Ein anderer Betriebslauf (deploy, update, rollback, Sicherung, Restore oder tcms setup/disable/rotate) ist noch nicht beendet, moeglicherweise sein Aufraeumen nach einem Abbruch. Das Ende abwarten, dann wiederholen; nichts veraendert."
+  flock -w "$frist" 6 || die "Ein anderer Betriebslauf (deploy, update, rollback, Sicherung, Restore, doctor --fix oder tcms setup/disable/rotate) ist noch nicht beendet, moeglicherweise sein Aufraeumen nach einem Abbruch. Das Ende abwarten, dann wiederholen; nichts veraendert."
 }
 
 # Nach Erfolg und waehrend der Wartezeit von rotate-key.
@@ -160,7 +161,7 @@ preflight_common() {
   # N8N_HMAC_SECRET ist nur bei Legacy-Callbacks oder N8N_WEBHOOK_BASE_URL
   # Pflicht (B4); das prueft das App-Schema vor Backup und Migration.
   require_env \
-    POSTGRES_PASSWORD TAXTRONIK_APP_PASSWORD AUTH_SECRET \
+    POSTGRES_PASSWORD TAXTRONIK_APP_PASSWORD AUTH_SECRET SECRET_BOX_KEY \
     S3_ENDPOINT S3_ACCESS_KEY S3_SECRET_KEY N8N_ENCRYPTION_KEY N8N_DB_PASSWORD \
     N8N_RUNNERS_AUTH_TOKEN
 }

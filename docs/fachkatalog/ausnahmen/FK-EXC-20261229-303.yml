@@ -1,0 +1,27 @@
+id: FK-EXC-20261229-303
+date: '2026-12-29'
+paths:
+  - apps/web/src/server/privacy/notice.ts
+  - apps/web/src/server/settings/legal.ts
+  - apps/web/src/server/settings/smtp.ts
+  - apps/web/src/server/settings/tax-region.ts
+  - apps/web/src/server/settings/tenant-settings.ts
+  - packages/db/src/privacy-notice.ts
+  - packages/mail/src/index.ts
+  - packages/mail/src/smtp-settings.ts
+rule_ids:
+  - AUDIT-HASH-CHAIN-001
+  - DSGVO-CONSENT-SNAPSHOT-001
+  - DSGVO-CONTACT-EXPORT-001
+  - MAIL-OUTBOX-001
+  - TAX-DEADLINE-AUTOREQUEST-001
+  - TAX-DEADLINE-WORKDAY-001
+reason: >-
+  Die Einrichtungsprüfung liest die Kanzleieinstellungen (SMTP, Rechtstexte, Datenschutz,
+  Steuerregion) einmal gemeinsam statt je Schlüssel. Auswertung der Werte, Vorgaben und
+  Schreibwege bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - packages/db/src/__tests__/tenant-settings.test.ts
+  - apps/web/src/server/setup/__tests__/status-transaction.test.ts
+  - packages/db/src/__tests__/privacy-notice.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -8,7 +8,7 @@
 //     ein anderes Setting oder Feld kopierter v3-Wert ist nicht entschlüsselbar
 //   - S-08: Schlüsselbund, Rotation ohne Ausfallzeit, Re-Wrap (idempotent,
 //     Klartext unverändert)
-//   - falscher Key (anderes AUTH_SECRET) → wirft
+//   - falscher Key (andere Wurzel) → wirft; AUTH_SECRET wird nie gelesen (N-2)
 //   - v1-/v2-Migrationspfad: testseitig im alten Format erzeugte Blobs bleiben
 //     dechiffrierbar (auch über einen Schlüsselbund-Eintrag)
 //   - HKDF-Pinning + Domain-Separation
@@ -23,12 +23,18 @@ import { createCipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
 
 // vi.mock-Factories werden gehoist — Shared-State über vi.hoisted().
 const { TEST_SECRET } = vi.hoisted(() => ({
-  TEST_SECRET: 'unit-test-auth-secret-with-at-least-32-chars',
+  TEST_SECRET: 'unit-test-secret-box-key-with-at-least-32-chars',
 }));
 
 vi.mock('@taxtronik/config', () => ({
-  // SECRET_BOX_KEY default undefined → Fallback auf AUTH_SECRET (N-2).
-  env: { AUTH_SECRET: TEST_SECRET, SECRET_BOX_KEY: undefined, SECRET_BOX_KEYRING: [] },
+  env: {
+    // Das Portal hat ein eigenes AUTH_SECRET; die Secret-Box darf nicht daran hängen.
+    get AUTH_SECRET(): never {
+      throw new Error('Die Secret-Box liest AUTH_SECRET nicht.');
+    },
+    SECRET_BOX_KEY: TEST_SECRET,
+    SECRET_BOX_KEYRING: [],
+  },
 }));
 
 import {
@@ -45,16 +51,14 @@ import {
 import { env } from '@taxtronik/config';
 
 type MockEnv = {
-  AUTH_SECRET: string;
-  SECRET_BOX_KEY: string | undefined;
+  SECRET_BOX_KEY: string;
   SECRET_BOX_KEYRING: string[] | undefined;
 };
 const mockEnv = env as unknown as MockEnv;
 
 afterEach(() => {
   // Tests dürfen die Schlüssel temporär verstellen; danach Reset.
-  mockEnv.AUTH_SECRET = TEST_SECRET;
-  mockEnv.SECRET_BOX_KEY = undefined;
+  mockEnv.SECRET_BOX_KEY = TEST_SECRET;
   mockEnv.SECRET_BOX_KEYRING = [];
 });
 
@@ -81,17 +85,17 @@ function buildBlob(version: string, key: Buffer, plain: string): string {
   return [version, iv.toString('base64'), tag.toString('base64'), ct.toString('base64')].join(':');
 }
 
-/** v1: deriveKey = SHA-256(AUTH_SECRET) — historisches Format ohne HKDF. */
-function v1Key(authSecret = TEST_SECRET): Buffer {
-  return createHash('sha256').update(authSecret).digest();
+/** v1: deriveKey = SHA-256(IKM) — historisches Format ohne HKDF. */
+function v1Key(ikm = TEST_SECRET): Buffer {
+  return createHash('sha256').update(ikm).digest();
 }
 
 /** v2: HKDF-SHA256 mit gepinntem Salt + Info-Label. */
-function v2Key(info = 'taxtronik-secret-box-v2', authSecret = TEST_SECRET): Buffer {
+function v2Key(info = 'taxtronik-secret-box-v2', ikm = TEST_SECRET): Buffer {
   return Buffer.from(
     hkdfSync(
       'sha256',
-      authSecret,
+      ikm,
       Buffer.from('taxtronik-secret-box-v2-salt', 'utf8'),
       Buffer.from(info, 'utf8'),
       32,
@@ -260,9 +264,9 @@ describe('decryptSecret — Manipulation und falscher Key', () => {
     expect(() => decryptSecret(tamperField(encryptSecret('geheim', SMTP), 4), SMTP)).toThrow();
   });
 
-  it('falscher Key (anderes AUTH_SECRET) → wirft', () => {
+  it('falscher Key (andere Wurzel) → wirft', () => {
     const blob = encryptSecret('geheim', SMTP);
-    mockEnv.AUTH_SECRET = 'a-completely-different-secret-with-32-chars!';
+    mockEnv.SECRET_BOX_KEY = 'a-completely-different-secret-with-32-chars!';
     expect(() => decryptSecret(blob, SMTP)).toThrow();
   });
 
@@ -305,14 +309,13 @@ describe('decryptSecret — v1-/v2-Migrationspfad', () => {
   });
 
   it('v1/v2 nach einem Wurzelwechsel: lesbar, solange die alte Wurzel im Schlüsselbund steht', () => {
-    const v1 = buildBlob('v1', v1Key(), 'vor-auth-secret-rotation');
+    const v1 = buildBlob('v1', v1Key(), 'vor-wurzel-wechsel');
     const v2 = buildBlob('v2', v2Key(), 'vor-box-key-wechsel');
-    mockEnv.AUTH_SECRET = 'rotated-auth-secret-with-at-least-32-chars!';
     mockEnv.SECRET_BOX_KEY = 'new-dedicated-root-key-with-more-than-32-chars';
     expect(() => decryptSecret(v1, SMTP)).toThrow();
     expect(() => decryptSecret(v2, SMTP)).toThrow();
     mockEnv.SECRET_BOX_KEYRING = [KEY_1, TEST_SECRET];
-    expect(decryptSecret(v1, SMTP)).toBe('vor-auth-secret-rotation');
+    expect(decryptSecret(v1, SMTP)).toBe('vor-wurzel-wechsel');
     expect(decryptSecret(v2, SMTP)).toBe('vor-box-key-wechsel');
   });
 });
@@ -417,36 +420,25 @@ describe('decryptSecret — N-1: IV/Tag-Längenprüfung', () => {
 });
 
 // -----------------------------------------------------------------------------
-// N-2: optionaler SECRET_BOX_KEY als Wurzel-IKM (AUTH_SECRET-Entkopplung)
+// N-2: SECRET_BOX_KEY ist die einzige Wurzel
 // -----------------------------------------------------------------------------
 
-describe('SECRET_BOX_KEY — N-2: dedizierte Wurzel + Fallback', () => {
-  const BOX_KEY = 'dedicated-secret-box-key-with-32-plus-chars';
-
-  it('ohne SECRET_BOX_KEY: Verhalten unverändert (Fallback AUTH_SECRET)', () => {
+describe('SECRET_BOX_KEY — N-2: Wurzel ohne Ersatz', () => {
+  it('verschlüsselt mit SECRET_BOX_KEY', () => {
     expect(decryptSecret(encryptSecret('geheim', SMTP), SMTP)).toBe('geheim');
     expect(activeSecretBoxKeyId()).toBe(v3KeyId(TEST_SECRET));
   });
 
-  it('mit SECRET_BOX_KEY: Roundtrip funktioniert, Key-ID stammt aus SECRET_BOX_KEY', () => {
-    mockEnv.SECRET_BOX_KEY = BOX_KEY;
-    expect(decryptSecret(encryptSecret('geheim', SMTP), SMTP)).toBe('geheim');
-    expect(activeSecretBoxKeyId()).toBe(v3KeyId(BOX_KEY));
-  });
-
-  it('SECRET_BOX_KEY entkoppelt von AUTH_SECRET: AUTH_SECRET-Rotation lässt Blob lesbar', () => {
-    mockEnv.SECRET_BOX_KEY = BOX_KEY;
-    const blob = encryptSecret('rotations-fest', SMTP);
-    mockEnv.AUTH_SECRET = 'rotated-auth-secret-with-32-plus-chars!';
-    expect(decryptSecret(blob, SMTP)).toBe('rotations-fest');
-  });
-
-  it('gesetzter SECRET_BOX_KEY erzeugt anderen Key als der AUTH_SECRET-Fallback', () => {
-    const fallbackBlob = encryptSecret('x', SMTP);
-    mockEnv.SECRET_BOX_KEY = BOX_KEY;
-    // Die AUTH_SECRET-Wurzel ist danach nicht mehr konfiguriert → ihr v3-Blob
-    // ist ohne Schlüsselbund-Eintrag nicht mehr dechiffrierbar.
-    expect(() => decryptSecret(fallbackBlob, SMTP)).toThrow(/nicht konfiguriert/);
+  it('liest Werte einer Altinstallation, wenn deren AUTH_SECRET im Schlüsselbund steht', () => {
+    const altesAuthSecret = 'auth-secret-einer-altinstallation-mit-32-zeichen';
+    const alt = [
+      buildBlob('v1', v1Key(altesAuthSecret), 'alt'),
+      buildBlob('v2', v2Key(undefined, altesAuthSecret), 'alt'),
+      buildV3Blob(altesAuthSecret, 'alt', `${TENANT_A}|tenant_setting/mail.smtp|passwordEncrypted`),
+    ];
+    for (const blob of alt) expect(() => decryptSecret(blob, SMTP)).toThrow();
+    mockEnv.SECRET_BOX_KEYRING = [KEY_1, altesAuthSecret];
+    for (const blob of alt) expect(decryptSecret(blob, SMTP)).toBe('alt');
   });
 });
 

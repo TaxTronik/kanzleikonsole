@@ -9,14 +9,18 @@ Tagesversiegelung und unveränderlicher Langzeit-Archivierung.
 
 ## Mechanik (packages/evidence)
 
-1. `record()` schreibt append-only in `audit_log`:
-   `this_hash = SHA-256(prev_hash ‖ canonical_json(event))`, serialisiert
-   pro Tenant via Advisory-Lock, **in derselben Transaktion wie die
+1. `record()` ruft `app.audit_record` auf. Nur diese Datenbankfunktion schreibt in
+   `audit_log`: Sie sperrt die Kette der Kanzlei, liest den Vorgänger, setzt die Zeit und bildet
+   `this_hash = SHA-256(prev_hash ‖ canonical_json(event))`, **in derselben Transaktion wie die
    Fachoperation** (kein Event ohne Daten, keine Daten ohne Event).
    Einziger Trigger nach dem Einfügen: Ereignisse `risk.los.gezogen` bildet
    `risk_los_ziehung` im selben INSERT als unveränderliche Listenzeile ab
    (Welle 15, P-11, `TCMS-SAMPLE-PROOF-001`); die Audit-Zeile selbst ändert
    er nicht.
+   Datenbankfunktionen, die selbst eintragen (Unterschrift über den Link, Schritte der
+   GwG-Selbstauskunft), rufen denselben Baustein `app.audit_append` auf. Die Kanonisierung steht
+   zweimal: `app.audit_canonical_json` schreibt, `canonical-json.ts` rechnet nach. Wer sie
+   ändert, ändert beide; `kette-in-der-datenbank-db.test.ts` prüft sie gegeneinander.
 2. Kanonisierung deterministisch (`canonical-json.ts`, BigInt/Decimal-
    Normalisierung, [Format](#format-der-prüfkette)); IP/User-Agent bewusst
    außerhalb des Hashes.
@@ -34,7 +38,7 @@ Tagesversiegelung und unveränderlicher Langzeit-Archivierung.
    Tenants mit Mindestabstand (60 s) zum letzten Anker; Rechnungs- und
    GwG-Aktionen (`IMMEDIATE_ANCHOR_ACTIONS`: `invoice.*`, `gwg.*`,
    `stbvv.invoice.*`, `client.update.gwg_relevant`,
-   `client.deactivate.gwg_expired`) ohne Wartezeit.
+   `client.deactivate.gwg_expired`) der Kanzlei und der Systemprozesse ohne Wartezeit.
 4. Tagesversiegelung (`sealDay`): RFC-3161-Zeitstempel über den
    Tages-Spitzen-Hash in `audit_seal` (idempotent, Backfill verpasster Tage).
 5. `verifyChain()` rechnet jede Zeile nach (cursor-basiert, 1000er-Chunks)
@@ -67,7 +71,7 @@ Tagesversiegelung und unveränderlicher Langzeit-Archivierung.
    Ankerbefunde stoppen die Prüfung wie bei `verifyChain` nicht; der
    Checkpoint hält sie (`findings`) und jeder Lauf meldet sie erneut, ein
    Kettenbruch hat Vorrang. Jede Zeile trägt eine HMAC-SHA256-Prüfsumme
-   (`mac`, Schlüssel per HKDF aus `SECRET_BOX_KEY` bzw. `AUTH_SECRET`,
+   (`mac`, Schlüssel per HKDF aus `SECRET_BOX_KEY`,
    `deriveAuditCheckpointMacKey`); fehlende/falsche Prüfsumme oder
    Zeitstempel in der Zukunft gelten als Manipulationsverdacht. Fortgeschrieben
    wird per Compare-and-set, jeder Schreibvorgang setzt `verified_at` streng

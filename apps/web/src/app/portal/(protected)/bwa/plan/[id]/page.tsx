@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requirePortalModulePage } from '@/server/settings/portal-module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { readPortalFeatures } from '@/server/settings/portal-features';
@@ -19,7 +19,7 @@ import { updatePlanAction, deletePlanAction } from '../actions';
 async function PortalPlanDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await portalAuth();
   if (!session?.user) redirect(await loginPath('portal'));
-  await requireModulePage('portal', 'bwa');
+  await requirePortalModulePage('bwa');
   const { id } = await params;
   if (!isUuid(id)) notFound();
   const { tenantId, contactId, clientId } = session.user;

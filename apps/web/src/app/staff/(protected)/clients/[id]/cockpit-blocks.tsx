@@ -34,6 +34,8 @@ import {
   type WorkflowsBlockData,
 } from './_data';
 import { REQUEST_STATUS_LABELS, PRIORITY_LABELS } from '@/lib/domain-labels';
+import { ListCapNote } from '@/components/list-cap-note';
+import { wunschtermine } from '@/lib/wunschtermine';
 
 /** Daten eines Blocks aus seinem eigenen Loader; `null` = Zugriffs-Backstop griff. */
 type BlockData<T> = Promise<T | null>;
@@ -91,6 +93,7 @@ export async function UpcomingCockpitBlock({
   const data = await load;
   if (!data) return null;
   const { taxDeadlines, upcomingAppointments, pendingAppointmentRequests, staffList } = data;
+  const staffNameById = new Map([...staffList, ...data.formerStaff].map((s) => [s.id, s.fullName]));
   // Vereinigt Steuertermine (modul-gated) + Appointments (modul-gated).
   const rows: UpcomingRow[] = [];
   if (showTax) {
@@ -113,7 +116,7 @@ export async function UpcomingCockpitBlock({
         date: a.startsAt,
         endsAt: a.endsAt,
         title: a.title,
-        sub: `${a.owner.fullName}${a.location ? ' · ' + a.location : ''}`,
+        sub: [staffNameById.get(a.ownerStaffId), a.location].filter(Boolean).join(' · '),
         status: a.status,
       });
     }
@@ -126,9 +129,9 @@ export async function UpcomingCockpitBlock({
     notes: r.notes,
     createdAt: r.createdAt.toISOString(),
     clientName: client.name,
-    contactName: r.createdByContactRel?.fullName ?? null,
+    contactName: r.contactName,
     preferredStaffId: r.preferredStaffId,
-    slots: (r.proposedSlots as Array<{ startsAt: string; endsAt: string }>) ?? [],
+    slots: wunschtermine(r.proposedSlots),
   }));
 
   return (
@@ -139,7 +142,8 @@ export async function UpcomingCockpitBlock({
           Anstehende Termine
           {requestRows.length > 0 && (
             <span className="badge-yellow text-[10px]">
-              {requestRows.length} {requestRows.length === 1 ? 'Anfrage' : 'Anfragen'}
+              {data.pendingAppointmentRequestCount}{' '}
+              {data.pendingAppointmentRequestCount === 1 ? 'Anfrage' : 'Anfragen'}
             </span>
           )}
         </h2>
@@ -162,6 +166,7 @@ export async function UpcomingCockpitBlock({
               />
             ))}
           </ul>
+          <ListCapNote shown={requestRows.length} total={data.pendingAppointmentRequestCount} />
         </div>
       )}
       {rows.length === 0 ? (

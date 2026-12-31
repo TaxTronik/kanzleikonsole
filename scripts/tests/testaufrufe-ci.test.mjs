@@ -131,18 +131,32 @@ test('der Abgleich erkennt fehlende, kommentierte und verschachtelte Aufrufe', (
   }
 });
 
-for (const [paket, ordner, datei] of [
-  ['worker', 'apps/worker', 'src/__tests__/queue-bestand.redis.test.ts'],
-  ['web', 'apps/web', 'src/server/__tests__/redis-zugang.redis.test.ts'],
+// Ohne QUEUE_TEST_REDIS_URL lässt eine solche Suite sich aus und besteht.
+const REDIS_VARIABLEN = [
+  ['QUEUE_TEST_REDIS_URL', /^redis:\/\/localhost:6379\/[1-9]\d*$/],
+  ['QUEUE_TEST_PORTAL_REDIS_URL', /^redis:\/\/localhost:6381\/[1-9]\d*$/],
+];
+for (const [paket, ordner] of [
+  ['worker', 'apps/worker'],
+  ['web', 'apps/web'],
 ]) {
-  test(`${datei} läuft in der CI gegen ein echtes Redis`, () => {
-    const quelle = readFileSync(join(ROOT, ordner, datei), 'utf8');
-    const variable = /const redisUrl = process\.env\['(\w+)'\]/.exec(quelle)?.[1];
-    assert.ok(variable, 'Variable mit der Redis-Adresse nicht gefunden');
-    const aufrufe = schritte.filter(({ befehl }) =>
-      befehl.includes(`@taxtronik/${paket} exec vitest run ${datei}`),
-    );
-    assert.equal(aufrufe.length, 1);
-    assert.match(aufrufe[0].env[variable] ?? '', /^redis:\/\/localhost:6379\/[1-9]\d*$/);
+  const suiten = dateien(`${ordner}/src`)
+    .filter((pfad) => pfad.endsWith('.test.ts'))
+    .map((pfad) => [pfad, readFileSync(join(ROOT, pfad), 'utf8')])
+    .filter(([, quelle]) => quelle.includes(REDIS_VARIABLEN[0][0]));
+  test(`${paket}: jede Suite an echtem Redis läuft in der CI`, () => {
+    assert.ok(suiten.length >= 2);
+    for (const [pfad, quelle] of suiten) {
+      const datei = pfad.slice(ordner.length + 1);
+      const aufrufe = schritte.filter(({ befehl }) =>
+        new RegExp(
+          `@taxtronik/${paket} exec vitest run [^\n]*${datei.replaceAll('.', '\\.')}`,
+        ).test(befehl.replaceAll(/\s*\n\s*/g, ' ')),
+      );
+      assert.equal(aufrufe.length, 1, datei);
+      for (const [variable, muster] of REDIS_VARIABLEN) {
+        if (quelle.includes(variable)) assert.match(aufrufe[0].env[variable] ?? '', muster, datei);
+      }
+    }
   });
 }

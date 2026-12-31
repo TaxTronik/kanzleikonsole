@@ -8,6 +8,7 @@ import {
   readPrivacyConfigTx,
   renderPrivacyNotice,
   PRIVACY_NOTICE_VERSION,
+  type PrivacyConfig,
 } from './notice';
 
 /** Ergebnis eines Renderings: Volltext + zugehörige Standardtext-Version. */
@@ -36,10 +37,17 @@ export async function renderNoticeForTenantTx(
       orderBy: { name: 'asc' },
     }),
   ]);
-  const body = renderPrivacyNotice({
-    kanzleiName: tenant?.name ?? 'Kanzlei',
-    config,
-    providers,
-  });
+  return renderNotice({ tenantName: tenant?.name, config, providers });
+}
+
+/** Rendert dieselben Hinweise aus bereits gelesenen Angaben. */
+export function renderNotice(source: {
+  tenantName: string | null | undefined;
+  config: PrivacyConfig;
+  /** Dienstleister mit Datenzugriff, nach Name. */
+  providers: Array<{ name: string; category: string }>;
+}): RenderedNotice {
+  const { tenantName, config, providers } = source;
+  const body = renderPrivacyNotice({ kanzleiName: tenantName ?? 'Kanzlei', config, providers });
   return { version: PRIVACY_NOTICE_VERSION, body, complete: isPrivacyConfigComplete(config) };
 }

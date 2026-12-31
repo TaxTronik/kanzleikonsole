@@ -113,7 +113,7 @@ export default async function TcmsKontaktePage({ params }: { params: Promise<{ i
                       ) : null}
                       {!k.aktiv ? <span className="badge-gray mt-1">inaktiv</span> : null}
                       {k.aktiv && !k.portal ? (
-                        // kk-tcms-s11: Rollen ja, Freigaben im Portal nein.
+                        // Rollen ja, Freigaben im Portal nein.
                         <span className="badge-yellow mt-1">{OHNE_PORTALZUGANG}</span>
                       ) : null}
                     </td>

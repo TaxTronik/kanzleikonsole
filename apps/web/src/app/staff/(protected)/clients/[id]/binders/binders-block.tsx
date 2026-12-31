@@ -8,6 +8,7 @@ import { confirmDialog } from '@/components/ui/modal';
 import { ClientStatusFlowCard, type ClientStatusFlowDefinition } from '../status-flow-card';
 import { createBinderAction, deleteBinderAction, updateBinderStatusAction } from './actions';
 import { useActionForm } from '@/components/action-form';
+import { FieldError, FormErrorSummary, fieldErrorProps } from '@/components/form-errors';
 
 type BinderStatus = 'PREPARED' | 'WITH_CLIENT' | 'RETURNED' | 'COMPLETED';
 
@@ -51,6 +52,7 @@ const BINDER_FLOW = {
 
 export function BindersBlock({ clientId, initial }: { clientId: string; initial: Binder[] }) {
   const { state, pending: isPending, formProps } = useActionForm(createBinderAction);
+  const fieldErrors = state?.fieldErrors;
   const todayYmd = berlinYmd(new Date());
   const isOverdue = (binder: Binder) =>
     binder.status === 'WITH_CLIENT' &&
@@ -80,30 +82,66 @@ export function BindersBlock({ clientId, initial }: { clientId: string; initial:
           className="p-4 border-b border-default bg-gray-50/50 dark:bg-gray-900/30 space-y-2"
         >
           <input type="hidden" name="clientId" value={clientId} />
-          <div className="grid grid-cols-3 gap-2">
-            <input
-              type="text"
-              name="label"
-              placeholder='Bezeichnung — z. B. „Belege 2025 Q4"'
-              className="input text-sm col-span-2"
-              maxLength={200}
-              required
-            />
-            <input
-              type="date"
-              name="expectedReturnAt"
-              className="input text-sm"
-              min={berlinYmd(new Date())}
-              title="Erwartete Rückgabe"
-            />
-          </div>
-          <textarea
-            name="contents"
-            placeholder='Inhalt (optional) — z. B. „2× DIN-A4-Ordner Rechnungen, 1× Kontoauszüge"'
-            rows={2}
-            maxLength={4000}
-            className="input text-sm"
+          <FormErrorSummary
+            error={state?.error}
+            fieldErrors={fieldErrors}
+            fieldIds={{
+              label: 'binder-label',
+              expectedReturnAt: 'binder-expectedReturnAt',
+              contents: 'binder-contents',
+            }}
           />
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="label" htmlFor="binder-label">
+                Bezeichnung
+              </label>
+              <input
+                id="binder-label"
+                type="text"
+                name="label"
+                placeholder='z. B. „Belege 2025 Q4"'
+                className="input text-sm"
+                maxLength={200}
+                required
+                {...fieldErrorProps('label', fieldErrors, { prefix: 'binder' })}
+              />
+              <FieldError name="label" errors={fieldErrors?.label} prefix="binder" />
+            </div>
+            <div>
+              <label className="label" htmlFor="binder-expectedReturnAt">
+                Erwartete Rückgabe
+              </label>
+              <input
+                id="binder-expectedReturnAt"
+                type="date"
+                name="expectedReturnAt"
+                className="input text-sm"
+                min={berlinYmd(new Date())}
+                {...fieldErrorProps('expectedReturnAt', fieldErrors, { prefix: 'binder' })}
+              />
+              <FieldError
+                name="expectedReturnAt"
+                errors={fieldErrors?.expectedReturnAt}
+                prefix="binder"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="label" htmlFor="binder-contents">
+              Inhalt (optional)
+            </label>
+            <textarea
+              id="binder-contents"
+              name="contents"
+              placeholder='z. B. „2× DIN-A4-Ordner Rechnungen, 1× Kontoauszüge"'
+              rows={2}
+              maxLength={4000}
+              className="input text-sm"
+              {...fieldErrorProps('contents', fieldErrors, { prefix: 'binder' })}
+            />
+            <FieldError name="contents" errors={fieldErrors?.contents} prefix="binder" />
+          </div>
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -117,7 +155,6 @@ export function BindersBlock({ clientId, initial }: { clientId: string; initial:
               {isPending ? 'Lege an…' : 'Anlegen'}
             </button>
           </div>
-          {state && !state.ok && <p className="text-xs text-red-700">{state.error}</p>}
         </form>
       )}
       renderStatusAdornment={(binder) =>

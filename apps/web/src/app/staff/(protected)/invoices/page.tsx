@@ -2,9 +2,9 @@
 
 import { Receipt, Plus, FileDown } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { accessibleClientsWhereFor, hasStaffPermission } from '@/server/auth/rbac';
-import { clientAccessFilter } from '@/server/auth/client-access-filter';
+import { withClientAccess } from '@/server/auth/client-access-filter';
 import { isSentInvoicePastDue } from '@/server/invoicing/due-status';
 import {
   INVOICE_LIST_ORDER,
@@ -25,7 +25,7 @@ export default async function InvoicesPage({
   searchParams: Promise<{ status?: string; cursor?: string }>;
 }) {
   const session = await requireStaffPage();
-  await requireModulePage('staff', 'invoices');
+  await requireStaffModulePage('invoices');
 
   const sp = await searchParams;
   const filterStatus =
@@ -44,15 +44,15 @@ export default async function InvoicesPage({
     async (tx) => {
       // Zugriffsmodell (vertraulich-Flag / RESTRICTED): Rechnungen
       // gesperrter Mandanten ausblenden (konsistent zum CSV-Export).
-      Object.assign(where, clientAccessFilter(await accessibleClientsWhereFor(tx, session)));
+      const visible = withClientAccess(where, await accessibleClientsWhereFor(tx, session));
       return Promise.all([
         tx.invoice.findMany({
-          where: after ? { AND: [where, after] } : where,
+          where: after ? { AND: [visible, after] } : visible,
           orderBy: INVOICE_LIST_ORDER,
           take: PAGE_SIZE + 1,
           include: { client: { select: { id: true, name: true } } },
         }),
-        tx.invoice.count({ where }),
+        tx.invoice.count({ where: visible }),
       ]);
     },
   );

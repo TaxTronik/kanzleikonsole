@@ -4,19 +4,28 @@
 //
 // Dieses Modul kennt weder die Claims noch `typ`, Issuer oder Audience eines
 // Dienstes. Es signiert und prüft über ein Profil (`akteurProfil`): `typ` im
-// Header, strenges Claims-Schema und Grenzen. Das Tax-CMS bindet sein Profil in
+// Header, strenges Claims-Schema, Akteursarten und Grenzen. Das Tax-CMS bindet sein Profil in
 // `signatur.ts`; andere Dienste (fibu) übernehmen diese Datei als vendorte
 // Kopie und binden ihr eigenes. Deshalb importiert sie nur `node:crypto`, zod
 // und `./json`, nie `./akteur` oder ein anderes Modul dieses Pakets.
 //
 // Ausschließlich `node:crypto`, kein allgemeiner JWT-Parser. Prüfreihenfolge
 // (ADR §3.2): Größe → Struktur → kid → Signatur → Claims strikt → Zeitfenster
-// → req. Die jti-Einmaligkeit prüft der Dienst erst nach erfolgreicher Prüfung
-// (braucht Speicher). Der Payload wird erst nach der Signaturprüfung als JSON
+// → req → Bindung des Schlüssels an Aufrufer und Akteursarten. Die
+// jti-Einmaligkeit prüft der Dienst erst nach erfolgreicher Prüfung (braucht
+// Speicher). Der Payload wird erst nach der Signaturprüfung als JSON
 // gelesen: Vor der Signatur verarbeitet der Dienst nur den kurzen Header.
 //
-// `PruefGrund` ist ausschließlich für das Server-Log bestimmt. Der Aufrufer
-// erhält bei jedem Grund dieselbe Antwort (401 NICHT_AUTHENTIFIZIERT).
+// Schlüsselbindung (ADR §3.5): Jeder Schlüssel gehört einem benannten Aufrufer
+// (Prozess der kanzleikonsole, z. B. `kanzlei` oder `portal`) und darf nur die
+// Akteursarten bestätigen, die der Betreiber ihm zuordnet. Es gibt keinen
+// Eintrag ohne Zuordnung und keine Vorgabe: Eine unvollständige Liste wirft.
+//
+// `PruefGrund` und `ZugangGrund` sind ausschließlich für das Server-Log
+// bestimmt. Der Aufrufer erhält bei jedem `PruefGrund` dieselbe Antwort
+// (401 NICHT_AUTHENTIFIZIERT), bei jedem `ZugangGrund` 403
+// ZUGANG_NICHT_ZUGELASSEN: Dann ist die Signatur gültig, aber der Schlüssel ist
+// für diesen Aufrufer oder diese Akteursart nicht zugelassen.
 // =============================================================================
 
 import {
@@ -46,6 +55,9 @@ export const KidSchema = z
   .max(64)
   .regex(/^[A-Za-z0-9._-]+$/);
 
+/** Name eines Aufrufers in Schlüssel- und Tokenliste (ADR §3.5). */
+export const AufruferSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
+
 /** Header der Bestätigung: nur `alg`, der `typ` des Profils und `kid`. */
 export function akteurHeaderSchema<T extends string>(typ: T) {
   return z
@@ -74,6 +86,8 @@ export type AnfrageBindung = z.infer<typeof AnfrageBindungSchema>;
 export interface AkteurClaimsBasis {
   iat: number;
   exp: number;
+  /** Akteursart; eine der `arten` des Profils. */
+  knd: string;
   req: AnfrageBindung;
 }
 
@@ -83,6 +97,14 @@ export interface AkteurProfilAngaben<C extends AkteurClaimsBasis> {
   typ: string;
   /** Strenges Claims-Schema des Dienstes (unbekannte Felder abgewiesen). */
   claimsSchema: z.ZodType<C>;
+  /** Alle Akteursarten des Dienstes. */
+  arten: readonly C['knd'][];
+  /**
+   * Akteursarten, die ein Schlüssel nur allein bestätigen darf (Mandantenkontakte):
+   * Wer einen solchen Schlüssel hat, kann nie eine andere Art bestätigen, auch
+   * wenn der Betreiber beides einträgt (dann startet der Dienst nicht).
+   */
+  artenNurAllein: readonly C['knd'][];
   /** Höchste Größe des kompakten Tokens in Bytes. */
   maxBytes: number;
   /** Erlaubte Abweichung von `iat` in die Zukunft, in Sekunden. */
@@ -96,6 +118,7 @@ export interface AkteurProfil<C extends AkteurClaimsBasis>
 }
 
 const TYP_MUSTER = /^[a-z][a-z0-9-]{0,40}\+jwt$/;
+const ART_MUSTER = /^[A-Z][A-Z_]{0,30}$/;
 
 /**
  * Prüft und friert das Profil eines Dienstes ein. Wirft bei einem `typ`, der
@@ -122,9 +145,18 @@ export function akteurProfil<C extends AkteurClaimsBasis>(
   if (typeof angaben.claimsSchema?.safeParse !== 'function') {
     throw new Error('Akteursprofil: claimsSchema ist kein zod-Schema');
   }
+  const { arten, artenNurAllein } = angaben;
+  if (arten.length === 0 || arten.some((a) => !ART_MUSTER.test(a))) {
+    throw new Error('Akteursprofil: arten leer oder nicht in Großbuchstaben');
+  }
+  if (new Set(arten).size !== arten.length || artenNurAllein.some((a) => !arten.includes(a))) {
+    throw new Error('Akteursprofil: arten doppelt oder artenNurAllein unbekannt');
+  }
   return Object.freeze({
     typ: angaben.typ,
     claimsSchema: angaben.claimsSchema,
+    arten: Object.freeze([...arten]),
+    artenNurAllein: Object.freeze([...artenNurAllein]),
     maxBytes: angaben.maxBytes,
     maxVorlaufS: angaben.maxVorlaufS,
     headerSchema: akteurHeaderSchema(angaben.typ),
@@ -158,7 +190,40 @@ export const PRUEF_GRUENDE = [
 
 export type PruefGrund = (typeof PRUEF_GRUENDE)[number];
 
-export type ProfilPruefErgebnis<C> = { ok: true; claims: C } | { ok: false; grund: PruefGrund };
+/**
+ * Feste Gründe einer gültig signierten Bestätigung, für die der Schlüssel nicht
+ * zugelassen ist (nur für das Server-Log).
+ */
+export const ZUGANG_GRUENDE = [
+  /** Schlüssel gehört einem anderen Aufrufer als das Dienst-Token */
+  'SCHLUESSEL_AUFRUFER',
+  /** Schlüssel darf diese Akteursart nicht bestätigen */
+  'SCHLUESSEL_AKTEURSART',
+] as const;
+
+export type ZugangGrund = (typeof ZUGANG_GRUENDE)[number];
+
+/** Öffentlicher Schlüssel eines Aufrufers mit den Akteursarten, die er bestätigen darf. */
+export interface AkteurSchluessel<A extends string = string> {
+  readonly aufrufer: string;
+  readonly arten: readonly A[];
+  readonly schluessel: KeyObject;
+}
+
+/** Schlüssel je kid (`parseSchluesselListe`). */
+export type AkteurSchluesselListe<A extends string = string> = ReadonlyMap<
+  string,
+  AkteurSchluessel<A>
+>;
+
+/**
+ * Ergebnis der Prüfung. Bei einem `ZugangGrund` stehen kid und geprüfte Claims
+ * dabei: Die Signatur ist gültig, das Log nennt, wen der Aufrufer bestätigen wollte.
+ */
+export type ProfilPruefErgebnis<C> =
+  | { ok: true; claims: C }
+  | { ok: false; grund: PruefGrund }
+  | { ok: false; grund: ZugangGrund; kid: string; claims: C };
 
 /** Die tatsächlich empfangene Anfrage, gegen die `req` geprüft wird. */
 export interface AnfrageMerkmale {
@@ -171,7 +236,9 @@ export interface AnfrageMerkmale {
 }
 
 export interface PruefOptionen {
-  schluessel: ReadonlyMap<string, KeyObject>;
+  schluessel: AkteurSchluesselListe;
+  /** Aufrufer, dem das Dienst-Token der Anfrage gehört. */
+  aufrufer: string;
   jetzt: Date;
   anfrage: AnfrageMerkmale;
 }
@@ -242,8 +309,10 @@ export function pruefeMitProfil<C extends AkteurClaimsBasis>(
 
   // 3. kid bekannt; Schlüsseltyp erneut prüfen (fail closed, auch wenn die
   //    Map nicht aus `parseSchluesselListe` stammt).
-  const schluessel = opts.schluessel.get(header.data.kid);
-  if (!schluessel) return abgewiesen('KID_UNBEKANNT');
+  const { kid } = header.data;
+  const eintrag = opts.schluessel.get(kid);
+  if (!eintrag) return abgewiesen('KID_UNBEKANNT');
+  const { schluessel } = eintrag;
   if (!istEd25519(schluessel, 'public')) return abgewiesen('SCHLUESSEL_TYP');
 
   // 4. Signatur über die empfangenen Zeichen `header.payload`.
@@ -274,57 +343,71 @@ export function pruefeMitProfil<C extends AkteurClaimsBasis>(
   if (claims.req.p !== opts.anfrage.pfad) return abgewiesen('REQ_PFAD');
   if (claims.req.b !== opts.anfrage.bodySha256) return abgewiesen('REQ_BODY');
 
+  // 8. Schlüsselbindung: derselbe Aufrufer wie beim Dienst-Token, und die
+  //    Akteursart ist diesem Schlüssel erlaubt.
+  if (eintrag.aufrufer !== opts.aufrufer) {
+    return { ok: false, grund: 'SCHLUESSEL_AUFRUFER', kid, claims };
+  }
+  if (!eintrag.arten.includes(claims.knd)) {
+    return { ok: false, grund: 'SCHLUESSEL_AKTEURSART', kid, claims };
+  }
+
   return { ok: true, claims };
 }
 
 /**
- * Liest die Liste öffentlicher Schlüssel (im Tax-CMS `TCMS_ACTOR_PUBLIC_KEYS`):
- * `kid=<base64 SPKI-DER>`, kommagetrennt. Wirft bei leerer Liste, leeren
- * Einträgen, ungültigem kid, doppeltem kid oder Schlüssel, nicht kanonischem
- * base64 und jedem Schlüssel außer Ed25519. Fehlermeldungen nennen nur die
- * Position, nie kid oder Schlüsselmaterial: Steht versehentlich
- * Schlüsselmaterial an der Stelle des kid, darf es nicht im Start-Log landen.
+ * Liest die Liste öffentlicher Schlüssel (im Tax-CMS `TCMS_ACTOR_PUBLIC_KEYS`),
+ * kommagetrennt, je Eintrag
+ *
+ *   <aufrufer>:<kid>:<ART>[+<ART>…]=<base64 SPKI-DER>
+ *
+ * z. B. `portal:kk-portal-1:MANDANT=MCow…`. Aufrufer und Akteursarten sind
+ * Pflicht. Wirft bei leerer Liste, leeren Einträgen, fehlendem oder ungültigem
+ * Aufrufer, kid oder Arten, unbekannten oder doppelten Arten, einer Art aus
+ * `artenNurAllein` neben anderen, verschiedenen Arten bei Schlüsseln desselben
+ * Aufrufers, doppeltem kid oder Schlüssel, nicht kanonischem base64 und jedem
+ * Schlüssel außer Ed25519. Fehlermeldungen nennen nur die Position, nie kid
+ * oder Schlüsselmaterial: Steht versehentlich Schlüsselmaterial an der Stelle
+ * des kid, darf es nicht im Start-Log landen.
  */
-export function parseSchluesselListe(env: string): Map<string, KeyObject> {
+export function parseSchluesselListe<A extends string>(
+  profil: { readonly arten: readonly A[]; readonly artenNurAllein: readonly A[] },
+  env: string,
+): Map<string, AkteurSchluessel<A>> {
   if (typeof env !== 'string' || env.trim() === '') {
     throw new Error('Schlüsselliste: leer');
   }
-  const ergebnis = new Map<string, KeyObject>();
+  const ergebnis = new Map<string, AkteurSchluessel<A>>();
   const material = new Set<string>();
+  const artenJeAufrufer = new Map<string, string>();
   env.split(',').forEach((roh, index) => {
-    const nr = index + 1;
+    const nr = `Schlüsselliste: Eintrag ${index + 1}`;
     const eintrag = roh.trim();
-    if (eintrag === '') throw new Error(`Schlüsselliste: Eintrag ${nr} ist leer`);
+    if (eintrag === '') throw new Error(`${nr} ist leer`);
     const trenner = eintrag.indexOf('=');
-    if (trenner <= 0) throw new Error(`Schlüsselliste: Eintrag ${nr} hat nicht die Form kid=…`);
-    const kid = eintrag.slice(0, trenner);
-    if (!KidSchema.safeParse(kid).success) {
-      throw new Error(`Schlüsselliste: Eintrag ${nr} hat einen ungültigen kid`);
+    const kopf = trenner < 0 ? [] : eintrag.slice(0, trenner).split(':');
+    if (kopf.length !== 3) {
+      throw new Error(`${nr} hat nicht die Form <aufrufer>:<kid>:<Akteursarten>=…`);
     }
-    if (ergebnis.has(kid)) throw new Error(`Schlüsselliste: Eintrag ${nr} hat einen doppelten kid`);
-    const der = base64Strikt(eintrag.slice(trenner + 1));
-    if (!der) throw new Error(`Schlüsselliste: Eintrag ${nr} ist kein kanonisches base64`);
-    let schluessel: KeyObject;
-    try {
-      schluessel = createPublicKey({ key: der, format: 'der', type: 'spki' });
-    } catch {
-      throw new Error(`Schlüsselliste: Eintrag ${nr} ist kein öffentlicher Schlüssel (SPKI-DER)`);
+    const [aufrufer, kid, artenText] = kopf as [string, string, string];
+    if (!AufruferSchema.safeParse(aufrufer).success) {
+      throw new Error(`${nr} hat einen ungültigen Aufrufer`);
     }
-    if (!istEd25519(schluessel, 'public')) {
-      throw new Error(`Schlüsselliste: Eintrag ${nr} ist kein Ed25519-Schlüssel`);
+    if (!KidSchema.safeParse(kid).success) throw new Error(`${nr} hat einen ungültigen kid`);
+    if (ergebnis.has(kid)) throw new Error(`${nr} hat einen doppelten kid`);
+    const arten = leseArten(profil, artenText, nr);
+    const artenSchluessel = [...arten].sort().join('+');
+    if ((artenJeAufrufer.get(aufrufer) ?? artenSchluessel) !== artenSchluessel) {
+      throw new Error(`${nr} hat andere Akteursarten als ein Schlüssel desselben Aufrufers`);
     }
-    // Rundreise: genau die kanonische SPKI-Kodierung, keine angehängten Bytes.
-    if (!schluessel.export({ format: 'der', type: 'spki' }).equals(der)) {
-      throw new Error(`Schlüsselliste: Eintrag ${nr} ist keine kanonische SPKI-Kodierung`);
-    }
-    const fingerabdruck = der.toString('base64');
+    artenJeAufrufer.set(aufrufer, artenSchluessel);
+    const schluessel = leseOeffentlichenSchluessel(eintrag.slice(trenner + 1), nr);
+    const fingerabdruck = schluessel.export({ format: 'der', type: 'spki' }).toString('base64');
     if (material.has(fingerabdruck)) {
-      throw new Error(
-        `Schlüsselliste: Schlüssel von Eintrag ${nr} ist bereits unter anderem kid gelistet`,
-      );
+      throw new Error(`${nr}: derselbe Schlüssel ist bereits unter anderem kid gelistet`);
     }
     material.add(fingerabdruck);
-    ergebnis.set(kid, schluessel);
+    ergebnis.set(kid, Object.freeze({ aufrufer, arten, schluessel }));
   });
   return ergebnis;
 }
@@ -360,6 +443,45 @@ function abgewiesen(grund: PruefGrund): { ok: false; grund: PruefGrund } {
 /** `4096` → `4 KiB`, sonst Bytes. */
 function groesse(bytes: number): string {
   return bytes % 1024 === 0 ? `${bytes / 1024} KiB` : `${bytes} Bytes`;
+}
+
+/** Akteursarten eines Eintrags: bekannt, ohne Doppelte, `artenNurAllein` nur allein. */
+function leseArten<A extends string>(
+  profil: { readonly arten: readonly A[]; readonly artenNurAllein: readonly A[] },
+  text: string,
+  nr: string,
+): readonly A[] {
+  const arten = text.split('+').map((name) => profil.arten.find((a) => a === name));
+  if (arten.includes(undefined)) {
+    throw new Error(`${nr} nennt keine oder unbekannte Akteursarten`);
+  }
+  const bekannt = arten as A[];
+  if (new Set(bekannt).size !== bekannt.length) {
+    throw new Error(`${nr} nennt eine Akteursart doppelt`);
+  }
+  const allein = bekannt.find((a) => profil.artenNurAllein.includes(a));
+  if (allein !== undefined && bekannt.length > 1) {
+    throw new Error(`${nr}: ${allein} darf nur allein stehen`);
+  }
+  return Object.freeze(bekannt);
+}
+
+/** Öffentlicher Ed25519-Schlüssel aus base64 SPKI-DER; Meldungen ohne Material. */
+function leseOeffentlichenSchluessel(text: string, nr: string): KeyObject {
+  const der = base64Strikt(text);
+  if (!der) throw new Error(`${nr} ist kein kanonisches base64`);
+  let schluessel: KeyObject;
+  try {
+    schluessel = createPublicKey({ key: der, format: 'der', type: 'spki' });
+  } catch {
+    throw new Error(`${nr} ist kein öffentlicher Schlüssel (SPKI-DER)`);
+  }
+  if (!istEd25519(schluessel, 'public')) throw new Error(`${nr} ist kein Ed25519-Schlüssel`);
+  // Rundreise: genau die kanonische SPKI-Kodierung, keine angehängten Bytes.
+  if (!schluessel.export({ format: 'der', type: 'spki' }).equals(der)) {
+    throw new Error(`${nr} ist keine kanonische SPKI-Kodierung`);
+  }
+  return schluessel;
 }
 
 function istEd25519(schluessel: unknown, typ: 'public' | 'private'): schluessel is KeyObject {

@@ -16,14 +16,11 @@ vi.mock('@taxtronik/config', () => ({ env: h.env, n8nDeliveryMode: 'production' 
 
 import {
   checkPlannedN8nRoute,
-  DELIVERY_JOB_OPTIONS,
   hasN8nSigningSecret,
   legacyN8nTargetUrl,
   N8N_ROUTE_CHANGE_REASONS,
   N8N_TEST_WEBHOOK_MISSING,
   n8nDeliveryConfigFrom,
-  n8nDeliveryJob,
-  n8nLegacyOutboxJob,
   n8nRouteStillTargets,
   n8nRoutingState,
   plannedN8nTarget,
@@ -33,6 +30,7 @@ import {
   type N8nRoutingState,
   type N8nSecretFieldReader,
 } from '../routing';
+import { DELIVERY_JOB_OPTIONS, n8nDeliveryJob, n8nOutboxJob } from '../delivery-job';
 
 const TENANT = '00000000-0000-4000-8000-000000000001';
 const PRODUCTION_URL = 'https://n8n.example.com/webhook/request-opened';
@@ -222,11 +220,6 @@ describe('Signatur-Secret: eine Vorrangregel (Connection → Legacy-Eintrag → 
     );
     expect(config.legacyWebhookBaseUrl).toBe('https://env.example/webhook');
     expect(reader).not.toHaveBeenCalled();
-  });
-
-  it('kennt ohne Tenant nur ENV (Systemereignisse)', () => {
-    const config = n8nDeliveryConfigFrom({ tenantId: null, connection: null, legacySetting: {} });
-    expect(config.secretSource.kind).toBe('ENV');
   });
 
   it('meldet ohne ENV-Secret keine Quelle als vorhanden', () => {
@@ -448,15 +441,15 @@ describe('Delivery-Jobs', () => {
     );
   });
 
-  it('reiht rolling-deploy-Altjobs über die Outbox-ID ein', () => {
-    expect(n8nLegacyOutboxJob('o-1')).toEqual({
+  it('reiht Ereignisse ohne Zustellungen über die Outbox-ID ein', () => {
+    expect(n8nOutboxJob('o-1')).toEqual({
       name: 'deliver',
       data: { outboxId: 'o-1' },
       opts: { ...DELIVERY_JOB_OPTIONS, jobId: 'outbox-o-1' },
     });
     // Neben einem beendeten Job nähme BullMQ dieselbe Kennung nicht noch einmal an.
     const now = new Date('2026-07-14T12:03:00.000Z');
-    expect(n8nLegacyOutboxJob('o-1', { kind: 'recovery', now }).opts.jobId).toBe(
+    expect(n8nOutboxJob('o-1', { kind: 'recovery', now }).opts.jobId).toBe(
       `recovery-outbox-o-1-${Math.floor(now.getTime() / (5 * 60_000))}`,
     );
   });

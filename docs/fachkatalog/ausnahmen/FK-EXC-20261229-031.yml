@@ -1,0 +1,20 @@
+id: FK-EXC-20261229-031
+date: '2026-12-29'
+paths:
+  - apps/web/src/server/risk/index.ts
+  - apps/web/src/server/risk/research.ts
+rule_ids:
+  - ACCESS-NOTIFICATION-RECIPIENT-001
+  - RISK-ARCHIVE-SNAPSHOT-001
+  - RISK-EXTERNAL-ANONYMIZATION-001
+reason: >-
+  Der Rückruf der alten n8n-Schnittstelle für Rechercheergebnisse ist entfallen
+  (ACCESS-TENANT-RLS-001). Er war standardmäßig abgeschaltet und leitete seine Kanzlei
+  erst aus der Korrelations-ID ab. Der Rückruf der Schnittstelle v1 speichert
+  Ergebnisse, prüft die Zuordnung und wählt die Empfänger der Hinweise unverändert.
+  Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/n8n/__tests__/research-callback-idempotency.test.ts
+  - apps/web/src/server/n8n/__tests__/research-result-db.test.ts
+  - apps/web/src/server/n8n/__tests__/legacy-callback-routes.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

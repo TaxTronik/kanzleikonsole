@@ -40,7 +40,9 @@ let tenantId: string;
 async function countAs(setting: string | null, run?: (tx: TxClient) => Promise<void>) {
   return app.$transaction(async (tx) => {
     if (setting !== null) {
-      await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${setting}, true)`;
+      // Als Systemprozess: Er liest die ganze Kanzlei, so kommt es nur auf den Tenant an.
+      await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${setting}, true),
+                                set_config('app.current_actor_type', 'SYSTEM', true)`;
     }
     if (run) await run(tx as TxClient);
     const counts: Record<string, number> = {};

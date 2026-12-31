@@ -218,6 +218,8 @@ async function journalCandidate(
         storageBucket: commit.targetBucket,
         storageKey: commit.targetKey,
         storageVersionId,
+        // Eine abgewiesene Datei hat der Worker nie abgelegt: Der Eintrag gilt als Absicht.
+        intent: candidate.scanStatus !== 'CLEAN',
         sha256: new Uint8Array(commit.sha256),
         sizeBytes: commit.sizeBytes,
         immutable: false,

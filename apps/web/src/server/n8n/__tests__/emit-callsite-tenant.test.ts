@@ -79,22 +79,16 @@ function collectEmitCalls(file: string): EmitCall[] {
         namespaceNames.has(node.expression.expression.text) &&
         node.expression.name.text === 'emitN8nEvent';
       if (direct || namespaced) {
-        const event = node.arguments[0];
-        const isSystemPing = Boolean(
-          event && ts.isStringLiteral(event) && event.text === 'taxtronik.ping',
-        );
         const options = node.arguments[2];
-        const hasExplicitTenant =
-          isSystemPing ||
-          Boolean(
-            options &&
-            ts.isObjectLiteralExpression(options) &&
-            options.properties.some(
-              (property) =>
-                (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) &&
-                property.name.getText(source) === 'tenantId',
-            ),
-          );
+        const hasExplicitTenant = Boolean(
+          options &&
+          ts.isObjectLiteralExpression(options) &&
+          options.properties.some(
+            (property) =>
+              (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) &&
+              property.name.getText(source) === 'tenantId',
+          ),
+        );
         calls.push({
           file: relative(SRC_DIR, file).replace(/\\/g, '/'),
           line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1,

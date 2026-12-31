@@ -51,6 +51,10 @@ services:
       # Ausweichport. Container-intern bleibt Redis immer auf 6379.
       - '127.0.0.1:${REDIS_HOST_PORT:-6380}:6379'
 
+  # Lokal teilen sich Kanzlei, Portal und Worker das eine Redis (REDIS_PORTAL_URL leer).
+  redis-portal:
+    profiles: ['nur-betrieb']
+
   mailhog:
     <<: *hardening
     image: mailhog/mailhog:latest@sha256:8d76a3d4ffa32a3661311944007a415332c4bb855657f4f6c57996405c009bea
@@ -61,7 +65,7 @@ services:
       - '127.0.0.1:1025:1025' # SMTP
       - '127.0.0.1:8025:8025' # Web-UI
     networks:
-      n8n: {}
+      intern-n8n: {}
 
   n8n:
     <<: *hardening
@@ -111,7 +115,7 @@ services:
       n8n-runner:
         condition: service_started
     networks:
-      n8n: {}
+      intern-n8n: {}
       n8n-runner: {}
     ports:
       # P-4: n8n-UI hat zwar Login, aber für Dev reicht 127.0.0.1.
@@ -145,9 +149,9 @@ networks:
   # Host-Ports gelten nur in Netzen, die nicht `internal` sind.
   daten:
     internal: false
-  n8n:
+  intern-n8n:
     internal: false
-  dienste:
+  intern-dienste:
     internal: false
   n8n-runner:
     name: taxtronik-n8n-runner

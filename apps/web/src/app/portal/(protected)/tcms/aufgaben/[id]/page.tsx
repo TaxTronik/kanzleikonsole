@@ -47,14 +47,17 @@ import { readInstanzNameTx } from '@/server/settings/instanz-name';
 import { personIdsAus, type TcmsNamen } from '@/server/tcms/namen';
 import { zustaendigePersonenTx } from '@/server/tcms/kanzlei-personen';
 import { PORTAL_ANLAGEN_GESAMT_BYTES } from '@/server/tcms/portal/anlagen';
-import { nachweisAblageStandTx } from '@/server/tcms/durchfuehrung/verweis';
+import {
+  nachweisAblageStandTx,
+  type NachweisAblageStand,
+} from '@/server/tcms/durchfuehrung/verweis';
 import {
   tcmsLesen,
   tcmsNamenLesen,
-  tcmsPortalSeite,
   tcmsTenantLesen,
+  tcmsPortalSeite,
   type TcmsPortalSeite,
-} from '@/server/tcms/seite';
+} from '@/server/tcms/portal-seite';
 import { portalPage } from '@/components/portal-page';
 import {
   portalAnlageEntfernenAction,
@@ -101,10 +104,10 @@ interface KanzleiDaten {
   berufstraeger: string | null;
   upload: boolean;
   /**
-   * RT3B-K-04: Dateinamen der Anlagen aus der eigenen Ablage (nur für den
+   * Abgleich und Dateinamen (RT3B-K-04) der Anlagen aus der eigenen Ablage (nur für den
    * Mandanten freigegebene Dokumente, wie die Auslieferung im Portal).
    */
-  dateinamen: ReadonlyMap<string, string>;
+  ablage: NachweisAblageStand;
 }
 
 /** Namen (kanzleikonsole) und Ansprechpersonen/Portal-Funktionen der Kanzlei. */
@@ -142,7 +145,7 @@ async function ladeKanzleiDaten(
         instanzName,
         berufstraeger: personen.berufstraeger?.name ?? null,
         upload: funktionen.documentUpload,
-        dateinamen: ablage.dateinamen,
+        ablage,
       };
     }),
   ]);
@@ -156,14 +159,14 @@ function Anlagen({
   namen,
   bearbeitbar,
   upload,
-  dateinamen,
+  ablage,
 }: {
   d: Kontrollaufgabe;
   lage: AufgabeLage;
   namen: TcmsNamen;
   bearbeitbar: boolean;
   upload: boolean;
-  dateinamen: ReadonlyMap<string, string>;
+  ablage: NachweisAblageStand;
 }) {
   const entfernen = Object.fromEntries(
     bearbeitbar && d.status !== 'GEPLANT'
@@ -182,7 +185,8 @@ function Anlagen({
       nachweisText={d.kontrolle.nachweis}
       ausgeblendet={d.nachweiseAusgeblendet}
       namen={namen}
-      dateinamen={dateinamen}
+      abgleich={ablage.abgleich}
+      dateinamen={ablage.dateinamen}
       abruf={(nachweisId) =>
         `/api/portal/tcms/aufgaben/${encodeURIComponent(d.id)}/anlagen/${encodeURIComponent(nachweisId)}`
       }
@@ -255,7 +259,7 @@ function Bearbeitung({
   namen,
   bearbeitbar,
   upload,
-  dateinamen,
+  ablage,
   instanzName,
 }: {
   d: Kontrollaufgabe;
@@ -263,7 +267,7 @@ function Bearbeitung({
   namen: TcmsNamen;
   bearbeitbar: boolean;
   upload: boolean;
-  dateinamen: ReadonlyMap<string, string>;
+  ablage: NachweisAblageStand;
   instanzName: string;
 }) {
   const k = d.kontrolle;
@@ -296,7 +300,7 @@ function Bearbeitung({
           namen={namen}
           bearbeitbar={bearbeitbar}
           upload={upload}
-          dateinamen={dateinamen}
+          ablage={ablage}
         />
       }
     />
@@ -401,7 +405,7 @@ async function PortalKontrollaufgabePage({
             namen={namen}
             bearbeitbar={bearbeitbar}
             upload={kanzlei.upload}
-            dateinamen={kanzlei.dateinamen}
+            ablage={kanzlei.ablage}
             instanzName={kanzlei.instanzName}
           />
         </div>

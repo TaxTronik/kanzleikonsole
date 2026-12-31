@@ -1,46 +1,43 @@
 // Fachkatalog: FIBU-PORTAL-001
 // Fachkatalog: FIBU-SOURCE-IMPORT-001
 // F6 (ADR 0016 Punkt 4): Hineinwerfen in den taxone-Eingang. Die Bytes bleiben
-// in der Konsole: erst Ablage über die Upload-Pipeline (Stufe GOBD,
-// GOBD_INVOICE, im Portal sichtbar, Audit), dann der Auftrag an den Worker
-// (`fibuBelegEinreichenLassen`, Zweck TAXONE_EINGANG, Mandantin als Urheberin).
-// Die Ablage bindet den Beleg in derselben Transaktion (FP-A9-10,
-// FIBU-NACHWEIS-001): Ohne Auftrag reicht der Worker ihn später nach.
-// Grenzen vor jedem Scan; Schadsoftware und Ausfälle ohne Auftrag; ehrliche
+// in der Konsole: Das Portal legt sie im Eingang ab und trägt sie ungeprüft ein
+// (Stufe GOBD, GOBD_INVOICE, im Portal sichtbar, Audit). Die Ablage bindet den
+// Beleg in derselben Transaktion an fibu (Zweck TAXONE_EINGANG, Mandantin als
+// Urheberin; FP-A9-10, FIBU-NACHWEIS-001); nach seiner Prüfung reicht der Worker
+// ihn ein. Grenzen vor jedem Scan; Schadsoftware und Ausfälle ohne Zeile; ehrliche
 // Antwort ohne vorgetäuschte Eingangs-IDs. FP-A7-17: Ein erkannter Kontoauszug, den der
 // Kern nicht liest, kommt gar nicht erst in den Speicher und nennt den Grund des Kerns.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({
   reihenfolge: [] as string[],
-  runJournaledUpload: vi.fn(),
-  createDocumentWithVersion: vi.fn(),
+  runPortalUpload: vi.fn(),
+  createUncheckedDocumentTx: vi.fn(),
   audit: vi.fn(),
   binden: vi.fn(),
-  einreichen: vi.fn(),
   log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
 }));
 
 vi.mock('@/server/logger', () => ({ log: m.log }));
 vi.mock('@/server/actions/audit', () => ({ audit: m.audit }));
 vi.mock('@/server/documents/journaled-upload', () => ({
-  runJournaledUpload: (...args: unknown[]) => m.runJournaledUpload(...args),
   uploadFailureCause: (fehler: unknown) =>
     fehler instanceof Error && 'phase' in fehler
       ? (fehler as Error & { cause: unknown }).cause
       : fehler,
 }));
-vi.mock('@/server/documents/upload-helpers', () => ({
-  createDocumentWithVersion: (...args: unknown[]) => m.createDocumentWithVersion(...args),
+vi.mock('@/server/documents/portal-upload', () => ({
+  runPortalUpload: (...args: unknown[]) => m.runPortalUpload(...args),
+  createUncheckedDocumentTx: (...args: unknown[]) => m.createUncheckedDocumentTx(...args),
+}));
+vi.mock('@taxtronik/db', () => ({
+  withTenantContext: (kontext: unknown, fn: (tx: unknown) => unknown) => fn({ kontext }),
 }));
 vi.mock('@/server/fibu/belege', () => ({
   fibuBelegBindenTx: async (...args: unknown[]) => {
     m.reihenfolge.push('binden');
     return m.binden(...args);
-  },
-  fibuBelegEinreichenLassen: async (auftrag: unknown) => {
-    m.reihenfolge.push('einreichen');
-    return m.einreichen(auftrag);
   },
 }));
 
@@ -74,37 +71,29 @@ const pdf = (name = 'rechnung.pdf') =>
 beforeEach(() => {
   vi.clearAllMocks();
   m.reihenfolge = [];
-  m.einreichen.mockResolvedValue(undefined);
-  m.createDocumentWithVersion.mockResolvedValue({
-    document: { id: DOK },
-    version: { id: VERSION },
-  });
+  m.createUncheckedDocumentTx.mockResolvedValue({ documentId: DOK, versionId: VERSION });
   // Ablauf der Pipeline: Vorprüfung, Bytes, Commit-Transaktion mit Nachprüfung.
-  m.runJournaledUpload.mockImplementation(async (opts: Record<string, unknown>) => {
+  m.runPortalUpload.mockImplementation(async (opts: Record<string, unknown>) => {
     m.reihenfolge.push('ablegen');
     const tx = { client: { findFirst: async () => ({ id: MANDANT }) } };
     const check = opts['check'] as (tx: unknown, phase: string) => Promise<void>;
     await check(tx, 'pre');
     await (opts['readBytes'] as () => Promise<Buffer>)();
     await check(tx, 'post');
-    const commitTx = opts['commitTx'] as (tx: unknown, i: unknown) => Promise<unknown>;
-    const result = await commitTx(tx, {
-      commit: { sha256: SHA, detectedMime: 'application/pdf', retentionUntil: null },
-    });
-    return { result };
+    const eintragen = opts['eintragen'] as (tx: unknown, i: unknown) => Promise<unknown>;
+    return eintragen(tx, { prepared: { sha256: SHA, detectedMime: 'application/pdf' } });
   });
 });
 
 describe('taxoneEingangAnnehmen', () => {
-  it('legt zuerst in der Konsole ab und beauftragt danach die Einreichung', async () => {
+  it('trägt den Beleg ungeprüft ein und bindet ihn an fibu', async () => {
     const ergebnis = await taxoneEingangAnnehmen(K, [pdf()]);
     expect(ergebnis).toEqual({
       angenommen: ['rechnung.pdf'],
       abgewiesen: [],
-      nichtBeauftragt: [],
       kontoauszug: false,
     });
-    expect(m.reihenfolge).toEqual(['ablegen', 'binden', 'einreichen']);
+    expect(m.reihenfolge).toEqual(['ablegen', 'binden']);
     expect(m.binden).toHaveBeenCalledWith(
       expect.objectContaining({ client: expect.anything() }),
       { tenantId: TENANT, actorId: KONTAKT, actorType: 'CLIENT_CONTACT' },
@@ -119,27 +108,29 @@ describe('taxoneEingangAnnehmen', () => {
         vonId: KONTAKT,
       },
     );
-    const pipeline = m.runJournaledUpload.mock.calls[0]![0] as Record<string, unknown>;
-    expect(pipeline['context']).toEqual({
-      tenantId: TENANT,
-      actorId: KONTAKT,
-      actorType: 'CLIENT_CONTACT',
+    const upload = m.runPortalUpload.mock.calls[0]![0] as {
+      runTx: (fn: (tx: unknown) => unknown) => unknown;
+      tenantId: string;
+      storage: unknown;
+    };
+    expect(upload.tenantId).toBe(TENANT);
+    expect(upload.runTx((tx) => tx)).toEqual({
+      kontext: { tenantId: TENANT, actorId: KONTAKT, actorType: 'CLIENT_CONTACT' },
     });
-    expect((pipeline['storage'] as () => unknown)()).toEqual({
-      tier: 'GOBD',
-      classification: 'GOBD_INVOICE',
-    });
-    const dokument = m.createDocumentWithVersion.mock.calls[0]![1] as {
+    expect(upload.storage).toEqual({ tier: 'GOBD', classification: 'GOBD_INVOICE' });
+    const dokument = m.createUncheckedDocumentTx.mock.calls[0]![1] as {
       documentData: Record<string, unknown>;
       createdById: string;
+      mimeType: string;
     };
     expect(dokument.documentData).toMatchObject({
       tenantId: TENANT,
       clientId: MANDANT,
       title: 'rechnung.pdf',
       classification: 'GOBD_INVOICE',
-      mimeType: 'application/pdf',
+      origin: 'PORTAL_UPLOAD',
     });
+    expect(dokument.mimeType).toBe('application/pdf');
     expect(dokument.documentData['sharedWithClientAt']).toBeInstanceOf(Date);
     expect(dokument.createdById).toBe(KONTAKT);
     expect(m.audit).toHaveBeenCalledWith(
@@ -151,27 +142,14 @@ describe('taxoneEingangAnnehmen', () => {
         after: expect.objectContaining({ source: 'portal.taxone' }),
       }),
     );
-    expect(m.einreichen).toHaveBeenCalledWith({
-      tenantId: TENANT,
-      mandantId: MANDANT,
-      dokumentId: DOK,
-      versionId: VERSION,
-      sha256: SHA.toString('hex'),
-      dateiname: 'rechnung.pdf',
-      mime: 'application/pdf',
-      zweck: 'TAXONE_EINGANG',
-      vonArt: 'MANDANT',
-      vonId: KONTAKT,
-    });
   });
 
   it('FP-A9-14: liest die Datei nur einmal ein und legt genau diese Bytes ab', async () => {
     const datei = pdf();
     const lesen = vi.spyOn(datei, 'arrayBuffer');
     let abgelegt: Buffer | null = null;
-    m.runJournaledUpload.mockImplementationOnce(async (opts: Record<string, unknown>) => {
+    m.runPortalUpload.mockImplementationOnce(async (opts: Record<string, unknown>) => {
       abgelegt = await (opts['readBytes'] as () => Promise<Buffer>)();
-      return { result: { dokumentId: DOK, versionId: VERSION, sha256: 'ab', mime: 'x/y' } };
     });
     await taxoneEingangAnnehmen(K, [datei]);
     expect(abgelegt).toEqual(Buffer.from('%PDF-1.7\n1 0 obj\n'));
@@ -188,8 +166,7 @@ describe('taxoneEingangAnnehmen', () => {
       { fileName: 'gross.pdf', reason: EINGANG_GRUENDE.zuGross },
       { fileName: 'notiz.txt', reason: EINGANG_GRUENDE.format },
     ]);
-    expect(m.runJournaledUpload).not.toHaveBeenCalled();
-    expect(m.einreichen).not.toHaveBeenCalled();
+    expect(m.runPortalUpload).not.toHaveBeenCalled();
 
     const viele = Array.from({ length: 22 }, (_, i) => pdf(`b${i}.pdf`));
     const zuViele = await taxoneEingangAnnehmen(K, viele);
@@ -224,57 +201,41 @@ describe('taxoneEingangAnnehmen', () => {
       { fileName: 'fremd.csv', reason: bankRefusalText('format') },
       { fileName: 'Liste.CSV', reason: bankRefusalText('format') },
     ]);
-    expect(m.runJournaledUpload).not.toHaveBeenCalled();
+    expect(m.runPortalUpload).not.toHaveBeenCalled();
     // Ein lesbarer Kontoauszug geht seinen Weg.
     const gut = await taxoneEingangAnnehmen(K, [new File([kopf, zeile], 'gut.csv')]);
     expect(gut).toMatchObject({ angenommen: ['gut.csv'], kontoauszug: true });
   });
 
-  it('Schadsoftware und Scan-Ausfall: nichts beauftragt, Grund genannt', async () => {
-    m.runJournaledUpload.mockRejectedValueOnce(new UploadRejectedError('INFECTED', 'x'));
-    m.runJournaledUpload.mockRejectedValueOnce(new UploadRejectedError('SCAN_ERROR', 'x'));
-    m.runJournaledUpload.mockRejectedValueOnce(new Error('S3 weg'));
-    const ergebnis = await taxoneEingangAnnehmen(K, [pdf('a.pdf'), pdf('b.pdf'), pdf('c.pdf')]);
+  it('zu groß und Speicherausfall: nichts eingetragen, Grund genannt', async () => {
+    m.runPortalUpload.mockRejectedValueOnce(new UploadRejectedError('TOO_LARGE', 'x'));
+    m.runPortalUpload.mockRejectedValueOnce(new Error('S3 weg'));
+    const ergebnis = await taxoneEingangAnnehmen(K, [pdf('a.pdf'), pdf('b.pdf')]);
     expect(ergebnis.abgewiesen.map((a) => a.reason)).toEqual([
-      EINGANG_GRUENDE.schadsoftware,
-      EINGANG_GRUENDE.nichtGeprueft,
+      EINGANG_GRUENDE.zuGross,
       EINGANG_GRUENDE.nichtGespeichert,
     ]);
-    expect(m.einreichen).not.toHaveBeenCalled();
+    expect(m.binden).not.toHaveBeenCalled();
     // Nur der unerwartete Fehler wird als Störung protokolliert, ohne Inhalt.
     expect(m.log.error).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(m.log.error.mock.calls)).not.toContain('S3 weg');
   });
 
-  it('FP-A9-10: scheitert der Auftrag, bleibt die Datei gespeichert und gebunden', async () => {
-    m.einreichen.mockRejectedValueOnce(new Error('Redis weg'));
-    const ergebnis = await taxoneEingangAnnehmen(K, [pdf()]);
-    expect(ergebnis).toEqual({
-      angenommen: [],
-      abgewiesen: [],
-      nichtBeauftragt: ['rechnung.pdf'],
-      kontoauszug: false,
-    });
-    expect(m.binden).toHaveBeenCalledTimes(1);
-    expect(m.log.error).toHaveBeenCalledTimes(1);
-  });
-
-  it('Mandant zwischenzeitlich weg: nichts gespeichert, nichts beauftragt', async () => {
-    m.runJournaledUpload.mockImplementationOnce(async (opts: Record<string, unknown>) => {
+  it('Mandant zwischenzeitlich weg: nichts gespeichert', async () => {
+    m.runPortalUpload.mockImplementationOnce(async (opts: Record<string, unknown>) => {
       const check = opts['check'] as (tx: unknown, phase: string) => Promise<void>;
       await check({ client: { findFirst: async () => null } }, 'pre');
-      return { result: null };
     });
     const ergebnis = await taxoneEingangAnnehmen(K, [pdf()]);
     expect(ergebnis.abgewiesen).toEqual([
       { fileName: 'rechnung.pdf', reason: EINGANG_GRUENDE.nichtGespeichert },
     ]);
-    expect(m.einreichen).not.toHaveBeenCalled();
+    expect(m.binden).not.toHaveBeenCalled();
   });
 });
 
 describe('eingangAntwort', () => {
-  const LEER = { angenommen: [], abgewiesen: [], nichtBeauftragt: [], kontoauszug: false };
+  const LEER = { angenommen: [], abgewiesen: [], kontoauszug: false };
 
   it('FP-A7-16: sagt zu einem Kontoauszug, dass die Kanzlei erst das Bankkonto einrichtet', () => {
     const auszug = { ...LEER, angenommen: ['auszug.csv'], kontoauszug: true };
@@ -298,12 +259,14 @@ describe('eingangAntwort', () => {
     expect(antwort.status).toBe(202);
     expect(antwort.body).toEqual({
       ok: false,
-      error: expect.stringContaining('„a.pdf“ ist angekommen. Die Auswertung läuft noch'),
+      error: expect.stringContaining(
+        '„a.pdf“ ist angekommen. Virenprüfung und Auswertung laufen noch',
+      ),
     });
     expect(antwort.body).not.toHaveProperty('data');
   });
 
-  it('nennt Abgewiesenes und Nicht-Beauftragtes, Status nach dem Schwersten', () => {
+  it('nennt Abgewiesenes, Status nach dem Schwersten', () => {
     expect(
       eingangAntwort({
         ...LEER,
@@ -320,15 +283,9 @@ describe('eingangAntwort', () => {
     expect(
       eingangAntwort({
         ...LEER,
-        abgewiesen: [{ fileName: 'v.pdf', reason: EINGANG_GRUENDE.schadsoftware }],
+        abgewiesen: [{ fileName: 'v.pdf', reason: EINGANG_GRUENDE.nichtGespeichert }],
       }).status,
     ).toBe(422);
-    const offen = eingangAntwort({ ...LEER, nichtBeauftragt: ['a.pdf'] });
-    // Angekommen und gebunden: Der Worker reicht nach, nochmals hochladen wäre doppelt.
-    expect(offen.status).toBe(202);
-    expect(offen.body.error).toBe(
-      '„a.pdf“ ist angekommen. Die Auswertung verzögert sich gerade und startet später von selbst. Bitte laden Sie die Datei nicht noch einmal hoch.',
-    );
   });
 });
 

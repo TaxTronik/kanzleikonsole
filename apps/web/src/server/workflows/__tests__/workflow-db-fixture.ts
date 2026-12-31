@@ -34,7 +34,8 @@ export interface WorkflowDbFixture {
 
 export async function workflowDbFixture(): Promise<WorkflowDbFixture> {
   const { createVerifiedLegalEntityGwgFixture } = await import('@taxtronik/db/testing/gwg-fixture');
-  const { prismaOwner: owner, prisma: app } = await import('@taxtronik/db');
+  const { prisma: app } = await import('@taxtronik/db');
+  const { prismaOwner: owner } = await import('@taxtronik/db/owner-client');
   const suffix = randomUUID();
   const { id: tenantId } = await owner.tenant.create({
     data: { slug: `workflow-db-${suffix}`, name: 'Kanzlei Beispiel' },

@@ -22,7 +22,7 @@ import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-f
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 
-import { listStaffInboxThreadsTx, type InboxListResult } from '../queries';
+import { INBOX_OWN_THREADS_LIMIT, listStaffInboxThreadsTx, type InboxListResult } from '../queries';
 import { STAFF_INBOX_SEARCH_CANDIDATE_LIMIT } from '../search';
 import { INBOX_STAFF_PAGE_SIZE } from '../constants';
 
@@ -295,5 +295,37 @@ dbSuite('P-10: Staff-Posteingangssuche mit vielen Treffern', () => {
     expect(exact).toBeGreaterThan(0);
     expect(selective.result.total).toBe(exact);
     expect(selective.result.items).toHaveLength(exact);
+  });
+
+  it('blättert ohne Suche gleich, ob unter oder über der Grenze für eigene Vorgänge', async () => {
+    await owner.$executeRaw`
+      UPDATE public.portal_inbox_thread SET topic = 'BILLING'
+       WHERE id IN (SELECT id FROM public.portal_inbox_thread
+                     WHERE assigned_staff_id = ${employeeId}::uuid
+                     ORDER BY md5(id::text) LIMIT 120)`;
+    for (const [topic, seiten] of [
+      ['BILLING', [1, 2, 3, 9]],
+      [undefined, [1, 2, 150, 999]],
+    ] as const) {
+      const erwartet = await owner.portalInboxThread.findMany({
+        where: { tenantId, assignedStaffId: employeeId, ...(topic ? { topic } : {}) },
+        orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
+        select: { id: true },
+      });
+      expect(erwartet.length > INBOX_OWN_THREADS_LIMIT).toBe(topic === undefined);
+      const letzte = Math.ceil(erwartet.length / INBOX_STAFF_PAGE_SIZE);
+      for (const seite of seiten) {
+        const { result } = await alsPerson(employeeId, (tx) =>
+          listStaffInboxThreadsTx(tx, session(employeeId, 'EMPLOYEE'), { topic, page: seite }),
+        );
+        const page = Math.min(seite, letzte);
+        expect(result).toMatchObject({ page, total: erwartet.length, totalPages: letzte });
+        expect(result.items.map((item) => item.id)).toEqual(
+          erwartet
+            .slice((page - 1) * INBOX_STAFF_PAGE_SIZE, page * INBOX_STAFF_PAGE_SIZE)
+            .map((row) => row.id),
+        );
+      }
+    }
   });
 });

@@ -1,11 +1,6 @@
 // Fachkatalog: ACCESS-SEARCH-SCOPE-001
 import { describe, expect, it } from 'vitest';
-import {
-  containsIgnoringCase,
-  equalsIgnoringCase,
-  escapeLikePattern,
-  startsWithLiteral,
-} from '../like-pattern';
+import { containsIgnoringCase, equalsIgnoringCase, escapeLikePattern } from '../like-pattern';
 
 describe('Suchtext in LIKE/ILIKE', () => {
   it('maskiert Prozentzeichen, Unterstrich und Backslash', () => {
@@ -19,6 +14,5 @@ describe('Suchtext in LIKE/ILIKE', () => {
       mode: 'insensitive',
     });
     expect(equalsIgnoringCase('50%')).toEqual({ equals: '50\\%', mode: 'insensitive' });
-    expect(startsWithLiteral('$2_')).toEqual({ startsWith: '$2\\_' });
   });
 });

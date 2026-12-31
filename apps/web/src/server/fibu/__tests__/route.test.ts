@@ -33,7 +33,6 @@ vi.mock('@/server/auth/rbac', () => ({
   canAccessClientTx: async () => m.zugriff,
   accessibleClientsWhereFor: vi.fn(),
   isStaffAdmin: () => false,
-  requireStaffSession: vi.fn(),
 }));
 vi.mock('@/server/settings/modules', () => ({
   readModules: async () => m.module,
@@ -66,13 +65,9 @@ import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { PROFILE_SWITCHED } from '@/lib/shown-client';
 import { Einbaufehler } from '@/server/dienstanbindung/anbindung';
 import { FibuAkteurVerweigert } from '../akteur';
-import {
-  fibuMandantRoute,
-  fibuPortalRoute,
-  fibuRouteDatei,
-  fibuRouteLesen,
-  type FibuRoute,
-} from '../route';
+import { fibuMandantRoute, fibuRouteDatei, fibuRouteLesen } from '../route';
+import { fibuPortalRoute } from '../portal-route';
+import type { FibuRoute } from '../routenabruf';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
 const STAFF = '22222222-2222-4222-8222-222222222222';

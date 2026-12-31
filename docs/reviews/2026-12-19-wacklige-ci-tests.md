@@ -384,3 +384,15 @@ Uhr, nachdem in beiden Repositories nichts mehr lief.
 
 **Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
 ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).
+
+## Nachtrag 30. Dezember 2026: Redis-Test des Portals
+
+`angriff-portal-redis.test.ts` brach `e2e-paranoid` zweimal vor dem ersten Browsertest ab: „Reached the max retries per
+request limit“ statt `WRONGPASS`. Ein dritter Lauf ohne Änderung war grün.
+
+- [x] **Ursache:** Redis lehnt die Anmeldung ab, danach trennt `ioredis` die Verbindung. Ein Befehl zwischen beidem scheitert
+      mit der Meldung des Clients statt der des Servers. Das traf 15 von 1.600 `PING` zu beliebigen Zeitpunkten.
+- [x] **Änderung:** Der Test wertet die Antwort auf die Anmeldung selbst aus, keinen Befehl danach. Wiederholt wird nichts.
+      **Nachweis:** 2.000 Anmeldungen, jede mit `WRONGPASS`; der Test 50-mal nacheinander grün, ebenso 50-mal auf vier Kernen
+      neben 16 Rechenschleifen.
+- [x] **Weitere Stellen:** Kein anderer Test wertet die Meldung einer abgelehnten Anmeldung über einen Befehl aus.

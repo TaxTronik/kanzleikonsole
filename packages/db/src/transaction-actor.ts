@@ -6,7 +6,11 @@
 //
 // Eigene Datei ohne Prisma-Client: Unit-Tests ersetzen `tenant-context` als Ganzes.
 
-export type ActorType = 'STAFF' | 'CLIENT_CONTACT' | 'SYSTEM';
+/**
+ * PORTAL_GAST ist jemand ohne Sitzung im Portal: Anmeldung, Einladungslink, Abo-Adresse. Keine
+ * Policy nennt ihn; er erreicht nur Datenbankfunktionen, die ihren Zugang selbst prüfen.
+ */
+export type ActorType = 'STAFF' | 'CLIENT_CONTACT' | 'PORTAL_GAST' | 'SYSTEM';
 
 /** Global registriert, weil ein Bundle dieses Modul mehrfach enthalten kann. */
 export const TRANSACTION_ACTOR = Symbol.for('taxtronik.transaction-actor');

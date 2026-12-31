@@ -45,6 +45,7 @@ beforeAll(async () => {
       fullName: 'GwG Destroy Staff',
       passwordHash: 'x',
       active: true,
+      roles: { create: { role: 'ADMIN' } },
     },
   });
   staffId = staff.id;
@@ -115,8 +116,8 @@ beforeAll(async () => {
     data: {
       documentId,
       versionNo: 1,
-      storageBucket: 'gwg-test',
-      storageKey: `gwg-test/${documentId}`,
+      storageBucket: 'gwg',
+      storageKey: `tenants/${tenantId}/gwg/${documentId}`,
       storageVersionId: `version-${documentId}`,
       sha256: Buffer.alloc(32, 1),
       sizeBytes: 42n,
@@ -205,8 +206,8 @@ async function attachConfirmedNaturalIdentity(
       data: {
         documentId: document.id,
         versionNo: 1,
-        storageBucket: 'gwg-destruction-test',
-        storageKey: `gwg-destruction-test/${document.id}/v1`,
+        storageBucket: 'gwg',
+        storageKey: `tenants/${tenantId}/gwg/${document.id}/v1`,
         sha256: Buffer.alloc(32, 0x44),
         sizeBytes: 1n,
         immutable: false,
@@ -292,8 +293,8 @@ async function dueCheckWithTwoSidedIdentity(
         data: {
           documentId: document.id,
           versionNo: 1,
-          storageBucket: 'gwg-test',
-          storageKey: `gwg-test/${document.id}`,
+          storageBucket: 'gwg',
+          storageKey: `tenants/${tenantId}/gwg/${document.id}`,
           storageVersionId: `version-${document.id}`,
           sha256: Buffer.alloc(32, documentIds.length),
           sizeBytes: 1n,
@@ -340,8 +341,8 @@ describeWithDatabase('GwG-Vernichtung immutable DocumentVersion', () => {
           // und nicht die neue GwG-Snapshot-Sperre ausloesen.
           documentId: nullRetentionDocumentId,
           versionNo: 1,
-          storageBucket: 'gwg-test',
-          storageKey: `gwg-test/${nullRetentionDocumentId}/missing-storage-version`,
+          storageBucket: 'gwg',
+          storageKey: `tenants/${tenantId}/gwg/${nullRetentionDocumentId}/missing-storage-version`,
           sha256: Buffer.alloc(32, 4),
           sizeBytes: 42n,
           immutable: true,
@@ -361,8 +362,8 @@ describeWithDatabase('GwG-Vernichtung immutable DocumentVersion', () => {
           data: {
             documentId: nullRetentionDocumentId,
             versionNo: 1,
-            storageBucket: 'gwg-test',
-            storageKey: `gwg-test/${nullRetentionDocumentId}/pending-intent`,
+            storageBucket: 'gwg',
+            storageKey: `tenants/${tenantId}/gwg/${nullRetentionDocumentId}/pending-intent`,
             storageVersionId: null,
             sha256: Buffer.alloc(32, 5),
             sizeBytes: 43n,
@@ -951,8 +952,8 @@ describeWithDatabase('GwG-Vernichtung immutable DocumentVersion', () => {
           data: {
             documentId: document.id,
             versionNo: 1,
-            storageBucket: 'gwg-test',
-            storageKey: `gwg-test/${document.id}/race`,
+            storageBucket: 'gwg',
+            storageKey: `tenants/${tenantId}/gwg/${document.id}/race`,
             storageVersionId: `version-${document.id}-race`,
             sha256: Buffer.alloc(32, 9),
             sizeBytes: 42n,
@@ -1054,8 +1055,8 @@ describeWithDatabase('GwG-Vernichtung immutable DocumentVersion', () => {
         data: {
           documentId,
           versionNo: 2,
-          storageBucket: 'gwg-test',
-          storageKey: `gwg-test/${documentId}/2`,
+          storageBucket: 'gwg',
+          storageKey: `tenants/${tenantId}/gwg/${documentId}/2`,
           storageVersionId: `version-${documentId}-2`,
           sha256: Buffer.alloc(32, 2),
           sizeBytes: 42n,
@@ -1107,8 +1108,8 @@ describeWithDatabase('GwG-Vernichtung immutable DocumentVersion', () => {
         data: {
           documentId,
           versionNo: 3,
-          storageBucket: 'gwg-test',
-          storageKey: `gwg-test/${documentId}/3`,
+          storageBucket: 'gwg',
+          storageKey: `tenants/${tenantId}/gwg/${documentId}/3`,
           storageVersionId: `version-${documentId}-3`,
           sha256: Buffer.alloc(32, 3),
           sizeBytes: 42n,

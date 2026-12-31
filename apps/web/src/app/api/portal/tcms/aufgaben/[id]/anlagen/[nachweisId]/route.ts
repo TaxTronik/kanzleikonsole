@@ -21,10 +21,10 @@ import { checkPortalReadLimit } from '@/server/rate-limit';
 import { tcmsVerweisAusliefern } from '@/server/tcms/abruf/auslieferung';
 import {
   TCMS_ROUTE_KOPF,
-  tcmsPortalRoute,
   tcmsRouteAntwort,
   tcmsRouteLesen,
-} from '@/server/tcms/route';
+  tcmsPortalRoute,
+} from '@/server/tcms/portal-route';
 
 const Anfrage = z.object({ durchfuehrungId: DurchfuehrungIdSchema, nachweisId: NachweisIdSchema });
 

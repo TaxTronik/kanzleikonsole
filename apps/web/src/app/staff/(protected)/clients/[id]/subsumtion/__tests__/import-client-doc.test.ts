@@ -25,10 +25,8 @@ const h = vi.hoisted(() => ({
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/headers', () => ({ headers: async () => new Headers({ 'user-agent': 'Test' }) }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
-vi.mock('@/server/auth/rbac', async () => ({
-  ...(await import('@/server/actions/to-action-error')),
-  requireStaffSession: vi.fn(),
-}));
+vi.mock('@/server/auth/rbac', () => import('@/server/actions/to-action-error'));
+vi.mock('@/server/auth/staff-gate', () => ({ requireStaffSession: vi.fn() }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: async (_ctx: unknown, run: (tx: unknown) => unknown) =>
     run({ document: { findFirst: h.findFirst } }),

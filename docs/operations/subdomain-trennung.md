@@ -1,109 +1,135 @@
 # Subdomain-Trennung Staff/Portal
 
-Für produktive Kanzleien empfohlenes Setup: Mitarbeiter- und Mandanten-Surface
-laufen auf getrennten Subdomains. Dadurch können die Surfaces unabhängig
-zugänglich gemacht werden (z. B. Portal aus dem Internet, Staff nur aus dem
-Kanzlei-LAN).
+Kanzlei und Mandantenportal laufen als zwei Prozesse mit eigenen Zugängen
+([ADR 0027](../adr/0027-portal-eigener-prozess.md)) und unter zwei Adressen. In
+Produktion ist das Pflicht: Ohne `PORTAL_PUBLIC_URL` oder mit demselben Host wie
+`NEXTAUTH_URL` meldet `doctor` einen Fehler, und die Operator-CLI startet keinen
+Dienst, der Daten schreibt. Ein anderer Port genügt nicht, weil Browser Cookies
+nur nach dem Host trennen. Die Adressen lassen sich getrennt freigeben, etwa das
+Portal aus dem Internet und die Kanzlei nur aus dem Kanzleinetz.
 
 ```
 ┌──────────────────────────────┐       ┌──────────────────────────────┐
 │ staff.kanzlei.example.de     │       │ portal.kanzlei.example.de    │
 │ ────────────────────────     │       │ ────────────────────────     │
 │ /staff/* + /api/staff/*      │       │ /portal/* + /api/portal/*    │
-│ /api/auth/staff/*            │       │ /api/auth/portal/*           │
 │ /api/integrations/n8n/v1/*   │       │ /poa/sign, /gwg-onboarding   │
 │ /api/n8n/* (Legacy-HMAC)     │       │ /payroll/employee            │
-│ /audit-verify/* (alte Links) │       │ /audit-verify/*              │
-└──────────────┬───────────────┘       └──────────────┬───────────────┘
-               │                                      │
-               └────────────┬─────────────────────────┘
-                            ▼
-                ┌─────────────────────────┐
-                │ Reverse-Proxy (Caddy)   │
-                │ (TLS-Termination)       │
-                └────────────┬────────────┘
-                             ▼
-                    ┌─────────────────┐
-                    │ Next.js (3000)  │
-                    └─────────────────┘
+│ /audit-verify/* (alte Links) │       │ /audit-verify/* ─┐           │
+└──────────────┬───────────────┘       └──────────────┬───┼───────────┘
+               │                                      │   │
+               ▼         Reverse-Proxy (TLS)          ▼   │
+┌──────────────────────────────┐       ┌──────────────────┼───────────┐
+│ app, 127.0.0.1:3000          │◀──────┼──────────────────┘           │
+│ DB-Rolle taxtronik_app       │       │ portal, 127.0.0.1:3001       │
+│                              │       │ DB-Rolle taxtronik_portal    │
+└──────────────────────────────┘       └──────────────────────────────┘
 ```
+
+Jeder Prozess kennt nur seine Wege und antwortet auf die des anderen mit 404
+(`apps/web/src/lib/prozess-routen.ts`). Der Reverse-Proxy braucht deshalb keine
+Pfadlisten. Einzige Ausnahme ist der Prüflink der Audit-Kette: Er nennt die
+Portaladresse, gerechnet wird er im Kanzleiprozess.
 
 ## Schritte
 
 ### 1. DNS
 
-Zwei A-/AAAA-Records auf den Server der Kanzlei zeigen lassen:
+Zwei A-Records auf den Server der Kanzlei zeigen lassen. AAAA-Records nur mit einem Proxy
+auf dem Host; das verwaltete Traefik nimmt nur IPv4 an ([Grund](initial-deploy.md)):
 
 ```
 staff.kanzlei.example.de.   IN A   <server-ip>
 portal.kanzlei.example.de.  IN A   <server-ip>
 ```
 
-### 2. Reverse-Proxy (Caddy-Beispiel)
+### 2. Reverse-Proxy
+
+Das verwaltete Traefik (`DEPLOYMENT_METHOD=traefik`) richtet die Operator-CLI
+selbst ein. Für nginx liegt eine Vorlage mit beiden VHosts in
+[`infra/nginx/taxtronik.conf.example`](../../infra/nginx/taxtronik.conf.example).
+Caddy:
 
 ```caddy
 staff.kanzlei.example.de {
   encode gzip
-  # Nur Staff-Pfade durchreichen — Portal-Pfade werfen 404
-  @staffPaths path / /staff/* /api/staff/* /api/auth/staff/* /api/integrations/n8n/v1 /api/integrations/n8n/v1/* /api/n8n/* /audit-verify/* /api/health /api/health/client-ip /_next/* /identity-assets/* /.well-known/security.txt /icon.svg /favicon.* /static/*
-  handle @staffPaths {
-    reverse_proxy localhost:3000
+  request_body {
+    max_size 26MiB
   }
-  handle {
-    respond "Not Found" 404
-  }
+  reverse_proxy 127.0.0.1:3000
 }
 
 portal.kanzlei.example.de {
   encode gzip
-  @portalPaths path / /portal/* /api/portal/* /api/auth/portal/* /poa/sign /poa/sign* /gwg-onboarding /gwg-onboarding* /payroll/employee /payroll/employee/* /audit-verify/* /api/health /_next/* /identity-assets/* /.well-known/security.txt /icon.svg /favicon.* /static/*
-  handle @portalPaths {
-    reverse_proxy localhost:3000
+  request_body {
+    max_size 26MiB
+  }
+  # Prüflinks der Audit-Kette rechnet der Kanzleiprozess.
+  handle /audit-verify/* {
+    reverse_proxy 127.0.0.1:3000
   }
   handle {
-    respond "Not Found" 404
+    reverse_proxy 127.0.0.1:3001
   }
 }
 ```
 
-`/api/health/client-ip` ruft die Prüfung der Client-IP beim Deploy über
-`NEXTAUTH_URL` auf (`TRUST_PROXY_REQUIRED=true`,
-[Tag-2-Betrieb](day-2-operations.md)). Mit `/api/staff/live` und
-`/api/portal/live` prüft die offene Seite vor jedem zeitgesteuerten Nachladen,
-ob die App antwortet; beide Pfade decken die Listen über `/api/staff/*` und
-`/api/portal/*` ab. Fehlt einer davon, aktualisieren sich offene Seiten nicht
-mehr von selbst.
+Die Webprozesse prüfen, was eine einzelne Anfrage kostet. Für die Zahl der Anfragen und für
+langsame Gegenstellen verlassen sie sich auf den Proxy. Ein eigener muss deshalb
 
-Unter `/identity-assets/*` liegen Skripte und Sprachmodelle der lokalen
-Ausweiserkennung. Ohne diesen Pfad liest weder die GwG-Seite der Kanzlei noch
-die Selbstauskunft Ausweisbilder und PDF-Dateien aus.
+- Anfragen vollständig entgegennehmen, bevor er sie weitergibt, und dann mit `Content-Length`,
+  nicht in den Stücken des Absenders: 1 MB in Stücken zu einem Byte hielt einen Webprozess über
+  eine halbe Sekunde an,
+- Antworten zügig vom Webprozess abholen,
+- je Absender (bei IPv6 je /64) und Adresse höchstens 30 Anfragen zugleich weitergeben,
+  getrennt davon 30 unter `/api/` und 100 Skripte unter `/_next/static/`,
+- je Absender höchstens etwa 200 Anfragen je Sekunde weitergeben, mit Vorrat für einen Stoß
+  von 1.000: Wer abbricht, hat nichts mehr offen, beschäftigt den Webprozess aber weiter,
+- je Absender und Adresse höchstens zwei Uploads ab 1 MB zugleich zulassen, gleich an
+  welchem Pfad,
+- Handschläge mit einem EC-Schlüssel (P-256) statt RSA 4096 rechnen: Sonst hält ein Absender,
+  der nur Verbindungen beginnt, einen kleinen Server an.
 
-Bestehende Proxy-Konfigurationen übernimmt kein Update: Nach einem
-Versionswechsel die Listen mit den eigenen vergleichen und fehlende Pfade
-ergänzen.
+nginx-Vorlage und verwaltetes Traefik tun das; bei nginx wählt der Betreiber den Schlüssel
+seines Zertifikats, etwa mit `certbot --key-type ecdsa`. Caddy sammelt Anfragen nur mit
+`request_buffers` in `reverse_proxy` und zählt ohne Zusatzmodul keine gleichzeitigen Anfragen:
+Ein einzelner Absender kann ein Portal dahinter für alle anhalten. Am offenen Internet ist
+deshalb eine der beiden anderen Varianten die richtige Wahl.
 
-> Wenn Mitarbeiter auch GwG-Onboarding-Links versenden, müssen die
-> Wizard-Routen (`/gwg-onboarding`) sowohl auf Staff- als auch auf
-> Portal-Subdomain erreichbar sein — die obige Caddy-Konfig erlaubt das
-> nur über die Portal-Subdomain. Empfehlung: in den Mail-Templates
-> immer die Portal-URL verwenden (= `NEXTAUTH_URL` der Portal-Subdomain).
+Die Ports setzen `APP_BIND_PORT` (Vorgabe 3000) und `PORTAL_BIND_PORT` (Vorgabe
+3001). Der Proxy muss den Host-Header des VHosts weitergeben; Caddy und die
+nginx-Vorlage tun das. Der Kanzleiprozess antwortet unter der Portaladresse außer
+beim Prüflink immer mit 404, auch auf `/api/health`.
+
+Deploy und Update prüfen beide Adressen: mit `TRUST_PROXY_REQUIRED=true` über
+`/api/health/client-ip` ([Tag-2-Betrieb](day-2-operations.md)), sonst das Portal
+über `/api/live`. Eigene Pfadlisten im Proxy sind weiter möglich, müssen aber nach
+jedem Versionswechsel mit `prozess-routen.ts` verglichen werden. Fehlt etwa
+`/identity-assets/*`, liest weder die GwG-Seite der Kanzlei noch die
+Selbstauskunft Ausweisbilder und PDF-Dateien aus; fehlen `/api/staff/live` oder
+`/api/portal/live`, aktualisieren sich offene Seiten nicht mehr von selbst.
 
 ### 3. ENV-Variablen
 
 ```env
-# Staff-Subdomain als Haupt-URL
+# Adresse der Kanzlei
 NEXTAUTH_URL=https://staff.kanzlei.example.de
 
 # Nur für Hardware-Zugang: geprüfte AAGUIDs zugelassener Modellfamilien
 WEBAUTHN_HARDWARE_AAGUID_ALLOWLIST=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
 
-# Mandanten-Links (Portal-Login, GwG-Onboarding, PoA-Signatur)
+# Adresse des Mandantenportals (Pflicht, eigener Host); Basis aller Mandanten-Links
 PORTAL_PUBLIC_URL=https://portal.kanzlei.example.de
 
-# Cookie-Domains pro Surface — Subdomain-spezifisch (NICHT die Hauptdomain!)
-STAFF_COOKIE_DOMAIN=staff.kanzlei.example.de
-PORTAL_COOKIE_DOMAIN=portal.kanzlei.example.de
+# Leer lassen: Die Cookies gelten dann nur für den eigenen Host (`__Host-`).
+# Gesetzt muss es genau der Host der jeweiligen Adresse sein.
+STAFF_COOKIE_DOMAIN=
+PORTAL_COOKIE_DOMAIN=
 ```
+
+`PORTAL_AUTH_SECRET`, `TAXTRONIK_PORTAL_PASSWORD`, `S3_SECRET_KEY_PORTAL`,
+`REDIS_PASSWORD_PORTAL` und `REDIS_PASSWORD_PORTAL_WORKER` erzeugen `setup`, `deploy`,
+`update` und `doctor --fix` selbst.
 
 `NEXTAUTH_URL` legt zugleich Origin und Relying Party ID der Staff-WebAuthn-
 Zeremonien fest. Physische Sicherheitsschlüssel werden an diese RP ID gebunden;
@@ -120,13 +146,9 @@ MDS-Statement fail-closed. DNS-, TLS-, Zeit- oder MDS-Ausfälle blockieren den
 Hardware-Pfad ohne Passwort-/TOTP-Fallback. Details stehen im
 [FIDO-MDS-Runbook](fido-mds.md).
 
-> **Wichtig:** Trage NIEMALS die übergeordnete Domain (z. B.
-> `.kanzlei.example.de`) in beide ein. Sonst werden beide Cookies an
-> beide Subdomains geschickt — die Surface-Trennung wäre kaputt.
->
-> Wenn die `*_COOKIE_DOMAIN`-Variablen leer bleiben, sind die Cookies
-> host-only, was im Subdomain-Setup ebenfalls die richtige Trennung gibt
-> (jedes Cookie nur für seine Subdomain).
+> **Wichtig:** Die übergeordnete Domain (z. B. `.kanzlei.example.de`) lehnen CLI
+> und App ab: Beide Adressen bekämen sonst beide Cookies, und die Trennung wäre
+> aufgehoben.
 
 ### 4. Versandte und kopierte Links
 
@@ -143,12 +165,10 @@ für Server-Callbacks und das Kanzlei-UI:
 | Audit-Prüfseite (kopiert)    | Prüfende     | `PORTAL_PUBLIC_URL` |
 | Staff-Reset-Link (zukünftig) | Mitarbeiter  | Staff-Subdomain     |
 
-Der aktuelle Code nutzt `PORTAL_PUBLIC_URL` für mandantengerichtete Links und
-fällt nur im Single-Host-Setup auf `NEXTAUTH_URL` zurück. Dasselbe gilt für den
-Prüfer-Link: Prüfende arbeiten außerhalb der Kanzlei und erreichen eine nur
-intern freigegebene Staff-Subdomain nicht. Früher kopierte Links beginnen noch
-mit der Staff-Adresse und gelten 14 Tage; deshalb steht `/audit-verify/*` in
-beiden Listen.
+Auch der Prüfer-Link nennt die Portaladresse: Prüfende arbeiten außerhalb der
+Kanzlei und erreichen eine nur intern freigegebene Staff-Subdomain nicht. Früher
+kopierte Links beginnen noch mit der Staff-Adresse und gelten 14 Tage; der
+Kanzleiprozess bedient sie unter beiden Adressen.
 
 ### 4.1 n8n
 
@@ -192,8 +212,8 @@ Callback-Credential aus Key-ID, Bearer-Token und minimalen Scopes. Die
 Legacy-HMAC-Endpunkte `/api/n8n/*` antworten default-off mit `404`. Nur für eine
 befristete Bestandsmigration dürfen sie mit
 `N8N_LEGACY_CALLBACKS_ENABLED=true` und starkem HMAC-Secret aktiviert werden.
-Beide Pfade gehören im Split-Setup auf die Staff/API-Seite, nicht auf das
-öffentliche Mandantenportal.
+Beide Pfade bedient nur der Kanzleiprozess; das Mandantenportal hat auch keinen
+Netzweg zu n8n.
 
 Das Bearer-Token selbst gehört als
 `Authorization: Bearer <token>` in ein n8n-Credential vom Typ
@@ -236,24 +256,76 @@ Realisierung am Reverse-Proxy oder in der Firewall — taxtronik selbst
 hat keine IP-basierte Zugriffssteuerung (bewusst, weil das Reverse-Proxy-
 Verantwortung ist).
 
-## Single-Host-Fallback (Default)
+## Umstieg von einem Webdienst
 
-Wenn keine Subdomain-Trennung gewünscht ist:
+Frühere Versionen bedienten beide Oberflächen mit einem Prozess, auch unter einer
+gemeinsamen Adresse. `./taxtronik update` legt den zweiten an. Was das Update außer der
+Portaladresse verlangt, steht in
+[release.md, Abschnitt 2.4](release.md#24-einmaliger-umstieg-von-v021). Fehlt die eigene
+Adresse, fragt das Update im Terminal danach. Ohne Terminal oder bei belegtem Port bricht
+es vor Migration und Containerwechsel ab, der laufende Stand bleibt in Betrieb. Dann `.env`
+berichtigen und `./taxtronik update` wiederholen.
 
-```env
-NEXTAUTH_URL=https://taxtronik.kanzlei.example.de
-# STAFF_COOKIE_DOMAIN und PORTAL_COOKIE_DOMAIN bleiben leer
-```
+1. Eigenen DNS-Namen und ein Zertifikat für das Portal einrichten,
+   `PORTAL_PUBLIC_URL` in `.env` eintragen. `PORTAL_COOKIE_DOMAIN` leeren oder auf
+   genau diesen Host setzen. Lief beides unter einer Adresse, bleibt sie die der
+   Kanzlei (`NEXTAUTH_URL`), sonst gelten registrierte Sicherheitsschlüssel nicht
+   mehr.
+2. Port 3001 auf dem Server frei halten oder `PORTAL_BIND_PORT` setzen. Belegt ist er auch,
+   wenn die Kanzlei dort lauscht: Die Compose-Datei von `v0.2.1` nannte `APP_BIND_PORT=3001`
+   als Ausweichport.
+3. Nur mit eigenem Reverse-Proxy: den VHost des Portals **vor** dem Update auf
+   Port 3001 stellen und Port 3000 als Ersatz eintragen. Der alte Prozess bedient
+   das Portal, bis der neue läuft. In nginx ist es die auskommentierte
+   `backup`-Zeile der Vorlage, in Caddy:
 
-Die path-basierte Trennung (`/staff/*` vs `/portal/*`) plus die getrennten
-Cookie-Namen (`__Host-taxtronik_staff_session` vs
-`__Host-taxtronik_portal_session`) mit `Path=/` bietet weiterhin saubere
-Surface-Isolation, nur eben auf Cookie-Pfad-Ebene statt Subdomain-Ebene.
+   ```caddy
+   reverse_proxy 127.0.0.1:3001 127.0.0.1:3000 {
+     lb_policy first
+     fail_duration 10s
+   }
+   ```
+
+   `nginx -t` prüft nur die Datei. Ob der laufende nginx sie beim Neuladen übernommen
+   hat, zeigt sein Fehlerprotokoll: Bei `[emerg]` gilt weiter die alte Konfiguration.
+
+   Zeigt der Portal-VHost nach dem Update weiter nur auf Port 3000, sehen Mandanten
+   eine 404-Seite. Mit `TRUST_PROXY_REQUIRED=true` gilt dann auch das Update als
+   fehlgeschlagen; ohne diese Angabe warnt es nur.
+
+4. Bei Images aus der Registry die neue Version in `.env` als `TAXTRONIK_VERSION`
+   eintragen, dann `./taxtronik update` ausführen. Fehlende Schlüssel erzeugt es
+   selbst. Kanzlei, Portal, Worker und n8n stehen still, solange die Migrationen
+   laufen; danach wechseln beide Prozesse gemeinsam.
+5. Den Ersatz auf Port 3000 wieder entfernen.
+
+Danach melden sich Mandanten neu an, weil das Portal einen eigenen
+Sitzungsschlüssel hat, und abonnieren ihren Kalender neu.
+
+Auch die Kanzlei meldet sich einmal neu an, wenn das Update zu Beginn nach
+`STAFF_COOKIE_DOMAIN` fragt. Das tut noch die alte CLI, im Terminal und nur bei leerem
+Wert; Enter übernimmt den Host, und damit heißt das Sitzungscookie anders
+([Cookies](#cookies)). Ohne diese Frage bleiben die Sitzungen gültig. Wer während des
+Updates eine Seite öffnet, meldet sich gegebenenfalls ebenfalls neu an: Ohne Datenbank
+gilt keine Sitzung. Die neue CLI setzt die beiden Cookie-Domains nicht mehr.
+
+**Rollback:** Das Update enthält Migrationen. Der Rückweg führt deshalb über das
+Backup von vor dem Update
+([Rollback über Migrationen hinweg](disaster-recovery.md#92-rollback-über-migrationen-hinweg-letzte-option)).
+`./taxtronik rollback` auf eine Version mit nur einem Webdienst entfernt dabei den
+Container `taxtronik-portal`. Das verwaltete Traefik stellt seine
+Routen selbst um. Der eigene Proxy muss die Portaladresse wieder an Port 3000
+leiten; mit dem Ersatz aus Schritt 3 geschieht das von allein.
+
+## Cookies
+
+Die Sitzungscookies heißen je Oberfläche verschieden und gelten nur für den
+eigenen Host.
 
 **Cookie-Präfix-Logik** (`apps/web/src/server/auth/session-cookie.ts`): In
 Production ohne Cookie-Domain tragen die Session-Cookies das `__Host-`-Präfix
 (Browser erzwingen Secure + `Path=/` + kein Domain-Attribut — kein
 Überschreiben durch Subdomains). Mit gesetzter `STAFF_COOKIE_DOMAIN` /
-`PORTAL_COOKIE_DOMAIN` (Subdomain-Trennung) heißen sie
+`PORTAL_COOKIE_DOMAIN` heißen sie
 `__Secure-taxtronik_*_session`, weil `__Host-` kein Domain-Attribut erlaubt.
 Im Dev (HTTP) bleibt der unpräfixte Name `__taxtronik_*_session`.

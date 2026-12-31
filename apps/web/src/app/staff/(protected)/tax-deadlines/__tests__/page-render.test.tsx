@@ -18,6 +18,8 @@ type Row = {
   completedAt: Date | null;
 };
 type Where = {
+  AND?: Where[];
+  OR?: Where[];
   client?: unknown;
   dueDate?: { gte?: Date; lte?: Date };
   status?: string | { in: string[] };
@@ -31,6 +33,8 @@ const h = vi.hoisted(() => ({
 }));
 
 function matches(row: Row, where: Where): boolean {
+  if (where.AND && !where.AND.every((teil) => matches(row, teil))) return false;
+  if (where.OR && !where.OR.some((teil) => matches(row, teil))) return false;
   if (where.dueDate?.gte && row.dueDate < where.dueDate.gte) return false;
   if (where.dueDate?.lte && row.dueDate > where.dueDate.lte) return false;
   if (typeof where.status === 'string' && row.status !== where.status) return false;
@@ -76,10 +80,6 @@ function sortBy<T extends Record<string, unknown>>(items: T[], orderBy: Order | 
 
 const tx = {
   taxDeadline: {
-    count: vi.fn(async ({ where }: { where: Where }) => {
-      h.calls.push({ op: 'count', where });
-      return h.rows.filter((row) => matches(row, where)).length;
-    }),
     findMany: vi.fn(
       async (args: { where: Where; orderBy?: Order; skip?: number; take?: number }) => {
         h.calls.push({ op: 'findMany', where: args.where });
@@ -117,8 +117,10 @@ vi.mock('@/server/auth/staff-page', () => ({
     user: { tenantId: 'tenant-1', staffId: 'staff-1', roles: ['STAFF'] },
   })),
 }));
-// Modul-Gate der Seite (requireModulePage) ist separat getestet; hier aktiv.
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn(async () => ({})) }));
+// Modul-Gate der Seite (requireStaffModulePage) ist separat getestet; hier aktiv.
+vi.mock('@/server/settings/module-page', () => ({
+  requireStaffModulePage: vi.fn(async () => ({})),
+}));
 vi.mock('@/server/auth/rbac', () => ({
   accessibleClientsWhereFor: vi.fn(async () => ({ OR: [{ vertraulich: false }] })),
 }));
@@ -193,11 +195,13 @@ describe('Steuertermine — Listenansicht (F-14)', () => {
     expect(html).toContain('100 von 1.312 angezeigt');
     expect(html).toContain('200 von 245 angezeigt');
     expect(html.match(/<tr class="hover:bg-gray-50">/g)).toHaveLength(300);
-    // Jeder Zähler nutzt den Filter seiner Liste (inklusive Sichtbarkeitsregel).
-    const counts = h.calls.filter((call) => call.op === 'count').map((call) => call.where);
+    // Zähler und Listen teilen Sichtbarkeitsregel und Seitenfilter.
+    const [gemeinsam] = (h.calls.find((call) => call.op === 'groupBy')!.where as { AND: object[] })
+      .AND;
+    expect(gemeinsam).toEqual({ AND: [{}, { client: { OR: [{ vertraulich: false }] } }] });
     const lists = h.calls.filter((call) => call.op === 'findMany').map((call) => call.where);
-    expect(lists).toEqual([counts[0], counts[1]]);
-    expect(counts[0]).toMatchObject({ client: { OR: [{ vertraulich: false }] } });
+    expect(lists).toHaveLength(2);
+    for (const where of lists) expect(where).toMatchObject(gemeinsam!);
   });
 
   it('blättert jede Liste getrennt und behält dabei die Seite der anderen Liste', async () => {
@@ -259,20 +263,24 @@ describe('Steuertermine — Monatsansicht (P-20)', () => {
     expect(tx.taxDeadline.groupBy.mock.calls[0]![0]).toEqual({
       by: ['dueDate', 'kind', 'period', 'status'],
       where: {
-        client: {
-          AND: [
-            { OR: [{ vertraulich: false }] },
-            {
-              responsibilities: { some: { staffId: 'staff-1' } },
-              OR: [
-                { name: { contains: 'Musterbürger', mode: 'insensitive' } },
-                { datevNo: { contains: 'Musterbürger', mode: 'insensitive' } },
-                { addisonNo: { contains: 'Musterbürger', mode: 'insensitive' } },
+        AND: [
+          { dueDate: { gte: day('2026-03-01'), lte: new Date('2026-03-31T23:59:59.999Z') } },
+          {
+            client: {
+              AND: [
+                { OR: [{ vertraulich: false }] },
+                {
+                  responsibilities: { some: { staffId: 'staff-1' } },
+                  OR: [
+                    { name: { contains: 'Musterbürger', mode: 'insensitive' } },
+                    { datevNo: { contains: 'Musterbürger', mode: 'insensitive' } },
+                    { addisonNo: { contains: 'Musterbürger', mode: 'insensitive' } },
+                  ],
+                },
               ],
             },
-          ],
-        },
-        dueDate: { gte: day('2026-03-01'), lte: new Date('2026-03-31T23:59:59.999Z') },
+          },
+        ],
       },
       orderBy: [{ dueDate: 'asc' }, { kind: 'asc' }, { period: 'asc' }],
       _count: { _all: true },

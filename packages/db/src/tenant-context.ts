@@ -28,7 +28,8 @@
 
 import type { Prisma } from '@prisma/client';
 import { prisma } from './client';
-import { databaseErrorInfo } from './database-error';
+import { isSnapshotConflict } from './database-error';
+import { portalSessionSource } from './portal-session-source';
 import { TRANSACTION_ACTOR, type ActorType } from './transaction-actor';
 
 export type { ActorType } from './transaction-actor';
@@ -36,10 +37,45 @@ export type { ActorType } from './transaction-actor';
 export interface TenantContext {
   tenantId: string;
   actorId: string | null;
-  actorType: ActorType;
+  /** Ohne PORTAL_GAST: Ein Gast hat keine Person, für die jemand handeln könnte. */
+  actorType: Exclude<ActorType, 'PORTAL_GAST'>;
 }
 
 export type TxClient = Prisma.TransactionClient;
+
+export interface PortalSessionContact {
+  tenantId: string;
+  contactId: string;
+  clientId: string;
+  email: string;
+  fullName: string;
+}
+
+/** Wem eine Portalsitzung gehört; null ohne gültige Sitzung oder ohne offenen Zugang. */
+export async function readPortalSession(secret: string): Promise<PortalSessionContact | null> {
+  const [contact] = await prisma.$queryRaw<PortalSessionContact[]>`
+    SELECT tenant_id::text AS "tenantId", contact_id::text AS "contactId",
+           client_id::text AS "clientId", email, full_name AS "fullName"
+      FROM app.portal_session_open(${secret})
+     WHERE client_id IS NOT NULL`;
+  return contact ?? null;
+}
+
+/** Ob dieser Prozess das Portal bedient (TAXTRONIK_PROZESS, apps/web/src/lib/prozess.ts). */
+export function istPortalprozess(): boolean {
+  return process.env['TAXTRONIK_PROZESS'] === 'portal';
+}
+
+/**
+ * Der Portalprozess handelt nie für Personal oder System. Die Datenbank gibt ihm mit
+ * taxtronik_portal ohnehin keines von beiden (app.current_actor_type); hier bricht ein
+ * solcher Weg sofort ab, statt still keine Zeilen zu finden.
+ */
+function pruefeAkteur(actorType: ActorType): void {
+  if (istPortalprozess() && actorType !== 'CLIENT_CONTACT' && actorType !== 'PORTAL_GAST') {
+    throw new Error(`Der Portalprozess darf nicht als ${actorType} auf die Datenbank zugreifen.`);
+  }
+}
 
 export interface TenantTransactionOptions {
   /**
@@ -58,7 +94,9 @@ export interface TenantTransactionOptions {
  * Führt einen Callback mit gesetztem Tenant-Kontext aus.
  *
  * - Öffnet eine Transaktion (RLS-Variablen leben pro-Transaktion).
- * - Setzt `app.current_tenant_id`, `app.current_actor_id`, `app.current_actor_type`.
+ * - Setzt `app.current_tenant_id`, `app.current_actor_id`, `app.current_actor_type`. Für einen
+ *   Kontakt im Portalprozess nennt sie stattdessen das Geheimnis seiner Sitzung; Kanzlei und
+ *   Kontakt bestimmt daraus die Datenbank (ACCESS-TENANT-RLS-001).
  * - Führt den Callback mit dem Transaktions-Client aus.
  *
  * Beispiel:
@@ -117,43 +155,8 @@ function serializeTx<T extends object>(tx: T, actorType: ActorType): T {
 // Timeouts nutzt statt beim Prisma-Default von 5 s zu bleiben.
 export const TX_OPTIONS = { timeout: 15_000, maxWait: 5_000 } as const;
 
-/** Eindeutiger Index der Audit-Kette (Migration 20261201120000). */
-export const AUDIT_CHAIN_LINEAR_INDEX = 'audit_log_tenant_id_prev_hash_key';
-
 /** Versuche je Transaktion mit festem Snapshot, bevor der Konflikt hochgereicht wird. */
 export const SNAPSHOT_CONFLICT_ATTEMPTS = 3;
-
-function mentionsAuditChainIndex(value: unknown): boolean {
-  if (typeof value === 'string') return value.includes(AUDIT_CHAIN_LINEAR_INDEX);
-  if (Array.isArray(value)) {
-    return (
-      value.some(mentionsAuditChainIndex) ||
-      (value.length === 2 && value.includes('tenant_id') && value.includes('prev_hash'))
-    );
-  }
-  if (value !== null && typeof value === 'object') {
-    return Object.values(value).some(mentionsAuditChainIndex);
-  }
-  return false;
-}
-
-/**
- * AUDIT-HASH-CHAIN-001: Konflikt einer Transaktion mit festem Snapshot, den eine
- * Wiederholung mit frischem Snapshot auflöst. Das ist ein Serialisierungsfehler
- * (P2034 bzw. SQLSTATE 40001) oder die Verletzung des eindeutigen Kettenindex:
- * Ein zweiter Schreiber hat nach dem Snapshot ein Audit-Ereignis committet.
- * Andere Eindeutigkeitskonflikte zählen nicht dazu.
- */
-export function isSnapshotConflict(error: unknown): boolean {
-  const info = databaseErrorInfo(error);
-  if (!info) return false;
-  if (info.prismaCode === 'P2034' || info.sqlState === '40001') return true;
-  if (info.kind !== 'UNIQUE_VIOLATION') return false;
-  return (
-    mentionsAuditChainIndex(info.constraint) ||
-    mentionsAuditChainIndex((error as { meta?: unknown }).meta)
-  );
-}
 
 function hasFixedSnapshot(level: Prisma.TransactionIsolationLevel | undefined): boolean {
   return level === 'RepeatableRead' || level === 'Serializable';
@@ -164,16 +167,55 @@ export async function withTenantContext<T>(
   fn: (tx: TxClient) => Promise<T>,
   transactionOptions: TenantTransactionOptions = {},
 ): Promise<T> {
-  const run = () =>
-    prisma.$transaction(
-      async (rawTx) => {
-        const tx = serializeTx(rawTx, ctx.actorType);
-        await tx.$queryRaw`
+  return mitAkteur(ctx, fn, transactionOptions);
+}
+
+type Akteurkontext = Omit<TenantContext, 'actorType'> & { actorType: ActorType };
+
+/** Setzt den Kontext der Transaktion; `sitzung` nur für einen Kontakt im Portalprozess. */
+async function setzeKontext(
+  tx: TxClient,
+  ctx: Akteurkontext,
+  sitzung: string | null | undefined,
+): Promise<void> {
+  if (sitzung === undefined) {
+    await tx.$queryRaw`
       SELECT
         set_config('app.current_tenant_id', ${ctx.tenantId}, true),
         set_config('app.current_actor_id', ${ctx.actorId ?? ''}, true),
         set_config('app.current_actor_type', ${ctx.actorType}, true)
     `;
+    return;
+  }
+  const [contact] = await tx.$queryRaw<{ tenantId: string; contactId: string }[]>`
+    SELECT tenant_id::text AS "tenantId", contact_id::text AS "contactId"
+      FROM app.portal_session_open(${sitzung})`;
+  if (contact?.tenantId !== ctx.tenantId || contact.contactId !== ctx.actorId) {
+    // Beendet oder inzwischen auf ein anderes Profil gewechselt.
+    throw new Error('Die Sitzung im Portal gilt nicht mehr.');
+  }
+}
+
+/** Geheimnis der Sitzung, in der gehandelt wird; `undefined`, wo der Kontext genannt wird. */
+async function sitzungFuer(ctx: Akteurkontext): Promise<string | null | undefined> {
+  if (!istPortalprozess() || ctx.actorType !== 'CLIENT_CONTACT') return undefined;
+  if (ctx.actorId === null) return null;
+  const quelle = portalSessionSource();
+  return quelle ? quelle({ tenantId: ctx.tenantId, contactId: ctx.actorId }) : null;
+}
+
+async function mitAkteur<T>(
+  ctx: Akteurkontext,
+  fn: (tx: TxClient) => Promise<T>,
+  transactionOptions: TenantTransactionOptions = {},
+): Promise<T> {
+  pruefeAkteur(ctx.actorType);
+  const sitzung = await sitzungFuer(ctx);
+  const run = () =>
+    prisma.$transaction(
+      async (rawTx) => {
+        const tx = serializeTx(rawTx, ctx.actorType);
+        await setzeKontext(tx, ctx, sitzung);
         return fn(tx);
       },
       { ...TX_OPTIONS, ...transactionOptions },
@@ -201,4 +243,37 @@ export async function withSystemContext<T>(
   fn: (tx: TxClient) => Promise<T>,
 ): Promise<T> {
   return withTenantContext({ tenantId, actorId: null, actorType: 'SYSTEM' }, fn);
+}
+
+/** Kanzlei des leeren Kontexts; mit ihr zeigt keine Policy eine Zeile. */
+export const EMPTY_CONTEXT_TENANT_ID = '00000000-0000-0000-0000-000000000000';
+
+/**
+ * Kontext ohne Kanzlei und Person für die Funktionen, die der Webprozess braucht, bevor er
+ * die Kanzlei kennt: Anmeldung, Anmeldeseite, Rückrufe (app.assert_empty_context).
+ */
+export async function withEmptyContext<T>(fn: (tx: TxClient) => Promise<T>): Promise<T> {
+  return mitAkteur(
+    {
+      tenantId: EMPTY_CONTEXT_TENANT_ID,
+      actorId: null,
+      actorType: istPortalprozess() ? 'PORTAL_GAST' : 'STAFF',
+    },
+    fn,
+  );
+}
+
+/**
+ * Leerer Kontext mit dem Hash eines Einladungstokens (GWG-SELF-ONBOARDING-001). Welche
+ * Einladung, Kanzlei und welcher Mandant dazu gehören, bestimmen die Funktionen
+ * `app.gwg_guest_*`; mehr öffnet der Hash nicht.
+ */
+export async function withGwgInviteContext<T>(
+  tokenHash: string,
+  fn: (tx: TxClient) => Promise<T>,
+): Promise<T> {
+  return withEmptyContext(async (tx) => {
+    await tx.$queryRaw`SELECT set_config('app.current_gwg_token_hash', ${tokenHash}, true)`;
+    return fn(tx);
+  });
 }

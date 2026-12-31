@@ -10,7 +10,13 @@
 
 import type { NextRequest } from 'next/server';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
-import { fibuPortalRoute, fibuRouteAntwort, fibuRouteDatei } from '@/server/fibu/route';
+import { mitDateiCsp } from '@/lib/datei-csp';
+import {
+  fibuPortalRoute,
+  type FibuPortalRoute,
+  fibuRouteAntwort,
+  fibuRouteDatei,
+} from '@/server/fibu/portal-route';
 import { fibuDateiAntwort, leselimitAntwort } from '@/server/fibu/taxone/dateien';
 
 export async function GET(
@@ -19,7 +25,10 @@ export async function GET(
 ) {
   const { mandantId } = await params;
   const route = await fibuPortalRoute(mandantId);
-  if (!route.ok) return route.antwort;
+  return mitDateiCsp(route.ok ? await logodatei(request, route) : route.antwort);
+}
+
+async function logodatei(request: NextRequest, route: FibuPortalRoute): Promise<Response> {
   const gedrosselt = await leselimitAntwort(route);
   if (gedrosselt) return gedrosselt;
   const logo = await fibuRouteDatei(route, ENDPUNKTE.portalLogoLesen);

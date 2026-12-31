@@ -69,6 +69,7 @@ code_refs:
   - apps/web/src/server/tcms/durchfuehrung/verweis.ts
   - apps/web/src/server/tcms/durchfuehrung/sperre.ts
   - apps/web/src/server/tcms/durchfuehrung/nachweis-aktion.ts
+  - apps/web/src/server/tcms/durchfuehrung/nachweis-binden.ts
   - apps/web/src/server/tcms/durchfuehrung/nachweis-download.ts
   - apps/web/src/server/tcms/durchfuehrung/abgleich.ts
   - apps/web/src/server/tcms/abruf/auslieferung.ts
@@ -110,6 +111,9 @@ code_refs:
   - packages/db/prisma/migrations/20261020200200_tcms_portal_report/migration.sql
   - packages/db/prisma/migrations/20261021100000_tcms_portal_report_lease_token/migration.sql
   - packages/db/prisma/migrations/20261021100100_tcms_portal_report_payload_guard/migration.sql
+  - packages/db/prisma/migrations/20261231200400_meldungsinhalt_nur_im_portal/migration.sql
+  - packages/crypto/src/box-v3.ts
+  - apps/web/src/server/tcms/portal/meldungsinhalt.ts
   - packages/db/prisma/migrations/20261021150000_tcms_gwg_evidence_tax_retention/migration.sql
   - packages/db/prisma/migrations/20261021171000_tcms_gwg_evidence_retention_lock/migration.sql
   - packages/db/src/restore-security.ts
@@ -126,6 +130,7 @@ code_refs:
   - packages/db/prisma/migrations/20261228150200_bindungswaechter_verborgene_zeilen/migration.sql
   - packages/db/prisma/migrations/20261228170200_portal_schutztrigger/migration.sql
   - packages/db/prisma/sql/functions/app.portal_lock_document(uuid).sql
+  - packages/db/prisma/migrations/20261230234900_kontakt_nur_eigene_angaben/migration.sql
 test_refs:
   - apps/web/src/server/tcms/__tests__/nachweis-verweis-db.test.ts
   - apps/web/src/server/tcms/__tests__/nachweis-freigabe-db.test.ts
@@ -173,6 +178,9 @@ test_refs:
   - packages/storage/src/__tests__/object-lock-extension.test.ts
   - apps/worker/src/jobs/__tests__/gwg-object-lock-extend-db.test.ts
   - apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-anlegen.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-spalten.test.ts
 feature_refs:
   - FEATURES.md
   - docs/anwenderdoku/tax-cms.md
@@ -189,7 +197,6 @@ tags:
   - nachweis
   - dokumente
   - loeschsperre
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # TCMS-NACHWEIS-001 — Nachweise des Tax-CMS nur aus gespeicherten Dokumenten des Mandanten, referenzierte Dokumente nicht still löschen
@@ -294,7 +301,7 @@ Für Anlagen einer Ereignismeldung ohne Ereignis-ID gibt es keinen
 automatischen Abgleich:
 Den Lesepfad „Ereignis-Anlagen je Dokument“ (TCMS s11) nutzt die
 kanzleikonsole nur für die manuelle Freigabe (unten). Seit TCMS s10
-(kk-tcms-s10nach) klärt die kanzleikonsole eine offen gebliebene Meldung
+klärt die kanzleikonsole eine offen gebliebene Meldung
 über den Idempotenzschlüssel: Dieselbe Person wiederholt sie mit demselben
 Schlüssel und Inhalt, das Tax-CMS liefert dann dasselbe Ereignis. Das gilt
 nur 23 Stunden ab dem ersten Senden (24 Stunden des Tax-CMS abzüglich einer
@@ -374,9 +381,10 @@ prüft die Steuerfrist. Die Reihenfolge zwischen Steuerzweck und Höchstfrist
 nach § 8 Abs. 4 GwG ist fachlich offen.
 
 Neu abgelegte Nachweise (Kanzlei und Kontrollaufgabe im Portal) und Anlagen
-einer Ereignismeldung lösen nach dem Commit dasselbe n8n-Ereignis aus wie jeder
-andere Upload (`document.uploaded`, `server/tcms/hochgeladen.ts`, Quelle
-`tcms-nachweis` bzw. `tcms-meldung`, ein Ereignis je Dokument), ohne Titel,
+einer Ereignismeldung lösen dasselbe n8n-Ereignis aus wie jeder andere Upload
+(`document.uploaded`, ein Ereignis je Dokument): bei der Kanzlei nach dem Commit
+(`server/tcms/hochgeladen.ts`), beim Portal nach der Prüfung durch den Worker
+(`DOC-UPLOAD-JOURNAL-001`); die Quelle ist `tcms-nachweis` bzw. `tcms-meldung`, ohne Titel,
 Inhalt oder Angaben des Tax-CMS (Produktentscheidung Rey Koxha, 21.10.2026).
 `server/tcms/durchfuehrung/verweis.ts` bildet Verweise aus der Datenbank,
 legt die Verknüpfung unter geteilter Zeilensperre des Dokuments in einer
@@ -388,7 +396,12 @@ Versions-Route. `abgleich.ts` klärt offene Verknüpfungen ohne Nachweis-ID
 aktuellen Stand): je Dokument ein Aufruf von `nachweiseJeDokumentLesen` mit
 dem Akteur der Seite, Entscheidung rein aus der geprüften Antwort
 (`abgleichEntscheidung`), Bestätigen bzw. Freigeben in eigenen kurzen
-Transaktionen; jeder Lesefehler lässt die Verknüpfung offen. Die Tabelle
+Transaktionen; jeder Lesefehler lässt die Verknüpfung offen.
+Bestätigen und Freigeben nach der Antwort des Dienstes führt der Systemkontext mit der
+handelnden Person aus (Nachtrag 29. Dezember 2026): Der Vorgang hat mit Zugriff begonnen und ist
+im Tax-CMS geschehen. Verlöre die Person währenddessen den Zugriff auf den Mandanten, träfe ihr
+Schreibzugriff keine Zeile, und das Dokument bliebe gesperrt, bis jemand anders die Durchführung
+öffnet. Der Prüfeintrag nennt weiter die Person. Die Tabelle
 `tcms_document_reference` (Migration `20261019180000`) hält die Verknüpfung
 mit RLS je Tenant; ein Trigger lässt nur die neueste saubere Version eines
 Dokuments desselben Mandanten mit gleichem SHA-256 zu und macht Bezug und
@@ -406,9 +419,12 @@ Verknüpfung serialisieren; die Route bildet die Ablehnung der Datenbank wie
 ihre eigene Prüfung ab (409 `locked_by_tcms_evidence`).
 `nachweis-aktion.ts` legt hochgeladene Dateien über die Dokumentenpipeline
 (`runJournaledUpload`, Klassifikation „Allgemein“) am Mandanten ab, schreibt
-in derselben Commit-Transaktion Audit und Verknüpfung, hängt danach an und
-gibt die Verknüpfung nur bei eindeutiger Ablehnung frei (4xx, offener
-Breaker); Zeitlimit, Transport, 5xx und Protokollfehler lassen sie offen.
+in derselben Commit-Transaktion Audit und Verknüpfung. Anlagen aus dem Portal sind dabei noch
+ungeprüft (`DOC-UPLOAD-JOURNAL-001`, 30. Dezember 2026, ungeprüfter Entwurf); Kanzlei und Portal
+zeigen sie bis zum Ergebnis als „Virenprüfung läuft“ und liefern sie nicht aus. Danach hängt
+`nachweis-binden.ts` an, für Kanzlei und Portal, und gibt die Verknüpfung nur
+bei eindeutiger Ablehnung frei (4xx, offener Breaker); Zeitlimit, Transport,
+5xx und Protokollfehler lassen sie offen.
 Die Einstufung `eindeutigAbgelehnt` (`server/tcms/zustand.ts`) gilt für die
 Verknüpfung und für die Meldung an die Person gleich (TCMS-DIENST-001).
 `nachweisEntfernenUndFreigeben` und `abgleich.ts` geben auch bestätigte
@@ -455,7 +471,7 @@ Version mit festem Grund ab, bevor der Speicher berührt wird; der Trigger
 `document_tcms_reference_scope_guard` (Migration `20261020100000`) weist
 denselben Wechsel, einen Lohnbezug sowie einen Onboarding- oder
 Formularbezug für jede Rolle ab; seit Migration `20261020200100`
-(kk-tcms-s10nach) ebenso den Wechsel von `client_id` (auf einen anderen
+ebenso den Wechsel von `client_id` (auf einen anderen
 Mandanten oder NULL, auch über `ON DELETE SET NULL` beim Löschen des
 Mandanten) und `tenant_id` („Mandantenwechsel gesperrt“). Die GwG-Pflichtvernichtung
 (`admin/gwg-retention/actions.ts`) prüft die Verknüpfung vor der Vormerkung
@@ -465,7 +481,9 @@ der Dokumentsperre ab, vor Klassifikation und Frist, und damit auch
 `app.destroy_gwg_document_versions`. Alle diese Sperren meldet die Datenbank
 mit SQLSTATE 23001 und dem Marker „als Nachweis im Tax-CMS verknüpft“
 (`database-error.ts`: `TCMS_EVIDENCE_LOCKED`).
-Die Steuerfrist eines GwG-Belegs mit Verweis (kk-tcms-s11, Migration
+Ob ein Dokument als steuerliche Unterlage gilt, entscheidet `app.steuerliche_unterlage`
+(Migration `20261228150200`) für das Tax-CMS und fibu an einer Stelle.
+Die Steuerfrist eines GwG-Belegs mit Verweis (Migration
 `20261021150000`) setzt die Datenbank um: `app.tcms_gwg_evidence_tax_retention_until`
 liefert den Stichtag (wie `retentionUntilForYears(10, Anlage)` der
 Höherstufung), `app.raise_tcms_gwg_evidence_retention` hebt
@@ -482,7 +500,7 @@ festem Text (`nachweisSteuerfristTx`, `tcmsNachweisSteuerfristText` in
 vor den Versionen (Fremdschlüssel `document_version_id` ohne Kaskade); bis
 dahin scheiterte der DB-Abschluss einer Vernichtung nach der Freigabe, nachdem
 die Bytes schon gelöscht waren.
-Seit dem Angriffsdurchlauf 3d (RT3D-K-01, kk-tcms-fix5, Migration
+Seit dem Angriffsdurchlauf 3d (RT3D-K-01, Migration
 `20261021171000`) lassen sich diese Fristen ab der ersten Bindung von keiner
 Rolle mehr senken; vorher waren `created_at` und `retention_until` bis zum
 Vormerken unter der App-Rolle frei änderbar. Der Trigger
@@ -504,14 +522,14 @@ GOVERNANCE-Lock der Objektversionen eines solchen Belegs im GwG-Bucket nach dem
 Commit bis zum Aufbewahrungsende nach (nur verlängern, Stand und Fehlschläge in
 `gwg_object_lock_extension`, Alarm wie die Wartungsjobs); die GwG-Vernichtung
 übersteuert diesen Lock nicht (GWG-RETENTION-DESTRUCTION-001).
-Die idempotente Meldung (kk-tcms-s10nach, TCMS s10) setzt
+Die idempotente Meldung (TCMS s10) setzt
 `portal/meldevorgang.ts` um: `meldevorgangBeanspruchen` legt den Vorgang
 (`tcms_portal_report`, Migration `20261020200200`) vor der Ablage an bzw.
 erkennt die Wiederholung desselben Absendens (gleicher Kontakt und Schlüssel,
 gesendet, im Fenster, Lease frei), `meldevorgangGesendet` speichert
-unmittelbar vor dem ersten Senden Sendezeitpunkt und Inhalt (Secret-Box v3,
-Slot `tcmsPortalReportPayload`, an Tenant und Zeile gebunden; Re-Wrap über
-`secret-box-rewrap.ts`), `meldevorgangAbschliessen` setzt nach der Annahme die
+unmittelbar vor dem ersten Senden Sendezeitpunkt und Inhalt (Verfahren der Secret-Box v3,
+an Tenant und Zeile gebunden, mit einem Schlüssel aus dem Anmeldegeheimnis des Portals:
+`portal/meldungsinhalt.ts`), `meldevorgangAbschliessen` setzt nach der Annahme die
 Ereignis-ID an allen Anlagen des Schlüssels, gibt nur nach eindeutiger
 Ablehnung des ersten Versuchs frei und löscht den Vorgang samt Inhalt mit
 jeder Klärung. `offeneMeldungenKlaeren` wiederholt fällige Vorgänge der
@@ -526,17 +544,16 @@ Ereignis-ID, die kein laufender Vorgang mehr klärt, für Arbeitskorb und
 Ereigniseingang; `ungeklaerteAnlageZuordnenAction` setzt die Ereignis-ID nur
 nach `ereignisAnlageLesen`, wenn dessen Antwort dieselbe Dokument-ID und
 denselben SHA-256 trägt wie die Verknüpfung (wie die Datei-Route; nicht nur
-ein Treffer unter dem angefragten Pfad, kk-tcms-fix4). In der Datenbank hält
+ein Treffer unter dem angefragten Pfad). In der Datenbank hält
 ein Guard den Vorgang (neu nur ungesendet und mit einem Kontakt dieses
 Mandanten; Bezug, Schlüssel und Anlage unveränderlich; Sendezeitpunkt genau
-einmal; der Inhalt ändert sich nur mit dem ersten Senden oder in der Form des
-Re-Wraps durch eine Rolle mit BYPASSRLS, nie durch die App-Rolle – Migration
-`20261021100100`), CHECKs verlangen Inhalt genau dann, wenn gesendet, und nur im Format der Secret-Box (nie
+einmal; der Inhalt ändert sich nur mit dem ersten Senden – Migration
+`20261231200400`), CHECKs verlangen Inhalt genau dann, wenn gesendet, und nur im Format der Secret-Box (nie
 Klartext); RLS, Paarprüfung und Rechte wie die Nachbartabellen, ohne
 TRUNCATE, REFERENCES, TRIGGER und MAINTAIN für die App-Rolle
 (Restore-Invariante). `tcms_document_reference.tcms_report_key` (nur EVENT,
 CHECK) ist ab der Anlage unveränderlich.
-Nebenläufigkeit (RT3C-K-01, kk-tcms-fix4): Jeder Übergang des Meldevorgangs
+Nebenläufigkeit (RT3C-K-01): Jeder Übergang des Meldevorgangs
 entscheidet in der Bedingung seines schreibenden Statements (READ COMMITTED
 prüft sie unter der Zeilensperre an der neuesten Fassung), nie an einem
 vorher gelesenen Wert. Die Lease hat einen Besitzer (`lease_token`, Migration
@@ -565,6 +582,14 @@ Dokuments, `nachweisAblageStandTx`; im Portal nur freigegebene Dokumente des
 Sitzungsmandanten), nicht aus der Antwort des Tax-CMS; ohne Dokument nur den
 nach der Zeichenregel bereinigten Wert des Dienstes (RT3B-K-04).
 
+Ungeprüfter Entwurf (29. Dezember 2026): Ein Kontakt legt Verknüpfungen in der Datenbank nur offen
+und im eigenen Namen an und gibt sie nur im eigenen Namen frei. Freigeben kann er auch einen
+Nachweis der Kanzlei zum eigenen Mandanten: Das Tax-CMS lässt ihn an seiner Kontrollaufgabe jeden
+Nachweis vor der Einreichung entfernen (Endpunkt `portalAnlageEntfernen`). Ob es so weit ist, weiß
+nur das Tax-CMS; mit eigenen Datenbankbefehlen ließe sich die Löschsperre deshalb auch ohne dessen
+Antwort aufheben. Ob Kontakte Nachweise der Kanzlei entfernen dürfen, ist nicht entschieden
+(Fachliche Prüffragen).
+
 ## Bekannte Abweichungen und Grenzen
 
 Die fachliche Freigabe steht aus. Offen gebliebene Verknüpfungen nach
@@ -577,14 +602,14 @@ dass dieselbe Person die Meldeseite innerhalb von 23 Stunden erneut öffnet.
 Dauert die Ablage der Anlagen länger als die Lease von zehn Minuten und
 übernimmt in dieser Zeit eine Klärung oder ein erneutes Absenden den
 Vorgang, wird die Meldung nicht gesendet; die Person sieht „wird gerade
-übermittelt“ und meldet nach dem Neuladen erneut (kk-tcms-fix4).
+übermittelt“ und meldet nach dem Neuladen erneut.
 Hart gelöschte
 Dokumente verhindert der Fremdschlüssel; Pfade mit eigener Vernichtung
 (GwG) sind von der Auswahl ausgeschlossen, und ein gebundenes Dokument kann
 nicht in sie wechseln. Ein vor RT3B-K-01 zum GwG-Beleg umklassifiziertes,
 noch gebundenes Dokument (Altbestand) bleibt gebunden; die
 GwG-Pflichtvernichtung weist es ab, bis die Verknüpfung frei ist, und danach
-bis zum Ablauf der Steuerfrist (kk-tcms-s11). Die GwG-Frist wird dabei
+bis zum Ablauf der Steuerfrist. Die GwG-Frist wird dabei
 überschritten, auch über die absolute Zehnjahresgrenze hinaus; das trägt die
 Produktentscheidung, nicht eine fachliche Prüfung. Die Steuerfrist hält die
 Datenbank (Aufbewahrungsende, Claim) und seit RT3D-K-01 als zweite Linie der
@@ -602,6 +627,10 @@ GwG-Frist eines solchen Belegs nur bis zur Steuerfrist fest.
 
 - Reicht die Aufbewahrungsklasse „Allgemein“ für Nachweise eines
   Tax-Compliance-Systems, oder ist eine eigene Klasse mit Object Lock nötig?
+- Dürfen Kontakte an ihrer Kontrollaufgabe auch Nachweise entfernen, die die Kanzlei
+  angehängt hat? Heute bietet das Portal es bis zur Einreichung an, gleich wer den Nachweis
+  angehängt hat. Enger wäre: nur eigene Anlagen; dafür müssten Portal, Tax-CMS und die Policy
+  `tcms_document_reference_contact_update` den Urheber prüfen.
 - Soll eine neue Fassung eines Nachweises künftig als neuer Nachweis statt
   als neue Version des Dokuments entstehen (heute gesperrt)?
 - Genügt die Klärung beim Öffnen der Durchführung, oder braucht es einen
@@ -638,7 +667,8 @@ Lesefehlern), `nachweis-verweis-db.test.ts` dessen Abfrage unter RLS,
 `nachweis-freigabe-db.test.ts` belegt gegen PostgreSQL die Freigabe nach
 verlorener Antwort: Entfernen mit Zeitlimit und danach 404 (Kanzlei und
 Portal), Freigabe beim Öffnen der Durchführung bzw. der Ereignisse, und dass
-ohne Bestätigung des Dienstes die Sperre bleibt. `abruf-speicherfehler.test.ts`
+ohne Bestätigung des Dienstes die Sperre bleibt. Dieselbe Datei entzieht der Person den
+Mandanten, während der Dienst antwortet, und verlangt dasselbe Ergebnis. `abruf-speicherfehler.test.ts`
 belegt für alle drei Abrufe 503 mit festem Text bei gestörtem Objektspeicher,
 `anlagen-upload.test.tsx` und `portal-aktionen.test.ts` den Teilerfolg mehrerer
 Dateien.
@@ -690,7 +720,7 @@ der Datenbankablehnung als 409),
 ohne Vormerkung, Audit und Bytes; Prüfung vor jedem Object-Store-Löschen)
 sowie `tcms-document-reference-guards.test.ts` (Altbestand, Superuser,
 Einordnung über SQLSTATE und Marker).
-Die Steuerfrist eines GwG-Belegs mit Verweis (kk-tcms-s11) belegen
+Die Steuerfrist eines GwG-Belegs mit Verweis belegen
 `tcms-document-reference-guards.test.ts` (Anheben bei offener und
 freigegebener Bindung, nie herab, nicht bei leerem Aufbewahrungsende,
 Vormerkung oder ohne Verweis; Datenschritt der Migration idempotent; Trigger
@@ -723,7 +753,7 @@ Meldungsanlage, frei nach der Freigabe) und
 `tcms-document-reference-guards.test.ts` (Superuser, nur `tenant_id` ohne
 Paarprüfung, Löschen des Mandanten: zuerst der Trigger, ohne ihn der
 Fremdschlüssel der Verknüpfung).
-Die idempotente Portal-Meldung (kk-tcms-s10nach) belegen
+Die idempotente Portal-Meldung belegen
 `meldevorgang-db.test.ts` gegen PostgreSQL mit einem zustandsbehafteten
 Tax-CMS-Ersatz (Transportfehler nach erfolgreicher Anlage: das erneute
 Absenden liefert dasselbe Ereignis, die Bindung ist abgeschlossen, keine
@@ -754,7 +784,7 @@ ohne Freigabe sowie `tcms-db-regeln.test.ts` Guard, CHECKs, Eindeutigkeit,
 Paarprüfung, RLS und Rechte von `tcms_portal_report` und den Schlüssel an der
 Verknüpfung; `restore-security.test.ts` die neue Restore-Invariante. Jede
 dieser Schutzregeln ist durch eine Mutation belegt.
-Die Nebenläufigkeit (RT3C-K-01, kk-tcms-fix4) belegen
+Die Nebenläufigkeit (RT3C-K-01) belegen
 `redteam-meldevorgang-db.test.ts` (Angriff: Senden zwischen Lesen und
 Beanspruchen der Klärung) und `meldevorgang-wettlauf-db.test.ts` mit
 deterministischen Wettläufen, getaktet über gehaltene Zeilensperren: Die
@@ -771,7 +801,7 @@ mit offenen Anlagen beginnt keinen neuen Vorgang. `tcms-db-regeln.test.ts`
 belegt den CHECK der Lease und den unveränderlichen Inhalt (App-Rolle
 abgewiesen, Re-Wrap über Superuser und Owner-Rolle nur in seiner Form). Jede
 dieser Bedingungen ist durch eine Mutation belegt.
-Die Freigabe ungeklärter Anlagen (kk-tcms-s11) belegt
+Die Freigabe ungeklärter Anlagen belegt
 `redteam-anlage-freigeben-db.test.ts` gegen echtes PostgreSQL und einen
 lokalen Dienst: Freigabe bei leerer Liste (Schreibweise der ID egal) mit
 `NOT_ATTACHED`, handelnder Person und Audit samt Begründung, danach keine

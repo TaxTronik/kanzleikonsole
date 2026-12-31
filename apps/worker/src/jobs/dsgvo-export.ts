@@ -335,9 +335,16 @@ export function dsgvoExportDeps(): DsgvoExportDeps {
       withTenantContext({ tenantId, actorId: null, actorType: 'SYSTEM' }, fn, options),
     build: buildDsgvoContactExport,
     // App-eigene Bytes (kein Upload): ohne Virenscan, ohne Object Lock (Stufe
-    // NONE) — überholte Pakete werden gelöscht.
+    // NONE) — überholte Pakete werden gelöscht. Nur die Kanzlei ruft Pakete ab, deshalb
+    // liegen sie wie interne Unterlagen außerhalb der Reichweite des Portals.
     prepare: ({ fileData, tenantId }) =>
-      prepareBytesCommitWithTier({ fileData, tier: 'NONE', tenantId, skipScan: true }),
+      prepareBytesCommitWithTier({
+        fileData,
+        tier: 'NONE',
+        tenantId,
+        classification: 'STAFF_PRIVATE',
+        skipScan: true,
+      }),
     commit: (input) => commitPreparedBytes(input),
     deleteStored: ({ bucket, key, versionId }) =>
       versionId ? deleteObjectVersion(bucket, key, versionId) : deleteObject(bucket, key),

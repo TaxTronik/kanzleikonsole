@@ -151,6 +151,7 @@ describe('P-13 pdf-page-count-backfill', () => {
       counted: 1,
       unreadable: 1,
       integrity: 1,
+      unavailable: 0,
       skipped: 0,
       failed: 1,
       backlog: 1,
@@ -264,6 +265,21 @@ describe('P-13 pdf-page-count-backfill', () => {
       expect.objectContaining({ aborted: true }),
       'pdf-page-count-backfill finished',
     );
+  });
+
+  it('macht weiter, wenn die ersten Dateien im Speicher fehlen', async () => {
+    for (let n = 1; n <= 6; n += 1) h.candidates.push(candidate('tenant-a', n));
+    for (let n = 1; n <= 4; n += 1) {
+      h.fetch.mockRejectedValueOnce(Object.assign(new Error('Probe'), { name: 'NoSuchKey' }));
+    }
+    expect(await runPdfPageCountBackfill(NO_BUDGET_LIMIT)).toMatchObject({
+      examined: 6,
+      unavailable: 4,
+      counted: 2,
+      failed: 0,
+      backlog: 4,
+      aborted: false,
+    });
   });
 
   it('Worker: ein Tenant mit Datenbankfehler hält die übrigen nicht auf, der Job scheitert danach', async () => {

@@ -3,12 +3,9 @@
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { withTenantContext } from '@taxtronik/db';
 import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
-import { switchPortalProfileTx } from '@/server/auth/portal-profiles';
-import { writePortalSession } from '@/server/auth/portal-session';
-import { evidenceService } from '@/server/container';
+import { switchPortalProfile } from '@/server/auth/portal-profiles';
 import { safeReturnTo } from '@/lib/return-to';
 
 const SwitchProfileSchema = z.object({
@@ -27,49 +24,12 @@ export async function switchPortalProfileAction(formData: FormData): Promise<voi
   if (!parsed.success) redirect('/portal/dashboard');
 
   const { tenantId, contactId: currentContactId } = session.user;
-  if (parsed.data.contactId === currentContactId) {
-    // Ein anderer Tab hat schon gewechselt: Name und Navigation hier mit neu laden.
-    revalidatePath('/portal', 'layout');
-    redirect(returnTo);
-  }
-
-  const target = await withTenantContext(
-    { tenantId, actorId: currentContactId, actorType: 'CLIENT_CONTACT' },
-    async (tx) => {
-      const resolved = await switchPortalProfileTx(tx, {
-        tenantId,
-        currentContactId,
-        email: session.user.email,
-        targetContactId: parsed.data.contactId,
-      });
-      if (!resolved) return null;
-      await evidenceService.record(tx, {
-        tenantId,
-        actorType: 'CLIENT_CONTACT',
-        actorId: currentContactId,
-        action: 'auth.portal.profile.switch',
-        resourceType: 'client_contact',
-        resourceId: resolved.contactId,
-        after: { fromContactId: currentContactId, clientId: resolved.clientId },
-      });
-      return resolved;
-    },
-  );
-  if (!target) redirect('/portal/dashboard');
-
-  await writePortalSession(
-    {
-      id: target.contactId,
-      tenantId,
-      clientId: target.clientId,
-      email: target.email,
-      fullName: target.contactName,
-    },
-    {
-      sessionIssuedAt: session.user.sessionIssuedAt,
-      sessionIssuedAtMs: session.user.sessionIssuedAtMs,
-      sessionOriginContactId: session.user.sessionOriginContactId,
-    },
-  );
+  const switched =
+    // Ein anderer Tab hat schon gewechselt.
+    parsed.data.contactId === currentContactId ||
+    (await switchPortalProfile({ tenantId, contactId: currentContactId }, parsed.data.contactId));
+  if (!switched) redirect('/portal/dashboard');
+  // Die Sitzung gilt jetzt für das andere Profil: Name und Navigation mit neu laden.
+  revalidatePath('/portal', 'layout');
   redirect(returnTo);
 }

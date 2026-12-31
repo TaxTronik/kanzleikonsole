@@ -13,6 +13,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Ein Test ohne eigene Attrappe erreicht kein echtes docker.
+export PATH="$REPO_ROOT/scripts/tests/docker-ersatz:$PATH"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -433,6 +435,7 @@ tcms_base_env() {
   local env_file="$1"
   {
     printf 'NODE_ENV=production\nTAXTRONIK_DEPLOY_CHANNEL=source\nTAXTRONIK_IMAGE_PREFIX=taxtronik\n'
+    printf 'NEXTAUTH_URL=https://kanzlei.example.test\nPORTAL_PUBLIC_URL=https://mandanten.example.test\n'
     printf 'DEPLOYMENT_METHOD=standard\nS3_ACCESS_KEY=wegwerfak\nS3_SECRET_KEY=wegwerfsk\n'
     printf 'POSTGRES_PASSWORD=wegwerf-kk-superuser-0123456789\n'
     printf 'TCMS_VERSION=0.9.0-dev\n'
@@ -447,7 +450,8 @@ TCMS_CONFIG_VARS=(TCMS_DEPLOYMENT TCMS_URL TCMS_SERVICE_TOKEN TCMS_SERVICE_TOKEN
   TCMS_ACTOR_PRIVATE_KEY TCMS_ACTOR_KEY_ID TCMS_ACTOR_PUBLIC_KEYS TCMS_DB_SUPERUSER_PASSWORD
   TCMS_DB_OWNER_PASSWORD TCMS_DB_APP_PASSWORD TCMS_VERSION TCMS_API_DIGEST_SUFFIX
   TCMS_MIGRATE_DIGEST_SUFFIX TCMS_SERVICE_TOKEN_NEXT TCMS_ACTOR_PRIVATE_KEY_NEXT TCMS_ACTOR_KEY_ID_NEXT
-  TCMS_CODE_SCHLUESSEL)
+  TCMS_PORTAL_SERVICE_TOKEN TCMS_PORTAL_SERVICE_TOKEN_NEXT TCMS_PORTAL_ACTOR_PRIVATE_KEY TCMS_PORTAL_ACTOR_PRIVATE_KEY_NEXT
+  TCMS_PORTAL_ACTOR_KEY_ID TCMS_PORTAL_ACTOR_KEY_ID_NEXT TCMS_CODE_SCHLUESSEL)
 tcms_isolated() {
   local env_file="$1"
   shift
@@ -457,7 +461,7 @@ tcms_isolated() {
     TCMS_CODE_KEY_ROTATION_STATE="${CODE_ROTATION_STATE:-$TMP_DIR/no-code-rotation}"
     ENVFILE="$env_file"
     STATE="${INSTALL_STATE:-$TMP_DIR/no-install-state}"
-    # kk-tcms-s11: nie die echte crontab, der echte Stempel oder backups/ des Checkouts.
+    # Nie die echte crontab, der echte Stempel oder backups/ des Checkouts.
     TCMS_BACKUP_STAMP="${BACKUP_STAMP:-$TMP_DIR/no-backup-stamp}"
     TCMS_RESTORE_STATE="${RESTORE_STATE:-$TMP_DIR/no-restore-state}"
     TCMS_RESTORE_LOCK="$TCMS_RESTORE_STATE.lock"
@@ -496,30 +500,6 @@ managed_env() {
   tcms_isolated "$env_file" eval 'load_env; tcms_configure_managed' >/dev/null
 }
 
-# Prueft das Schluesselmaterial mit node:crypto wie parsePrivatenSchluessel und
-# parseSchluesselListe des TCMS-Vertrags (PKCS8/SPKI-DER, Ed25519, kanonisch,
-# Paar passt, Signatur verifiziert).
-assert_contract_keys() {
-  local env_file="$1"
-  TCMS_PRIV="$(env_value "$env_file" TCMS_ACTOR_PRIVATE_KEY)" \
-  TCMS_KID="$(env_value "$env_file" TCMS_ACTOR_KEY_ID)" \
-  TCMS_KEYS="$(env_value "$env_file" TCMS_ACTOR_PUBLIC_KEYS)" \
-  "$NODE_BIN" --input-type=module -e '
-    import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
-    const strict = (t) => { const b = Buffer.from(t, "base64"); if (b.toString("base64") !== t) throw new Error("nicht kanonisch"); return b; };
-    const priv = createPrivateKey({ key: strict(process.env.TCMS_PRIV), format: "der", type: "pkcs8" });
-    if (priv.asymmetricKeyType !== "ed25519") throw new Error("privat kein Ed25519");
-    const map = new Map(process.env.TCMS_KEYS.split(",").map((e) => [e.slice(0, e.indexOf("=")), e.slice(e.indexOf("=") + 1)]));
-    if (!/^[A-Za-z0-9._-]{1,64}$/.test(process.env.TCMS_KID)) throw new Error("kid");
-    const der = strict(map.get(process.env.TCMS_KID));
-    const pub = createPublicKey({ key: der, format: "der", type: "spki" });
-    if (pub.asymmetricKeyType !== "ed25519" || !pub.export({ format: "der", type: "spki" }).equals(der)) throw new Error("spki");
-    if (!createPublicKey(priv).export({ format: "der", type: "spki" }).equals(der)) throw new Error("Paar passt nicht");
-    const data = Buffer.from("header.payload");
-    if (!verify(null, data, pub, sign(null, data, priv))) throw new Error("Signatur");
-  ' || test_fail "generated key material does not match the TCMS contract"
-}
-
 # TCMS s8 (H5): genau ein Code-Schluessel aus 32 Zufallsbyte (base64url ohne
 # Padding), von Token und Passwoertern verschieden. Der Wert geht nur ueber
 # die Umgebung an node, nie als Argument.
@@ -536,6 +516,10 @@ assert_code_key_format() {
   done
 }
 
+LISTEN_DIENST=tcms
+# shellcheck source=dienst-listen.sh
+source "$REPO_ROOT/scripts/tests/dienst-listen.sh"
+
 test_managed_setup_generates_contract_conform_secrets_once() {
   local env_file="$TMP_DIR/setup-managed.env" before after key
   managed_env "$env_file"
@@ -547,11 +531,10 @@ test_managed_setup_generates_contract_conform_secrets_once() {
     test_fail "TCMS database passwords are not distinct"
   assert_key_equals "$env_file" TCMS_DEPLOYMENT managed
   assert_key_equals "$env_file" TCMS_URL "http://tcms-api:3200"
-  [[ "$(env_value "$env_file" TCMS_SERVICE_TOKENS)" == "$(env_value "$env_file" TCMS_SERVICE_TOKEN)" ]] || \
-    test_fail "service token list does not hold exactly the current token"
+  assert_listen "$env_file" neu
   [[ "$(env_value "$env_file" TCMS_ACTOR_KEY_ID)" =~ ^kk-[0-9]{4}-[0-9]{2}-[0-9]{2}-[A-Za-z0-9_-]{8}$ ]] || \
     test_fail "kid does not follow the akteur:schluessel format"
-  assert_contract_keys "$env_file"
+  assert_vertrag "$env_file"
   assert_code_key_format "$env_file"
   [[ "$(file_mode "$env_file")" == "600" ]] || test_fail ".env is not 0600 after setup"
   before="$(cat "$env_file")"
@@ -682,6 +665,7 @@ test_setup_and_rotation_never_expose_secrets() {
     compose() { printf "compose %s\n" "$*" >>"'"$calls"'"; }
     docker() { printf "docker %s\n" "$*" >>"'"$calls"'"; }
     smoke_app() { :; }
+    smoke_portal() { :; }
     FAKE_NOW=1700000000
     tcms_now() { printf "%s" "$FAKE_NOW"; }
     tcms_sleep() { FAKE_NOW=$(( FAKE_NOW + $1 )); }
@@ -690,6 +674,8 @@ test_setup_and_rotation_never_expose_secrets() {
     cp "$ENVFILE" "$ENVFILE.nach-setup"
     cmd_tcms_rotate token
     cmd_tcms_rotate key
+    cmd_tcms_rotate token --aufrufer portal
+    cmd_tcms_rotate key --aufrufer portal
     cmd_tcms_rotate_code_key
     cp "$TCMS_CODE_KEY_ROTATION_STATE" "$ENVFILE.code-rotation"
     cmd_tcms_status
@@ -701,8 +687,8 @@ test_setup_and_rotation_never_expose_secrets() {
   assert_contains "$log" "openssl genpkey -algorithm ed25519"
   # Werte nach dem Setup (alt) und nach allen Rotationen (neu).
   for snapshot in "$env_file.nach-setup" "$env_file"; do
-    for key in TCMS_DB_SUPERUSER_PASSWORD TCMS_DB_OWNER_PASSWORD TCMS_DB_APP_PASSWORD \
-      TCMS_SERVICE_TOKEN TCMS_ACTOR_PRIVATE_KEY TCMS_CODE_SCHLUESSEL; do
+    for key in TCMS_DB_SUPERUSER_PASSWORD TCMS_DB_OWNER_PASSWORD TCMS_DB_APP_PASSWORD TCMS_SERVICE_TOKEN \
+      TCMS_ACTOR_PRIVATE_KEY TCMS_PORTAL_SERVICE_TOKEN TCMS_PORTAL_ACTOR_PRIVATE_KEY TCMS_CODE_SCHLUESSEL; do
       value="$(env_value "$snapshot" "$key")"
       [[ -n "$value" ]] || test_fail "$key missing after setup"
       assert_no_secret "$log" "$value" "$key"
@@ -725,17 +711,20 @@ compose() {
   local -a entries
   if [[ "$args" == *"tcms-api"* ]]; then
     IFS=',' read -r -a entries <<<"$TCMS_SERVICE_TOKENS"
-    for entry in "${entries[@]}"; do ids+="$(tcms_token_id "$entry") "; done
+    for entry in "${entries[@]}"; do ids+="${entry%%:*}:$(tcms_token_id "${entry#*:}") "; done
     printf 'API t=%s tokens=%s kids=%s\n' "$FAKE_NOW" "$ids" "$(tcms_kids_of_list "$TCMS_ACTOR_PUBLIC_KEYS")" >>"$CALLS"
     [[ -z "${FAIL_API_ONCE:-}" || -e "$FAIL_API_ONCE" ]] || { : >"$FAIL_API_ONCE"; return 1; }
   elif [[ "$args" == *"app worker"* ]]; then
     printf 'WRITERS t=%s token=%s kid=%s\n' "$FAKE_NOW" "$(tcms_token_id "$TCMS_SERVICE_TOKEN")" "$TCMS_ACTOR_KEY_ID" >>"$CALLS"
     [[ -z "${FAIL_WRITERS_ONCE:-}" || -e "$FAIL_WRITERS_ONCE" ]] || { : >"$FAIL_WRITERS_ONCE"; return 1; }
+  elif [[ "$args" == *" portal" ]]; then
+    printf 'PORTAL t=%s token=%s kid=%s\n' "$FAKE_NOW" "$(tcms_token_id "$TCMS_PORTAL_SERVICE_TOKEN")" "$TCMS_PORTAL_ACTOR_KEY_ID" >>"$CALLS"
   fi
   return 0
 }
-docker() { return 0; }
+docker() { [[ "$*" != "ps "*taxtronik-portal* ]] || printf laeuft; }
 smoke_app() { :; }
+smoke_portal() { :; }
 tcms_now() { printf '%s' "$FAKE_NOW"; }
 tcms_sleep() {
   FAKE_NOW=$(( FAKE_NOW + $1 ))
@@ -748,7 +737,7 @@ STUBS
 
 run_rotation() {
   local env_file="$1" kind="$2"
-  tcms_isolated "$env_file" eval "$(rotation_stubs)"'
+  tcms_isolated "$env_file" eval "$(rotation_stubs)"$'\n'"${ROTATION_VORSPANN:-}"'
     FAKE_NOW="$(cat "$CLOCK")"
     cmd_tcms_rotate '"$kind"
 }
@@ -756,7 +745,7 @@ run_rotation() {
 # Regel: Ueberlappung. tcms-api kennt alt+neu, bevor app/worker umstellen;
 # der alte Eintrag verschwindet erst danach (Schluessel: >= 300 s spaeter).
 test_token_rotation_overlaps_and_retires_the_old_token() {
-  local env_file="$TMP_DIR/rot-token.env" old new old_id new_id
+  local env_file="$TMP_DIR/rot-token.env" old new old_id new_id portal_id
   export CALLS="$TMP_DIR/rot-token.calls" CLOCK="$TMP_DIR/rot-token.clock"
   export ROTATION_STATE="$TMP_DIR/rot-token.rotation" INSTALL_STATE="$TMP_DIR/rot-token.state"
   managed_env "$env_file"; : >"$CALLS"; printf '1700000000' >"$CLOCK"
@@ -765,11 +754,12 @@ test_token_rotation_overlaps_and_retires_the_old_token() {
   new="$(env_value "$env_file" TCMS_SERVICE_TOKEN)"
   [[ "$new" != "$old" ]] && tcms_valid_token "$new" || test_fail "token was not replaced by a valid token"
   old_id="$(tcms_token_id "$old")"; new_id="$(tcms_token_id "$new")"
+  portal_id="$(tcms_token_id "$(env_value "$env_file" TCMS_PORTAL_SERVICE_TOKEN)")"
   [[ "$(grep -c '' "$CALLS")" == "3" ]] || { cat "$CALLS" >&2; test_fail "expected api, writers, api"; }
-  [[ "$(sed -n 1p "$CALLS")" == "API t=1700000000 tokens=$old_id $new_id  kids="* ]] || test_fail "api did not get old+new first"
+  [[ "$(sed -n 1p "$CALLS")" == "API t=1700000000 tokens=kanzlei:$old_id kanzlei:$new_id portal:$portal_id  kids="* ]] || test_fail "api did not get old+new first"
   [[ "$(sed -n 2p "$CALLS")" == "WRITERS t=1700000000 token=$new_id "* ]] || test_fail "writers did not switch second"
-  [[ "$(sed -n 3p "$CALLS")" == "API t=1700000000 tokens=$new_id  kids="* ]] || test_fail "old token not retired last"
-  assert_key_equals "$env_file" TCMS_SERVICE_TOKENS "$new"
+  [[ "$(sed -n 3p "$CALLS")" == "API t=1700000000 tokens=kanzlei:$new_id portal:$portal_id  kids="* ]] || test_fail "old token not retired last"
+  assert_listen "$env_file" neu
   assert_key_equals "$env_file" TCMS_SERVICE_TOKEN_NEXT ""
   [[ ! -e "$ROTATION_STATE" ]] || test_fail "rotation state left behind"
   pass "token rotation: api accepts old+new, writers switch, then the old token is removed"
@@ -784,15 +774,14 @@ test_key_rotation_waits_five_minutes_before_removing_the_old_key() {
   run_rotation "$env_file" key >/dev/null 2>&1 || test_fail "key rotation failed"
   new_kid="$(env_value "$env_file" TCMS_ACTOR_KEY_ID)"
   [[ "$new_kid" != "$old_kid" ]] || test_fail "kid did not change"
-  [[ "$(sed -n 1p "$CALLS")" == "API "*"kids=$old_kid, $new_kid" ]] || { cat "$CALLS" >&2; test_fail "api did not get both keys first"; }
+  [[ "$(sed -n 1p "$CALLS")" == "API "*"kids=kanzlei:$old_kid:KANZLEI+SYSTEM, kanzlei:$new_kid:KANZLEI+SYSTEM, portal:"*":MANDANT" ]] || { cat "$CALLS" >&2; test_fail "api did not get both keys first"; }
   [[ "$(sed -n 2p "$CALLS")" == "WRITERS "*"kid=$new_kid" ]] || test_fail "writers did not switch to the new key"
-  [[ "$(sed -n 3p "$CALLS")" == "API "*"kids=$new_kid" ]] || test_fail "old key not removed last"
+  [[ "$(sed -n 3p "$CALLS")" == "API "*"kids=kanzlei:$new_kid:KANZLEI+SYSTEM, portal:"*":MANDANT" ]] || test_fail "old key not removed last"
   switched="$(sed -n 2p "$CALLS" | sed -E 's/^WRITERS t=([0-9]+).*/\1/')"
   removed="$(sed -n 3p "$CALLS" | sed -E 's/^API t=([0-9]+).*/\1/')"
   (( removed - switched >= 300 )) || test_fail "old key removed after $(( removed - switched )) s (< 300)"
-  assert_contract_keys "$env_file"
-  [[ "$(env_value "$env_file" TCMS_ACTOR_PUBLIC_KEYS)" == "$new_kid="* && \
-     "$(env_value "$env_file" TCMS_ACTOR_PUBLIC_KEYS)" != *,* ]] || test_fail "public key list not reduced to the new key"
+  assert_vertrag "$env_file"
+  assert_listen "$env_file" neu
   assert_key_equals "$env_file" TCMS_ACTOR_PRIVATE_KEY_NEXT ""
   pass "key rotation keeps the old public key for at least 300 s after the writers switched"
 }
@@ -824,12 +813,12 @@ test_rotation_resumes_after_interruptions() {
   fi
   grep -q '^phase=switched$' "$ROTATION_STATE" || test_fail "state is not 'switched' after the interrupted wait"
   [[ "$(env_value "$env_file" TCMS_ACTOR_KEY_ID)" == "$kid_after_first" ]] || test_fail "resume generated another key"
-  [[ "$(env_value "$env_file" TCMS_ACTOR_PUBLIC_KEYS)" == *,* ]] || test_fail "old key removed during the interrupted wait"
+  [[ "$(kanzlei_schluessel "$env_file")" == *,* ]] || test_fail "old key removed during the interrupted wait"
 
   # 3) Fortsetzen: wartet nur die Restzeit, entfernt dann den alten Schluessel.
   run_rotation "$env_file" key >/dev/null 2>&1 || test_fail "resumed rotation failed"
   [[ "$(env_value "$env_file" TCMS_ACTOR_KEY_ID)" == "$kid_after_first" ]] || test_fail "resume changed the new kid"
-  [[ "$(env_value "$env_file" TCMS_ACTOR_PUBLIC_KEYS)" != *,* ]] || test_fail "old key not removed after resume"
+  [[ "$(kanzlei_schluessel "$env_file")" != *,* ]] || test_fail "old key not removed after resume"
   (( $(cat "$CLOCK") >= 1700000300 )) || test_fail "resume shortened the 300 s overlap"
   [[ ! -e "$ROTATION_STATE" ]] || test_fail "rotation state left behind"
 
@@ -840,7 +829,7 @@ test_rotation_resumes_after_interruptions() {
   if run_rotation "$env_file" key >"$TMP_DIR/rot-resume.out" 2>&1; then
     test_fail "a key rotation started while a token rotation was unfinished"
   fi
-  assert_contains "$TMP_DIR/rot-resume.out" "Eine Rotation (token) ist nicht abgeschlossen"
+  assert_contains "$TMP_DIR/rot-resume.out" "Eine Rotation (token, kanzlei) ist nicht abgeschlossen"
   run_rotation "$env_file" token >/dev/null 2>&1 || test_fail "token rotation did not resume"
   pass "rotation resumes after failures and interruptions without new secrets or a shorter overlap"
 }
@@ -870,7 +859,7 @@ test_key_rotation_holds_the_run_lock_except_while_it_waits() {
   rotieren anderer_lauf >"$out" 2>&1 || { cat "$out" >&2; test_fail "key rotation failed"; }
   [[ "$(grep -v '^API\|^WRITERS' "$CALLS")" == $'gesperrt version=1.0.0\ngesperrt version=1.0.0\nWARTEN frei\ngesperrt version=9.9.9' ]] || {
     cat "$CALLS" >&2; test_fail "the lock or the reloaded .env is wrong"; }
-  [[ "$(env_value "$env_file" TCMS_ACTOR_PUBLIC_KEYS)" != *,* ]] || test_fail "old key not removed"
+  [[ "$(kanzlei_schluessel "$env_file")" != *,* ]] || test_fail "old key not removed"
   assert_key_equals "$env_file" TCMS_VERSION 9.9.9
 
   # Ein zweiter Aufruf setzt dieselbe Rotation fort und ist zuerst fertig.
@@ -888,7 +877,7 @@ test_key_rotation_holds_the_run_lock_except_while_it_waits() {
   : >"$CALLS"
   if rotieren offener_restore >"$out" 2>&1; then test_fail "the rotation continued during an open restore"; fi
   assert_contains "$out" "Der alte Eintrag bleibt vorerst gueltig."
-  [[ "$(grep -c '^API' "$CALLS")" == "1" && "$(env_value "$env_file" TCMS_ACTOR_PUBLIC_KEYS)" == *,* ]] || \
+  [[ "$(grep -c '^API' "$CALLS")" == "1" && "$(kanzlei_schluessel "$env_file")" == *,* ]] || \
     test_fail "the old key was removed during an open restore"
   rm -f "$RESTORE_STATE"
   run_rotation "$env_file" key >/dev/null 2>&1 || test_fail "the rotation did not resume after the restore"
@@ -1136,9 +1125,9 @@ test_rotation_refuses_inconsistent_or_unmanaged_configuration() {
   export CALLS="$TMP_DIR/rot-refuse.calls" CLOCK="$TMP_DIR/rot-refuse.clock"
   export ROTATION_STATE="$TMP_DIR/rot-refuse.rotation" INSTALL_STATE="$TMP_DIR/rot-refuse.state"
   managed_env "$env_file"; : >"$CALLS"; printf '1700000000' >"$CLOCK"
-  sed -i "s/^TCMS_SERVICE_TOKENS=.*/&,zusatzTokenOhneRotation0123456789abcdef/" "$env_file"
+  sed -i "s/^TCMS_SERVICE_TOKENS=.*/&,kanzlei:zusatzTokenOhneRotation0123456789abcdef/" "$env_file"
   if run_rotation "$env_file" token >"$out" 2>&1; then test_fail "rotation accepted an inconsistent token list"; fi
-  assert_contains "$out" "genau das aktuelle Token enthalten"
+  assert_contains "$out" "fuer kanzlei genau das aktuelle Token enthalten"
   [[ ! -s "$CALLS" && ! -e "$ROTATION_STATE" ]] || test_fail "refused rotation changed state or restarted services"
   sed -i 's/^TCMS_DEPLOYMENT=managed$/TCMS_DEPLOYMENT=external/' "$env_file"
   if run_rotation "$env_file" key >"$out" 2>&1; then test_fail "CLI rotation ran for an external Tax-CMS"; fi
@@ -1166,7 +1155,7 @@ test_external_setup_requires_https_and_prints_only_the_public_key() {
   assert_key_equals "$env_file" TCMS_SERVICE_TOKENS ""
   private="$(env_value "$env_file" TCMS_ACTOR_PRIVATE_KEY)"
   [[ -n "$private" ]] || test_fail "no private key generated for external mode"
-  assert_contains "$out" "$(env_value "$env_file" TCMS_ACTOR_KEY_ID)=MCowBQYDK2VwAyEA"
+  assert_contains "$out" "  kanzlei:$(env_value "$env_file" TCMS_ACTOR_KEY_ID):${DIENST[tcms.arten_kanzlei]}=MCowBQYDK2VwAyEA"
   assert_not_contains "$out" "$private"
   assert_not_contains "$out" "externTokenMitGenugZeichen0123456789ab"
   # Wechsel extern -> verwaltet: nie das Token des externen Betreibers weiterverwenden.
@@ -1176,8 +1165,7 @@ test_external_setup_requires_https_and_prints_only_the_public_key() {
   assert_key_equals "$env_file" TCMS_DEPLOYMENT managed
   [[ "$(env_value "$env_file" TCMS_SERVICE_TOKEN)" != "externTokenMitGenugZeichen0123456789ab" ]] || \
     test_fail "managed mode reused the external operator's token"
-  [[ "$(env_value "$env_file" TCMS_SERVICE_TOKENS)" == "$(env_value "$env_file" TCMS_SERVICE_TOKEN)" ]] || \
-    test_fail "managed token list does not hold the new token"
+  assert_listen "$env_file" neu
   pass "external setup requires HTTPS and a real token and prints only the public key"
 }
 
@@ -1230,7 +1218,7 @@ test_external_keys_change_only_with_an_explicit_setup() {
     esac
     tcms_isolated "$env_file" cmd_tcms_setup external --no-start </dev/null >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall: explicit setup failed"; }
     [[ "$(env_value "$env_file" TCMS_ACTOR_PRIVATE_KEY)" != "$privat" ]] || test_fail "$fall: explicit setup did not create a new pair"
-    assert_contains "$out" "$(env_value "$env_file" TCMS_ACTOR_KEY_ID)=MCowBQYDK2VwAyEA"
+    assert_contains "$out" "  kanzlei:$(env_value "$env_file" TCMS_ACTOR_KEY_ID):${DIENST[tcms.arten_kanzlei]}=MCowBQYDK2VwAyEA"
     case "$fall" in
       *-kid) assert_contains "$out" "$oeffentlich gilt nicht mehr" ;;
       *) assert_not_contains "$out" "gilt nicht mehr" ;;
@@ -1272,7 +1260,7 @@ test_managed_keys_are_never_replaced_silently() {
   token="$(env_value "$env_file" TCMS_SERVICE_TOKEN)"; code="$(code_key_of "$env_file")"
   sed -i -E 's/^(TCMS_ACTOR_PRIVATE_KEY|TCMS_ACTOR_KEY_ID|TCMS_ACTOR_PUBLIC_KEYS)=.*/\1=/' "$env_file"
   tcms_isolated "$env_file" cmd_tcms_setup managed --no-start </dev/null >"$out" 2>&1 || { cat "$out" >&2; test_fail "setup managed with emptied key values failed"; }
-  assert_contract_keys "$env_file"
+  assert_vertrag "$env_file"
   assert_key_equals "$env_file" TCMS_SERVICE_TOKEN "$token"
   [[ "$(code_key_of "$env_file")" == "$code" ]] || test_fail "new key pair replaced the code key"
   pass "managed: an unusable key pair stops deploy/update with the way out and is never replaced"
@@ -1287,18 +1275,20 @@ test_disable_restarts_writers_first_and_keeps_the_database_volume() {
   CODE_ROTATION_STATE="$TMP_DIR/disable.code-rotation" \
   INSTALL_STATE="$TMP_DIR/disable.state" tcms_isolated "$env_file" eval '
     compose() { printf "compose %s TCMS_DEPLOYMENT=%s TCMS_URL=%s\n" "$*" "$TCMS_DEPLOYMENT" "${TCMS_URL:-}" >>"'"$calls"'"; }
-    docker() { printf "docker %s\n" "$*" >>"'"$calls"'"; return 0; }
+    docker() { printf "docker %s\n" "$*" >>"'"$calls"'"; [[ "$*" != "ps "*taxtronik-portal* ]] || printf laeuft; }
     smoke_app() { :; }
+    smoke_portal() { :; }
     load_env; cmd_tcms_disable
   ' >/dev/null 2>&1 || test_fail "disable failed"
   assert_key_equals "$env_file" TCMS_DEPLOYMENT disabled
   for key in TCMS_URL TCMS_SERVICE_TOKEN TCMS_ACTOR_PRIVATE_KEY TCMS_ACTOR_KEY_ID TCMS_SERVICE_TOKENS TCMS_ACTOR_PUBLIC_KEYS \
+    TCMS_PORTAL_SERVICE_TOKEN TCMS_PORTAL_ACTOR_PRIVATE_KEY TCMS_PORTAL_ACTOR_KEY_ID \
     TCMS_CODE_SCHLUESSEL; do
     assert_key_equals "$env_file" "$key" ""
   done
   assert_key_equals "$env_file" TCMS_DB_SUPERUSER_PASSWORD "$super"
   [[ ! -e "$TMP_DIR/disable.code-rotation" ]] || test_fail "disable kept the code key rotation state"
-  assert_contains "$calls" "compose up -d --no-deps --force-recreate --wait --wait-timeout 300 app worker TCMS_DEPLOYMENT=disabled TCMS_URL="
+  assert_contains "$calls" "compose up -d --no-deps --force-recreate --wait --wait-timeout 300 $(dienst_konsolendienste kanzlei portal | paste -sd' ' -) TCMS_DEPLOYMENT=disabled TCMS_URL="
   assert_before "$calls" "app worker" "docker stop --time 30 taxtronik-tcms-api"
   assert_contains "$calls" "docker network rm taxtronik-tcms-frontend"
   assert_not_contains "$calls" "volume rm"
@@ -1348,7 +1338,7 @@ test_doctor_checks_tcms_formats_without_printing_values() {
 
   # Token nicht gelistet.
   cp "$env_file" "$env_file.token"
-  sed -i "s/^TCMS_SERVICE_TOKENS=.*/TCMS_SERVICE_TOKENS=andererTokenMitGenugZeichen0123456789ab/" "$env_file.token"
+  sed -i "s/^TCMS_SERVICE_TOKENS=.*/TCMS_SERVICE_TOKENS=kanzlei:andererTokenMitGenugZeichen0123456789ab/" "$env_file.token"
   run_tcms_doctor "$env_file.token" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1'
   assert_contains "$out" "aktuelles Token von app/worker ist nicht gelistet"
 
@@ -1455,6 +1445,7 @@ test_doctor_flags_app_in_the_tcms_backend_network() {
         *"{{range \$name"*taxtronik-tcms-db) printf "taxtronik-tcms-backend \n" ;;
         *"{{range \$name"*taxtronik-app) printf "taxtronik taxtronik-tcms-backend taxtronik-tcms-frontend \n" ;;
         *"{{range \$name"*taxtronik-worker) printf "taxtronik taxtronik-tcms-frontend \n" ;;
+        *"{{range \$name"*taxtronik-portal) printf "taxtronik-portal-daten taxtronik-tcms-portal \n" ;;
         *".State.ExitCode"*) printf "exited 0\n" ;;
         *"network inspect"*) printf "true\n" ;;
         *"Health"*) printf "healthy\n" ;;
@@ -1463,6 +1454,8 @@ test_doctor_flags_app_in_the_tcms_backend_network() {
   assert_contains "$out" "TCMS_NETZ_app"
   assert_contains "$out" "haengt im TCMS-Backend-Netz"
   assert_contains "$out" "OK       TCMS_NETZ_worker"
+  # Das Portal erreicht den Dienst ueber ein eigenes Netz, nicht ueber das der Kanzlei.
+  assert_contains "$out" "OK       TCMS_NETZ_portal"
   assert_contains "$out" "OK       TCMS_MIGRATE"
   pass "doctor flags an app container attached to the TCMS backend network"
 }
@@ -1612,7 +1605,7 @@ test_initial_setup_asks_for_the_tax_cms() {
   assert_key_equals "$env_file" TCMS_SERVICE_TOKEN externTokenMitGenugZeichen0123456789ab
   # Das Initialsetup legt das eigene Paar ausdruecklich an und nennt den
   # oeffentlichen Teil; deploy setzt danach ohne weiteren Eingriff fort.
-  assert_contains "$out" "$(env_value "$env_file" TCMS_ACTOR_KEY_ID)=MCowBQYDK2VwAyEA"
+  assert_contains "$out" "  kanzlei:$(env_value "$env_file" TCMS_ACTOR_KEY_ID):${DIENST[tcms.arten_kanzlei]}=MCowBQYDK2VwAyEA"
   assert_no_secret "$out" "$(env_value "$env_file" TCMS_ACTOR_PRIVATE_KEY)" TCMS_ACTOR_PRIVATE_KEY
   tcms_isolated "$env_file" eval 'load_env; configure_tcms_for_env' >"$out" 2>&1 || { cat "$out" >&2; test_fail "deploy after the initial setup refused the new pair"; }
   pass "initial setup asks for the Tax-CMS like Signal and defaults to disabled"
@@ -1889,6 +1882,7 @@ run_tcms_rollback() (
   smoke_health() { :; }
   smoke_public_frontend() { :; }
   deploy_readiness() { :; }
+  start_infra() { :; }; wait_postgres_healthy() { :; }
   # Fuer den Git-Hook, der den Lauf waehrend des Checkout-Wechsels unterbricht.
   export ROLLBACK_PID="$BASHPID"
   start_apps() {
@@ -1903,6 +1897,7 @@ run_tcms_rollback() (
       "image inspect --format"*revision*) printf '%s\n' "$TAXTRONIK_RELEASE_COMMIT" ;;
       "image inspect --format"*version*/tcms-*) printf '%s\n' "$TCMS_VERSION" ;;
       "image inspect --format"*version*) printf '%s\n' "$TAXTRONIK_VERSION" ;;
+      "wait taxtronik-seaweedfs-init") printf '0\n' ;;
     esac
     return 0
   }
@@ -1951,6 +1946,8 @@ test_registry_rollback_switches_tcms_to_the_signed_target_pins() {
   assert_contains "$calls" "docker pull registry.example/taxtronik/tcms-migrate:1.0.0@$DIGEST_MIGRATE"
   assert_before "$calls" "tcms-api:1.0.0@$DIGEST_API" "--force-recreate --wait --wait-timeout 180 tcms-api version=1.0.0"
   assert_before "$calls" "tcms-api version=1.0.0" "apps 1.0.0"
+  # DOC-OBJECT-LOCK-001: Interne Dateien liegen zurueck, bevor ein Dienst des Ziels startet.
+  assert_before "$calls" "interne-ablage-zurueck.js" "tcms-api version=1.0.0"
   assert_not_contains "$calls" "tcms-migrate version"
   [[ "$(git -C "$repo" rev-parse HEAD)" == "$ROLLBACK_PREVIOUS" ]] || test_fail "checkout not switched to the target"
   assert_key_equals "$env_file" TCMS_VERSION 1.0.0
@@ -2496,7 +2493,7 @@ full_backup_run() {
   local env_file="$1" vorher="${2:-}"
   tcms_isolated "$env_file" eval "$(tcms_db_docker_stub)"'
     protokoll() { printf "%s\n" "$*" >>"$CALLS"; }
-    preflight_common() { :; }; assert_production_env() { :; }; require_cmd() { :; }
+    preflight_common() { :; }; assert_production_env() { :; }; full_backup_einrichtung_pruefen() { :; }
     wait_postgres_healthy() { :; }; wait_seaweedfs_healthy() { :; }; sync_postgres_roles_from_env() { :; }
     full_backup_capacity_preflight() { :; }; prepare_backup_host_dir() { mkdir -p "$BACKUP_HOST_DIR"; }
     start_infra() { protokoll start_infra; }
@@ -3338,7 +3335,7 @@ test_only_the_cli_starts_the_tcms_migration() {
 }
 
 # ---------------------------------------------------------------------------
-# kk-tcms-s11 Punkt 6: Zeitplan, Rotation und Alter der TCMS-Sicherung
+# Zeitplan, Rotation und Alter der TCMS-Sicherung
 # ---------------------------------------------------------------------------
 test_tcms_backup_schedule_installs_idempotently_and_keeps_other_entries() {
   local env_file="$TMP_DIR/sched.env" out="$TMP_DIR/sched.out" line log
@@ -3867,6 +3864,7 @@ run_test test_tcms_backup_stamp_is_written_atomically_or_not_at_all
 run_test test_tcms_state_files_survive_write_errors
 run_test test_a_full_tmpdir_never_makes_a_tcms_dump_look_empty
 run_test test_doctor_checks_tcms_backup_schedule_and_age
+run_listen_tests
 
 if (( TESTS_FAILED > 0 )); then
   printf '\n%s ops-tcms tests failed, %s passed:\n' "$TESTS_FAILED" "$TESTS_RUN" >&2

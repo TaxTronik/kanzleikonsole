@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF created_by, gwg_check_id, structure_version_id ON public.gwg_structure_binding FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('created_by', 'staff_user', 'gwg_check_id', 'gwg_check', 'structure_version_id', 'mandate_structure_version');

@@ -36,8 +36,19 @@ export function pgConnArgs(dbUrl: string): PgConnectionArgs {
   return { args, env };
 }
 
+/**
+ * Ohne große Objekte: Das Schema nutzt keine, und ein fremdes bräche die Sicherung ab.
+ * Ohne Portalsitzungen: Eine wiederhergestellte Datenbank meldet niemanden an.
+ */
 export function pgDumpArgs(connectionArgs: readonly string[]): string[] {
-  return ['--format=custom', '--no-owner', '--compress=6', ...connectionArgs];
+  return [
+    '--format=custom',
+    '--no-owner',
+    '--no-large-objects',
+    '--exclude-table-data=public.portal_session',
+    '--compress=6',
+    ...connectionArgs,
+  ];
 }
 
 export interface PgDumpResult {
@@ -337,6 +348,11 @@ export interface PgBackupRunOptions {
   now?: Date;
   /** Worker: ohne Tenant gibt es nichts zu sichern. Der Betreiber-Lauf sichert trotzdem. */
   skipWithoutTenants?: boolean;
+  /**
+   * Es stehen Migrationen aus, das Schema ist älter als dieser Code: Was es noch nicht kennt
+   * (BackupRecord, Protokollfunktion), entfällt mit Warnung. Dump und Upload bleiben Pflicht.
+   */
+  migrationOffen?: boolean;
   log?: { warn(obj: Record<string, unknown>, msg: string): void };
   /** Nur für Tests: pg_dump-Prozess ersetzen. */
   spawnDump?: (connectionEnv: Record<string, string>, args: readonly string[]) => PgDumpProcess;
@@ -353,27 +369,53 @@ export interface PgBackupRunResult {
   localPath?: string;
 }
 
+/** Führt einen Schritt des Nachweises aus; nur bei offener Migration ersetzt eine Warnung den Abbruch. */
+async function nachweis<T>(
+  options: PgBackupRunOptions,
+  was: string,
+  schritt: () => Promise<T>,
+): Promise<T | undefined> {
+  if (!options.migrationOffen) return schritt();
+  try {
+    return await schritt();
+  } catch (error) {
+    options.log?.warn(
+      { error: (error as Error).message },
+      `backup: Migrationen stehen aus, ${was} entfällt`,
+    );
+    return undefined;
+  }
+}
+
 async function markBackupRecords(
   options: PgBackupRunOptions,
   records: readonly BackupRecordRef[],
-  data: Prisma.BackupRecordUpdateInput,
+  data: Prisma.BackupRecordUpdateManyMutationInput,
   after: Record<string, unknown>,
 ): Promise<void> {
   await Promise.all(
-    records.map((record) =>
-      options.db.$transaction(async (tx) => {
-        await tx.backupRecord.update({ where: { id: record.id }, data });
-        await options.recordAudit(tx, {
-          tenantId: record.tenantId,
-          actorType: 'SYSTEM',
-          actorId: null,
-          action: 'backup.run',
-          resourceType: 'backup_record',
-          resourceId: record.id,
-          after,
-        });
-      }),
-    ),
+    records.map(async (record) => {
+      const eingetragen = await nachweis(options, 'der Protokolleintrag backup.run', () =>
+        options.db.$transaction(async (tx) => {
+          await tx.backupRecord.update({ where: { id: record.id }, data });
+          await options.recordAudit(tx, {
+            tenantId: record.tenantId,
+            actorType: 'SYSTEM',
+            actorId: null,
+            action: 'backup.run',
+            resourceType: 'backup_record',
+            resourceId: record.id,
+            after,
+          });
+          return true;
+        }),
+      );
+      // Ohne Protokolleintrag bliebe der Record RUNNING und gälte später als abgebrochen.
+      if (!eingetragen)
+        await nachweis(options, 'der Stand der Sicherung', () =>
+          options.db.backupRecord.updateMany({ where: { id: record.id }, data }),
+        );
+    }),
   );
 }
 
@@ -390,29 +432,34 @@ export async function runPgBackup(options: PgBackupRunOptions): Promise<PgBackup
 
   // Zombie-Reconcile: nach SIGKILL/OOM/Stromausfall mitten im Dump bliebe ein
   // Record sonst dauerhaft RUNNING (Admin-UI zeigt ein ewig laufendes Backup).
-  const reconciled = await db.backupRecord.updateMany({
-    where: {
-      status: 'RUNNING',
-      startedAt: { lt: new Date(now.getTime() - BACKUP_STALE_RUNNING_MS) },
-    },
-    data: {
-      status: 'FAILED',
-      finishedAt: now,
-      errorMsg: 'Abgebrochen (verwaister RUNNING-Record, vermutlich Prozess-Crash).',
-    },
-  });
-  if (reconciled.count > 0) {
+  const reconciled = await nachweis(options, 'der Abschluss alter Läufe', () =>
+    db.backupRecord.updateMany({
+      where: {
+        status: 'RUNNING',
+        startedAt: { lt: new Date(now.getTime() - BACKUP_STALE_RUNNING_MS) },
+      },
+      data: {
+        status: 'FAILED',
+        finishedAt: now,
+        errorMsg: 'Abgebrochen (verwaister RUNNING-Record, vermutlich Prozess-Crash).',
+      },
+    }),
+  );
+  if (reconciled && reconciled.count > 0) {
     options.log?.warn(
       { count: reconciled.count },
       'backup: verwaiste RUNNING-Records auf FAILED gesetzt',
     );
   }
 
-  const records = await Promise.all(
-    tenants.map((tenant) =>
-      db.backupRecord.create({ data: { tenantId: tenant.id, status: 'RUNNING' } }),
-    ),
-  );
+  const records =
+    (await nachweis(options, 'der Eintrag in der Liste der Sicherungen', () =>
+      Promise.all(
+        tenants.map((tenant) =>
+          db.backupRecord.create({ data: { tenantId: tenant.id, status: 'RUNNING' } }),
+        ),
+      ),
+    )) ?? [];
   const fail = async (error: string): Promise<PgBackupRunResult> => {
     await markBackupRecords(
       options,

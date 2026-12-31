@@ -58,10 +58,12 @@ export const APP_LAYER_ALLOWLIST = [
 // moduls. Nur dann steht die Wahl vor jeder Auswertung von @taxtronik/config;
 // sonst validiert der Prozess das Web-Profil (und die Wahl scheitert beim Start).
 export const ENV_PROFILE_ENTRIES = [
-  { file: 'apps/worker/src/index.ts', profile: 'worker' },
+  { file: 'apps/worker/src/start.ts', profile: 'worker' },
   { file: 'packages/db/scripts/rewrap-secret-box.ts', profile: 'cli-secret-box' },
   { file: 'packages/storage/scripts/deploy-readiness.ts', profile: 'cli-storage' },
-  { file: 'apps/web/scripts/sicherung.ts', profile: 'cli-sicherung' },
+  { file: 'apps/web/scripts/sicherung.ts', profile: 'cli-betrieb' },
+  { file: 'apps/web/src/server/demo/retention-fixtures.ts', profile: 'cli-betrieb' },
+  { file: 'apps/web/src/server/gwg-onboarding/migrate-invite-v2-audit.ts', profile: 'cli-betrieb' },
 ];
 
 // Worker-ENV (Review-Befund K-09): `env` aus @taxtronik/config trägt den Typ des
@@ -108,15 +110,6 @@ function appLayerRules(allowed = []) {
 // und über relative Pfade; Tests sind ausgenommen.
 const STAFF_PORTAL_MESSAGE =
   'Staff-Seiten importieren nicht aus app/portal. Gemeinsame UI nach components/<feature> legen (K-08).';
-
-/**
- * Begründete Ausnahmen der Oberflächengrenze: Dateien und die Portal-Module
- * (`@/app/<modul>`), die sie importieren dürfen. Fällt ein Import weg, wird der
- * Eintrag gelöscht (apps/web/src/__tests__/app-layer-imports.test.ts prüft das).
- */
-// Seit K-08 leer: der Plan-Assistent liegt in components/bwa.
-/** @type {{ files: string[]; modules: string[] }[]} */
-export const STAFF_PORTAL_ALLOWLIST = [];
 
 const WEB_SRC = resolve(dirname(fileURLToPath(import.meta.url)), 'apps/web/src');
 
@@ -167,13 +160,12 @@ const surfacePlugin = {
     'no-portal-import': {
       meta: {
         type: 'problem',
-        schema: [{ type: 'array', items: { type: 'string' } }],
+        schema: [],
         messages: { portal: STAFF_PORTAL_MESSAGE },
       },
       create(context) {
-        const erlaubt = new Set(context.options[0] ?? []);
         return besucheImporte(context, 'app', (source, ziel) => {
-          if ((ziel === 'portal' || ziel.startsWith('portal/')) && !erlaubt.has(ziel)) {
+          if (ziel === 'portal' || ziel.startsWith('portal/')) {
             context.report({ node: source, messageId: 'portal' });
           }
         });
@@ -194,7 +186,9 @@ const surfacePlugin = {
  * entbehrlich, wird er gelöscht (apps/web/src/__tests__/server-schichten.test.ts).
  */
 export const SERVER_SCHICHTEN = [
-  // Technik. Die Teilbereiche hier sind Regeln ohne eigene Importe aus server/.
+  // Einstellungen, die jede Anfrage einmal liest; daraus kommt auch das Zugriffsmodell.
+  ['settings/layout-settings'],
+  // Technik. Die Teilbereiche hier sind Regeln, die sonst nichts aus server/ importieren.
   [
     '.',
     'actions/database-error',
@@ -460,11 +454,6 @@ export default [
     plugins: { surface: surfacePlugin },
     rules: { 'surface/no-portal-import': 'error' },
   },
-  ...STAFF_PORTAL_ALLOWLIST.map(({ files, modules }) => ({
-    files: files.map(literalGlob),
-    plugins: { surface: surfacePlugin },
-    rules: { 'surface/no-portal-import': ['error', modules] },
-  })),
   {
     files: ['apps/web/**/*.{ts,tsx}'],
     ignores: [

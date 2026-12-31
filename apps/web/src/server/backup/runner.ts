@@ -29,7 +29,7 @@ import {
   spawnPgDump,
   writeLocalPgDump,
 } from '@taxtronik/db/pg-tools';
-import { prismaOwner as ownerSingleton } from '@/server/db/prisma-owner';
+import { prismaOwner as ownerSingleton } from '@taxtronik/db/owner-client';
 import { evidenceService } from '@/server/container';
 import { ensureBackupLocalPathForKey } from './local-path';
 import { matchesSingleTenantBackupScope } from './scope';
@@ -114,6 +114,8 @@ export async function runBackup(options: { singleTenantId?: string } = {}): Prom
     ),
     databaseUrl: process.env['DATABASE_URL'],
     bucket: BACKUP_BUCKET,
+    // Setzt die Betriebs-CLI, solange Migrationen ausstehen (scripts/ops/backup.sh).
+    migrationOffen: process.env['BACKUP_MIGRATION_OFFEN'] === '1',
     log: { warn: (fields, message) => console.warn(`[backup] ${message}`, fields) },
   });
 }
@@ -188,4 +190,9 @@ export async function main(argv: string[]): Promise<void> {
   console.log(
     `[backup] OK — ${r.sizeBytes} Bytes, sha256=${r.sha256?.slice(0, 16)}…, key=${r.key}, lokal=${r.localPath}`,
   );
+  if (process.env['BACKUP_MIGRATION_OFFEN'] === '1' && !r.recordId) {
+    console.warn(
+      `[backup] Die Liste der Sicherungen nennt diesen Dump nicht. Ein Restore aus dem Object Store braucht --expect-sha256 ${r.sha256}`,
+    );
+  }
 }

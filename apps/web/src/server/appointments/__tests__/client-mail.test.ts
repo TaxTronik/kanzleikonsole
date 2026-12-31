@@ -107,6 +107,10 @@ describe('loadAppointmentMailOptionsTx', () => {
         findMany: vi.fn().mockResolvedValue([
           { ...contact(), clientId: 'client-1' },
           {
+            ...contact({ id: 'contact-3', fullName: 'Paula', email: 'paula@example.test' }),
+            clientId: 'client-1',
+          },
+          {
             ...contact({ id: 'contact-2', fullName: 'Max', email: 'max@example.test' }),
             clientId: 'client-2',
           },
@@ -125,6 +129,8 @@ describe('loadAppointmentMailOptionsTx', () => {
       { id: 'a-request', clientId: 'client-1', fromRequestId: 'request-1' },
       { id: 'a-moved', clientId: 'client-2', fromRequestId: 'request-1' },
       { id: 'a-internal', clientId: null, fromRequestId: null },
+      { id: 'a-plain', clientId: 'client-1', fromRequestId: null },
+      { id: 'a-plain-2', clientId: 'client-1', fromRequestId: null },
     ]);
 
     expect(options.get('a-request')).toEqual({ recipients: [ERIKA], unavailableReason: null });
@@ -132,6 +138,13 @@ describe('loadAppointmentMailOptionsTx', () => {
       recipients: [{ contactId: 'contact-2', fullName: 'Max', email: 'max@example.test' }],
       unavailableReason: null,
     });
+    // Die Anfrage nennt nur ihren Kontakt; die übrigen Termine des Mandanten alle.
+    for (const id of ['a-plain', 'a-plain-2']) {
+      expect(options.get(id)?.recipients.map((r) => r.contactId)).toEqual([
+        'contact-1',
+        'contact-3',
+      ]);
+    }
     expect(options.get('a-internal')?.unavailableReason).toBe(
       APPOINTMENT_MAIL_UNAVAILABLE.noClient,
     );

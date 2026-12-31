@@ -81,15 +81,18 @@ beforeEach(() => {
   f.create.mockResolvedValue({ id: PLAN });
   withTenantContext.mockImplementation(async (_ctx: unknown, run: (tx: unknown) => unknown) =>
     run({
-      $queryRaw: async () => [],
+      $queryRaw: async (sql: TemplateStringsArray, _plan: unknown, nurZeilen: unknown) => {
+        if (!sql.join('').includes('app.portal_bwa_plan_delete')) return [];
+        if (!nurZeilen) f.remove();
+        return [{ gefunden: true }];
+      },
       bwaPlan: {
         findUnique: async () => f.plan,
         findUniqueOrThrow: async () => f.plan,
         update: f.update,
-        delete: f.remove,
         create: f.create,
       },
-      bwaPlanLine: { deleteMany: vi.fn(), createMany: vi.fn() },
+      bwaPlanLine: { createMany: vi.fn() },
     }),
   );
 });

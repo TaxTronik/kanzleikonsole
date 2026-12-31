@@ -1,14 +1,10 @@
 import type { ClientKind, GwgIdDocumentType } from '@prisma/client';
-import { identityViewports } from '@/lib/gwg/identity-viewport';
 import { isSamePersonName } from '@/server/gwg/identity-subject';
 
 export interface InviteIdentityRow {
   id: string;
   type: GwgIdDocumentType;
-  documentId: string | null;
   documentSetId: string;
-  notes: string | null;
-  viewports?: unknown;
   naturalClientSubjectId: string | null;
   beneficialOwnerSubjectId: string | null;
   representativeSubjectId: string | null;
@@ -28,7 +24,7 @@ export interface InviteIdentitySource {
 }
 
 /** IDs, unter denen ein Ausweis dieser Person gespeichert sein kann. */
-export interface InviteIdentitySubject {
+interface InviteIdentitySubject {
   ownerId?: string;
   representativeId?: string;
   naturalClientId?: string;
@@ -48,12 +44,12 @@ export function naturalClientPerson<T extends { fullName: string }>(
   return namesakes.length === 1 ? namesakes[0]! : null;
 }
 
-export function isPersonalIdentityType(type: string): type is 'PERSONALAUSWEIS' | 'REISEPASS' {
+function isPersonalIdentityType(type: string): type is 'PERSONALAUSWEIS' | 'REISEPASS' {
   return type === 'PERSONALAUSWEIS' || type === 'REISEPASS';
 }
 
 /** Aktuelle Ausweisdateien einer Person; abgelöste gehören nicht mehr zur Prüfung. */
-export function currentIdentityRows<T extends InviteIdentityRow>(
+function currentIdentityRows<T extends InviteIdentityRow>(
   documents: readonly T[],
   subject: InviteIdentitySubject,
 ): T[] {
@@ -68,24 +64,10 @@ export function currentIdentityRows<T extends InviteIdentityRow>(
   );
 }
 
-/** Vorder- und Rückseite, wie das Formular sie zeigt; ein PDF kann beide enthalten. */
-export function inviteIdentitySides<
-  T extends Pick<InviteIdentityRow, 'id' | 'notes' | 'viewports'>,
->(rows: readonly T[]): { front: T | undefined; back: T | undefined } {
-  const sorted = [...rows].sort((left, right) => left.id.localeCompare(right.id));
-  const explicit = (side: 'front' | 'back', note: string) =>
-    sorted.find((entry) => identityViewports(entry.viewports).some((view) => view.side === side)) ??
-    sorted.find((entry) => entry.notes?.toLowerCase().includes(note));
-  const explicitFront = explicit('front', 'vorder');
-  const explicitBack = explicit('back', 'rück');
-  const front = explicitFront ?? sorted.find((entry) => entry.id !== explicitBack?.id);
-  return { front, back: explicitBack ?? sorted.find((entry) => entry.id !== front?.id) };
-}
-
 export type InviteIdentityProblem = 'MULTIPLE_SETS' | 'TOO_MANY_FILES';
 
 /** Das Formular zeigt je Person einen Ausweis mit höchstens zwei Dateien. */
-export function inviteIdentityProblem(
+function inviteIdentityProblem(
   rows: ReadonlyArray<Pick<InviteIdentityRow, 'documentSetId'>>,
 ): InviteIdentityProblem | null {
   if (new Set(rows.map((entry) => entry.documentSetId)).size > 1) return 'MULTIPLE_SETS';
@@ -93,7 +75,7 @@ export function inviteIdentityProblem(
 }
 
 /** Eine verknüpfte Doppelrolle ist eine Person mit einem gemeinsamen Ausweis. */
-export function inviteIdentitySubjects(
+function inviteIdentitySubjects(
   client: InviteIdentityClient,
   source: Pick<InviteIdentitySource, 'beneficialOwners' | 'representatives'>,
 ): InviteIdentitySubject[] {

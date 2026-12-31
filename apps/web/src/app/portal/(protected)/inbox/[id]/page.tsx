@@ -6,8 +6,10 @@ import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readPortalFeatures } from '@/server/settings/portal-features';
 import { getPortalInboxThreadTx } from '@/server/inbox/queries';
-import { INBOX_TOPIC_LABELS } from '@/server/inbox/constants';
+import { INBOX_TOPIC_LABELS, inboxScanState } from '@/server/inbox/constants';
 import { portalPage } from '@/components/portal-page';
+import { ListCapNote } from '@/components/list-cap-note';
+import { ScanState } from '@/components/scan-state';
 import { fmtBytes, fmtDateTimeShort } from '@/lib/fmt';
 import { isUuid } from '@/lib/uuid';
 import { InboxComposer } from '../composer';
@@ -63,6 +65,7 @@ async function PortalInboxThreadPage({ params }: { params: Promise<{ id: string 
         </header>
 
         <section aria-label="Nachrichten" className="space-y-4">
+          <ListCapNote shown={thread.messages.length} total={thread.messageCount} />
           {thread.messages.map((message) => (
             <article
               key={message.id}
@@ -97,6 +100,8 @@ async function PortalInboxThreadPage({ params }: { params: Promise<{ id: string 
                           >
                             <Download className="h-4 w-4" aria-hidden="true" /> Herunterladen
                           </a>
+                        ) : attachment.scanStatus !== 'CLEAN' ? (
+                          <ScanState state={inboxScanState(attachment.scanStatus)} />
                         ) : (
                           <span className="inline-flex items-center gap-1 text-muted">
                             <FileWarning className="h-4 w-4" aria-hidden="true" />

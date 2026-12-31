@@ -29,6 +29,7 @@ import {
   ModuleDisabledError,
   type BooleanModuleKey,
 } from '@/server/settings/modules';
+import { bedient, NICHT_IN_DIESEM_PROZESS } from '@/lib/prozess';
 import { NOT_SIGNED_IN, PROFILE_SWITCHED } from '@/lib/shown-client';
 
 // Domänen-Fehler mit UI-tauglicher Message — im withPortalContext-Callback werfen.
@@ -62,11 +63,12 @@ export type PortalGuardOptions = {
 export type WithPortalOptions = PortalGuardOptions & { revalidate?: string | string[] };
 
 /**
- * Auth-Gate für Portal-Actions: prüft die Kontakt-Session und liefert Session +
+ * Auth-Gate für Portal-Actions: prüft Prozess und Kontakt-Session und liefert Session +
  * Tenant-Kontext (actorType CLIENT_CONTACT). Discriminated Union → Caller:
  * `if (!g.ok) return g;`.
  */
 export async function portalActionGuard(opts: PortalGuardOptions = {}): Promise<PortalGuardResult> {
+  if (!bedient('portal')) return { ok: false, error: NICHT_IN_DIESEM_PROZESS };
   const session = await portalAuth();
   if (!session?.user) return { ok: false, error: NOT_SIGNED_IN };
   const { tenantId, contactId, clientId } = session.user;

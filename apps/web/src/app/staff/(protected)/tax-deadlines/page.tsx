@@ -28,9 +28,9 @@ import { CalendarMonthGrid, TaxDeadlinePills } from '@/components/calendar-month
 import { CalendarDays, AlertTriangle, ListChecks, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { StaffSession } from '@/server/auth/staff';
 import { requireStaffPage } from '@/server/auth/staff-page';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
-import { clientAccessFilter } from '@/server/auth/client-access-filter';
+import { withClientAccess } from '@/server/auth/client-access-filter';
 import { loadTaxDeadlineDayGroupsTx } from '@/server/tax-deadlines/day-groups';
 import { withTenantContext } from '@taxtronik/db';
 import type { Prisma } from '@prisma/client';
@@ -66,7 +66,7 @@ export default async function TaxDeadlinesPage({
   searchParams: Promise<Search>;
 }) {
   const session = await requireStaffPage();
-  await requireModulePage('staff', 'taxNotices');
+  await requireStaffModulePage('taxNotices');
   const sp = await searchParams;
   const view = sp.view === 'list' ? 'list' : 'month';
   const scope = sp.scope === 'mine' ? 'mine' : 'all';
@@ -120,10 +120,14 @@ async function renderMonth(
     async (tx) =>
       // Zugriffsmodell (vertraulich-Flag / RESTRICTED): Termine gesperrter
       // Mandanten ausblenden.
-      loadTaxDeadlineDayGroupsTx(tx, {
-        ...clientAccessFilter(await accessibleClientsWhereFor(tx, session), clientFilter),
-        dueDate: { gte: start, lte: end },
-      }),
+      loadTaxDeadlineDayGroupsTx(
+        tx,
+        withClientAccess(
+          { dueDate: { gte: start, lte: end } },
+          await accessibleClientsWhereFor(tx, session),
+          clientFilter,
+        ),
+      ),
   );
 
   const currentMonthQs = calendarMonthKey(year, month0);
@@ -236,7 +240,7 @@ async function renderList(
       // Kennzahlen und Listen teilen sich genau diesen Filter (F-14).
       loadDeadlineListTx(
         tx,
-        clientAccessFilter(await accessibleClientsWhereFor(tx, session), clientFilter),
+        withClientAccess({}, await accessibleClientsWhereFor(tx, session), clientFilter),
         requestedPages,
       ),
     );

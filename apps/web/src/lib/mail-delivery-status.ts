@@ -33,7 +33,7 @@ export interface MailOutboxStatusRow {
   /** Auftrags-ID; nur für „Erneut senden" nötig. */
   id?: string;
   purpose: string;
-  kind: 'DIRECT' | 'CLIENT_CONTACTS';
+  kind: 'DIRECT' | 'CLIENT_CONTACTS' | 'CLIENT_STAFF';
   status: MailOutboxStatusValue;
   recipientsAttempted: number | null;
   recipientsAccepted: number | null;

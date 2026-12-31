@@ -82,6 +82,7 @@ export async function submitMasterChangeAction(
         await assertRequestedPostalCodeTx(tx, clientId, parsed.data.fields);
         const existing = await tx.clientMasterChangeRequest.findFirst({
           where: { clientId, status: 'PENDING' },
+          select: { id: true },
         });
         if (existing) throw new ActionError('Es gibt bereits eine offene Änderungsanfrage.');
 
@@ -94,6 +95,7 @@ export async function submitMasterChangeAction(
             note: parsed.data.note ?? null,
             status: 'PENDING',
           },
+          select: { id: true },
         });
 
         await audit(tx, g, {

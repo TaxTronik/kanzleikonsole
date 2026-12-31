@@ -40,9 +40,11 @@ führt durch folgende Schritte:
 
 Bei einer vom TaxTronik-Deploy verwalteten n8n-Instanz ist Schritt 1 bereits
 tenantgebunden provisioniert: öffentliche UI-/API-/Webhook-Adressen, Rückweg und
-Betriebsart erscheinen im ACP. Melden Sie sich einmal über die verlinkte
-n8n-Oberfläche als Instanz-Owner an, erzeugen Sie unter **Settings → n8n API**
-einen API-Key und tragen Sie ihn im ACP ein. Das Outbound-HMAC-Secret erzeugen
+Betriebsart erscheinen im ACP. Das Owner-Konto von n8n legt der Betrieb einmalig
+über den Server an (`ssh -L 5678:127.0.0.1:5678 <server>`, dann
+`http://localhost:5678/setup`): n8n macht den ersten Aufrufer zum Owner, ohne nach
+einem Zugang zu fragen. Melden Sie sich damit in der verlinkten n8n-Oberfläche an,
+erzeugen Sie unter **Settings → n8n API** einen API-Key und tragen Sie ihn im ACP ein. Das Outbound-HMAC-Secret erzeugen
 Sie anschließend im ACP und kopieren es bei der einmaligen Workflow-Einrichtung
 nach n8n. TaxTronik erzeugt keine Owner-Zugangsdaten und schleust keine Secrets
 über undokumentierte n8n-Interna ein.
@@ -484,7 +486,9 @@ Sie dürfen nur für eine befristete Migration bestehender Workflows durch den
 Betreiber mit `N8N_LEGACY_CALLBACKS_ENABLED=true` und einem starken
 `N8N_HMAC_SECRET` freigeschaltet werden. Nach der Umstellung das Flag wieder
 auf `false` setzen und App/Worker neu starten. Neue oder aktualisierte
-Workflows nutzen immer die versionierte Callback-API.
+Workflows nutzen immer die versionierte Callback-API. Rechercheergebnisse
+nimmt TaxTronik nur noch dort an (`/research-result`); der alte Endpunkt dafür
+ist entfallen.
 
 Für Kanzleien gelten insbesondere DSGVO und die Verschwiegenheitspflicht nach
 § 203 StGB:

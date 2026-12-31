@@ -14,12 +14,12 @@ vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 
 import {
   prisma,
-  prismaOwner as owner,
   withSystemContext,
   withTenantContext,
   type TenantContext,
   type TxClient,
 } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { assertGwgScreeningReadyTx } from '../screening-gate';
 

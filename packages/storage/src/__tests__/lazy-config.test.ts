@@ -113,11 +113,6 @@ describe('S3-Client beim ersten Zugriff', () => {
     expect(client.config.forcePathStyle).toBe(true);
     await expect(client.config.requestChecksumCalculation()).resolves.toBe('WHEN_REQUIRED');
     await expect(client.config.responseChecksumValidation()).resolves.toBe('WHEN_REQUIRED');
-    const handler = client.config.requestHandler;
-    expect(handler).toBeInstanceOf(NodeHttpHandler);
-    await expect(
-      (handler as unknown as { configProvider: Promise<object> }).configProvider,
-    ).resolves.toMatchObject({ connectionTimeout: 5_000, socketTimeout: 30_000 });
 
     const send = vi
       .spyOn(client as unknown as { send: (...args: unknown[]) => Promise<unknown> }, 'send')
@@ -127,15 +122,42 @@ describe('S3-Client beim ersten Zugriff', () => {
     expect(send).toHaveBeenCalledWith(command);
   });
 
-  it('liefert Buckets mit den bisherigen Defaults und hält die Werte ab dem ersten Zugriff fest', async () => {
-    useEnv({ ...STORAGE_ENV, S3_BUCKET_GWG: 'gwg-evidence' });
+  // Im Worker wartet kein Browser: Dort scheiterten Ablage und Aufräumen an einer langsamen Platte.
+  it.each([
+    ['web', 5_000, true],
+    ['portal', 5_000, true],
+    ['worker', 30_000, false],
+    ['cli-betrieb', 30_000, false],
+  ] as const)('wartet im Profil %s höchstens %i ms', async (profil, socketTimeout, pausiert) => {
+    useEnv(STORAGE_ENV);
+    const { selectEnvProfile } = await import('@taxtronik/config/profile');
+    selectEnvProfile(profil);
+    const { getS3Client, S3RequestHandler } = await import('../client');
+    const { requestHandler } = getS3Client().config;
+    expect(requestHandler).toBeInstanceOf(NodeHttpHandler);
+    expect(requestHandler instanceof S3RequestHandler).toBe(pausiert);
+    await expect(
+      (requestHandler as unknown as { configProvider: Promise<object> }).configProvider,
+    ).resolves.toMatchObject({ connectionTimeout: 5_000, socketTimeout });
+  });
+
+  it('kennt die Buckets der Dokumente unter genau den Namen, die auch die Datenbank verlangt', async () => {
+    useEnv(STORAGE_ENV);
     const { getBucketForTier } = await import('../client');
     expect(getBucketForTier('GOBD')).toBe('gobd');
-    expect(getBucketForTier('GWG')).toBe('gwg-evidence');
+    expect(getBucketForTier('GWG')).toBe('gwg');
     expect(getBucketForTier('NONE')).toBe('general');
-    // Wie die früher beim Import validierte ENV: spätere Änderungen wirken nicht.
+    expect(getBucketForTier('NONE', 'STAFF_PRIVATE')).toBe('staff-private');
+    // Die Konfiguration steht ab dem ersten Zugriff fest; spätere Änderungen wirken nicht.
     vi.stubEnv('S3_BUCKET_GWG', 'changed-later');
-    expect(getBucketForTier('GWG')).toBe('gwg-evidence');
+    expect(getBucketForTier('GWG')).toBe('gwg');
+  });
+
+  it('startet nicht mit einem anderen Bucket-Namen', async () => {
+    useEnv({ ...STORAGE_ENV, S3_BUCKET_GWG: 'gwg-evidence' });
+    const { getBucketForTier } = await import('../client');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() => getBucketForTier('GWG')).toThrow('ENV-Validierung');
   });
 });
 
@@ -151,6 +173,7 @@ describe('ClamAV-Scan beim ersten Zugriff', () => {
     const received: Buffer[] = [];
     clamd = createServer((socket) => {
       socket.on('data', (chunk: Buffer) => {
+        if (chunk.toString('latin1') === 'zPING\0') return void socket.end('PONG\0');
         received.push(chunk);
         // INSTREAM endet mit einem leeren Chunk (vier Nullbytes).
         if (Buffer.concat(received).subarray(-4).equals(Buffer.alloc(4))) {
@@ -165,5 +188,56 @@ describe('ClamAV-Scan beim ersten Zugriff', () => {
     const { scanBytes } = await import('../service');
     await expect(scanBytes(Buffer.from('synthetic upload'))).resolves.toBe('CLEAN');
     expect(Buffer.concat(received).subarray(0, 10).toString('latin1')).toBe('zINSTREAM\0');
+  });
+
+  /** clamd, der auf PING nur antwortet, solange er lebt, und auf einen Scan erst mit `fertig`. */
+  async function starteClamd(fertig: Promise<unknown>) {
+    const stand = { lebt: true, gefragt: 0 };
+    clamd = createServer((socket) => {
+      socket
+        .on('error', () => undefined)
+        .on('data', (daten: Buffer) => {
+          if (daten.toString('latin1') !== 'zPING\0') {
+            void fertig.then(() => stand.lebt && socket.end('stream: OK\0'));
+            return;
+          }
+          stand.gefragt++;
+          if (stand.lebt) socket.end('PONG\0');
+          else socket.destroy();
+        });
+    });
+    await new Promise<void>((resolve) => clamd!.listen(0, '127.0.0.1', resolve));
+    const { port } = clamd.address() as AddressInfo;
+    useEnv({ ...STORAGE_ENV, CLAMAV_HOST: '127.0.0.1', CLAMAV_PORT: String(port) });
+    const { scanBytes } = await import('../service');
+    return { stand, scan: () => scanBytes(Buffer.from('Probe')) };
+  }
+
+  it('wartet, solange clamd auf PING antwortet', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let antworte!: (wert?: unknown) => void;
+    const { stand, scan } = await starteClamd(new Promise((ok) => (antworte = ok)));
+    const ergebnis = scan();
+    await vi.waitFor(() => expect(stand.gefragt).toBe(1));
+    vi.advanceTimersByTime(2_000);
+    await vi.waitFor(() => expect(stand.gefragt).toBe(2));
+    antworte();
+    await expect(ergebnis).resolves.toBe('CLEAN');
+    vi.useRealTimers();
+  });
+
+  it('fragt nach einem Ausfall je Pause nur einmal, bis clamd wieder antwortet', async () => {
+    const { stand, scan } = await starteClamd(Promise.resolve());
+    stand.lebt = false;
+    await expect(scan()).resolves.toBe('ERROR');
+    await expect(Promise.all([scan(), scan()])).resolves.toEqual(['ERROR', 'ERROR']);
+    expect(stand.gefragt).toBe(1);
+
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5_001);
+    stand.lebt = true;
+    // Der zweite wartet nicht auf die Antwort des ersten.
+    await expect(Promise.all([scan(), scan()])).resolves.toEqual(['CLEAN', 'ERROR']);
+    await expect(Promise.all([scan(), scan()])).resolves.toEqual(['CLEAN', 'CLEAN']);
+    vi.restoreAllMocks();
   });
 });

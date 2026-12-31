@@ -17,8 +17,14 @@
 //     Kanzlei und ein Mailserver, zu dem keine gesicherte Verbindung zustande
 //     kam (Namensauflösung, Verbindungsaufbau, abgelehntes Zertifikat) — außer
 //     der Ablehnung alles, bevor Anmeldung und Nachricht gesendet sind.
+//     Läuft die Virenprüfung eines Anhangs noch, wartet der Auftrag bis zu
+//     24 Stunden, ohne dass ein Versuch zählt; hat sie ihn nicht freigegeben,
+//     endet er sofort als FAILED. Gezählt wird die eingeplante Wartezeit
+//     (scan_wait_minutes); steht der Worker, läuft die Frist nicht weiter.
 //   - Unklarer Ausgang (UNKNOWN) und Teilzustellung (PARTIAL_FAILURE) werden
 //     wegen des Doppelversandrisikos nie automatisch wiederholt.
+//   - Aufträge an die Betreuung (CLIENT_STAFF) nennen keinen Empfänger. Der Job ersetzt sie
+//     vorher durch Aufträge je Person (./taxone-rueckfrage.ts); hier bleiben sie liegen.
 //   - FAILED, UNKNOWN und PARTIAL_FAILURE erzeugen eine Kanzlei-Benachrichtigung
 //     (SYSTEM_MAIL_FAILED) am Vorgang. Sie schließt sich, sobald eine spätere
 //     Mail zum Vorgang angenommen oder verworfen ist und kein Auftrag mehr
@@ -57,12 +63,13 @@ import {
   mailOutboxDispatch,
   mailOutboxHintResource,
   mailOutboxSkipVermerk,
-  openMailOutboxSecretVars,
   parseMailOutboxPayload,
   resolveMailOutboxHintTx,
+  type MailOutboxDispatch,
   type MailOutboxPurpose,
   type OutboxAttachmentRef,
 } from '@taxtronik/mail/outbox';
+import { openMailOutboxSecretVars } from '@taxtronik/mail/outbox-secrets';
 import { versandVorSmtpAbgebrochen } from '@taxtronik/mail/mail-fehler';
 import { isDatabaseError } from '@taxtronik/db/database-error';
 import type { NotifyInput } from '../notify';
@@ -71,6 +78,9 @@ import { TenantRun } from '../tenant-run';
 /** Wie DELIVERY_JOB_OPTIONS der n8n-Zustellung: sechs Versuche, Basis 60 s. */
 export const MAIL_OUTBOX_MAX_ATTEMPTS = 6;
 const RETRY_BASE_DELAY_MS = 60_000;
+/** So lange wartet ein Auftrag insgesamt auf die Virenprüfung seines Anhangs. */
+const SCAN_WAIT_HOURS = 24;
+const SCAN_WAIT_MAX_DELAY_MINUTES = 15;
 /** Wie die Steuertermin-Benachrichtigung: danach gilt ein Claim als abgebrochen. */
 export const MAIL_OUTBOX_IN_FLIGHT_TIMEOUT_MS = 30 * 60_000;
 /**
@@ -93,6 +103,7 @@ export interface MailOutboxDeliveryDeps {
   notifyClientContacts: (options: ContactDispatchOptions) => Promise<ContactNotificationResult>;
   loadAttachment: (input: {
     tenantId: string;
+    clientId: string;
     ref: OutboxAttachmentRef;
   }) => Promise<MailAttachment>;
   notifyStaff: (tx: Db, input: NotifyInput) => Promise<unknown>;
@@ -128,9 +139,12 @@ const candidateSelect = {
   secretVarsEnc: true,
   status: true,
   attemptCount: true,
+  scanWaitMinutes: true,
 } satisfies Prisma.MailOutboxSelect;
 
-type Candidate = Prisma.MailOutboxGetPayload<{ select: typeof candidateSelect }>;
+type Candidate = Omit<Prisma.MailOutboxGetPayload<{ select: typeof candidateSelect }>, 'kind'> & {
+  kind: MailOutboxDispatch['kind'];
+};
 type Claimed = Candidate & { attemptNo: number; attemptAt: Date };
 type Escalation = { title: string; body: string };
 
@@ -150,8 +164,20 @@ const SMTP_CONFIG_UNAVAILABLE_REASON =
 const SMTP_UNREACHABLE_REASON =
   'Der Mailserver war nicht erreichbar (Namensauflösung, Verbindungsaufbau oder Zertifikat); die Nachricht wurde nicht übergeben.';
 
+/** Die gebundene Fassung ist (noch) nicht auslieferbar; vom Laden des Anhangs geworfen. */
+export class AnhangNichtFreigegeben extends Error {
+  constructor(readonly pruefung: 'scan_pending' | 'scan_rejected') {
+    super(`Anhang nicht freigegeben (${pruefung}).`);
+    this.name = 'AnhangNichtFreigegeben';
+  }
+}
+
 interface DefiniteFailure {
   reason: string;
+  /** Eine Wiederholung ändert nichts: sofort FAILED mit diesem Text statt der Versuchszahl. */
+  endgueltig?: string;
+  /** Kein Fehlversuch, sondern Warten: nach dieser Zeit erneut prüfen. */
+  wartenMinuten?: number;
   /** Zusatz für die Kanzlei-Benachrichtigung nach dem letzten Versuch. */
   staffHint?: string;
 }
@@ -182,6 +208,27 @@ function failureBeforeSmtpDialog(
     };
   }
   return null;
+}
+
+/** Vor jedem SMTP-Kontakt gescheitert (Payload, Secret, Anhang): eindeutig nicht versendet. */
+function failureWhilePreparing(error: unknown, row: Claimed): DefiniteFailure {
+  if (!(error instanceof AnhangNichtFreigegeben))
+    return definiteFailure(
+      'Der Versandauftrag konnte nicht vorbereitet werden (Inhalt oder Anhang nicht lesbar).',
+    );
+  if (error.pruefung === 'scan_rejected')
+    return {
+      reason: 'Die Virenprüfung hat den Anhang nicht freigegeben.',
+      endgueltig:
+        'Die Virenprüfung hat den Anhang nicht freigegeben; die Mail ist nicht versendet.',
+    };
+  if (row.scanWaitMinutes < SCAN_WAIT_HOURS * 60)
+    return {
+      reason: 'Die Virenprüfung des Anhangs ist noch nicht abgeschlossen.',
+      wartenMinuten: Math.min(Math.max(row.scanWaitMinutes, 1), SCAN_WAIT_MAX_DELAY_MINUTES),
+    };
+  const reason = `Die Virenprüfung des Anhangs war nach ${SCAN_WAIT_HOURS} Stunden nicht abgeschlossen`;
+  return { reason: `${reason}.`, endgueltig: `${reason}; die Mail ist nicht versendet.` };
 }
 
 /** Terminalstatus: Inhalt und geheime Variablen verlassen den Auftrag. */
@@ -436,7 +483,30 @@ async function persistTerminal(
   });
 }
 
-/** Eindeutig nicht versendet: Retry mit Backoff oder nach dem letzten Versuch FAILED. */
+/** Der Anhang wird noch geprüft: später erneut, der Versuch zählt nicht. */
+async function persistScanWait(
+  deps: MailOutboxDeliveryDeps,
+  row: Claimed,
+  reason: string,
+  wartenMinuten: number,
+  stats: MailOutboxStats,
+): Promise<void> {
+  const update = await deps.runAtomic(row.tenantId, (tx) =>
+    tx.mailOutbox.updateMany({
+      where: ownClaim(row),
+      data: {
+        status: 'RETRY_PENDING',
+        attemptCount: row.attemptNo - 1,
+        nextAttemptAt: new Date(row.attemptAt.getTime() + wartenMinuten * 60_000),
+        scanWaitMinutes: { increment: wartenMinuten },
+        lastError: `${reason} Der Versand wartet darauf.`,
+      },
+    }),
+  );
+  if (update.count === 1) stats.retryPending += 1;
+}
+
+/** Eindeutig nicht versendet: Retry mit Backoff, nach dem letzten Versuch oder endgültig FAILED. */
 async function persistDefiniteFailure(
   deps: MailOutboxDeliveryDeps,
   row: Claimed,
@@ -445,8 +515,15 @@ async function persistDefiniteFailure(
   stats: MailOutboxStats,
 ): Promise<void> {
   const { reason } = failure;
-  if (row.attemptNo >= MAIL_OUTBOX_MAX_ATTEMPTS) {
+  if (failure.wartenMinuten !== undefined) {
+    await persistScanWait(deps, row, reason, failure.wartenMinuten, stats);
+    return;
+  }
+  if (failure.endgueltig || row.attemptNo >= MAIL_OUTBOX_MAX_ATTEMPTS) {
     const staffHint = failure.staffHint ? ` ${failure.staffHint}` : '';
+    const ausgang =
+      failure.endgueltig ??
+      `Nach ${MAIL_OUTBOX_MAX_ATTEMPTS} eindeutig gescheiterten Versuchen wurde der automatische Versand beendet.${staffHint}`;
     const changed = await persistTerminal(deps, row, {
       status: 'FAILED',
       lastError: `${reason} Versuch ${row.attemptNo} von ${MAIL_OUTBOX_MAX_ATTEMPTS}; kein weiterer automatischer Versuch.`,
@@ -454,7 +531,7 @@ async function persistDefiniteFailure(
       accepted: attempted === undefined ? undefined : 0,
       escalation: {
         title: 'E-Mail an Mandanten fehlgeschlagen',
-        body: `${purposeLabel(row.purpose)}: Nach ${MAIL_OUTBOX_MAX_ATTEMPTS} eindeutig gescheiterten Versuchen wurde der automatische Versand beendet.${staffHint} Bitte Empfänger und Versandweg prüfen und den Mandanten gegebenenfalls direkt informieren.`,
+        body: `${purposeLabel(row.purpose)}: ${ausgang} Bitte Empfänger und Versandweg prüfen und den Mandanten gegebenenfalls direkt informieren.`,
       },
     });
     if (changed) stats.escalated += 1;
@@ -600,7 +677,9 @@ async function prepare(deps: MailOutboxDeliveryDeps, row: Claimed) {
   const secretVars = openMailOutboxSecretVars(row);
   const attachments: MailAttachment[] = [];
   for (const ref of payload.attachments ?? []) {
-    attachments.push(await deps.loadAttachment({ tenantId: row.tenantId, ref }));
+    attachments.push(
+      await deps.loadAttachment({ tenantId: row.tenantId, clientId: row.clientId, ref }),
+    );
   }
   return mailOutboxDispatch(row, payload, secretVars, attachments);
 }
@@ -614,21 +693,11 @@ async function deliver(
   try {
     dispatch = await prepare(deps, row);
   } catch (error) {
-    // Vor jedem SMTP-Kontakt gescheitert (Payload, Secret, Anhang): eindeutig
-    // nicht versendet, also wiederholbar.
     deps.log.warn(
       { outboxId: row.id, tenantId: row.tenantId, errName: (error as Error).name },
       'mail-outbox: Versandauftrag konnte nicht vorbereitet werden',
     );
-    await persistDefiniteFailure(
-      deps,
-      row,
-      definiteFailure(
-        'Der Versandauftrag konnte nicht vorbereitet werden (Inhalt oder Anhang nicht lesbar).',
-      ),
-      undefined,
-      stats,
-    );
+    await persistDefiniteFailure(deps, row, failureWhilePreparing(error, row), undefined, stats);
     return;
   }
 
@@ -723,9 +792,10 @@ export async function processMailOutbox(
   );
   if (cleared.ok) stats.resendContentCleared = cleared.value;
 
-  const candidates = await deps.db.mailOutbox.findMany({
+  const candidates = (await deps.db.mailOutbox.findMany({
     where: {
       ...scope,
+      kind: { not: 'CLIENT_STAFF' },
       status: { in: ['QUEUED', 'RETRY_PENDING'] },
       nextAttemptAt: { lte: now },
       ...withoutFailed(failedIds),
@@ -733,7 +803,7 @@ export async function processMailOutbox(
     orderBy: [{ nextAttemptAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
     take: batchSize,
     select: candidateSelect,
-  });
+  })) as Candidate[];
 
   for (const candidate of candidates) {
     // Vor dem Claim bleibt der Auftrag fällig, danach SENDING bis zur Eskalation:

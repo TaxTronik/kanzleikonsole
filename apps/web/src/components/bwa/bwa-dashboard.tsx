@@ -21,6 +21,7 @@ import {
 } from '@/server/bwa/projection';
 import { computeLiquidity } from '@/server/bwa/liquidity';
 import { istVollesJahr, juengsteZuerst, vorjahresPeriode } from '@/server/bwa/period';
+import { ListCapNote } from '@/components/list-cap-note';
 import { PlanListWithCompare, type PlanForCompare } from './plan-comparison';
 import { PlanVsProjection } from './plan-vs-projection';
 import { buildProjectionSnapshot } from './projection-snapshot';
@@ -56,6 +57,7 @@ export interface BwaPlanInput {
 export function BwaDashboard({
   periods,
   plans,
+  planCount,
   linkPrefix,
   newPlanHref,
   title = 'Auswertungen',
@@ -63,6 +65,8 @@ export function BwaDashboard({
 }: {
   periods: BwaPeriodInput[];
   plans: BwaPlanInput[];
+  /** Alle Planungen des Mandanten; `plans` ist begrenzt (server/bwa/plans.ts). */
+  planCount: number;
   /** Wohin Plan-Links zeigen — `/portal/bwa/plan` oder `/staff/clients/X/bwa/plans`. */
   linkPrefix: string;
   /** Wenn null: der „Neuen Plan anlegen"-Knopf wird ausgeblendet (z. B. Portal mit deaktivierter Planung). */
@@ -224,6 +228,7 @@ export function BwaDashboard({
               projection={projectionSnapshot}
               linkPrefix={linkPrefix}
             />
+            <ListCapNote shown={plans.length} total={planCount} vorrang="Planungen der Kanzlei" />
           </section>
 
           {yearPeriods.length > 0 && (

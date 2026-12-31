@@ -17,7 +17,7 @@ import {
 
 function mockTx() {
   const tx = {
-    $queryRaw: vi.fn(async () => []),
+    $queryRaw: vi.fn(async () => [{ gefunden: true }]),
     bwaPeriod: { findFirst: vi.fn() },
     bwaPlan: {
       create: vi.fn(),
@@ -149,9 +149,17 @@ describe('BWA plan domain service', () => {
       tx.bwaPlan.findUnique.mockResolvedValue(plan);
       tx.bwaPlan.findUniqueOrThrow.mockResolvedValue({ ...plan, status: 'FINAL' });
 
+      const amTabelle = [tx.bwaPlan.delete, tx.bwaPlanLine.deleteMany];
       if (erlaubt) {
         await lauf(tx);
         expect(record).toHaveBeenCalledOnce();
+        // Das Portal löscht über die Datenbankfunktion, die Kanzlei an der Tabelle.
+        const ueberFunktion = tx.$queryRaw.mock.calls
+          .flat()
+          .join()
+          .includes('portal_bwa_plan_delete');
+        expect(ueberFunktion).toBe(type === 'CLIENT_CONTACT');
+        expect(amTabelle.flatMap((f) => f.mock.calls)).toHaveLength(type === 'STAFF' ? 1 : 0);
         return;
       }
       await expect(lauf(tx)).rejects.toThrow('Diese Planung können Sie nur ansehen.');

@@ -2,7 +2,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { fall, formular, pruefeZugriff } from './pruefe';
-import { expect } from 'vitest';
 import { saveScheduleConfigAction } from '@/app/staff/(protected)/clients/[id]/tax-schedule/actions';
 import { completeDailyReviewAction } from '@/app/staff/(protected)/fristen/actions';
 import {
@@ -37,10 +36,12 @@ const gestoppt = (k: Kanzlei) => ({
   autoRequestSuppressedByStaff: k.personen.zustaendig,
 });
 
-/** Auch ob die Anforderung gestoppt ist, erfährt nur, wer auf den Mandanten zugreifen darf. */
-const verweigert = (antwort: unknown) => {
-  expect(antwort).toMatchObject({ ok: false, error: expect.stringMatching(/^Kein Zugriff/) });
-};
+/**
+ * Derselbe Wortlaut wie bei einem gelöschten Termin: Ob er erledigt oder die Anforderung
+ * gestoppt ist, erfährt nur, wer auf den Mandanten zugreifen darf.
+ */
+const NICHT_GEFUNDEN = /^Termin nicht gefunden\.$/;
+const NICHT_ALLE_GEFUNDEN = /^Nicht alle ausgewählten Termine wurden gefunden\./;
 
 /** Auswahl aus einem Termin des offenen und einem des vertraulichen Mandanten. */
 const gemischteAuswahl = async (k: Kanzlei) => ({
@@ -81,13 +82,11 @@ async function einreichung(k: Kanzlei) {
     clientId: k.vertraulich.id,
     createdByStaff: k.personen.zustaendig,
   };
-  const requestId = randomUUID();
-  const { id: submissionId, updatedAt } = await k.owner.formSubmission.create({
+  const { id: submissionId } = await k.owner.formSubmission.create({
     data: {
       ...gemeinsam,
       templateId,
       schemaSnapshot,
-      requestId,
       name: `Jahreswechsel ${GEHEIM}`,
       status: 'SUBMITTED',
       answers: { bestand: 'vorhanden' },
@@ -95,15 +94,18 @@ async function einreichung(k: Kanzlei) {
       submittedByContact: k.vertraulich.kontaktId,
     },
   });
-  await k.owner.request.create({
+  const { id: requestId } = await k.owner.request.create({
     data: {
       ...gemeinsam,
-      id: requestId,
       formSubmissionId: submissionId,
       title: `Jahreswechsel ${GEHEIM}`,
       description: 'Bitte ausfüllen.',
       status: 'RESPONDED',
     },
+  });
+  const { updatedAt } = await k.owner.formSubmission.update({
+    where: { id: submissionId },
+    data: { requestId },
   });
   const { tenantId, clientId } = gemeinsam;
   const { id: entryId } = await k.owner.yearEndCampaignEntry.create({
@@ -119,12 +121,13 @@ pruefeZugriff('Fristen', [
   }),
   fall(markDeadlinesDoneAction)({
     vorbereiten: gemischteAuswahl,
+    abweisung: NICHT_ALLE_GEFUNDEN,
     angaben: (_k, v) => [null, formular(v)],
   }),
   fall(markDeadlinesDoneAction)({
     variante: 'nur ein schon erledigter Termin',
     vorbereiten: (k) => termin(k, { status: 'DONE', completedAt: new Date() }),
-    abweisung: verweigert,
+    abweisung: NICHT_GEFUNDEN,
     vorGegenprobe: async (k, { id }) => {
       await k.owner.taxDeadline.update({
         where: { id },
@@ -136,7 +139,7 @@ pruefeZugriff('Fristen', [
   fall(suppressDeadlinesAction)({
     variante: 'nur ein schon gestoppter Termin',
     vorbereiten: (k) => termin(k, gestoppt(k)),
-    abweisung: verweigert,
+    abweisung: NICHT_GEFUNDEN,
     vorGegenprobe: async (k, { id }) => {
       await k.owner.taxDeadline.update({
         where: { id },
@@ -151,6 +154,7 @@ pruefeZugriff('Fristen', [
   }),
   fall(suppressDeadlinesAction)({
     vorbereiten: gemischteAuswahl,
+    abweisung: NICHT_ALLE_GEFUNDEN,
     angaben: (_k, v) => [null, formular(v)],
   }),
   fall(unsuppressAutoRequestAction)({
@@ -160,7 +164,7 @@ pruefeZugriff('Fristen', [
   fall(unsuppressAutoRequestAction)({
     variante: 'nicht gestoppter Termin',
     vorbereiten: (k) => termin(k),
-    abweisung: verweigert,
+    abweisung: NICHT_GEFUNDEN,
     vorGegenprobe: async (k, { id }) => {
       await k.owner.taxDeadline.update({ where: { id }, data: gestoppt(k) });
     },

@@ -123,6 +123,28 @@ describe('Plätze', () => {
     expect(Math.max(...ergebnisse.map((e) => e.ms))).toBeGreaterThan(7_000);
   });
 
+  it('hält einem zweiten Netz einen Platz frei, wenn das erste alle seine belegt', async () => {
+    const { url } = await starte({ host: '0.0.0.0' });
+    const fertig = new AbortController();
+    const portal = Array.from({ length: 30 }, () =>
+      fetch(`${url}/lesen/pdf-seiten`, {
+        method: 'POST',
+        body: 'schleife',
+        signal: fertig.signal,
+      }).catch(() => null),
+    );
+    // Zwei lesen, acht warten, zwanzig weist der Dienst ab.
+    await vi.waitFor(() => expect(log.warn).toHaveBeenCalledTimes(20), 10_000);
+    const kanzlei = await fetch(`${url.replace('127.0.0.1', '127.0.0.2')}/lesen/pdf-seiten`, {
+      method: 'POST',
+      body: 'umgebung',
+      signal: AbortSignal.timeout(5_000),
+    });
+    expect(await kanzlei.json()).toEqual({});
+    fertig.abort();
+    await Promise.all(portal);
+  });
+
   it('nimmt eine abgewiesene Datei erst ganz an, damit die Absage den Aufrufer erreicht', async () => {
     const { url } = await starte();
     const ziel = `${url}/lesen/pdf-seiten`;

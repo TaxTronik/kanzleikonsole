@@ -20,7 +20,7 @@ vi.mock('@/server/auth/staff', () => ({
   fibuAuditorAuth: async () => null,
 }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: async () => m.staff }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: async () => undefined }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: async () => undefined }));
 
 import ClientBillingPage from '../page';
 
@@ -30,7 +30,8 @@ dbSuite('Stunden abrechnen (PostgreSQL)', () => {
   let clientId = '';
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     const suffix = randomUUID();
     const tenantId = (
       await owner.tenant.create({ data: { slug: `stunden-${suffix}`, name: 'Kanzlei Beispiel' } })

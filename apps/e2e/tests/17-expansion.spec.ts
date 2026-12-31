@@ -1,9 +1,12 @@
 // Fachkatalog: ACCESS-TENANT-RLS-001, PAYROLL-INTAKE-001, MAIL-INBOX-001,
 // FORM-SCHEMA-SNAPSHOT-001, MANDATE-STRUCTURE-001, CLIENT-ASSISTANCE-001,
-// WORKFLOW-DEPENDENCY-001.
+// WORKFLOW-DEPENDENCY-001, ACCESS-CLIENT-MODE-001.
 import { test, expect } from '@playwright/test';
+import { portalUrl } from './helpers/adressen';
 import { loginAsAdmin } from './helpers/auth';
 import { chooseClient } from './helpers/client-combobox';
+import { BOOKER_EMAIL, loginAs, snapshot } from './helpers/fibu';
+import { psql } from './helpers/postgres';
 
 test.describe('isolated opt-in expansion browser integration', () => {
   test.setTimeout(180_000);
@@ -15,12 +18,12 @@ test.describe('isolated opt-in expansion browser integration', () => {
     for (const path of [
       `/api/staff/mailbox/attachments/${id}`,
       `/api/staff/payroll/${id}/attachments/${id}`,
-      `/api/portal/payroll/${id}/attachments/${id}`,
+      portalUrl(`/api/portal/payroll/${id}/attachments/${id}`),
     ]) {
       const response = await request.get(path, { maxRedirects: 0 });
       expect([401, 403]).toContain(response.status());
     }
-    await page.goto('/payroll/employee');
+    await page.goto(portalUrl('/payroll/employee'));
     await expect(page.getByRole('heading').first()).toBeVisible();
     await expect(page.getByText('Mustermann GmbH', { exact: true })).toHaveCount(0);
   });
@@ -81,10 +84,10 @@ test.describe('isolated opt-in expansion browser integration', () => {
     expect(link).toContain('#invite=');
     // Der Link nennt die öffentliche Adresse mit https; der Prüfserver spricht nur http.
     const { pathname, hash } = new URL(link!);
-    const guest = await browser.newContext({ baseURL: new URL(page.url()).origin });
+    const guest = await browser.newContext();
     try {
       const personal = await guest.newPage();
-      await personal.goto(pathname + hash);
+      await personal.goto(portalUrl(pathname + hash));
       await personal.getByRole('button', { name: 'Persönlichen Vorgang öffnen' }).click();
       await expect(personal.getByLabel('Vorname', { exact: false })).toBeVisible();
       await expect.poll(() => new URL(personal.url()).hash.length).toBe(0);
@@ -136,7 +139,8 @@ test.describe('isolated opt-in expansion browser integration', () => {
   });
   test('dependencies require explicit matching years before they can be connected', async ({
     page,
-  }) => {
+    browser,
+  }, testInfo) => {
     await loginAsAdmin(page);
     await page.goto('/staff/mandate-expansion/dependencies');
     await page.getByRole('combobox', { name: 'Vorleistung', exact: true }).selectOption({
@@ -178,5 +182,34 @@ test.describe('isolated opt-in expansion browser integration', () => {
     });
     await expect(target.getByText('Wartet auf Vorleistungen', { exact: true })).toBeVisible();
     await expect(target.getByText('Bereit zur Fertigstellung', { exact: true })).toHaveCount(0);
+
+    // Wer den abhängigen Schritt nicht öffnen darf, sieht die Verbindung nicht. Die Meldung beim
+    // Ändern des Jahres verweist an die Leitung und nennt keinen Namen.
+    const vertraulich = (wert: boolean) =>
+      psql(`UPDATE client SET vertraulich = ${wert} WHERE name = 'Abhängigkeit Ziel';`);
+    vertraulich(true);
+    try {
+      const employee = await loginAs(browser, BOOKER_EMAIL);
+      await employee.goto('/staff/mandate-expansion/dependencies');
+      await expect(
+        employee.getByText('Kein Schritt, den Sie öffnen dürfen, hängt von einer Vorleistung ab.'),
+      ).toBeVisible();
+      await expect(employee.getByText('Abhängigkeit Ziel')).toHaveCount(0);
+      await employee.getByText('Veranlagungsjahre bestätigen', { exact: true }).click();
+      const year = employee
+        .locator('form')
+        .filter({ hasText: 'Abhängigkeit Quelle · Veranlagung Quelle' })
+        .filter({ has: employee.getByRole('button', { name: 'Jahr bestätigen', exact: true }) });
+      await year.locator('input[name="year"]').fill('2027');
+      await year.getByRole('button', { name: 'Jahr bestätigen', exact: true }).click();
+      await expect(year.getByRole('alert')).toContainText(
+        'Mindestens eine führt zu einem Schritt eines Mandanten, den Sie nicht öffnen dürfen. Partner oder Admin können sie sehen und entfernen',
+      );
+      await expect(employee.getByText('Abhängigkeit Ziel')).toHaveCount(0);
+      await snapshot(employee, testInfo, 'jahr-gesperrter-schritt');
+      await employee.context().close();
+    } finally {
+      vertraulich(false);
+    }
   });
 });

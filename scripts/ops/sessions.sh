@@ -6,9 +6,9 @@
 # Hilfsfunktionen (die, info, require_cmd).
 #
 # ./taxtronik revoke-all-sessions setzt den globalen Widerrufsstichtag
-# `revoke:all` auf die Redis-Serverzeit. Danach sind alle bis dahin
-# ausgestellten Mitarbeiter- und Portalsitzungen ungültig; neue Anmeldungen
-# funktionieren sofort.
+# `revoke:all` auf die Redis-Serverzeit und löscht die Portalsitzungen in der
+# Datenbank. Danach sind alle bis dahin ausgestellten Mitarbeiter- und
+# Portalsitzungen ungültig; neue Anmeldungen funktionieren sofort.
 #
 # Pflicht nach jedem Zurückspielen von `redis_data` und nach einem
 # Redis-Failover: Ein älterer Redis-Stand enthält spätere Abmeldungen und
@@ -66,5 +66,8 @@ LUA
     die "Globaler Sitzungswiderruf konnte nicht nachgelesen werden."
   [[ "$cutoff" =~ ^[1-9][0-9]{12,15}$ && "$ttl" =~ ^[0-9]+$ && "$ttl" -gt 86400 ]] ||
     die "Globaler Sitzungswiderruf nicht belastbar gespeichert (Wert: $cutoff, TTL: $ttl)."
-  info "Alle bis $cutoff ms (Redis-Uhr) ausgestellten Sitzungen sind widerrufen; Stichtag gilt noch ${ttl} s."
+  docker exec taxtronik-postgres psql -X -q -U taxtronik -d taxtronik -v ON_ERROR_STOP=1 \
+    -c 'DELETE FROM public.portal_session' ||
+    die "Portalsitzungen wurden nicht beendet; die Kanzleisitzungen sind bis $cutoff ms widerrufen."
+  info "Alle bis $cutoff ms (Redis-Uhr) ausgestellten Kanzleisitzungen sind widerrufen (Stichtag gilt noch ${ttl} s), alle Portalsitzungen beendet."
 }

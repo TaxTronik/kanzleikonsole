@@ -1,6 +1,7 @@
 // Fachkatalog: YEAR-END-CAMPAIGN-001
 // P-19: Rollout lädt Freischaltung und vorhandene Zuordnungen vorab und legt
-// Submissions, Requests und Einträge mit je einem createMany an; der
+// Submissions, Requests und Einträge mit je einem createMany an, die Submissions
+// nennen ihre Anforderung danach in einer gemeinsamen Anweisung; der
 // Fortschritt der noch leeren Antworten wird gleich mitgespeichert.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TxClient } from '@taxtronik/db';
@@ -67,6 +68,7 @@ function makeTx(opts: { eligible?: string[]; assigned?: string[] } = {}) {
     request: {
       createMany: vi.fn(async ({ data }: { data: unknown[] }) => ({ count: data.length })),
     },
+    $executeRaw: vi.fn(async (_sql: TemplateStringsArray, ids: string[]) => ids.length),
   };
 }
 
@@ -121,7 +123,6 @@ describe('rolloutCampaignTx', () => {
         schemaSnapshot: CAMPAIGN.schemaSnapshot,
         name: 'Jahreswechsel 2026',
         createdByStaff: 'staff-1',
-        requestId: request.id,
         // 0 von 2 Eingabefeldern (INFO_TEXT zählt nicht), 0 von 1 Pflichtfeld.
         answerProgressAt: expect.any(Date),
         answerProgressFilled: 0,
@@ -150,7 +151,8 @@ describe('rolloutCampaignTx', () => {
     });
     expect(new Set(submissions.map((s) => s.id)).size).toBe(2);
     expect(tx.formSubmission.createMany).toHaveBeenCalledBefore(tx.request.createMany);
-    expect(tx.request.createMany).toHaveBeenCalledBefore(tx.yearEndCampaignEntry.createMany);
+    expect(tx.request.createMany).toHaveBeenCalledBefore(tx.$executeRaw);
+    expect(tx.$executeRaw.mock.calls.map(([, ids]) => ids)).toEqual([requests.map((r) => r.id)]);
   });
 
   it('braucht unabhängig von der Auswahlgröße gleich viele Statements', async () => {
@@ -165,8 +167,9 @@ describe('rolloutCampaignTx', () => {
       tx.formSubmission.createMany,
       tx.request.createMany,
       tx.yearEndCampaignEntry.createMany,
+      tx.$executeRaw,
     ].reduce((sum, fn) => sum + fn.mock.calls.length, 0);
-    expect(statements).toBe(5);
+    expect(statements).toBe(6);
     expect(rows(tx.yearEndCampaignEntry.createMany)).toHaveLength(ids.length);
   });
 

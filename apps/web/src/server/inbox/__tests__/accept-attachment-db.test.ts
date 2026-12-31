@@ -1,17 +1,22 @@
 // Fachkatalog: DOC-UPLOAD-JOURNAL-001
 // Fachkatalog: PORTAL-INBOX-SUBMISSION-001
+// Fachkatalog: DOC-PORTAL-SHARING-001
 // Übernahme einer Portal-Anlage nach einem Abbruch, durchgehend gegen echtes
-// PostgreSQL als taxtronik_app: Hochladen und Absenden im Kontakt-Kontext,
+// PostgreSQL als taxtronik_app und taxtronik_portal: Hochladen und Absenden im Kontakt-Kontext,
 // Übernehmen über die echte Kanzlei-Action. Ersetzt werden Session, Next-Cache,
 // Logger und der Object Store.
 //
 // Zuvor stand nach dem Neuladen wieder der Dateiname als Titel da und der Typ
 // war leer; damit scheiterte jede Fortsetzung mit „kann sicher fortgesetzt
 // werden“, ohne den Grund zu nennen.
+import { imPortalprozess } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
+import { NextRequest } from 'next/server';
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import type { PortalSession } from '@/server/auth/portal';
 import { createInboxDbFixture, staffSessionOf, type InboxDbFixture } from './inbox-db-fixture';
+import { schliesseUploadsAb } from '@/server/documents/__tests__/upload-abschluss';
 import { memoryStorage } from './inbox-memory-storage';
 
 const h = vi.hoisted(() => ({ session: null as unknown }));
@@ -24,11 +29,13 @@ vi.mock('@taxtronik/storage', async (importOriginal) => ({
   ...(await import('./inbox-memory-storage')),
 }));
 
-import { prisma, prismaOwner as owner, withTenantContext } from '@taxtronik/db';
+import { prisma, withTenantContext } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import {
   acceptInboxAttachmentAction,
   rejectInboxAttachmentAction,
 } from '@/app/staff/(protected)/inbox/actions';
+import { portalInboxAttachmentDownloadResponse } from '../attachment-delivery';
 import { createPortalInboxThreadTx, createPortalInboxUploadBatchTx } from '../portal-mutations';
 import { getPortalInboxThreadTx, getStaffInboxThreadTx } from '../queries';
 import { stageInboxAttachment } from '../staging-upload';
@@ -76,25 +83,35 @@ dbSuite('Mandantenpost: unterbrochene Übernahme', () => {
     actorType: 'CLIENT_CONTACT' as const,
   });
 
-  async function submittedAttachment(): Promise<{ threadId: string; attachmentId: string }> {
-    const { id: batchId } = await withTenantContext(contactCtx(), (tx) =>
-      createPortalInboxUploadBatchTx(tx, contact(), { purpose: 'NEW_THREAD' }),
+  /** Gesendete Anlage; ohne Angabe hat der Worker sie schon geprüft. */
+  async function submittedAttachment(
+    geprueft = true,
+  ): Promise<{ threadId: string; attachmentId: string }> {
+    const { id: batchId } = await imPortalprozess(() =>
+      withTenantContext(contactCtx(), (tx) =>
+        createPortalInboxUploadBatchTx(tx, contact(), { purpose: 'NEW_THREAD' }),
+      ),
     );
-    const { attachmentId } = await stageInboxAttachment({
-      actor: { context: contactCtx(), ...contact() },
-      batchId,
-      fileData: Buffer.from(`%PDF-1.7 ${randomUUID()}`),
-      originalName: 'scan_0815.pdf',
-    });
-    const { threadId } = await withTenantContext(contactCtx(), (tx) =>
-      createPortalInboxThreadTx(tx, contact(), {
-        subject: 'Unterlagen',
-        topic: 'DOCUMENTS',
-        body: 'Anbei die Unterlagen.',
-        clientMutationId: randomUUID(),
+    const { attachmentId } = await imPortalprozess(() =>
+      stageInboxAttachment({
+        actor: { context: contactCtx(), ...contact() },
         batchId,
+        fileData: Buffer.from(`%PDF-1.7 ${randomUUID()}`),
+        originalName: 'scan_0815.pdf',
       }),
     );
+    const { threadId } = await imPortalprozess(() =>
+      withTenantContext(contactCtx(), (tx) =>
+        createPortalInboxThreadTx(tx, contact(), {
+          subject: 'Unterlagen',
+          topic: 'DOCUMENTS',
+          body: 'Anbei die Unterlagen.',
+          clientMutationId: randomUUID(),
+          batchId,
+        }),
+      ),
+    );
+    if (geprueft) await schliesseUploadsAb(owner, f.tenantId, { speicher: memoryStorage });
     return { threadId, attachmentId };
   }
 
@@ -109,6 +126,49 @@ dbSuite('Mandantenpost: unterbrochene Übernahme', () => {
     );
     return detail!.messages[0]!.attachments[0]!;
   }
+
+  it('übernimmt keine Anlage, die der Worker noch nicht geprüft hat', async () => {
+    const { threadId, attachmentId } = await submittedAttachment(false);
+    expect(await reloaded(threadId)).toMatchObject({ scanStatus: 'PENDING' });
+    expect(await accept(attachmentId, 'Kontoauszug April', types.statement)).toMatchObject({
+      ok: false,
+    });
+    expect(
+      await owner.portalInboxAttachment.findUniqueOrThrow({
+        where: { id: attachmentId },
+        select: { decision: true, acceptedDocumentId: true },
+      }),
+    ).toEqual({ decision: 'PENDING_REVIEW', acceptedDocumentId: null });
+  });
+
+  // Die Seite liest sichtbare Anlagen und Quittungen nacheinander. Wurde die Prüfung dazwischen
+  // fertig, fehlte die Anlage in beiden Listen, und ohne Prüfstand lud die Seite auch nicht nach.
+  it('zeigt dem Kontakt eine Anlage, deren Prüfung während des Ladens fertig wird', async () => {
+    const { threadId, attachmentId } = await submittedAttachment(false);
+    const detail = await imPortalprozess(() =>
+      withTenantContext(contactCtx(), (tx) => {
+        const waehrenddessen = new Proxy(tx, {
+          get: (ziel, name) =>
+            name !== '$queryRaw'
+              ? Reflect.get(ziel, name)
+              : async (...abfrage: Parameters<typeof tx.$queryRaw>) => {
+                  if (String(abfrage[0]).includes('portal_inbox_attachment_receipts')) {
+                    await schliesseUploadsAb(owner, f.tenantId, { speicher: memoryStorage });
+                  }
+                  return ziel.$queryRaw(...abfrage);
+                },
+        });
+        return getPortalInboxThreadTx(waehrenddessen, contact(), threadId);
+      }),
+    );
+    expect(detail!.messages[0]!.attachments).toMatchObject([
+      {
+        id: attachmentId,
+        scanStatus: 'CLEAN',
+        downloadHref: `/api/portal/inbox/attachments/${attachmentId}`,
+      },
+    ]);
+  });
 
   it('nennt nach dem Neuladen die begonnene Zuordnung und setzt genau sie fort', async () => {
     const { threadId, attachmentId } = await submittedAttachment();
@@ -132,8 +192,8 @@ dbSuite('Mandantenpost: unterbrochene Übernahme', () => {
       },
     });
     // Interne Zuordnung: Der Mandant sieht den begonnenen Titel nicht.
-    const portal = await withTenantContext(contactCtx(), (tx) =>
-      getPortalInboxThreadTx(tx, contact(), threadId),
+    const portal = await imPortalprozess(() =>
+      withTenantContext(contactCtx(), (tx) => getPortalInboxThreadTx(tx, contact(), threadId)),
     );
     expect(JSON.stringify(portal!.messages[0]!.attachments)).not.toContain('Kontoauszug');
 
@@ -172,6 +232,35 @@ dbSuite('Mandantenpost: unterbrochene Übernahme', () => {
       select: { id: true },
     });
     expect(await accept(attachmentId, `Beleg ${tier}`, id)).toMatchObject({ ok: true });
+  });
+
+  // Nimmt die Kanzlei die Freigabe zurück, weist der Abruf die Anlage ab. Die Seite bot
+  // den Link weiter an und führte auf „nicht gefunden“.
+  it('bietet eine übernommene Anlage nur an, solange das Dokument freigegeben ist', async () => {
+    const { threadId, attachmentId } = await submittedAttachment();
+    const accepted = await accept(attachmentId, 'Kontoauszug August', types.statement);
+    const { documentId } = accepted as { documentId: string };
+    const link = async () =>
+      (await withTenantContext(contactCtx(), (tx) =>
+        getPortalInboxThreadTx(tx, contact(), threadId),
+      ))!.messages[0]!.attachments[0]!.downloadHref;
+    const status = async () =>
+      (
+        await portalInboxAttachmentDownloadResponse(
+          new NextRequest('https://portal.example.test/api/portal/inbox/attachments/x'),
+          { user: contact() } as unknown as PortalSession,
+          attachmentId,
+        )
+      ).status;
+    expect(await link()).toBe(`/api/portal/inbox/attachments/${attachmentId}`);
+    expect(await status()).toBe(200);
+
+    await owner.document.update({
+      where: { id: documentId },
+      data: { sharedWithClientAt: null, sharedByStaff: null },
+    });
+    expect(await link()).toBeNull();
+    expect(await status()).toBe(404);
   });
 
   it('verspricht keine Fortsetzung, wenn noch nichts begonnen wurde', async () => {

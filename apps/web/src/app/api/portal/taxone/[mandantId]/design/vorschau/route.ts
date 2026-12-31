@@ -8,8 +8,9 @@
 // =============================================================================
 
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
+import { mitDateiCsp } from '@/lib/datei-csp';
 import { lesbarerFehler } from '@/server/fibu/fehlerseite';
-import { fibuPortalRoute, fibuRouteDatei, type FibuPortalRoute } from '@/server/fibu/route';
+import { fibuPortalRoute, type FibuPortalRoute, fibuRouteDatei } from '@/server/fibu/portal-route';
 import { fibuDateiAntwort, leselimitAntwort } from '@/server/fibu/taxone/dateien';
 
 export async function GET(
@@ -18,7 +19,9 @@ export async function GET(
 ) {
   const { mandantId } = await params;
   const route = await fibuPortalRoute(mandantId);
-  return lesbarerFehler(request, route.ok ? await beispielrechnung(route) : route.antwort);
+  return mitDateiCsp(
+    await lesbarerFehler(request, route.ok ? await beispielrechnung(route) : route.antwort),
+  );
 }
 
 async function beispielrechnung(route: FibuPortalRoute): Promise<Response> {

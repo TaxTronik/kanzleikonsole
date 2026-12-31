@@ -31,12 +31,14 @@ code_refs:
   - apps/web/src/server/invoicing/time-billing.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/billing/actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/billing/page.tsx
+  - packages/db/prisma/migrations/20261231410000_zeiteintrag_rechnung_gleicher_mandant/migration.sql
 test_refs:
   - apps/web/src/server/invoicing/__tests__/time-billing.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/billing/__tests__/actions.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/billing/__tests__/page-db.test.tsx
   - apps/web/src/server/invoicing/__tests__/create-draft.test.ts
   - packages/db/src/__tests__/invoice-festschreibung.test.ts
+  - packages/db/src/__tests__/migrationsabbrueche.test.ts
 feature_refs:
   - docs/development/module/fakturierung.md
   - docs/anwenderdoku/rechnungen.md
@@ -131,6 +133,12 @@ transaktionsabbrechenden Fachfehler.
 Vor Speicherung des Leistungszeitraums bildet `berlinCalendarDate` die
 Zeitpunkte auf die UTC-Mitternachtskodierung des tatsächlichen Berlin-Tags ab.
 
+Dass Zeiteintrag und Rechnung zu demselben Mandanten gehören, hält auch die Datenbank fest: Der
+Fremdschlüssel umfasst Kanzlei und Mandant, und ein Eintrag ohne Mandant (interne Zeit) kann keine
+Rechnung nennen. Wird ein Entwurf gelöscht, verliert der Eintrag nur die Rechnung. Findet das
+Update eine falsche Zuordnung im Bestand, bricht es ab und ändert nichts; das Vorgehen steht im
+Betriebshandbuch (`docs/operations/day-2-operations.md`, Abschnitt „Abgebrochene Migration“).
+
 Alle Einträge einer Rechnung werden mit dem Stundensatz abgerechnet, der im
 Formular steht. Ein eigener Satz je Zeiteintrag war als Spalte und Lesezweig
 angelegt, konnte aber nie erfasst werden; der Lesezweig ist entfallen. Die Spalte
@@ -166,7 +174,10 @@ abgebrochen, aber nicht automatisch fachlich zusammengeführt.
 Die Unit-Tests prüfen Positionsarithmetik, Sammel- und Detailstrategie, den
 bedingten Claim und den Verlust einer Teilmenge. Der DB-Integrationstest lässt
 zwei Rechnungen denselben freien Eintrag parallel beanspruchen und erwartet
-genau einen Gewinner. Die Billing-Action behandelt einen unvollständigen Claim
+genau einen Gewinner. Er belegt auch, dass die Datenbank die Rechnung eines anderen Mandanten und
+eine Rechnung an interner Zeit abweist, und dass ein gelöschter Entwurf den Mandanten des Eintrags
+stehen lässt. `migrationsabbrueche.test.ts` führt Suche und Abhilfe des Betriebshandbuchs an einer
+falschen Zuordnung aus. Die Billing-Action behandelt einen unvollständigen Claim
 als Rollback-Auslöser.
 Der direkte Billing-Action-Test prüft den gespeicherten Leistungszeitraum bis
 zur CII-Ausgabe anhand unabhängiger Erwartungstage für Sommer-/Winternacht,

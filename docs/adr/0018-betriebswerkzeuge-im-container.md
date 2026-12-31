@@ -27,7 +27,7 @@ Außerdem mussten Datenbank, Object-Store und ClamAV dafür Ports auf dem Host �
    Pflichtsicherung vor dem Update läuft mit dem installierten Image. Ein Rollback auf
    einen Stand ohne Werkzeuge prüft mit der Fassung, von der er ausgeht.
 5. Für den Betreiber: `./taxtronik werkzeug verify-chain | verify-deploy |
-restore-selftest | secret-box-rewrap`. Backup, Restore und Passwort-Reset behalten
+restore-selftest | secret-box-rewrap | interne-ablage-zurueck`. Backup, Restore und Passwort-Reset behalten
    ihre Kommandos.
 
 ## Konsequenzen

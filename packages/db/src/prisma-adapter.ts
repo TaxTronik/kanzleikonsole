@@ -64,14 +64,48 @@ function serializeTxQueryable<T extends object>(tx: T): T {
   }) as T;
 }
 
+// =============================================================================
+// Lesen im Portal (ACCESS-TENANT-RLS-001, ADR 0027)
+//
+// taxtronik_portal liest über die Sichten im Schema `portal`; an den Tabellen in `public`
+// hat die Rolle nur Schreibrechte und Kennungen. Der Suchpfad führt unbenannte Namen zuerst
+// dorthin. Prisma schreibt `"public"` vor jede Tabelle; bei Abfragen entfällt es hier.
+// Schreibbefehle bleiben an der Tabelle.
+// =============================================================================
+const PORTAL_ROLE = 'taxtronik_portal';
+
+/** Verbindungsoption, mit der die Rolle ihre Sichten findet. */
+export const PORTAL_SEARCH_PATH = '-c search_path=portal,public';
+
+const isPortalRole = (connectionString: string): boolean =>
+  URL.canParse(connectionString) && new URL(connectionString).username === PORTAL_ROLE;
+
+function readThroughViews(query: { sql: string }): { sql: string } {
+  return query.sql.startsWith('SELECT ')
+    ? { ...query, sql: query.sql.replaceAll('"public".', '') }
+    : query;
+}
+
+function portalQueryable<T extends object>(queryable: T): T {
+  return new Proxy(queryable, {
+    get(target, prop, recv) {
+      const val = Reflect.get(target, prop, recv);
+      if (prop === 'queryRaw' && typeof val === 'function') {
+        return (query: { sql: string }) => (val as AnyFn).call(target, readThroughViews(query));
+      }
+      return typeof val === 'function' ? (val as AnyFn).bind(target) : val;
+    },
+  }) as T;
+}
+
 /** Wrappt `startTransaction`, sodass das zurückgegebene Queryable serialisiert. */
-function wrapAdapter<T extends object>(adapter: T): T {
-  return new Proxy(adapter, {
+function wrapAdapter<T extends object>(adapter: T, queryable: <Q extends object>(q: Q) => Q): T {
+  return new Proxy(queryable(adapter), {
     get(target, prop, recv) {
       const val = Reflect.get(target, prop, recv);
       if (prop === 'startTransaction' && typeof val === 'function') {
         return async (...args: unknown[]): Promise<object> =>
-          serializeTxQueryable((await (val as AnyFn).apply(target, args)) as object);
+          serializeTxQueryable(queryable((await (val as AnyFn).apply(target, args)) as object));
       }
       return typeof val === 'function' ? (val as AnyFn).bind(target) : val;
     },
@@ -79,13 +113,16 @@ function wrapAdapter<T extends object>(adapter: T): T {
 }
 
 /** Wrappt die Adapter-Factory, sodass `connect()` einen gewrappten Adapter liefert. */
-function serializeAdapterFactory<T extends object>(factory: T): T {
+function wrapAdapterFactory<T extends object>(
+  factory: T,
+  queryable: <Q extends object>(q: Q) => Q,
+): T {
   return new Proxy(factory, {
     get(target, prop, recv) {
       const val = Reflect.get(target, prop, recv);
       if (prop === 'connect' && typeof val === 'function') {
         return async (...args: unknown[]): Promise<object> =>
-          wrapAdapter((await (val as AnyFn).apply(target, args)) as object);
+          wrapAdapter((await (val as AnyFn).apply(target, args)) as object, queryable);
       }
       return typeof val === 'function' ? (val as AnyFn).bind(target) : val;
     },
@@ -156,7 +193,8 @@ export interface PostgresSessionLimits {
  * spätestens 5 s später auch in der Datenbank. Sie gelten auch für die
  * Worker-Jobs, die seit S-01 über die App-Rolle laufen (withSystemContext).
  * Owner-, Migrations- und lange Worker-Verbindungen des Owner-Clients bleiben
- * ohne Limit.
+ * ohne Limit. Für das Portal gelten die engeren Vorgaben seiner Rolle
+ * (CANONICAL_ROLE_SETTINGS in restore-security.ts).
  */
 export const APP_SESSION_LIMITS = {
   statementTimeoutMs: 20_000,
@@ -165,13 +203,16 @@ export const APP_SESSION_LIMITS = {
 
 export function createPostgresAdapter(
   connectionString: string,
-  limits: PostgresSessionLimits = {},
+  sessionLimits: PostgresSessionLimits = {},
   poolRole?: PostgresPoolRole,
 ): PrismaPg {
   const max = resolvePoolMax(poolRole);
-  return serializeAdapterFactory(
+  const portal = isPortalRole(connectionString);
+  const limits = portal ? {} : sessionLimits;
+  return wrapAdapterFactory(
     new PrismaPg({
       connectionString,
+      ...(portal ? { options: PORTAL_SEARCH_PATH } : {}),
       ...(max !== undefined ? { max } : {}),
       ...(limits.statementTimeoutMs !== undefined
         ? { statement_timeout: limits.statementTimeoutMs }
@@ -180,5 +221,6 @@ export function createPostgresAdapter(
         ? { idle_in_transaction_session_timeout: limits.idleInTransactionSessionTimeoutMs }
         : {}),
     }),
+    portal ? portalQueryable : (queryable) => queryable,
   );
 }

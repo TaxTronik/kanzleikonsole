@@ -11,7 +11,7 @@ import type { ReactNode } from 'react';
 import { Users, Inbox, FileText, Phone, IdCard, Workflow } from 'lucide-react';
 import { parseRequestListFilters, requestListWhere } from '@/server/requests/list-filters';
 import { pendingMasterChangesWhere } from '@/server/clients/pending-master-changes';
-import { clientAccessFilter, optionalClientAccessFilter } from '@/server/auth/client-access-filter';
+import { optionalClientAccessFilter, withClientAccess } from '@/server/auth/client-access-filter';
 import { visibleDocumentCountTx } from '@/server/dashboard/document-count';
 import type { WidgetType } from '@/server/dashboard/widgets';
 import { kpi, type RenderCtx } from './widgets/_shared';
@@ -111,7 +111,7 @@ export async function renderWidget(type: WidgetType, ctx: RenderCtx): Promise<Re
     case 'kpi_open_workflows':
       return kpi(ctx, Workflow, 'Laufende Workflows', '/staff/workflows', (t) =>
         t.workflowInstance.count({
-          where: { status: 'ACTIVE', ...clientAccessFilter(ctx.clientAccess) },
+          where: withClientAccess({ status: 'ACTIVE' as const }, ctx.clientAccess),
         }),
       );
     default:

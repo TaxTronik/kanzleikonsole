@@ -7,23 +7,18 @@
 // Antwortänderungen ohne Neuberechnung, und der Backfill der Migration
 // entspricht formAnswerProgress.
 // Opt-in (DB_TESTS=1) wie die übrigen Web-DB-Tests.
+import { portalmodul } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
-import type { TenantContext, TxClient } from '@taxtronik/db';
 import type { StaffSession } from '@/server/auth/staff';
 
 const fx = vi.hoisted(() => ({
   session: null as StaffSession | null,
   portalSession: null as unknown,
-  run: async (
-    _ctx: TenantContext,
-    _run: (tx: TxClient) => unknown,
-    _options?: object,
-  ): Promise<unknown> => undefined,
 }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => fx.session }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => fx.portalSession }));
@@ -32,20 +27,15 @@ vi.mock('@/server/rate-limit', () => ({
   checkPortalWriteLimit: async () => ({ ok: true }),
 }));
 vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: async () => undefined }));
-vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: {} }));
-vi.mock('@taxtronik/db', () => ({
-  withTenantContext: (ctx: TenantContext, run: (tx: TxClient) => unknown, options?: object) =>
-    fx.run(ctx, run, options),
-}));
-vi.mock('@taxtronik/db/tenant-context', () => ({
-  withTenantContext: (ctx: TenantContext, run: (tx: TxClient) => unknown, options?: object) =>
-    fx.run(ctx, run, options),
-}));
+vi.mock('@taxtronik/db/owner-client', () => ({ prismaOwner: {} }));
+// Der Mandant speichert im Portalprozess, mit der Datenbankrolle des Portals.
+vi.mock('@/app/portal/(protected)/forms/[id]/actions', (laden) => portalmodul(laden));
 // Die Audit-Kette ist nicht Gegenstand dieses Tests; ohne Audit-Zeilen lässt
 // sich der synthetische Tenant am Ende vollständig entfernen.
 vi.mock('@/server/container', () => ({ evidenceService: { record: async () => undefined } }));
 vi.mock('next/cache', () => ({ revalidatePath: () => undefined }));
 
+import { withTenantContext } from '@taxtronik/db';
 import {
   returnCampaignSubmissionAction,
   rolloutCampaignAction,
@@ -113,9 +103,6 @@ dbSuite('YEAR-END-CAMPAIGN-001 gegen PostgreSQL (P-19)', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
   });
-  const app = new PrismaClient({
-    adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_APP_URL)),
-  });
   let tenantId = '';
   let staffId = '';
   let templateId = '';
@@ -154,6 +141,11 @@ dbSuite('YEAR-END-CAMPAIGN-001 gegen PostgreSQL (P-19)', () => {
   function loadSubmission(id: string) {
     return owner.formSubmission.findUniqueOrThrow({ where: { id } });
   }
+
+  const loadOverview = (campaignId: string, entryPage: number) =>
+    withTenantContext({ tenantId, actorId: staffId, actorType: 'STAFF' }, (tx) =>
+      loadYearEndOverviewTx(tx, fx.session!, { page: 1, campaignId, entryPage }),
+    );
 
   function rollout(campaignId: string, ids: string[]) {
     const data = new FormData();
@@ -227,22 +219,13 @@ dbSuite('YEAR-END-CAMPAIGN-001 gegen PostgreSQL (P-19)', () => {
       user: { tenantId, staffId, roles: ['ADMIN'], permissions: [] },
     } as unknown as StaffSession;
     fx.portalSession = { user: { tenantId, contactId, clientId: clientIds[1]! } };
-    // Akteur aus dem Kontext: Staff-Actions als STAFF, Portal-Actions als CLIENT_CONTACT.
-    fx.run = async (ctx, run, options) =>
-      app.$transaction(
-        async (tx) => {
-          await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${tenantId},true), set_config('app.current_actor_id',${ctx.actorId ?? ''},true), set_config('app.current_actor_type',${ctx.actorType},true)`;
-          return run(tx);
-        },
-        { timeout: 15_000, maxWait: 5_000, ...options },
-      );
   }, 120_000);
 
   afterAll(async () => {
     try {
       if (tenantId) await owner.tenant.delete({ where: { id: tenantId } });
     } finally {
-      await Promise.all([owner.$disconnect(), app.$disconnect()]);
+      await owner.$disconnect();
     }
   });
 
@@ -314,7 +297,7 @@ dbSuite('YEAR-END-CAMPAIGN-001 gegen PostgreSQL (P-19)', () => {
             create: {
               versionNo: 1,
               storageBucket: 'general',
-              storageKey: `tenants/${tenantId}/${randomUUID()}`,
+              storageKey: `tenants/${tenantId}/none/${randomUUID()}`,
               storageVersionId,
               sha256,
               sizeBytes: 10n,
@@ -387,16 +370,7 @@ dbSuite('YEAR-END-CAMPAIGN-001 gegen PostgreSQL (P-19)', () => {
     await setSubmission(6, { status: 'SUBMITTED', submittedAt });
     await setRequest(6, 'CANCELLED');
 
-    const overview = await fx.run(
-      { tenantId, actorId: staffId, actorType: 'STAFF' },
-      (tx) =>
-        loadYearEndOverviewTx(tx, fx.session!, {
-          page: 1,
-          campaignId: campaign.id,
-          entryPage: 2,
-        }) as Promise<unknown>,
-    );
-    const data = overview as Awaited<ReturnType<typeof loadYearEndOverviewTx>>;
+    const data = await loadOverview(campaign.id, 2);
 
     const all = await owner.yearEndCampaignEntry.findMany({
       where: { campaignId: campaign.id },
@@ -453,17 +427,27 @@ dbSuite('YEAR-END-CAMPAIGN-001 gegen PostgreSQL (P-19)', () => {
     }
 
     // Die Übersicht liest den gespeicherten Wert.
-    const overview = (await fx.run(
-      { tenantId, actorId: staffId, actorType: 'STAFF' },
-      (tx) =>
-        loadYearEndOverviewTx(tx, fx.session!, {
-          page: 1,
-          campaignId: campaign.id,
-          entryPage: 1,
-        }) as Promise<unknown>,
-    )) as Awaited<ReturnType<typeof loadYearEndOverviewTx>>;
+    const overview = await loadOverview(campaign.id, 1);
     const row = await loadSubmission(submissionId);
     expect(overview.progress.get(submissionId)).toEqual(storedAnswerProgress(row));
+  });
+
+  it('liest im Portal die Module der Kanzlei und weist ein abgeschaltetes Formularmodul ab', async () => {
+    const { submissionId } = await rolledOutSubmission(PROGRESS_SNAPSHOT, clientIds[1]!);
+    const speichern = () => saveSubmissionDraftAction({ submissionId, answers: { a: 'Mara' } });
+    const setzeFormulare = (forms: boolean) =>
+      owner.tenantSetting.update({
+        where: { tenantId_key: { tenantId, key: 'modules' } },
+        data: { value: { yearEndCampaigns: true, forms } },
+      });
+    await setzeFormulare(false);
+    try {
+      expect(await speichern()).toEqual({ ok: false, error: 'Modul forms ist deaktiviert.' });
+      expect((await loadSubmission(submissionId)).status).toBe('PENDING');
+    } finally {
+      await setzeFormulare(true);
+    }
+    expect(await speichern()).toMatchObject({ ok: true });
   });
 
   it('verwirft gespeicherten Fortschritt, wenn ein Schreibpfad Antworten ohne Neuberechnung ändert', async () => {
@@ -507,15 +491,7 @@ dbSuite('YEAR-END-CAMPAIGN-001 gegen PostgreSQL (P-19)', () => {
       where: { id: submissionId },
       data: { answers: { a: 'Mara', b: 5 } },
     });
-    const overview = (await fx.run(
-      { tenantId, actorId: staffId, actorType: 'STAFF' },
-      (tx) =>
-        loadYearEndOverviewTx(tx, fx.session!, {
-          page: 1,
-          campaignId: campaign.id,
-          entryPage: 1,
-        }) as Promise<unknown>,
-    )) as Awaited<ReturnType<typeof loadYearEndOverviewTx>>;
+    const overview = await loadOverview(campaign.id, 1);
     expect(overview.progress.get(submissionId)).toEqual(
       formAnswerProgress(PROGRESS_SNAPSHOT, { a: 'Mara', b: 5 }),
     );

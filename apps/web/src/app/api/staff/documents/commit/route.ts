@@ -8,7 +8,7 @@
 //
 // Schritte (Journal-first, K-06 / DOC-UPLOAD-JOURNAL-001):
 //   1. multipart-Body (zentral am Stream begrenzt)
-//   2. Vorprüfung (Typ → Schutzstufe, Mandant, Analyse, Workflow-Schritt,
+//   2. Vorprüfung (Typ → Schutzstufe, Mandant, GwG-Freigabe, Analyse, Workflow-Schritt,
 //      Wiedervorlage, Ordner) — vor Scan, Journal und Object-Write
 //   3. ClamAV-Scan + SHA-256 + fester Schlüssel, Speicherabsicht journalisieren
 //   4. Object-Lock-Upload genau dieser Absicht
@@ -44,7 +44,9 @@ import {
 import { lockUploadFolderTx } from '@/server/documents/folder-lock';
 import { JournaledUploadError, runJournaledUpload } from '@/server/documents/journaled-upload';
 import { carrierClassification } from '@/server/storage/document-type';
+import { assertDocumentReleaseTx, GwgReviewPendingError } from '@/server/gwg/document-release';
 import { identityPdfPageCountForUpload } from '@/server/gwg/identity-pdf-pages';
+import { isDatabaseError } from '@/server/actions/database-error';
 import { evidenceService } from '@/server/container';
 import { emitN8nEvent } from '@/server/n8n/emit';
 import { log } from '@/server/logger';
@@ -165,9 +167,10 @@ async function resolveUploadTypeTx(
  * Ablage im Aktenregal einer Analyse. Dieselben Sperren wie die übrigen
  * Analyse-Schreibpfade (`guardAnalysisWrite` in subsumtion/_guards.ts), hier
  * auf der bestehenden Upload-Tx: Autorisiert wird über den ECHTEN Mandanten
- * der Analyse, nicht über die mitgeschickte clientId. Der FK prüft nur
- * Existenz, RLS nur den Tenant — ohne diese Prüfung ließe sich mit bekannter
- * UUID ein Dokument an die Analyse eines gesperrten Mandanten hängen.
+ * der Analyse, nicht über die mitgeschickte clientId. Die Datenbank verbirgt
+ * Analysen gesperrter Mandanten; der FK prüft nur Existenz. Ohne diese Prüfung
+ * ließe sich mit bekannter UUID ein Dokument an die Analyse eines anderen
+ * Mandanten hängen.
  */
 async function assertAnalysisUploadTx(
   tx: TxClient,
@@ -267,6 +270,8 @@ async function checkStaffUploadTx(
     if (!c || !(await canAccessClientTx(tx, session, clientId))) {
       throw new UploadValidationError('CLIENT_NOT_FOUND', 'Mandant nicht gefunden.');
     }
+    // GWG-ACTIVATION-GATE-001: vor dem Object-Write statt erst am Trigger.
+    await assertDocumentReleaseTx(tx, { clientId, classification: resolved.classification });
   }
   // Tenant-, Zugriffs- und Mandanten-Sanity für analysisId sowie Archiv- und
   // Rechtesperre der Analyse (analog clientId/workflowItemId).
@@ -470,6 +475,14 @@ function uploadErrorResponse(error: unknown, tenantId: string): NextResponse {
       'documents-commit: unerwarteter Upload-Fehler',
     );
     return NextResponse.json({ error: 'internal_error' }, { status: 500 });
+  }
+  // In der Commit-Transaktion kann noch der Trigger ablehnen, wenn die Freigabe eben entfiel.
+  if (
+    error.cause instanceof GwgReviewPendingError ||
+    isDatabaseError(error.cause, 'GWG_CLIENT_INACTIVE')
+  ) {
+    const { message } = new GwgReviewPendingError();
+    return NextResponse.json({ error: 'gwg_pending', message }, { status: 409 });
   }
   switch (error.phase) {
     case 'check':

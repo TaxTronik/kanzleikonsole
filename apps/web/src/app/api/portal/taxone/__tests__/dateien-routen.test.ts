@@ -145,7 +145,9 @@ describe('Belegdateien', () => {
     );
     expect(antwort.headers.get('x-content-type-options')).toBe('nosniff');
     expect(antwort.headers.get('cache-control')).toBe('private, no-store');
-    expect(antwort.headers.get('content-security-policy')).toBeNull();
+    // Ohne `sandbox`: Die PDF braucht den Viewer des Browsers.
+    expect(antwort.headers.get('content-security-policy')).toMatch(/^default-src 'none';/);
+    expect(antwort.headers.get('content-security-policy')).not.toContain('sandbox');
   });
 
   it('XML und XRechnung als Download in einer Sandbox; Nachweis über eigenen Endpunkt', async () => {

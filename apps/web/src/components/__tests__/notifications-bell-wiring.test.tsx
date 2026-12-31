@@ -98,6 +98,7 @@ let recent: { unread: number; latestUnreadAt: string | null; items: Notification
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  window.history.replaceState(null, '', '/staff');
   vi.clearAllMocks();
   m.pathname = '/staff/requests';
   m.listener = null;

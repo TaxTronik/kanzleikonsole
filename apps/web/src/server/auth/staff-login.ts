@@ -4,8 +4,9 @@
 //
 //   Schritt 1  authenticateStaffPassword (checkPasswordAction, darüber auch der
 //              lokale Formularpfad): Konto-Lookup, Sperr-/Moduswahl, Limits,
-//              für jedes Konto derselbe Passwortvergleich (S-09),
-//              Fehlversuchs-Audit, Erneuerung eines alten Passwort-Hashes.
+//              für jedes Konto derselbe Passwortvergleich und zu jeder
+//              Ablehnung dasselbe Antwortfenster (S-09), Fehlversuchs-Audit,
+//              Erneuerung eines alten Passwort-Hashes.
 //              Danach stellt issueStaffLoginTicketFor ein Einmal-Ticket aus.
 //   Schritt 2  completeStaffLogin (Auth.js-authorize, lokaler DEV-Pfad) bzw.
 //              redeemStaffLoginTicket (Erst-Enrollment): verbraucht das an
@@ -18,9 +19,8 @@
 import type { StaffUser } from '@prisma/client';
 import { env } from '@taxtronik/config';
 import { isOutdatedPasswordHash } from '@taxtronik/crypto/password-hash';
-import { startsWithLiteral } from '@taxtronik/db/like-pattern';
+import { withEmptyContext } from '@taxtronik/db/tenant-context';
 import { evidenceService } from '@/server/container';
-import { prismaOwner } from '@/server/db/prisma-owner';
 import { log } from '@/server/logger';
 import {
   checkIpOrGlobalLimit,
@@ -30,11 +30,13 @@ import {
   staffSecondFactorAccountRateLimitKey,
 } from '@/server/rate-limit';
 import { ipRateLimitKey } from '@/server/rate-limit/ip-key';
+import { antiTimingDelay } from './anti-timing';
 import { resetFailedLogin } from './lockout';
 import { auditIp, recordFailedLoginAudited } from './login-audit';
 import { decryptTotpSecret, verifyTotpCode } from './totp';
 import { consumeTotpCode } from './totp-replay';
 import type { StaffAuthMethod } from './staff-auth-state';
+import { withStaffAccount } from './staff-context';
 import type { StaffSessionUser } from './staff-session';
 import {
   BCRYPT_HASH_PREFIX,
@@ -93,24 +95,43 @@ type StaffAccount = StaffUser & {
   permissions: { permission: string }[];
 };
 
+/** Was der Passwortschritt vom Konto kennt (Rückgabe von app.staff_login_account). */
+type PasswordStepAccount = Pick<
+  StaffUser,
+  | 'id'
+  | 'tenantId'
+  | 'email'
+  | 'passwordHash'
+  | 'active'
+  | 'lockedUntil'
+  | 'hardwareOnlyEnabledAt'
+  | 'authRevision'
+>;
+
 export type StaffPasswordStepResult =
-  { ok: true; account: StaffUser; tenantId: string } | { ok: false };
+  { ok: true; account: PasswordStepAccount; tenantId: string } | { ok: false };
 
 /**
- * Kann sich noch irgendein Konto der Instanz mit einem bcrypt-Hash anmelden? Die
- * Antwort gilt für jeden Versuch gleich, auch für unbekannte Konten; sie hängt
- * deshalb weder an Kanzlei noch an E-Mail.
+ * Sucht das Konto, bevor die Kanzlei feststeht, und fragt, ob sich noch irgendein
+ * Konto der Instanz mit einem bcrypt-Hash anmelden kann. Jeder Versuch stellt
+ * dieselben Abfragen, auch bei unbekannter Kanzlei oder Adresse (S-09).
  */
-async function bcryptInUse(): Promise<boolean> {
-  const account = await prismaOwner.staffUser.findFirst({
-    where: {
-      active: true,
-      hardwareOnlyEnabledAt: null,
-      passwordHash: startsWithLiteral(BCRYPT_HASH_PREFIX),
-    },
-    select: { id: true },
+async function lookUpPasswordAccount(
+  tenantSlug: string | null,
+  email: string | null,
+): Promise<{ candidate: PasswordStepAccount | null; bcryptInUse: boolean }> {
+  return withEmptyContext(async (tx) => {
+    const accounts = await tx.$queryRaw<PasswordStepAccount[]>`
+      SELECT id, tenant_id AS "tenantId", email, password_hash AS "passwordHash", active,
+             locked_until AS "lockedUntil", hardware_only_enabled_at AS "hardwareOnlyEnabledAt",
+             auth_revision AS "authRevision"
+        FROM app.staff_login_account(${tenantSlug}, ${email})
+    `;
+    const [bcrypt] = await tx.$queryRaw<Array<{ inUse: boolean }>>`
+      SELECT app.staff_bcrypt_in_use() AS "inUse"
+    `;
+    return { candidate: accounts[0] ?? null, bcryptInUse: bcrypt?.inUse === true };
   });
-  return account !== null;
 }
 
 /**
@@ -121,10 +142,10 @@ async function bcryptInUse(): Promise<boolean> {
  * Anmeldung mit dem alten Hash weiter und die nächste versucht es erneut.
  */
 async function renewPasswordHash(
-  account: StaffUser,
+  account: PasswordStepAccount,
   password: string,
   ip: string | null,
-): Promise<StaffUser> {
+): Promise<PasswordStepAccount> {
   if (!isOutdatedPasswordHash(account.passwordHash)) return account;
   // bcrypt hat nur die ersten 72 Byte geprüft. Ein Tippfehler dahinter würde sonst
   // zum neuen Passwort und das richtige nicht mehr angenommen.
@@ -134,9 +155,10 @@ async function renewPasswordHash(
   ) {
     return account;
   }
+  const self = { tenantId: account.tenantId, staffUserId: account.id };
   try {
     const passwordHash = await hashStaffPassword(password);
-    const renewed = await prismaOwner.$transaction(async (tx) => {
+    const renewed = await withStaffAccount(self, async (tx) => {
       const { count } = await tx.staffUser.updateMany({
         where: { id: account.id, passwordHash: account.passwordHash },
         data: { passwordHash },
@@ -158,7 +180,9 @@ async function renewPasswordHash(
     // Eine gleichzeitige Anmeldung war schneller. Ihr Hash gilt nur, wenn er zu
     // diesem Passwort gehört; sonst wurde es inzwischen geändert, und das Ticket
     // für den alten Stand scheitert.
-    const current = await prismaOwner.staffUser.findFirst({ where: { id: account.id } });
+    const current = await withStaffAccount(self, (tx) =>
+      tx.staffUser.findFirst({ where: { id: account.id }, select: { passwordHash: true } }),
+    );
     return current && (await compareStaffPassword(password, current.passwordHash))
       ? { ...account, passwordHash: current.passwordHash }
       : account;
@@ -172,12 +196,40 @@ async function renewPasswordHash(
 }
 
 /**
+ * Account-gebundener Lockout (S2 + L-4): erst bei N distinkten Quell-IPs; ohne
+ * bekannte IP wird nur gezählt (S-03). RF-12: zählt UND schreibt
+ * auth.login.failure(/.lockout) in die Audit-Chain.
+ */
+async function recordRejectedPassword(
+  { id: staffUserId, tenantId, email }: PasswordStepAccount,
+  ip: string | null,
+): Promise<void> {
+  try {
+    await recordFailedLoginAudited({ tenantId, staffUserId, email, ip, reason: 'password' });
+  } catch (error) {
+    // F-05: Das generische Ergebnis bleibt; ein verlorener Lockout-Zähler
+    // schwächt aber den Schutz für diesen Versuch und gehört ins Log.
+    log.error(
+      {
+        component: 'staff-login',
+        tenantId,
+        staffId: staffUserId,
+        reason: 'password',
+        err: error instanceof Error ? error.message : String(error),
+      },
+      'staff-login: Fehlversuch weder gezählt noch auditiert (Lockout-Zähler)',
+    );
+  }
+}
+
+/**
  * Schritt 1. S-09/M2: unbekannte Kanzlei, unbekanntes, deaktiviertes,
  * gesperrtes oder Hardware-only-Konto und falsches Passwort sind nach außen
- * gleich (ein Ergebnis, derselbe Rechenaufwand). S-03: Ist das
- * Passwortkontingent eines existierenden Kontos erschöpft, wird sein Passwort
- * nicht mehr geprüft; der Vergleich läuft dann wie bei einem unbekannten Konto
- * gegen den Dummy-Hash. Sonst verriete die schnelle Antwort das Konto.
+ * gleich: ein Ergebnis, derselbe Rechenaufwand, dasselbe Antwortfenster.
+ * S-03: Ist das Passwortkontingent eines existierenden Kontos erschöpft, wird
+ * sein Passwort nicht mehr geprüft; der Vergleich läuft dann wie bei einem
+ * unbekannten Konto gegen den Dummy-Hash. Sonst verriete die schnelle Antwort
+ * das Konto.
  */
 export async function authenticateStaffPassword(input: {
   email: string;
@@ -185,23 +237,13 @@ export async function authenticateStaffPassword(input: {
   tenantSlug: string;
   ip: string | null;
 }): Promise<StaffPasswordStepResult> {
-  // Server-Action-Argumente sind zur Laufzeit nicht typisiert. Ein Objekt wie
-  // `{ not: '' }` wäre in findFirst ein Prisma-Operator statt eines Werts und
-  // wählte am RLS-freien Owner-Client eine nicht genannte Kanzlei bzw. ein
-  // nicht genanntes Konto (Operator-Injection). Nicht-Strings finden deshalb
-  // weder Kanzlei noch Konto und laufen wie jede andere Ablehnung über genau
-  // einen Dummy-Vergleich.
+  // Server-Action-Argumente sind zur Laufzeit nicht typisiert. Nicht-Strings
+  // finden weder Kanzlei noch Konto und laufen wie jede andere Ablehnung über
+  // genau einen Dummy-Vergleich.
   const tenantSlug = typeof input.tenantSlug === 'string' ? input.tenantSlug : null;
   const email = typeof input.email === 'string' ? input.email.toLowerCase() : null;
   const password = typeof input.password === 'string' ? input.password : '';
-  const tenant =
-    tenantSlug === null
-      ? null
-      : await prismaOwner.tenant.findFirst({ where: { slug: tenantSlug } });
-  const candidate =
-    tenant && email !== null
-      ? await prismaOwner.staffUser.findFirst({ where: { tenantId: tenant.id, email } })
-      : null;
+  const { candidate, bcryptInUse } = await lookUpPasswordAccount(tenantSlug, email);
 
   let account = passwordLoginAccount(candidate);
   if (account && !(await checkStaffPasswordAccountLimit(account.id)).ok) {
@@ -211,7 +253,7 @@ export async function authenticateStaffPassword(input: {
 
   let passwordOk: boolean;
   try {
-    passwordOk = await verifyStaffPassword(password, account, await bcryptInUse());
+    passwordOk = await verifyStaffPassword(password, account, bcryptInUse);
   } catch (error) {
     // Pool ausgelastet oder gestört: dieselbe generische Ablehnung für jedes
     // Konto, aber kein Fehlversuch (das Passwort wurde nicht geprüft). Unter
@@ -224,38 +266,20 @@ export async function authenticateStaffPassword(input: {
     }
     throw error;
   }
-  if (!tenant || !account) return { ok: false };
-  if (!passwordOk) {
-    // Account-gebundener Lockout (S2 + L-4): erst bei N distinkten Quell-IPs;
-    // ohne bekannte IP wird nur gezählt (S-03). RF-12: zählt UND schreibt
-    // auth.login.failure(/.lockout) in die Audit-Chain.
-    await recordFailedLoginAudited({
-      tenantId: tenant.id,
-      staffUserId: account.id,
-      email: account.email,
-      ip: input.ip,
-      reason: 'password',
-    }).catch((error: unknown) => {
-      // F-05: Das generische Ergebnis bleibt; ein verlorener Lockout-Zähler
-      // schwächt aber den Schutz für diesen Versuch und gehört ins Log.
-      log.error(
-        {
-          component: 'staff-login',
-          tenantId: tenant.id,
-          staffId: account.id,
-          reason: 'password',
-          err: error instanceof Error ? error.message : String(error),
-        },
-        'staff-login: Fehlversuch weder gezählt noch auditiert (Lockout-Zähler)',
-      );
-    });
-    return { ok: false };
+  if (account && passwordOk) {
+    return {
+      ok: true,
+      account: await renewPasswordHash(account, password, input.ip),
+      tenantId: account.tenantId,
+    };
   }
-  return {
-    ok: true,
-    account: await renewPasswordHash(account, password, input.ip),
-    tenantId: tenant.id,
-  };
+  // Nur zu einem Konto gibt es einen Fehlversuch zu schreiben. Das Fenster
+  // beginnt erst nach dem Vergleich und überdeckt diese Arbeit; der Vergleich
+  // selbst dauert unter Last länger als das Fenster.
+  const answerWindow = antiTimingDelay();
+  if (account) await recordRejectedPassword(account, input.ip);
+  await answerWindow;
+  return { ok: false };
 }
 
 /** Einmal-Ticket für den zweiten Schritt; null, wenn Redis es nicht speichern kann. */
@@ -285,20 +309,23 @@ export async function redeemStaffLoginTicket(
 ): Promise<{ account: StaffAccount; tenantId: string } | null> {
   const binding = await consumeStaffLoginTicket(ticket, purpose);
   if (!binding) return null;
+  const { staffId, tenantId } = binding;
   const account = passwordLoginAccount(
-    await prismaOwner.staffUser.findFirst({
-      where: { id: binding.staffId, tenantId: binding.tenantId },
-      include: { roles: true, permissions: true },
-    }),
+    await withStaffAccount({ tenantId, staffUserId: staffId }, (tx) =>
+      tx.staffUser.findFirst({
+        where: { id: staffId, tenantId },
+        include: { roles: true, permissions: true },
+      }),
+    ),
   );
   if (!account || !staffLoginTicketMatches(binding, account)) {
     log.warn(
-      { staffId: binding.staffId },
+      { staffId },
       'staff-auth: Konto seit dem Passwortschritt geändert - Anmeldeticket verworfen',
     );
     return null;
   }
-  return { account, tenantId: binding.tenantId };
+  return { account, tenantId };
 }
 
 async function mayVerifySecondFactor(staffId: string, code: string): Promise<boolean> {
@@ -377,7 +404,7 @@ async function matchingBackupCodeHash(account: StaffAccount, code: string): Prom
  */
 async function consumeBackupCode(context: LoginContext, usedHash: string): Promise<boolean> {
   const { account, tenantId, ip } = context;
-  const consumed = await prismaOwner.$transaction(async (tx) => {
+  const consumed = await withStaffAccount({ tenantId, staffUserId: account.id }, async (tx) => {
     const rows = await tx.$queryRaw<{ totp_backup_codes: unknown }[]>`
       SELECT totp_backup_codes FROM staff_user
       WHERE id = ${account.id}::uuid
@@ -489,10 +516,11 @@ async function recordStaffLoginSuccess(
   { account, tenantId, ip }: LoginContext,
   method: 'totp' | 'backup_code',
 ): Promise<void> {
-  await resetFailedLogin(prismaOwner, account.id);
+  const self = { tenantId, staffUserId: account.id };
+  await resetFailedLogin(self);
   // Die gemeinsame Sturm-Obergrenze ohne IP leert ein Login nicht (S-03).
   if (ip) await resetRateLimit(`staff-authorize:${ipRateLimitKey(ip)}`);
-  await prismaOwner.$transaction(async (tx) => {
+  await withStaffAccount(self, async (tx) => {
     await tx.staffUser.update({
       where: { id: account.id },
       data: { lastLoginAt: new Date() },
@@ -518,9 +546,10 @@ async function completeDevLogin({ account, tenantId, ip }: LoginContext): Promis
     'staff-auth: DEV_SKIP_TOTP aktiv — TOTP übersprungen (NUR Dev!)',
   );
   if (ip) await resetRateLimit(`staff-authorize:${ipRateLimitKey(ip)}`);
-  await resetFailedLogin(prismaOwner, account.id);
+  const self = { tenantId, staffUserId: account.id };
+  await resetFailedLogin(self);
   // RF-12: auch der Dev-Login landet in der Chain (method markiert ihn).
-  await prismaOwner.$transaction((tx) =>
+  await withStaffAccount(self, (tx) =>
     evidenceService.record(tx, {
       tenantId,
       actorType: 'STAFF',

@@ -5,7 +5,7 @@ import type { Metadata } from 'next';
 import { QuestionsView } from '@taxone/ui';
 import { FragenOhneVerlauf } from '@/components/fibu/fragen-ohne-verlauf';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite } from '@/server/fibu/portal-seite';
 import { fragenMitTexten } from '@/server/fibu/taxone/fragen';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { answerQuestion, askAdvisor, markAnswersSeen, withdrawQuestion } from '../_aktionen/fragen';

@@ -7,12 +7,12 @@
 Tax-CMS und fibu sind interne Dienste ohne eigene Oberfläche. Die Konsole ruft
 beide auf demselben Weg auf. Was gleich ist, steht genau einmal:
 
-| Ort                                   | Inhalt                                                                                                                         |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `@taxtronik/http-utils/dienst-client` | Transport: Prüfungen vor dem Senden, Zieladresse, Bestätigung, Zeitlimit, Wiederholung, Schutzschalter, Antwort, Fehlerklassen |
-| `packages/{tcms,fibu}-client`         | Profil des Dienstes und was nur er braucht (Postausgang des Tax-CMS, Datei-Antworten von fibu)                                 |
-| `apps/web/src/server/dienstanbindung` | `dienst.ts` (Client je Prozess, Aktivierung), `seite.ts`, `aktion.ts`, `route.ts`                                              |
-| `apps/web/src/server/{tcms,fibu}`     | Einstiege mit Gate, Akteursabbildung (`akteur.ts`) und feste Texte (`zustand.ts`); beide bleiben je Dienst getrennt            |
+| Ort                                   | Inhalt                                                                                                                                        |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@taxtronik/http-utils/dienst-client` | Transport: Prüfungen vor dem Senden, Zieladresse, Bestätigung, Zeitlimit, Wiederholung, Schutzschalter, Antwort, Fehlerklassen                |
+| `packages/{tcms,fibu}-client`         | Profil des Dienstes und was nur er braucht (Postausgang des Tax-CMS, Datei-Antworten von fibu)                                                |
+| `apps/web/src/server/dienstanbindung` | `dienst.ts` (Client je Prozess, Aktivierung), `akteur.ts` (Prüfschritte der Bestätigung), `anbindung.ts`, `seite.ts`, `aktion.ts`, `route.ts` |
+| `apps/web/src/server/{tcms,fibu}`     | Einstiege mit Gate, Akteursabbildung (`akteur.ts`) und feste Texte (`zustand.ts`); beide bleiben je Dienst getrennt                           |
 
 ## 1. Profil
 
@@ -54,7 +54,8 @@ Eingabe und Ergebnis kommen aus den Schemas des Eintrags.
 - **Zeitlimit.** Alle Versuche eines Aufrufs teilen sich eine Frist: 10 s oder
   das `zeitlimitMs` des Eintrags, Health 3 s. Eine Seite wartet insgesamt
   höchstens 50 s (`SEITE_WARTEZEIT_MS`), eine Server-Action 45 s
-  (`AKTION_WARTEZEIT_MS`), weil nginx außerhalb von `/api/` nach 60 s abbricht.
+  (`AKTION_WARTEZEIT_MS`), weil nginx ohne
+  eigene Einstellung nach 60 s abbricht (die Vorlage der Konsole setzt 300 s).
 - **Wiederholung.** Nur `GET` bei Transportfehler oder 503, solange die Frist noch
   mindestens 500 ms lässt; nie POST/PUT/PATCH/DELETE, nie 401, nie nach dem
   Zeitlimit.
@@ -86,6 +87,7 @@ bzw. `Fibu`.
 | `…Ungueltig`            | 400, oder nicht gesendet                                         | `felder`, `lokal`                                                             |
 | `…NichtAuthentifiziert` | 401                                                              |                                                                               |
 | `…NichtBerechtigt`      | 403                                                              | `grund` aus `fehler.grund`                                                    |
+| `…NichtZugelassen`      | 403 mit `ZUGANG_NICHT_ZUGELASSEN`                                |                                                                               |
 | `…NichtGefunden`        | 404                                                              |                                                                               |
 | `…Konflikt`             | 409                                                              | `konflikt` aus `fehler.konflikt`, `felder`                                    |
 | `…NichtVerfuegbar`      | Transport, Zeitlimit, 500/502/503/504, Pause des Schutzschalters | `grund`, `systemCode`; ein 503 mit `code: 'ZEITLIMIT'` heißt: nichts geändert |
@@ -96,6 +98,25 @@ ohne Grund oder mit einem Grund, den der Eintrag nicht nennt, ist ein
 Protokollfehler. `message` enthält nur Status und Code, nie Antwortkörper oder
 Header-Werte. Den Text des Dienstes trägt `meldung`; angezeigt und protokolliert
 wird er nicht. Jeder Fehler nennt die `requestId`, die der Dienst erzeugt hat.
+
+**Nicht zugelassener Zugang.** Fibu und Tax-CMS führen jedes Dienst-Token und jeden
+Akteursschlüssel unter einem Aufrufer: `kanzlei` bestätigt `KANZLEI` und `SYSTEM` (bei
+fibu auch `PRUEFER`), `portal` nur `MANDANT`. Token und Schlüssel verschiedener
+Aufrufer taugen nicht miteinander, und das Token des Portals öffnet keinen Endpunkt
+ohne Akteur, auch nicht `/v1/health`. Passt etwas davon nicht, antwortet der Dienst
+mit diesem Code, bevor er etwas ändert. Das ist ein Fehler der Einrichtung oder
+Missbrauch, nie ein fehlendes Recht der Person. Deshalb:
+
+- Seiten und Aktionen zeigen „derzeit nicht erreichbar“, nicht „Kein Zugriff“, und
+  schreiben eine Warnung ins Log. Den Anlass nennt nur das Log des Dienstes
+  (`requestId`).
+- Ein Worker-Lauf endet beim ersten solchen Fehler. Er gilt nie als Ablehnung des
+  einzelnen Belegs oder Mandanten.
+- _Einstellungen → Integrationen_ und `/api/health/detail` nennen Token und Schlüssel
+  als Stelle, die zu prüfen ist.
+
+Ein Prozess der Konsole hat je Dienst genau einen Zugang. Mit dem der Kanzlei erreicht
+er keine Portalendpunkte, mit dem des Portals nichts anderes.
 
 ## 4. Vertragsstand
 

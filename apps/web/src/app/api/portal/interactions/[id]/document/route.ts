@@ -7,6 +7,7 @@ import { attachmentDisposition } from '@/server/storage/preview-mime';
 import { readModules } from '@/server/settings/modules';
 import { noticeDecisionSnapshot } from '@/server/workflows/interactions';
 import { evidenceService } from '@/server/container';
+import { isDocumentVersionReady } from '@/server/documents/delivery-readiness';
 import { storageObjectBound } from '@/server/documents/storage-binding';
 import { checkPortalReadLimit } from '@/server/rate-limit';
 import { storageFailureResponse } from '@/server/storage/storage-failure';
@@ -28,6 +29,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const source = await withTenantContext(ctx, async (tx) => {
     const row = await tx.clientInteraction.findFirst({
       where: { id, clientId, contactId, kind: 'NOTICE', status: { not: 'REVOKED' } },
+      select: { snapshot: true },
     });
     if (!row) return null;
     const snapshot = noticeDecisionSnapshot.parse(row.snapshot);
@@ -38,14 +40,17 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         deletedAt: null,
         sharedWithClientAt: { not: null },
       },
-      include: {
-        versions: { where: { id: snapshot.documentVersionId, scanStatus: 'CLEAN' }, take: 1 },
+      select: {
+        title: true,
+        mimeType: true,
+        versions: { where: { id: snapshot.documentVersionId }, take: 1 },
       },
     });
     const version = document?.versions[0];
     if (
       !document ||
       !version ||
+      !isDocumentVersionReady(version) ||
       !storageObjectBound(version) ||
       Buffer.from(version.sha256).toString('hex') !== snapshot.documentSha256
     )

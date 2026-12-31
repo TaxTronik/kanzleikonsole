@@ -1,6 +1,8 @@
 ﻿import { requireStaffPage } from '@/server/auth/staff-page';
 import { canAccessClientTx } from '@/server/auth/rbac';
 import { withTenantContext } from '@taxtronik/db';
+import { NEUESTE_FASSUNG } from '@taxtronik/db/document-version-ready';
+import { DocumentScanState } from '@/components/scan-state';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
@@ -15,6 +17,8 @@ import { REQUEST_STATUS_LABELS } from '@/lib/domain-labels';
 import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { MailDeliveryStatusList } from '@/components/mail-delivery-status';
 import { loadMailDeliveryTx } from '@/server/mail/delivery-status';
+import { ListCapNote } from '@/components/list-cap-note';
+import { cappedTotal, RESPONSES_CAP } from '@/lib/list-cap';
 
 export default async function RequestDetailPage({
   params,
@@ -37,10 +41,6 @@ export default async function RequestDetailPage({
         where: { id },
         include: {
           client: true,
-          responses: {
-            orderBy: { createdAt: 'asc' },
-            include: { document: true },
-          },
           internalComments: { orderBy: { createdAt: 'asc' } },
         },
       });
@@ -51,7 +51,21 @@ export default async function RequestDetailPage({
       if (!row) return null;
       // F-08: Zustellstatus der Mandanten-Mails (neue Anforderung, Antworten).
       const mail = await loadMailDeliveryTx(tx, { resourceType: 'request', resourceIds: [row.id] });
-      return { ...row, mailDelivery: mail.get(row.id) };
+      const where = { requestId: id };
+      const responses = await tx.requestResponse.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        take: RESPONSES_CAP,
+        include: { document: { select: { title: true, versions: NEUESTE_FASSUNG } } },
+      });
+      return {
+        ...row,
+        mailDelivery: mail.get(row.id),
+        responses: responses.reverse(),
+        responseCount: await cappedTotal(responses, RESPONSES_CAP, () =>
+          tx.requestResponse.count({ where }),
+        ),
+      };
     },
   );
 
@@ -112,9 +126,10 @@ export default async function RequestDetailPage({
       <div className="card overflow-hidden mb-6">
         <div className="px-6 py-4 border-b border-default">
           <h2 className="text-sm font-medium text-primary">
-            Konversation ({reqRow.responses.length})
+            Konversation ({reqRow.responseCount})
           </h2>
         </div>
+        <ListCapNote shown={reqRow.responses.length} total={reqRow.responseCount} />
         <div className="divide-y divide-border-subtle">
           {reqRow.responses.length === 0 ? (
             <div className="px-6 py-10 text-center text-sm text-disabled">
@@ -131,7 +146,10 @@ export default async function RequestDetailPage({
                 </div>
                 <p className="text-sm text-primary whitespace-pre-wrap">{r.message}</p>
                 {r.document && (
-                  <p className="mt-2 text-xs text-muted">Dokument: {r.document.title}</p>
+                  <p className="mt-2 text-xs text-muted">
+                    Dokument: {r.document.title}{' '}
+                    <DocumentScanState versions={r.document.versions} />
+                  </p>
                 )}
               </div>
             ))

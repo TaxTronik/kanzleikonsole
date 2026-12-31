@@ -413,13 +413,15 @@ describeWithDatabase('Cross-Tenant RLS', () => {
     );
   });
 
-  it('Test 11: Cross-Tenant-Delete schlägt fehl', async () => {
-    await dbAbgewiesen(
-      withTenantContext({ tenantId: tenantAId, actorId: null, actorType: 'SYSTEM' }, (tx) =>
-        tx.client.delete({ where: { id: clientBId } }),
-      ),
-      { prismaCode: 'P2025' },
-    );
+  it('Test 11: Mandanten lassen sich nicht löschen, weder eigene noch die einer anderen Kanzlei', async () => {
+    for (const id of [clientAId, clientBId]) {
+      await dbAbgewiesen(
+        withTenantContext({ tenantId: tenantAId, actorId: null, actorType: 'SYSTEM' }, (tx) =>
+          tx.client.delete({ where: { id } }),
+        ),
+        { sqlState: '42501', meldung: 'permission denied for table client' },
+      );
+    }
   });
 
   it('Test 12: Parallele Sessions (Promise.all) leaken sich nicht gegenseitig', async () => {
@@ -531,7 +533,10 @@ describeWithDatabase('Cross-Tenant RLS', () => {
           },
         }),
       ),
-      { sqlState: '23503', constraint: 'phone_note_client_id_fkey' },
+      {
+        sqlState: '42501',
+        meldung: 'new row violates row-level security policy for table "phone_note"',
+      },
     );
 
     await dbAbgewiesen(
@@ -546,7 +551,10 @@ describeWithDatabase('Cross-Tenant RLS', () => {
           },
         }),
       ),
-      { sqlState: '23503', constraint: 'client_reminder_client_fk' },
+      {
+        sqlState: '42501',
+        meldung: 'new row violates row-level security policy for table "client_reminder"',
+      },
     );
   });
 
@@ -572,7 +580,10 @@ describeWithDatabase('Cross-Tenant RLS', () => {
           data: { clientId: clientBId },
         }),
       ),
-      { sqlState: '23503', constraint: 'client_reminder_client_fk' },
+      {
+        sqlState: '42501',
+        meldung: 'new row violates row-level security policy for table "client_reminder"',
+      },
     );
   });
 

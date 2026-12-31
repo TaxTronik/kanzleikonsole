@@ -22,9 +22,9 @@ vi.mock('@/server/auth/staff-page', () => ({
 vi.mock('@/server/auth/rbac', () => ({
   accessibleClientsWhereFor: async () => ({}),
   canAccessClientTx: async () => true,
+  canViewClientTx: async () => true,
   isStaffAdmin: () => true,
 }));
-vi.mock('@/server/request-creation-options', () => ({ readRequestCreationOptionsTx: vi.fn() }));
 vi.mock('@/server/mail/delivery-status', () => ({ loadMailDeliveryTx: vi.fn() }));
 vi.mock('next/navigation', () => ({ redirect: vi.fn() }));
 vi.mock('@/components/document-explorer', () => ({ DocumentExplorer: () => null }));

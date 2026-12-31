@@ -2,9 +2,10 @@
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { BWA_PERIOD_ORDER } from '@/server/bwa/period';
+import { loadBwaPlansTx } from '@/server/bwa/plans';
 import { BwaDashboard } from '@/components/bwa/bwa-dashboard';
 
 export default async function StaffClientBwaDashboardPage({
@@ -14,7 +15,7 @@ export default async function StaffClientBwaDashboardPage({
 }) {
   const { id: clientId } = await params;
   const session = await requireClientPageAccess(clientId);
-  await requireModulePage('staff', 'bwa');
+  await requireStaffModulePage('bwa');
   const { tenantId, staffId } = session.user;
 
   const data = await withTenantContext(
@@ -25,24 +26,20 @@ export default async function StaffClientBwaDashboardPage({
         select: { id: true, name: true },
       });
       if (!client) return null;
-      const [periods, plans] = await Promise.all([
+      const [periods, planned] = await Promise.all([
         tx.bwaPeriod.findMany({
           where: { clientId },
           orderBy: BWA_PERIOD_ORDER,
           include: { positions: true },
         }),
-        tx.bwaPlan.findMany({
-          where: { clientId },
-          orderBy: [{ year: 'desc' }, { updatedAt: 'desc' }],
-          include: { lines: true },
-        }),
+        loadBwaPlansTx(tx, clientId),
       ]);
-      return { client, periods, plans };
+      return { client, periods, ...planned };
     },
   );
 
   if (!data) notFound();
-  const { client, periods, plans } = data;
+  const { client, periods, plans, planCount } = data;
 
   return (
     <div className="p-8 max-w-6xl">
@@ -63,22 +60,8 @@ export default async function StaffClientBwaDashboardPage({
           toDate: p.toDate,
           positions: p.positions.map((pos) => ({ number: pos.number, amount: pos.amount })),
         }))}
-        plans={plans.map((p) => ({
-          id: p.id,
-          name: p.name,
-          year: p.year,
-          status: p.status,
-          updatedAt: p.updatedAt,
-          createdByType: (p.createdByType === 'STAFF' ? 'STAFF' : 'CLIENT_CONTACT') as
-            'STAFF' | 'CLIENT_CONTACT',
-          updatedByType:
-            p.updatedByType === 'STAFF'
-              ? 'STAFF'
-              : p.updatedByType === 'CLIENT_CONTACT'
-                ? 'CLIENT_CONTACT'
-                : null,
-          lines: p.lines.map((l) => ({ axis: l.axis, amount: l.amount })),
-        }))}
+        plans={plans}
+        planCount={planCount}
         linkPrefix={`/staff/clients/${clientId}/bwa/plans`}
         newPlanHref={`/staff/clients/${clientId}/bwa/plans/new`}
         title={`Auswertungen: ${client.name}`}

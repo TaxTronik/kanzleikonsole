@@ -55,6 +55,15 @@ vi.mock('@taxtronik/db', () => ({
       },
       gwgOnboardingInvite: { findFirst: vi.fn(async () => h.invite) },
       gwgCheck: { findFirst: vi.fn(async () => h.gwgCheck) },
+      tenantSetting: {
+        findUnique: async () => ({
+          value: {
+            responsibleBody: 'Musterkanzlei',
+            supervisoryAuthority: 'Musteraufsicht',
+            privacyContact: 'datenschutz@example.test',
+          },
+        }),
+      },
       powerOfAttorney: { count: vi.fn(async () => h.poaCount) },
       request: { count: vi.fn(async () => 0) },
     }),
@@ -62,14 +71,6 @@ vi.mock('@taxtronik/db', () => ({
 }));
 vi.mock('@/server/gwg-onboarding/invite-uploads', () => ({
   loadInviteUploadedDocumentsTx: vi.fn(async () => []),
-}));
-vi.mock('@/server/request-creation-options', () => ({
-  readRequestCreationOptionsTx: vi.fn(async () => ({
-    requestTemplates: [],
-    requestFormTemplates: [],
-    templatesLimited: false,
-    formTemplatesLimited: false,
-  })),
 }));
 vi.mock('@/server/mail/delivery-status', () => ({
   loadMailDeliveryTx: vi.fn(async () => new Map()),

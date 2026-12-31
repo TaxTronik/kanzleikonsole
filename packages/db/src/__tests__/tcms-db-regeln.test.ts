@@ -1,7 +1,7 @@
 // Fachkatalog: TCMS-NACHWEIS-001, MAIL-OUTBOX-001, ACCESS-TENANT-RLS-001
 // =============================================================================
 // Schutzregeln der Tax-CMS-Tabellen in PostgreSQL, jede für sich geprüft
-// (TCMS Stufe 3, kk-tcms-qual).
+// (TCMS Stufe 3).
 //
 // tcms_document_reference (Nachweise einer Durchführung, Anlagen einer
 // Meldung), tcms_systemakteur und tcms_nachricht_zustellung (Zustell-Worker)
@@ -98,7 +98,8 @@ function alsAppNurPolicy(
   return ohneTrigger(async (tx) => {
     await tx.$executeRawUnsafe(rechte);
     await tx.$executeRawUnsafe('SET LOCAL ROLE taxtronik_app');
-    await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${tenant}, true)`;
+    await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${tenant}, true),
+                              set_config('app.current_actor_type', 'SYSTEM', true)`;
     await fn(tx);
   });
 }
@@ -440,7 +441,7 @@ describeWithDatabase('tcms_document_reference (TCMS-NACHWEIS-001)', () => {
     });
     const anlageAendern = (data: Record<string, unknown>) =>
       owner.tcmsDocumentReference.update({ where: { id: anlage }, data });
-    // kk-tcms-s10nach: der Schlüssel des Meldevorgangs steht ab der Anlage fest.
+    // Der Schlüssel des Meldevorgangs steht ab der Anlage fest.
     await dbAbgewiesen(
       anlageAendern({ tcmsReportKey: randomUUID() }),
       pruefung('tcms_document_reference: Bezug und Inhalt sind unveränderlich'),
@@ -489,8 +490,8 @@ describeWithDatabase('tcms_document_reference (TCMS-NACHWEIS-001)', () => {
         'tcms_document_reference_event_id_check',
       ],
       // Freigabe ganz ohne Grund (NULL): Bis Migration 20261020200000 ergab
-      // `NULL = ANY (…)` NULL und die Bedingung galt als erfüllt (kk-tcms-qual,
-      // offener Punkt 1); jetzt `release_reason IS NOT NULL` im zweiten Zweig.
+      // `NULL = ANY (…)` NULL und die Bedingung galt als erfüllt;
+      // jetzt `release_reason IS NOT NULL` im zweiten Zweig.
       [
         { releasedAt: new Date(), releasedBy: staffA, releaseReason: null },
         'tcms_document_reference_release_check',
@@ -525,7 +526,7 @@ describeWithDatabase('tcms_document_reference (TCMS-NACHWEIS-001)', () => {
         'tcms_document_reference_subject_check',
       ],
       [{ tcmsSubject: 'ANDERES' }, 'tcms_document_reference_subject_check'],
-      // kk-tcms-s10nach: Idempotenzschlüssel nur an Anlagen einer Meldung.
+      // Idempotenzschlüssel nur an Anlagen einer Meldung.
       [{ tcmsReportKey: randomUUID() }, 'tcms_document_reference_report_key_check'],
     ];
     for (const [abweichung, constraint] of faelle) {
@@ -740,8 +741,8 @@ describeWithDatabase('tcms_systemakteur (MAIL-OUTBOX-001)', () => {
 });
 
 describeWithDatabase('tcms_nachricht_zustellung (MAIL-OUTBOX-001)', () => {
-  // Gültige Basis: angenommen ist abgeschlossen und ohne Grund (kk-tcms-s11:
-  // offen sind nur EINGEPLANT und ZURUECKGESTELLT).
+  // Gültige Basis: angenommen ist abgeschlossen und ohne Grund
+  // (offen sind nur EINGEPLANT und ZURUECKGESTELLT).
   const zustellung = (weiteres: Record<string, unknown> = {}) => ({
     tenantId: tenantA,
     nachrichtId: `n_${randomUUID().slice(0, 8)}`,
@@ -762,7 +763,7 @@ describeWithDatabase('tcms_nachricht_zustellung (MAIL-OUTBOX-001)', () => {
         { status: 'UNZUSTELLBAR', grund: 'UNBEKANNT', abgeschlossenAm: new Date() },
         'tcms_nachricht_zustellung_grund_check',
       ],
-      // kk-tcms-s11: gescheitert nur mit Grund, Versandgründe nur für GESCHEITERT.
+      // Gescheitert nur mit Grund, Versandgründe nur für GESCHEITERT.
       [{ status: 'GESCHEITERT', grund: null }, 'tcms_nachricht_zustellung_grund_check'],
       [
         { status: 'UNZUSTELLBAR', grund: 'VERSAND_GESCHEITERT' },
@@ -785,14 +786,14 @@ describeWithDatabase('tcms_nachricht_zustellung (MAIL-OUTBOX-001)', () => {
         },
         'tcms_nachricht_zustellung_abschluss_check',
       ],
-      // kk-tcms-s11: eingeplant ist offen, angenommen abgeschlossen.
+      // Eingeplant ist offen, angenommen abgeschlossen.
       [{ status: 'EINGEPLANT' }, 'tcms_nachricht_zustellung_abschluss_check'],
       [{ abgeschlossenAm: null }, 'tcms_nachricht_zustellung_abschluss_check'],
       [
         { status: 'EINGEPLANT', abgeschlossenAm: null, gemeldetAm: new Date() },
         'tcms_nachricht_zustellung_abschluss_check',
       ],
-      // kk-tcms-s11: über die Mail-Outbox nur Mitteilungen an Kontakte.
+      // Über die Mail-Outbox nur Mitteilungen an Kontakte.
       [
         { status: 'EINGEPLANT', abgeschlossenAm: null, zweck: 'EREIGNIS_GEMELDET' },
         'tcms_nachricht_zustellung_mail_check',
@@ -811,7 +812,7 @@ describeWithDatabase('tcms_nachricht_zustellung (MAIL-OUTBOX-001)', () => {
         JSON.stringify(abweichung),
       );
     }
-    // Jeder zulässige Zustand (kk-tcms-s11): eingeplant offen, angenommen und
+    // Jeder zulässige Zustand: eingeplant offen, angenommen und
     // gescheitert abgeschlossen, ein Hinweis an die Kanzlei angenommen.
     for (const gueltig of [
       {},
@@ -887,7 +888,7 @@ describeWithDatabase('tcms_nachricht_zustellung (MAIL-OUTBOX-001)', () => {
   });
 });
 
-describeWithDatabase('tcms_portal_report (TCMS-NACHWEIS-001, kk-tcms-s10nach)', () => {
+describeWithDatabase('tcms_portal_report (TCMS-NACHWEIS-001)', () => {
   // Gültiger Secret-Box-v3-Wert (Format; Inhalt hier ohne Bedeutung).
   const V3 = `v3:0123456789abcdef:${'A'.repeat(16)}:${'B'.repeat(22)}==:${'C'.repeat(40)}`;
   let kontaktA = '';
@@ -971,10 +972,8 @@ describeWithDatabase('tcms_portal_report (TCMS-NACHWEIS-001, kk-tcms-s10nach)', 
     ).resolves.toBeTruthy();
   });
 
-  it('Trigger: der Inhalt ändert sich nur mit dem ersten Senden oder durch den Re-Wrap (kk-tcms-fix4)', async () => {
-    const inhalt = pruefung(
-      'tcms_portal_report: der Inhalt ändert sich nur mit dem ersten Senden oder durch den Re-Wrap',
-    );
+  it('Trigger: der Inhalt ändert sich nur mit dem ersten Senden', async () => {
+    const inhalt = pruefung('tcms_portal_report: der Inhalt ändert sich nur mit dem ersten Senden');
     // Erstes Senden durch die App-Rolle: Sendezeitpunkt und Inhalt zusammen.
     const { id } = await owner.tcmsPortalReport.create({ data: vorgang() });
     await expect(
@@ -982,8 +981,7 @@ describeWithDatabase('tcms_portal_report (TCMS-NACHWEIS-001, kk-tcms-s10nach)', 
         tx.tcmsPortalReport.update({ where: { id }, data: { payloadEnc: V3, sentAt: new Date() } }),
       ),
     ).resolves.toBeTruthy();
-    // Danach überschreibt die App-Rolle den gespeicherten Inhalt nicht, auch
-    // nicht in der Form des Re-Wraps.
+    // Danach überschreibt ihn niemand, auch keine Rolle mit BYPASSRLS.
     await dbAbgewiesen(
       alsApp(tenantA, staffA, (tx) =>
         tx.tcmsPortalReport.update({ where: { id }, data: { payloadEnc: `${V3}AAAA` } }),
@@ -991,20 +989,16 @@ describeWithDatabase('tcms_portal_report (TCMS-NACHWEIS-001, kk-tcms-s10nach)', 
       inhalt,
       'App-Rolle',
     );
-    // Re-Wrap über DATABASE_URL: Superuser und Owner-Rolle (BYPASSRLS), nur payload_enc.
-    await expect(
-      owner.tcmsPortalReport.update({ where: { id }, data: { payloadEnc: `${V3}AAAA` } }),
-    ).resolves.toBeTruthy();
-    await expect(
-      zurueckgerollt(async (tx) => {
+    await dbAbgewiesen(
+      owner.$transaction(async (tx) => {
         await tx.$executeRawUnsafe('SET LOCAL ROLE taxtronik_owner');
-        expect(
-          await tx.$executeRaw`UPDATE public.tcms_portal_report SET payload_enc = ${`${V3}BBBB`} WHERE id = ${id}::uuid`,
-        ).toBe(1);
+        await tx.$executeRaw`UPDATE public.tcms_portal_report SET payload_enc = ${`${V3}BBBB`} WHERE id = ${id}::uuid`;
       }),
-    ).resolves.toBeUndefined();
-    // Nicht in anderer Form: zusammen mit Versuchen bzw. Lease, auch nicht als Superuser.
+      inhalt,
+      'Owner-Rolle',
+    );
     for (const data of [
+      { payloadEnc: `${V3}AAAA` },
       { payloadEnc: `${V3}CCCC`, attempts: { increment: 1 } },
       { payloadEnc: `${V3}CCCC`, leaseUntil: new Date(), leaseToken: randomUUID() },
     ]) {
@@ -1034,7 +1028,7 @@ describeWithDatabase('tcms_portal_report (TCMS-NACHWEIS-001, kk-tcms-s10nach)', 
         'tcms_portal_report_payload_check',
       ],
       [{ attempts: -1 }, 'tcms_portal_report_attempts_check'],
-      // kk-tcms-fix4: keine Lease ohne Besitzer und kein Besitzer ohne Lease.
+      // Keine Lease ohne Besitzer und kein Besitzer ohne Lease.
       [{ leaseUntil: new Date() }, 'tcms_portal_report_lease_check'],
       [{ leaseToken: randomUUID() }, 'tcms_portal_report_lease_check'],
     ];
@@ -1129,52 +1123,48 @@ describeWithDatabase('tcms_portal_report (TCMS-NACHWEIS-001, kk-tcms-s10nach)', 
   });
 });
 
-describeWithDatabase(
-  'CHECK-Bedingungen der TCMS-Tabellen: dreiwertige Logik (kk-tcms-s10nach)',
-  () => {
-    // Ein CHECK gilt bei NULL als erfüllt. Jede Bedingung unten ist darauf
-    // geprüft, dass sie für jede Zeile TRUE oder FALSE ergibt (NOT-NULL-Spalten,
-    // `IS NULL`/`IS NOT NULL`/`IS DISTINCT FROM` statt Vergleich mit einer
-    // nullbaren Spalte). Die einzige Lücke (release_check ohne Grund) schließt
-    // Migration 20261020200000; die Fälle oben belegen jede Bedingung einzeln.
-    // Eine neue oder umbenannte Bedingung lässt diesen Test scheitern, bis sie
-    // ebenso geprüft und hier eingetragen ist.
-    const GEPRUEFT: Record<string, string> = {
-      'tcms_document_reference.tcms_document_reference_event_id_check': 'IS NULL OR ~',
-      'tcms_document_reference.tcms_document_reference_evidence_id_check': 'IS NULL OR ~',
-      'tcms_document_reference.tcms_document_reference_execution_id_check': 'IS NULL OR ~',
-      'tcms_document_reference.tcms_document_reference_release_check':
-        'IS NOT NULL vor IN (seit 20261020200000)',
-      'tcms_document_reference.tcms_document_reference_report_key_check':
-        'IS NULL OR tcms_subject (NOT NULL) = EVENT',
-      'tcms_document_reference.tcms_document_reference_sha256_check': 'sha256 NOT NULL',
-      'tcms_document_reference.tcms_document_reference_subject_check':
-        'tcms_subject NOT NULL, IS (NOT) NULL, IS DISTINCT FROM',
-      'tcms_nachricht_zustellung.tcms_nachricht_zustellung_abschluss_check':
-        'status NOT NULL, Vergleich von IS NULL',
-      'tcms_nachricht_zustellung.tcms_nachricht_zustellung_grund_check':
-        'status NOT NULL, grund IS NULL OR = ANY; Versandgründe: status = OR IS NULL OR <> ALL',
-      'tcms_nachricht_zustellung.tcms_nachricht_zustellung_mail_check':
-        'status und zweck NOT NULL (kk-tcms-s11)',
-      'tcms_nachricht_zustellung.tcms_nachricht_zustellung_nachricht_id_check':
-        'nachricht_id NOT NULL',
-      'tcms_nachricht_zustellung.tcms_nachricht_zustellung_status_check': 'status NOT NULL',
-      'tcms_nachricht_zustellung.tcms_nachricht_zustellung_zweck_check': 'zweck NOT NULL',
-      'tcms_portal_report.tcms_portal_report_attempts_check': 'attempts NOT NULL',
-      'tcms_portal_report.tcms_portal_report_lease_check': 'Vergleich von IS NULL',
-      'tcms_portal_report.tcms_portal_report_payload_check': 'payload_enc IS NULL OR (~ AND Länge)',
-      'tcms_portal_report.tcms_portal_report_sent_check': 'Vergleich von IS NULL',
-      'tcms_systemakteur.tcms_systemakteur_lauf_check': 'Vergleich von IS NULL',
-    };
+describeWithDatabase('CHECK-Bedingungen der TCMS-Tabellen: dreiwertige Logik', () => {
+  // Ein CHECK gilt bei NULL als erfüllt. Jede Bedingung unten ist darauf
+  // geprüft, dass sie für jede Zeile TRUE oder FALSE ergibt (NOT-NULL-Spalten,
+  // `IS NULL`/`IS NOT NULL`/`IS DISTINCT FROM` statt Vergleich mit einer
+  // nullbaren Spalte). Die einzige Lücke (release_check ohne Grund) schließt
+  // Migration 20261020200000; die Fälle oben belegen jede Bedingung einzeln.
+  // Eine neue oder umbenannte Bedingung lässt diesen Test scheitern, bis sie
+  // ebenso geprüft und hier eingetragen ist.
+  const GEPRUEFT: Record<string, string> = {
+    'tcms_document_reference.tcms_document_reference_event_id_check': 'IS NULL OR ~',
+    'tcms_document_reference.tcms_document_reference_evidence_id_check': 'IS NULL OR ~',
+    'tcms_document_reference.tcms_document_reference_execution_id_check': 'IS NULL OR ~',
+    'tcms_document_reference.tcms_document_reference_release_check':
+      'IS NOT NULL vor IN (seit 20261020200000)',
+    'tcms_document_reference.tcms_document_reference_report_key_check':
+      'IS NULL OR tcms_subject (NOT NULL) = EVENT',
+    'tcms_document_reference.tcms_document_reference_sha256_check': 'sha256 NOT NULL',
+    'tcms_document_reference.tcms_document_reference_subject_check':
+      'tcms_subject NOT NULL, IS (NOT) NULL, IS DISTINCT FROM',
+    'tcms_nachricht_zustellung.tcms_nachricht_zustellung_abschluss_check':
+      'status NOT NULL, Vergleich von IS NULL',
+    'tcms_nachricht_zustellung.tcms_nachricht_zustellung_grund_check':
+      'status NOT NULL, grund IS NULL OR = ANY; Versandgründe: status = OR IS NULL OR <> ALL',
+    'tcms_nachricht_zustellung.tcms_nachricht_zustellung_mail_check': 'status und zweck NOT NULL',
+    'tcms_nachricht_zustellung.tcms_nachricht_zustellung_nachricht_id_check':
+      'nachricht_id NOT NULL',
+    'tcms_nachricht_zustellung.tcms_nachricht_zustellung_status_check': 'status NOT NULL',
+    'tcms_nachricht_zustellung.tcms_nachricht_zustellung_zweck_check': 'zweck NOT NULL',
+    'tcms_portal_report.tcms_portal_report_attempts_check': 'attempts NOT NULL',
+    'tcms_portal_report.tcms_portal_report_lease_check': 'Vergleich von IS NULL',
+    'tcms_portal_report.tcms_portal_report_payload_check': 'payload_enc IS NULL OR (~ AND Länge)',
+    'tcms_portal_report.tcms_portal_report_sent_check': 'Vergleich von IS NULL',
+    'tcms_systemakteur.tcms_systemakteur_lauf_check': 'Vergleich von IS NULL',
+  };
 
-    it('jede CHECK-Bedingung der TCMS-Tabellen ist auf NULL geprüft und eingetragen', async () => {
-      const zeilen = await owner.$queryRaw<Array<{ name: string }>>`
+  it('jede CHECK-Bedingung der TCMS-Tabellen ist auf NULL geprüft und eingetragen', async () => {
+    const zeilen = await owner.$queryRaw<Array<{ name: string }>>`
       SELECT c.conrelid::regclass::text || '.' || c.conname AS name
         FROM pg_constraint c
        WHERE c.contype = 'c'
          AND c.conrelid::regclass::text LIKE 'tcms\_%'
        ORDER BY 1`;
-      expect(zeilen.map((z) => z.name)).toEqual(Object.keys(GEPRUEFT).sort());
-    });
-  },
-);
+    expect(zeilen.map((z) => z.name)).toEqual(Object.keys(GEPRUEFT).sort());
+  });
+});

@@ -63,7 +63,16 @@ dbSuite('Archivübersicht (PostgreSQL)', () => {
     );
     tenantId = tenants[0]!.id;
     otherTenantId = tenants[1]!.id;
-    Object.assign(session, { tenantId, staffId: randomUUID() });
+    const staff = await owner.staffUser.create({
+      data: {
+        tenantId,
+        email: `archivseite-${randomUUID()}@example.test`,
+        fullName: 'Lena Probe',
+        passwordHash: 'x',
+        roles: { create: { role: 'ADMIN' } },
+      },
+    });
+    Object.assign(session, { tenantId, staffId: staff.id });
   });
   afterAll(async () => {
     await owner.$disconnect();
@@ -86,8 +95,8 @@ dbSuite('Archivübersicht (PostgreSQL)', () => {
           lastThisHash: Buffer.alloc(32, 2),
           fileSha256: Buffer.alloc(32, 3),
           fileSizeBytes: BigInt(MIB),
-          storageBucket: 'test',
-          storageKey: `test/${tenant}/${i}.ndjson`,
+          storageBucket: 'general',
+          storageKey: `tenants/${tenant}/audit-archive/${i}.ndjson`,
           tsaStatus: 'PENDING',
         };
       }),

@@ -82,6 +82,16 @@ describe('Suche nach Tabellen', () => {
     ).toEqual({ 'app.a_guard': 'client, document', 'app.b_guard': 'client' });
   });
 
+  it('liest mit, was ein Trigger im Portal über die Sichten liest, sonst kein EXECUTE', () => {
+    const ueberSichten = `EXECUTE format($q$SELECT 1 FROM %1$I.document d JOIN %1$I.client c
+      ON c.id = $1$q$, app.read_schema()) INTO x USING NEW.id;`;
+    expect(suche(funktion('app.a_guard', ueberSichten))).toEqual({
+      'app.a_guard': 'client, document',
+    });
+    expect(nurBefehle(ueberSichten)).not.toMatch(/execute/i);
+    expect(nurBefehle(`EXECUTE format('SELECT 1 FROM %I.client', schema)`)).toMatch(/execute/i);
+  });
+
   it('übergeht Kommentare, Zeichenketten, Spalten und Funktionen mit Eigentümerrecht', () => {
     expect(
       suche(

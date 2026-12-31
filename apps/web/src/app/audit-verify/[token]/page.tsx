@@ -13,12 +13,12 @@ import { headers } from 'next/headers';
 
 import { ShieldCheck, ShieldAlert, ShieldX } from 'lucide-react';
 import { leseInstanzNameTx } from '@taxtronik/db/instanz-name';
+import { withSystemContext } from '@taxtronik/db/tenant-context';
 import {
   fullVerifyRunFor,
   type FullVerifyOutcome,
   type FullVerifyRun,
 } from '@/server/audit-access/full-verify';
-import { prismaOwner } from '@/server/db/prisma-owner';
 import { verifyAuditToken } from '@/server/audit-access/token';
 import { checkIpOrGlobalLimit, checkRateLimit, getClientIp } from '@/server/rate-limit';
 import { fmtDateTimeMedium, fmtDateMedium } from '@/lib/fmt';
@@ -70,13 +70,14 @@ export default async function AuditVerifyPage({ params }: { params: Promise<{ to
   });
   if (!tokenLimit.ok) return <RateLimitShell />;
 
-  const tenant = await prismaOwner.tenant.findUnique({
-    where: { id: decoded.tenantId },
-    select: { name: true },
-  });
-  // E21: angezeigter Name aus der zentralen Quelle (Owner-Client, gezielt dieser Tenant).
-  const instanzName = tenant ? await leseInstanzNameTx(prismaOwner, decoded.tenantId) : '';
-  if (!tenant) {
+  // E21: angezeigter Name aus der zentralen Quelle; null, wenn es die Kanzlei nicht mehr gibt.
+  const { tenantId } = decoded;
+  const instanzName = await withSystemContext(tenantId, async (tx) =>
+    (await tx.tenant.count({ where: { id: tenantId } })) === 1
+      ? leseInstanzNameTx(tx, tenantId)
+      : null,
+  );
+  if (instanzName === null) {
     return (
       <Shell>
         <div className="text-center">
@@ -87,7 +88,7 @@ export default async function AuditVerifyPage({ params }: { params: Promise<{ to
     );
   }
 
-  const run = fullVerifyRunFor(decoded.tenantId);
+  const run = fullVerifyRunFor(tenantId);
   const props = { run, instanzName, expiresAt: decoded.expiresAt };
   return (
     <Shell>

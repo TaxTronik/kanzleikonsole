@@ -3,7 +3,7 @@
 import type { Metadata } from 'next';
 import { DailyView } from '@taxone/ui';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite } from '@/server/fibu/portal-seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { answerDaily, findDailyCustomers } from '../_aktionen/fragen';
 import { nurGueltig, TAG, type Suchparameter } from '../_components/seite';

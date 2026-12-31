@@ -74,7 +74,13 @@ export async function readConsentOptionsCatalogTx(
   tx: TxClient,
   tenantId: string,
 ): Promise<ConsentOptionsCatalog> {
-  const value = await readTenantSettingValue(tx, tenantId, CONSENT_OPTIONS_SETTING_KEY);
+  return toConsentOptionsCatalog(
+    await readTenantSettingValue(tx, tenantId, CONSENT_OPTIONS_SETTING_KEY),
+  );
+}
+
+/** Katalog aus dem gespeicherten Wert; ohne einen gilt der Standard. */
+function toConsentOptionsCatalog(value: unknown): ConsentOptionsCatalog {
   if (value === undefined) return defaultConsentOptionsCatalog();
   try {
     return normalizeConsentOptionsCatalog(value);
@@ -133,7 +139,24 @@ export async function readResolvedConsentOptionsTx(
   tenantId: string,
 ): Promise<ResolvedConsentOption[]> {
   const catalog = await readConsentOptionsCatalogTx(tx, tenantId);
-  const providers = await providersByIdTx(tx, tenantId, catalog.options);
+  return withProviders(catalog, await providersByIdTx(tx, tenantId, catalog.options));
+}
+
+/** Löst einen bereits gelesenen Katalog mit seinen Dienstleistern auf. */
+export function resolveConsentOptions(
+  catalogValue: unknown,
+  providers: readonly ConsentServiceProviderSnapshot[],
+): ResolvedConsentOption[] {
+  return withProviders(
+    toConsentOptionsCatalog(catalogValue),
+    new Map(providers.map((provider) => [provider.id, provider])),
+  );
+}
+
+function withProviders(
+  catalog: ConsentOptionsCatalog,
+  providers: ReadonlyMap<string, ConsentServiceProviderSnapshot>,
+): ResolvedConsentOption[] {
   return catalog.options.map((option) => {
     const serviceProvider = option.serviceProviderId
       ? (providers.get(option.serviceProviderId) ?? null)
@@ -181,8 +204,16 @@ export async function resolveConsentSelectionsTx(
   value: unknown,
   policy: ConsentResolutionPolicy = {},
 ): Promise<ConsentSelections> {
+  return resolveConsentSelections(await readResolvedConsentOptionsTx(tx, tenantId), value, policy);
+}
+
+/** Dieselbe Prüfung gegen einen bereits aufgelösten Katalog. */
+export function resolveConsentSelections(
+  options: readonly ResolvedConsentOption[],
+  value: unknown,
+  policy: ConsentResolutionPolicy = {},
+): ConsentSelections {
   const input = ConsentSelectionsSchema.parse(value);
-  const options = await readResolvedConsentOptionsTx(tx, tenantId);
   // Ein ausgeblendeter, inkonsistenter aktiver Eintrag darf weder seine
   // Abschlussvorgabe verlieren noch einen unvollständigen Katalog bestätigen.
   const unavailable = options.find((option) => option.active && option.providerMissing);

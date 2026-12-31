@@ -11,8 +11,8 @@
 //   Eingaben (Ausweis, Rechtsträger-Angaben, Rollen).
 // - `keep`: Eingaben bleiben auf der neuen Fassung stehen, der Hinweis nennt den
 //   gespeicherten Wert dahinter (allgemeine Angaben).
-// - `hold`: Eingaben und ihre Revision bleiben, bis die neue Fassung übernommen ist oder der
-//   Server einmal abgewiesen hat (Risikobewertung, Anteil).
+// - `hold`: Eingaben und ihre Revision bleiben, bis die neue Fassung übernommen ist
+//   (Risikobewertung) oder der Server einmal abgewiesen hat (Anteil).
 // =============================================================================
 
 import { pageMissesSave } from './own-identity-sets';

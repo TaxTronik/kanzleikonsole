@@ -6,9 +6,10 @@
 // URL (Capability, wie Magic-Link/PoA). Der Token enthält contactId + eine
 // pro-Kontakt rotierbare Versionsnummer (clientContact.icalTokenVersion,
 // Audit 2026-06 Befund 3) und eine HMAC-Signatur mit domain-getrenntem
-// Schlüssel (HKDF aus AUTH_SECRET). Die Route vergleicht die Token-Version
-// mit dem DB-Stand: Version inkrementieren = Einzelwiderruf aller Feed-URLs
-// dieses Kontakts, ohne globale AUTH_SECRET-Rotation.
+// Schlüssel (HKDF aus AUTH_SECRET). Er gilt erst, wenn die Terminseite ihn dem
+// Kontakt gezeigt hat (app.portal_calendar_register), und nur für die Version
+// von da: Version inkrementieren = Einzelwiderruf aller Feed-URLs dieses
+// Kontakts, ohne globale AUTH_SECRET-Rotation.
 // =============================================================================
 
 import { createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
@@ -29,8 +30,7 @@ function icalKey(): Buffer {
 /**
  * `<contactId>.<version>.<hmac-base64url>` — contactId ist eine UUID, version
  * eine positive Ganzzahl (beide ohne Punkt). Die Version ist Teil des
- * HMAC-Payloads UND klartextlich im Token, damit die Route sie gegen den
- * DB-Stand (clientContact.icalTokenVersion) vergleichen kann.
+ * HMAC-Payloads UND klartextlich im Token.
  */
 export function signIcalToken(contactId: string, version: number): string {
   const payload = `${contactId}.${version}`;
@@ -39,11 +39,11 @@ export function signIcalToken(contactId: string, version: number): string {
 }
 
 /**
- * Gibt contactId + Version zurück, wenn der Token gültig signiert ist — sonst
- * null. Tokens im alten zweiteiligen Format (vor iter84, ohne Version) sind
- * bewusst ungültig: damit gilt der Versions-Check ausnahmslos.
+ * Gibt die contactId zurück, wenn der Token gültig signiert ist — sonst null.
+ * Tokens im alten zweiteiligen Format (vor iter84, ohne Version) sind bewusst
+ * ungültig.
  */
-export function verifyIcalToken(token: string): { contactId: string; version: number } | null {
+export function verifyIcalToken(token: string): string | null {
   const parts = token.split('.');
   if (parts.length !== 3) return null;
   const [contactId, versionStr, provided] = parts as [string, string, string];
@@ -55,7 +55,7 @@ export function verifyIcalToken(token: string): { contactId: string; version: nu
   const b = Buffer.from(expected);
   if (a.length !== b.length) return null;
   if (!timingSafeEqual(a, b)) return null;
-  return { contactId, version: Number(versionStr) };
+  return contactId;
 }
 
 export interface IcalEvent {

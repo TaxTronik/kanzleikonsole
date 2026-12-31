@@ -49,8 +49,8 @@ vi.mock('@taxtronik/risk-layer', () => ({
     analyse = (input: { text: string }) => engine.analyse(input);
   },
 }));
-vi.mock('@taxtronik/db', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@taxtronik/db')>();
+vi.mock('@taxtronik/db/owner-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@taxtronik/db/owner-client')>();
   const { guardOwnerClient } = await import('../../__tests__/app-role-db');
   return { ...actual, prismaOwner: guardOwnerClient(actual.prismaOwner, []) };
 });
@@ -87,7 +87,11 @@ dbSuite('S-01 risk-analyse-llm via the app role', () => {
   const b = { tenant: '', staff: '', analysis: '', text: 'Sachverhalt B mit Gewerbe' };
 
   beforeAll(async () => {
-    owner = (await vi.importActual<typeof import('@taxtronik/db')>('@taxtronik/db')).prismaOwner;
+    owner = (
+      await vi.importActual<typeof import('@taxtronik/db/owner-client')>(
+        '@taxtronik/db/owner-client',
+      )
+    ).prismaOwner;
     expect(await assertAppRoleConnection(prisma)).toBe('taxtronik_app');
     for (const [fixture, label] of [
       [a, 'risk-llm-a'],

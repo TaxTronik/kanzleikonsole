@@ -1,5 +1,5 @@
 // Fachkatalog: PAYROLL-INTAKE-001
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   withContext: vi.fn(),
   query: vi.fn(),
@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   rate: vi.fn(),
   entryRate: vi.fn(),
 }));
-vi.mock('@taxtronik/db/tenant-context', () => ({ withTenantContext: mocks.withContext }));
+vi.mock('@taxtronik/db/tenant-context', () => ({ withEmptyContext: mocks.withContext }));
 vi.mock('next/headers', () => ({
   cookies: async () => ({ get: mocks.get, set: mocks.set, delete: mocks.delete }),
   headers: async () => new Headers(),
@@ -22,7 +22,6 @@ vi.mock('@/server/rate-limit', () => ({
 }));
 import { hashToken } from '@/server/auth/token-hash';
 import {
-  EMPTY_PAYROLL_CONTEXT,
   PAYROLL_COOKIE,
   guardPayrollEmployee,
   guardPayrollEmployeeEntry,
@@ -31,14 +30,23 @@ import {
 const token = 'ab'.repeat(32);
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.withContext.mockImplementation(async (_ctx, fn) =>
+  mocks.withContext.mockImplementation(async (fn) =>
     fn({ $queryRaw: mocks.query, $executeRaw: mocks.execute }),
   );
   mocks.rate.mockResolvedValue({ ok: true });
   mocks.entryRate.mockResolvedValue({ ok: true });
   mocks.get.mockReturnValue({ value: token });
 });
+afterEach(() => vi.unstubAllEnvs());
 describe('PAYROLL-INTAKE-001 canonical narrow employee guards', () => {
+  it('gilt nur im Portalprozess: die Kanzlei liest weder Cookie noch Einladung', async () => {
+    vi.stubEnv('TAXTRONIK_PROZESS', 'kanzlei');
+    await expect(guardPayrollEmployeeEntry(token)).rejects.toThrow('läuft hier nicht');
+    await expect(guardPayrollEmployee(new FormData())).rejects.toThrow('Zugang abgelaufen');
+    await expect(guardPayrollEmployeeLogout()).rejects.toThrow('läuft hier nicht');
+    expect(mocks.get).not.toHaveBeenCalled();
+    expect(mocks.withContext).not.toHaveBeenCalled();
+  });
   it('rejects malformed or rate-limited invitations before database or cookie writes', async () => {
     expect(await guardPayrollEmployeeEntry('not-an-invite')).toBe(false);
     mocks.entryRate.mockResolvedValue({ ok: false });
@@ -50,12 +58,7 @@ describe('PAYROLL-INTAKE-001 canonical narrow employee guards', () => {
     const expires = new Date('2026-08-31T20:00:00Z');
     mocks.query.mockResolvedValue([{ expiry: expires }]);
     expect(await guardPayrollEmployeeEntry(token)).toBe(true);
-    expect(mocks.withContext).toHaveBeenCalledWith(EMPTY_PAYROLL_CONTEXT, expect.any(Function));
-    expect(EMPTY_PAYROLL_CONTEXT).toEqual({
-      tenantId: '00000000-0000-0000-0000-000000000000',
-      actorId: null,
-      actorType: 'STAFF',
-    });
+    expect(mocks.withContext).toHaveBeenCalledTimes(1);
     const call = mocks.query.mock.calls[0]!;
     expect(call[1]).toBe(hashToken(token));
     expect(call[1]).not.toBe(token);
@@ -73,7 +76,7 @@ describe('PAYROLL-INTAKE-001 canonical narrow employee guards', () => {
   it('does not accept a syntactically valid cookie after the live database scope was revoked', async () => {
     mocks.query.mockResolvedValue([{ data: null }]);
     await expect(guardPayrollEmployee(new FormData())).rejects.toThrow('widerrufen');
-    expect(mocks.withContext).toHaveBeenCalledWith(EMPTY_PAYROLL_CONTEXT, expect.any(Function));
+    expect(mocks.withContext).toHaveBeenCalledTimes(1);
   });
   it('nimmt nur Formulare des Vorgangs an, zu dem die Sitzung gehört', async () => {
     const item = { id: '11111111-1111-4111-8111-111111111111' };

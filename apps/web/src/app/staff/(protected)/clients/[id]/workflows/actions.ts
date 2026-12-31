@@ -106,7 +106,7 @@ export async function startInstanceAction(input: {
       await assertClientInTenant(tx, parsed.data.clientId);
       if (parsed.data.analysisId) {
         // Der Sachverhalt muss zum Mandanten des Workflows gehören: Der FK
-        // prüft nur die Existenz, RLS nur den Tenant.
+        // prüft nur die Existenz, RLS nur den Zugriff auf beide.
         const a = await tx.riskAnalysis.findFirst({
           where: { id: parsed.data.analysisId, clientId: parsed.data.clientId },
           select: { id: true },
@@ -369,11 +369,11 @@ export async function toggleItemDoneAction(input: { id: string; done: boolean })
       ...(done ? {} : { before: { doneAt: existing.doneAt, doneByStaff: existing.doneByStaff } }),
       after: { kind: existing.kind, ...(n8nJob ? { n8nEvent: existing.n8nEvent } : {}) },
     });
-    return { clientId, handOff: n8nJob && { ctx: g.ctx, job: n8nJob } };
+    return { clientId, handOff: n8nJob && { tenantId: g.ctx.tenantId, job: n8nJob } };
   });
   if (!r.ok) return r;
   // Erst nach dem Commit: Der Handoff ist dann dauerhaft vorgemerkt.
-  if (r.handOff) await handOffN8nDispatch(r.handOff.ctx, r.handOff.job);
+  if (r.handOff) await handOffN8nDispatch(r.handOff.tenantId, r.handOff.job);
   revalidateClientWorkflow(r.clientId);
   return { ok: true as const, clientId: r.clientId };
 }

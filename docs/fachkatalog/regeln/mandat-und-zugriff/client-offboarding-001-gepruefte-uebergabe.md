@@ -55,6 +55,7 @@ test_refs:
   - packages/db/src/__tests__/mandate-assistance-expansion.test.ts
   - packages/db/src/__tests__/mandate-handover-checks.test.ts
   - apps/web/src/server/mandate-expansion/__tests__/mandatsende-gleichzeitig-db.test.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 feature_refs:
   - docs/development/module/mandate-expansion.md
 related_rules:
@@ -68,7 +69,6 @@ tags:
   - mandatsorganisation
   - arbeitsstand
   - menschliche-pruefung
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # CLIENT-OFFBOARDING-001 — Mandatsübergabe vorbereiten und Mandatsende getrennt bestätigen
@@ -98,7 +98,7 @@ Bestehendes Mandat, tatsächliches Enddatum bis zum heutigen Datum, bestätigter
 - Download liefert nur archivierte saubere Fassungen und prüft weiterhin Quellenverfügbarkeit, Schutzklasse und Zugriff. Entfällt eine Quelle durch Vernichtung, wird die Ausgabe nicht neu aus historischen Angaben erzeugt. Fehlende Fremdschlüsselziele werden nur bei tatsächlicher Quellenvernichtung gelöst.
 - Vor dem gesonderten Abschluss müssen Protokoll und alle Teile des aktuellen Freigabestands vollständig abgelegt sein. Eingebettete Unicode-Schriften verhindern stille Namensersetzungen; nicht unterstützte Zeichen sperren die PDF-Ausgabe ausdrücklich.
 - Der gesonderte Abschluss setzt `mandateEndedAt` und protokolliert den Vorgang. Offene GwG-Einladungen widerruft er in derselben Transaktion (`GWG-SELF-ONBOARDING-001`). Offene Fristen und Anforderungen bleiben unverändert.
-- Portal-Authentifizierung prüft den aktuellen Mandatsstatus; zusätzliche Session-Widerrufe entkräften bestehende Tokens. Ein fehlgeschlagener zusätzlicher Widerruf wird ausdrücklich gemeldet.
+- Mit dem Mandatsende beendet die Datenbank in derselben Transaktion alle Portalsitzungen des Mandanten (`ACCESS-TENANT-RLS-001`). Eine Wiederaufnahme belebt sie nicht.
 - Vorhandene GwG-/DSGVO-Queues verwenden ihren bestehenden Mandatsende-Anker. Dokumentbezogene GoBD-Fristen werden nicht auf den Endtag umgestellt.
 
 ## Ausnahmen und Grenzfälle
@@ -117,7 +117,7 @@ Ein gemischter Umfang enthält Rechnungen, Personal- und GwG-Unterlagen. Ohne zu
 
 ## Umsetzung in TaxTronik
 
-Beim Öffnen der Vorbereitung schlägt das Formular den aktuellen Kalendertag in Europe/Berlin als tatsächliches Mandatsende vor. Ein bereits vorbereiteter Endtag hat Vorrang. Formular und Server akzeptieren einen gültigen Kalendertag bis einschließlich heute in derselben Zeitzone. Das gewählte Enddatum wird weiterhin als Datenbanktyp DATE gespeichert. Den Zeitpunkt der Vorbereitung zeigt die Seite unter seinem Berliner Kalendertag an. Nach jedem Speichern der Vorbereitung ist ihre Bestätigung wieder leer; auch eine schon angekreuzte Bestätigung des Abschlusses entfällt, sobald sich der gespeicherte Prüfstand ändert.
+Beim Öffnen der Vorbereitung schlägt das Formular den aktuellen Kalendertag in Europe/Berlin als tatsächliches Mandatsende vor. Ein bereits vorbereiteter Endtag hat Vorrang. Formular und Server akzeptieren einen gültigen Kalendertag bis einschließlich heute in derselben Zeitzone. Das gewählte Enddatum wird weiterhin als Datenbanktyp DATE gespeichert. Den Zeitpunkt der Vorbereitung zeigt die Seite unter seinem Berliner Kalendertag an. Nach jedem Speichern der Vorbereitung ist ihre Bestätigung wieder leer; auch eine schon angekreuzte Bestätigung des Abschlusses entfällt, sobald sich der gespeicherte Prüfstand ändert. Nach „Zurück“ oder Neuladen sind beide Bestätigungen leer und die Felder zeigen den gespeicherten Stand; bis zur Behebung vom 30.12.2026 konnte der Browser frühere Eingaben wieder einsetzen.
 
 Vorbereitung, Empfänger und einzelne Freigaben sind tenantgebunden gespeichert; Fassungen besitzen echte DocumentVersion-Fremdschlüssel. MandateArtifact und MandateArtifactSource binden Ausgaben und Quellen. Restriktive Dokument-RLS schützt auch generische Downloads; SQL-Trigger sichern Schutzklasse, interne Ablage und unveränderliche Nachweise. FK-getriebene Nullsetzung nach Vernichtung ist eng begrenzt. Freigaben und Ausgabequellen prüft die Datenbank beim Einfügen je Anweisung: Eine unzulässige Zeile weist die ganze Auswahl ab, und der Aufwand wächst nicht mit Auswahl mal Dokumentbestand. Ändern und Löschen prüft sie weiterhin je Zeile. Der Abschluss serialisiert am Mandanten und prüft den Ausgangsstand erneut. Grenzen der Auswahl: 200 Dokumentfassungen, zusammen 100 MiB, je Fassung und ZIP-Quellenumfang 24 MiB. Die Seite zeigt den Dokumentbestand in Seiten zu 50 Fassungen; Angaben und Auswahl bleiben beim Blättern erhalten und werden erst mit dem Speichern übernommen. Ändert sich die Akte zwischen zwei Seiten, verlangt die Oberfläche eine ausdrückliche Übernahme des neuen Stands. Eine vor der Umstellung im Dezember 2026 gespeicherte, noch nicht abgeschlossene Vorbereitung mit offenen Bescheiden muss wegen des erweiterten Prüfstands erneut vorbereitet werden; bereits begonnene Ablagen behalten ihren Inhalt. Prüfprotokoll und Seite nennen freigebende Person, Schutzklasse, Steuerart und Status mit Namen und Bezeichnung und geben Zeitpunkte in Kanzleizeit an. Eine neue Ablage hält Namen und Bezeichnungen in ihrem Manifest fest (Fassung 3); die Kennungen bleiben daneben erhalten. Ablagen der Fassungen 1 und 2 behalten ihren Wortlaut und ihre Bytes. Zuvor druckte das Protokoll die interne Kennung der freigebenden Person, technische Codes und Zeitpunkte in Weltzeit. Quellobjekte werden weder gelöscht noch verschoben. Aufbewahrungsprüfung und Beendigung bleiben verschiedene Entscheidungen.
 

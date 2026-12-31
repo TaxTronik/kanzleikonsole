@@ -78,6 +78,7 @@ test_refs:
   - apps/web/src/server/dashboard/__tests__/my-day.test.ts
   - apps/web/src/components/work/__tests__/my-day-toggle.test.tsx
   - apps/e2e/tests/ui/workflow-due-date.spec.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 feature_refs:
   - FEATURES.md
   - docs/development/module/workflow-expansion.md
@@ -90,7 +91,6 @@ tags:
   - workflow
   - parallelitaet
   - ungeprueft
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # WORKFLOW-LIFECYCLE-001 — Workflow-Abschluss aus erledigten Schritten atomar ableiten und explizite Pausen erhalten
@@ -180,11 +180,12 @@ Sommer ab 02:00 Uhr.
 
 Die Forward-Migration installiert gemeinsame Sperr- und Reconcile-Trigger. Der Webadapter verwendet dieselbe Sperrreihenfolge für das atomare Statusgate. Die gespeicherten Felder feedbackPendingAt und feedbackProcessedAt bilden eine begrenzte interne Dispatch-Queue; der minütliche Worker revalidiert Kontakt, Mandat, Modul und aktuellen Zugriff des Workflow-Erstellers. Technische Fehler bleiben mit verzögertem erneutem Versuch offen, ohne spätere Vorgänge dauerhaft zu blockieren.
 
-Ein Workflow lässt sich nur mit einem Sachverhalt desselben Mandanten starten.
-Der Fremdschlüssel prüft nur die Existenz, RLS nur den Kanzlei-Tenant. Der
-Fortsetzungsjob zählt seine Obergrenze von 500 Instanzen nur für Instanzen, die
-er bearbeitet. Instanzen eines Tenants mit abgeschaltetem Modul und in diesem
-Lauf fehlgeschlagene Instanzen belegen die Auswahl nicht mehr.
+Ein Workflow lässt sich nur mit einem Sachverhalt desselben Mandanten starten. Der
+Fremdschlüssel prüft nur die Existenz, die Datenbank nur, ob die Person beide
+Mandanten bearbeiten darf. Der Fortsetzungsjob zählt seine Obergrenze von 500
+Instanzen nur für Instanzen, die er bearbeitet. Instanzen eines Tenants mit
+abgeschaltetem Modul und in diesem Lauf fehlgeschlagene Instanzen belegen die
+Auswahl nicht mehr.
 
 Das n8n-Event wird mit der Schrittänderung vorgemerkt und nach dem Commit an die
 Outbox übergeben. Scheitert die Übergabe technisch, holt der Worker sie nach
@@ -199,6 +200,14 @@ Abbruch nennt dort den tatsächlichen vorherigen Status.
 Ungeprüfter Entwurf (28. Dezember 2026): Abschluss einer Anforderung und Abgabe eines
 Formulars erledigen den zugehörigen Schritt auch dann, wenn die handelnde Person den
 Vorgang nicht sieht, und nur in Vorgängen desselben Mandanten.
+
+Ungeprüfter Entwurf (29. Dezember 2026): Ob eine Person einen Schritt anstoßen darf,
+entscheidet sich vor dem Versand oder der Übergabe an n8n. Den Ausgang verbucht danach der
+Systemprozess, auch wenn der Zugriff auf den Mandanten währenddessen entfallen ist: Eine
+angenommene Mail gilt als versendet, eine abgelehnte als abgelehnt, und ein nicht
+übergebener n8n-Schritt ist wieder frei. Schritt und Protokoll nennen die Person, die
+angestoßen hat. Dass der Schritt trotz entfallenen Zugriffs in ihrem Namen erledigt wird, ist
+Auslegung der Umsetzung und von der Kanzlei noch zu bestätigen.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -225,6 +234,10 @@ Datumsgrenzen; `schritt-ausfuehrung-db.test.ts` die Benachrichtigung des
 Mandanten, fehlende und deaktivierte Vorlagen sowie unklare und abgelehnte
 Empfänger; `n8n-schritt-db.test.ts` den Zeitpunkt und die Einmaligkeit des
 n8n-Events sowie das erneute Anstoßen nach Anlage oder Aktivierung der Route.
+`schritt-ausfuehrung-db.test.ts` entzieht der Person außerdem während des Versands und der
+Übergabe den Zugriff. Vor der Änderung meldete die Anwendung dann eine abgelehnte Mail als
+versendet, ließ den Empfänger unklar und sperrte einen nicht übergebenen n8n-Schritt für
+eine halbe Stunde.
 `workflow-due-date.spec.ts` tippt eine Fälligkeit in Chromium und Firefox über
 die Tastatur ein.
 

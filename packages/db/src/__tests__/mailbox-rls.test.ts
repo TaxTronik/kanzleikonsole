@@ -115,6 +115,117 @@ describe('mailbox storage authorization', () => {
     expect(await asActor(tid, staff, 'STAFF', (tx) => tx.inboundMessage.count())).toBe(1);
     expect(await asActor(tid, denied, 'STAFF', (tx) => tx.inboundMessage.count())).toBe(0);
   });
+  // Eine Nachricht verbirgt, wer einen ihrer Anhänge nicht sehen darf: Mandant vertraulich, im
+  // Modus RESTRICTED ohne eigene Zuständigkeit, gelöscht oder aus einer anderen Kanzlei.
+  it('hides a message as soon as one attachment belongs to a client out of reach', async () => {
+    const zurueck = new Error('zurück');
+    const gesehen: Record<string, string[]> = {};
+    await owner
+      .$transaction(
+        async (tx) => {
+          const mandant = async (name: string, tenantId = tid, vertraulich = false) =>
+            (await tx.client.create({ data: { tenantId, kind: 'JURPERS', name, vertraulich } })).id;
+          const offen = await mandant('Beispiel GmbH');
+          const eigen = await mandant('Muster GmbH', tid, true);
+          const fremd = await mandant('Probe GmbH', tid, true);
+          const andereKanzlei = await mandant('Beispiel AG', otherTid);
+          const leitung = await tx.staffUser.create({
+            data: {
+              tenantId: tid,
+              email: `leitung-${Date.now()}@example.test`,
+              fullName: 'leitung',
+              passwordHash: 'synthetic',
+              roles: { create: { role: 'PARTNER' } },
+            },
+          });
+          await tx.clientResponsibility.createMany({
+            data: [
+              { tenantId: tid, clientId: eigen, staffId: staff, role: 'HAUPTBEARBEITER' },
+              { tenantId: tid, clientId: fremd, staffId: staff, role: 'VERTRETER' },
+            ],
+          });
+          const nachrichten: Record<string, Array<string | null>> = {
+            ohneAnhang: [],
+            ohneMandant: [null],
+            offen: [offen],
+            eigen: [eigen, null],
+            fremd: [fremd],
+            gemischt: [offen, fremd],
+            geloescht: ['00000000-0000-4000-8000-000000000001'],
+            andereKanzlei: [andereKanzlei],
+          };
+          let uid = 1000;
+          for (const [subject, mandanten] of Object.entries(nachrichten))
+            await tx.inboundMessage.create({
+              data: {
+                mailboxId: mailbox,
+                uidValidity: '1',
+                uid: uid++,
+                subject,
+                attachments: {
+                  create: mandanten.map((clientId, part) => ({
+                    part,
+                    filename: 'synthetic.pdf',
+                    mimeType: 'application/pdf',
+                    sha256: 'a'.repeat(64),
+                    sizeBytes: 100,
+                    status: 'CLEAN',
+                    clientId,
+                  })),
+                },
+              },
+            });
+          for (const clientAccessMode of ['OPEN', 'RESTRICTED']) {
+            await tx.$executeRaw`DELETE FROM tenant_setting WHERE tenant_id = ${tid}::uuid`;
+            await tx.tenantSetting.create({
+              data: { tenantId: tid, key: 'access', value: { clientAccessMode } },
+            });
+            for (const [wer, actor, type] of [
+              ['mitarbeit', staff, 'STAFF'],
+              ['leitung', leitung.id, 'STAFF'],
+              ['ohneRecht', denied, 'STAFF'],
+              ['kontakt', staff, 'CLIENT_CONTACT'],
+              ['system', '', 'SYSTEM'],
+            ] as const) {
+              await tx.$executeRaw`SELECT set_config('app.current_tenant_id',${tid},true),set_config('app.current_actor_id',${actor},true),set_config('app.current_actor_type',${type},true)`;
+              await tx.$executeRawUnsafe('SET LOCAL ROLE taxtronik_app');
+              const zeilen = await tx.inboundMessage.findMany({
+                where: { uid: { gte: 1000 } },
+                select: { subject: true, _count: { select: { attachments: true } } },
+                orderBy: { uid: 'asc' },
+              });
+              await tx.$executeRawUnsafe('RESET ROLE');
+              gesehen[`${clientAccessMode} ${wer}`] = zeilen.map((z) => z.subject);
+              for (const z of zeilen)
+                expect(z._count.attachments, z.subject).toBe(nachrichten[z.subject]!.length);
+            }
+          }
+          throw zurueck;
+        },
+        { timeout: 60_000 },
+      )
+      .catch((fehler: unknown) => {
+        if (fehler !== zurueck) throw fehler;
+      });
+    const ohneMandant = ['ohneAnhang', 'ohneMandant'];
+    const alle = [
+      ...ohneMandant,
+      ...['offen', 'eigen', 'fremd', 'gemischt', 'geloescht', 'andereKanzlei'],
+    ];
+    const leitung = [...ohneMandant, 'offen', 'eigen', 'fremd', 'gemischt'];
+    expect(gesehen).toEqual({
+      'OPEN mitarbeit': [...ohneMandant, 'offen', 'eigen'],
+      'OPEN leitung': leitung,
+      'OPEN ohneRecht': [],
+      'OPEN kontakt': [],
+      'OPEN system': alle,
+      'RESTRICTED mitarbeit': [...ohneMandant, 'eigen'],
+      'RESTRICTED leitung': leitung,
+      'RESTRICTED ohneRecht': [],
+      'RESTRICTED kontakt': [],
+      'RESTRICTED system': alle,
+    });
+  }, 60_000);
   it('denies portal identities and foreign tenants including direct attachment lookup', async () => {
     expect(
       await asActor(tid, staff, 'CLIENT_CONTACT', (tx) =>

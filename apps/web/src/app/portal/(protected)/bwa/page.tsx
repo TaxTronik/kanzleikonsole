@@ -2,17 +2,18 @@ import { redirect } from 'next/navigation';
 import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requirePortalModulePage } from '@/server/settings/portal-module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { readPortalFeatures } from '@/server/settings/portal-features';
 import { BWA_PERIOD_ORDER } from '@/server/bwa/period';
+import { loadBwaPlansTx } from '@/server/bwa/plans';
 import { portalPage } from '@/components/portal-page';
 import { BwaDashboard } from '@/components/bwa/bwa-dashboard';
 
 async function PortalBwaPage() {
   const session = await portalAuth();
   if (!session?.user) redirect(await loginPath('portal'));
-  await requireModulePage('portal', 'bwa');
+  await requirePortalModulePage('bwa');
 
   const { tenantId, contactId, clientId } = session.user;
   const features = await readPortalFeatures({
@@ -27,22 +28,26 @@ async function PortalBwaPage() {
     actorType: 'CLIENT_CONTACT',
   });
 
-  const { periods, plans } = await withTenantContext(
+  const { periods, plans, planCount } = await withTenantContext(
     { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
     async (tx) => {
-      const [periods, plans] = await Promise.all([
+      const [periods, planned] = await Promise.all([
         tx.bwaPeriod.findMany({
           where: { clientId },
           orderBy: BWA_PERIOD_ORDER,
-          include: { positions: true },
+          select: {
+            id: true,
+            periodKey: true,
+            source: true,
+            periodType: true,
+            fromDate: true,
+            toDate: true,
+            positions: { select: { number: true, amount: true } },
+          },
         }),
-        tx.bwaPlan.findMany({
-          where: { clientId },
-          orderBy: [{ year: 'desc' }, { updatedAt: 'desc' }],
-          include: { lines: true },
-        }),
+        loadBwaPlansTx(tx, clientId),
       ]);
-      return { periods, plans };
+      return { periods, ...planned };
     },
   );
 
@@ -58,22 +63,8 @@ async function PortalBwaPage() {
           toDate: p.toDate,
           positions: p.positions.map((pos) => ({ number: pos.number, amount: pos.amount })),
         }))}
-        plans={plans.map((p) => ({
-          id: p.id,
-          name: p.name,
-          year: p.year,
-          status: p.status,
-          updatedAt: p.updatedAt,
-          createdByType: (p.createdByType === 'STAFF' ? 'STAFF' : 'CLIENT_CONTACT') as
-            'STAFF' | 'CLIENT_CONTACT',
-          updatedByType:
-            p.updatedByType === 'STAFF'
-              ? 'STAFF'
-              : p.updatedByType === 'CLIENT_CONTACT'
-                ? 'CLIENT_CONTACT'
-                : null,
-          lines: p.lines.map((l) => ({ axis: l.axis, amount: l.amount })),
-        }))}
+        plans={plans}
+        planCount={planCount}
         linkPrefix="/portal/bwa/plan"
         newPlanHref={features.bwaPlanning ? '/portal/bwa/plan/new' : null}
         subtitle={`Kennzahlen aus den BWAs, die ${instanzName} eingespielt hat.`}

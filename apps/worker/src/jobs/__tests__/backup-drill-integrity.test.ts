@@ -11,6 +11,7 @@ import { pgRestoreArgs } from '@taxtronik/db/pg-tools';
 const h = vi.hoisted(() => ({
   send: vi.fn(),
   spawn: vi.fn(),
+  abnahme: vi.fn(),
   ddl: vi.fn(),
   backup: vi.fn(),
   verify: vi.fn(),
@@ -63,6 +64,8 @@ vi.mock('@taxtronik/db/prisma-client', () => ({
 vi.mock('@taxtronik/db/prisma-adapter', () => ({
   createPostgresAdapter: (url: string) => ({ url }),
 }));
+// Die Abnahme selbst belegt restore-security.test.ts gegen PostgreSQL.
+vi.mock('@taxtronik/db/restore-security', () => ({ assertRestoreTargetSecurity: h.abnahme }));
 vi.mock('@taxtronik/db/tenant-settings', () => ({ writeTenantSettingValue: vi.fn() }));
 vi.mock('@taxtronik/db/notification', () => ({ resolveNotificationsTx: vi.fn() }));
 vi.mock('@taxtronik/evidence', () => ({
@@ -133,6 +136,7 @@ describe('BACKUP-DRILL-INTEGRITY-001: real job rejects altered S3 bytes before p
     });
     h.send.mockImplementation(async () => ({ Body: Readable.from([original]) }));
     h.verify.mockResolvedValue({ ok: true, checked: 2 });
+    h.abnahme.mockResolvedValue(undefined);
     h.ddl.mockResolvedValue(0);
     h.disconnect.mockResolvedValue(undefined);
     h.adminDisconnect.mockResolvedValue(undefined);
@@ -158,6 +162,23 @@ describe('BACKUP-DRILL-INTEGRITY-001: real job rejects altered S3 bytes before p
       expect.objectContaining({ action: 'backup.drill.failed' }),
     );
     expect(await readdir(directory)).toEqual([]);
+  });
+
+  // Meldete der Drill hier Erfolg, fiele eine unbrauchbare Sicherung erst im Ernstfall auf.
+  it('scheitert an der Abnahme des Restores und räumt die Wegwerf-DB ab', async () => {
+    h.abnahme.mockRejectedValue(new Error('Portalrolle taxtronik_portal besitzt'));
+    await expect(processors.get('backup-drill')!({ data: {} })).rejects.toThrow(
+      /Restore fehlgeschlagen: Portalrolle taxtronik_portal besitzt/,
+    );
+    expect(h.spawn).toHaveBeenCalledTimes(2);
+    const [ziel, , , optionen] = h.abnahme.mock.calls[0]!;
+    expect(new URL(ziel as string).pathname).toMatch(/^\/taxtronik_drill_[0-9a-f]{24}$/);
+    expect(new URL(ziel as string).username).toBe('taxtronik_drill');
+    expect(optionen).toEqual({ drill: true });
+    expect(h.verify).not.toHaveBeenCalled();
+    expect(String(h.ddl.mock.calls.at(-1)![0])).toMatch(
+      /^DROP DATABASE IF EXISTS taxtronik_drill_/,
+    );
   });
 
   it('hands pg_restore the same verified local bytes, only then verifies and cleans the scratch database', async () => {
@@ -217,7 +238,14 @@ describe('BACKUP-DRILL-INTEGRITY-001: real job rejects altered S3 bytes before p
     for (const url of h.clientUrls) expect(new URL(url).username).toBe('taxtronik_drill');
     expect(h.send).toHaveBeenCalledTimes(1);
     expect(h.verify).toHaveBeenCalledTimes(1);
-    expect(h.ddl.mock.calls[0]?.[0]).toMatch(/^CREATE DATABASE taxtronik_drill_[0-9a-f]{24}$/);
+    // Niemand außer der Drill-Rolle öffnet die Wegwerf-DB, auch nicht kurz nach dem Anlegen.
+    const [angelegt, entzogen, geoeffnet] = h.ddl.mock.calls.map(([sql]) => String(sql));
+    const [, name] =
+      /^CREATE DATABASE (taxtronik_drill_[0-9a-f]{24}) TEMPLATE template0 ALLOW_CONNECTIONS false$/.exec(
+        angelegt!,
+      )!;
+    expect(entzogen).toBe(`REVOKE ALL ON DATABASE ${name} FROM PUBLIC`);
+    expect(geoeffnet).toBe(`ALTER DATABASE ${name} ALLOW_CONNECTIONS true`);
     expect(h.ddl.mock.calls.at(-1)?.[0]).toContain('DROP DATABASE IF EXISTS taxtronik_drill_');
     expect(restoredPath.startsWith(directory)).toBe(true);
     expect(await readdir(directory)).toEqual([]);
@@ -243,10 +271,9 @@ describe('BACKUP-DRILL-INTEGRITY-001: real job rejects altered S3 bytes before p
       const create = h.ddl.mock.calls.find(([sql]) =>
         String(sql).startsWith('CREATE DATABASE'),
       )?.[0] as string;
-      expect(create).toMatch(/^CREATE DATABASE taxtronik_drill_[0-9a-f]{24}$/);
-      expect(h.ddl).toHaveBeenLastCalledWith(
-        `DROP DATABASE IF EXISTS ${create.slice('CREATE DATABASE '.length)} WITH (FORCE)`,
-      );
+      const [, , name] = create.split(' ');
+      expect(name).toMatch(/^taxtronik_drill_[0-9a-f]{24}$/);
+      expect(h.ddl).toHaveBeenLastCalledWith(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
       expect(await readdir(directory)).toEqual([]);
     },
   );

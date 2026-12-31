@@ -2,6 +2,7 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  HeadBucketCommand,
   ListObjectVersionsCommand,
   type PutObjectCommandOutput,
 } from '@aws-sdk/client-s3';
@@ -9,10 +10,13 @@ import { retentionAfterBerlinYear } from '@taxtronik/config/retention-calendar';
 import { createHash } from 'node:crypto';
 import { createConnection } from 'node:net';
 import { Readable } from 'node:stream';
-import { s3, getBucketForTier, type ProtectionTier } from './client';
+import { Ausfall } from './ausfall';
+import { pingClamAv } from './clamav-ping';
+import { getGeduldigerS3Client, s3, getBucketForTier, type ProtectionTier } from './client';
 import { ignoreReceiverPauses } from './s3-timeouts';
 import { storageConfig } from './config';
 import { StoredObjectError, UploadRejectedError } from './errors';
+import { sha256 } from './sha256';
 
 export {
   StoredObjectError,
@@ -311,9 +315,18 @@ export function isSignatureMime(mime: string): boolean {
 // ClamAV-Scan via TCP (INSTREAM-Protokoll)
 // ---------------------------------------------------------------------------
 
+/** Abstand und Frist der Rückfragen während eines Scans. */
+const CLAMAV_PING_MS = 2_000;
+const virenscanner = new Ausfall();
+
+/**
+ * Ein Scan darf bis zu 30 Sekunden dauern, solange clamd nebenher auf PING antwortet. Steht der
+ * Dienst, endet der Upload nach zwei Sekunden, die nächsten scheitern sofort.
+ */
 async function scanWithClamAV(data: Buffer): Promise<ScanResult> {
   // K-09: Konfiguration beim ersten Scan (./config.ts); ein ENV-Fehler lässt ihn scheitern.
   const { CLAMAV_HOST, CLAMAV_PORT } = storageConfig();
+  if (!virenscanner.darfFragen()) return 'ERROR';
   return new Promise((resolve) => {
     const socket = createConnection({ host: CLAMAV_HOST, port: CLAMAV_PORT }, () => {
       // INSTREAM-Protokoll: zINSTREAM\0 + <len-prefix><chunk>… + zero-length-chunk.
@@ -333,7 +346,9 @@ async function scanWithClamAV(data: Buffer): Promise<ScanResult> {
       // bevor der nächste Chunk folgt. Die INSTREAM-Semantik (4-Byte-BE-
       // Längenpräfix je Chunk, abschließender 4-Byte-Null-Terminator) bleibt
       // dabei exakt erhalten — nur das Schreiben wird gedrosselt.
-      const chunkSize = 4096;
+      // Nimmt der Kernel alles sofort ab, laufen die Schreibvorgänge ohne Pause hintereinander: Mit
+      // 4 KiB hielten 25 MB den Prozess rund 50 ms an, mit 64 KiB wenige Millisekunden.
+      const chunkSize = 64 * 1024;
 
       const writeWithBackpressure = (buf: Buffer): Promise<void> =>
         new Promise((resolveWrite) => {
@@ -374,9 +389,23 @@ async function scanWithClamAV(data: Buffer): Promise<ScanResult> {
     const settle = (r: ScanResult) => {
       if (settled) return;
       settled = true;
+      if (r !== 'ERROR') virenscanner.antwortet();
+      clearInterval(rueckfragen);
       socket.destroy();
       resolve(r);
     };
+    const frageNach = async () => {
+      try {
+        await pingClamAv(CLAMAV_PING_MS);
+        virenscanner.antwortet();
+      } catch {
+        if (settled) return;
+        virenscanner.steht();
+        settle('ERROR');
+      }
+    };
+    const rueckfragen = setInterval(frageNach, CLAMAV_PING_MS);
+    void frageNach();
     socket.on('data', (d: Buffer) => {
       response += d.toString('utf8');
     });
@@ -483,6 +512,8 @@ export interface StoredObjectIntegrity {
 export interface StoredObjectReadOptions {
   /** Obergrenze in Bytes (Default MAX_UPLOAD_BYTES). */
   maxBytes?: number;
+  /** Längeres Zeitlimit und keine gemeinsame Pause (getGeduldigerS3Client). */
+  geduldig?: boolean;
 }
 
 function expectedObjectSize(integrity: StoredObjectIntegrity): number | null {
@@ -544,12 +575,13 @@ async function openStoredObject(
   ref: StoredObjectRef,
   integrity: StoredObjectIntegrity,
   maxBytes: number,
+  geduldig = false,
 ): Promise<OpenedStoredObject> {
   const size = expectedObjectSize(integrity);
   if (size !== null && size > maxBytes) {
     throw new StoredObjectError('TOO_LARGE', `Objekt (${size} B) überschreitet das Limit.`);
   }
-  const result = await s3.send(
+  const result = await (geduldig ? getGeduldigerS3Client() : s3).send(
     new GetObjectCommand({ Bucket: ref.bucket, Key: ref.key, ...versionReadInput(ref.versionId) }),
   );
   const body = result.Body as Readable | undefined;
@@ -662,7 +694,7 @@ export async function streamVerifiedObject(
   options: StoredObjectReadOptions = {},
 ): Promise<VerifiedObjectStream> {
   const maxBytes = options.maxBytes ?? MAX_UPLOAD_BYTES;
-  const opened = await openStoredObject(ref, integrity, maxBytes);
+  const opened = await openStoredObject(ref, integrity, maxBytes, options.geduldig);
   const verifier = new StoredObjectVerifier(maxBytes, opened.size, integrity.sha256 ?? null);
   const receiverTook = ignoreReceiverPauses(opened.body);
   const source = Readable.toWeb(opened.body) as ReadableStream<Uint8Array>;
@@ -753,8 +785,8 @@ export function bytesResponseBody(bytes: Uint8Array): ReadableStream<Uint8Array>
 }
 
 /**
- * Kennung, die S3 dem Objekt eines nicht versionierten Buckets gibt. Zum Löschen
- * gültig, als gebundene Fassung einer Datei nicht (versionReadInput).
+ * Kennung, die S3 einem Objekt aus der Zeit vor der Versionierung des Buckets gibt. Zum
+ * Löschen gültig, als gebundene Fassung einer Datei nicht (versionReadInput).
  */
 export const NULL_VERSION_ID = 'null';
 
@@ -768,13 +800,22 @@ function versionReadInput(storageVersionId: string | null | undefined): { Versio
 }
 
 /**
- * Löscht ein Objekt aus dem Store. GOBD liegt unter COMPLIANCE, GwG unter
- * GOVERNANCE; ohne Governance-Bypass gelingt die Löschung jeweils erst nach
- * Retain-Until. Für die GwG-Pflichtlöschung nach Fristablauf (§ 8 Abs. 4)
- * beziehungsweise allgemeine Lifecycle-Bereinigung.
+ * Löscht jede Fassung und jeden Delete-Marker eines Schlüssels. Alle Buckets mit Kanzleidateien
+ * sind versioniert; ein DeleteObject ohne Fassung verdeckte die Datei dort nur. Ein Objekt aus der
+ * Zeit davor trägt die Nullversion. Unter Object Lock scheitert der Aufruf bis zum Fristende.
  */
 export async function deleteObject(bucket: string, storageKey: string): Promise<void> {
-  await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: storageKey }));
+  const versionIds = new Set<string>();
+  for await (const page of listObjectVersionPages(bucket, storageKey)) {
+    for (const item of [...(page.Versions ?? []), ...(page.DeleteMarkers ?? [])]) {
+      // Die Liste nennt nur, was mit dem Schlüssel beginnt; bei gleicher Länge ist er es selbst.
+      // Den Text zu vergleichen übersähe Schlüssel, deren Steuerzeichen SeaweedFS darin ersetzt.
+      if (item.Key?.length === storageKey.length && item.VersionId) versionIds.add(item.VersionId);
+    }
+  }
+  for (const VersionId of versionIds) {
+    await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: storageKey, VersionId }));
+  }
 }
 
 /**
@@ -867,10 +908,9 @@ export async function putObjectBytes(
 // ---------------------------------------------------------------------------
 // Geteilter Kern: Bytes scannen und einen festen Upload vorbereiten; danach
 // exakt diese Absicht in den Ziel-Bucket schreiben. ClamAV läuft synchron VOR
-// dem Upload — eine infizierte Datei erreicht nie einen Bucket.
-// (Den früheren Quarantäne-Zwischenschritt der Presigned-Upload-Architektur
-// gibt es nicht mehr; Uploads sind app-proxied, der Object-Store ist nur
-// intern erreichbar.)
+// dem Upload — eine infizierte Datei erreicht nie den Bucket, aus dem sie
+// jemand liest. Uploads aus dem Portal nimmt vorher der Eingang auf
+// (./eingang.ts); von dort prüft sie der Worker.
 // ---------------------------------------------------------------------------
 
 /**
@@ -884,11 +924,12 @@ export async function prepareBytesCommitWithTier(input: {
   tier: ProtectionTier;
   tenantId: string;
   /** ClamAV-Scan überspringen — NUR für Bytes, die die App selbst erzeugt hat
-   *  (kein Nutzer-Upload). Vermeidet unnötige TCP-Roundtrips und mögliche
-   *  Hänger beim Scan der eigenen PDF (z. B. ZUGFeRD-Archiv). */
+   *  (z. B. ZUGFeRD-Archiv), und für Dateien, die in den Eingang gehen: Die prüft
+   *  der Worker, bevor er sie ablegt. */
   skipScan?: boolean;
   /** GOBD-Belegart für die belegart-abhängige Aufbewahrungsfrist (BEG IV:
-   *  Rechnungen 8 J.). Ohne Angabe gilt bei GOBD die 10-Jahres-Frist. */
+   *  Rechnungen 8 J.). Ohne Angabe gilt bei GOBD die 10-Jahres-Frist. Ohne
+   *  Schutzstufe legt sie interne Unterlagen in den Bucket ohne Portalzugang. */
   classification?: string;
   /** Fachlich bestimmtes Aufbewahrungsintervall des Datei-Typs. Für GOBD
    *  ausschließlich 6, 8 oder 10; verhindert pauschale Zehnjahres-Locks. */
@@ -930,14 +971,14 @@ export async function prepareBytesCommitWithTier(input: {
     }
   }
 
-  const sha256 = createHash('sha256').update(fileData).digest();
+  const contentSha256 = await sha256(fileData);
   // M-2: Magic-Bytes-Detection. Caller (Route) sollte detectedMime statt der
   // Client-gemeldeten mimeType in die Document-Reihe schreiben — verhindert
   // Browser-Sniffing-Missbrauch (text/html als image/jpeg ausgeben).
   const detectedMime = detectContentMime(fileData);
   // iter55: Bucket/Lock/Frist hängen an der SCHUTZSTUFE, nicht mehr an der
   // rohen Klassifikation (eigene Typen können beliebige Stufen tragen).
-  const targetBucket = getBucketForTier(tier);
+  const targetBucket = getBucketForTier(tier, classification);
   const uploadNow = new Date();
   const yyyy = uploadNow.getUTCFullYear();
   const mm = String(uploadNow.getUTCMonth() + 1).padStart(2, '0');
@@ -958,12 +999,43 @@ export async function prepareBytesCommitWithTier(input: {
     tenantId,
     targetBucket,
     targetKey,
-    sha256: Buffer.from(sha256),
+    sha256: contentSha256,
     sizeBytes: BigInt(fileData.length),
     immutable: locked,
     retentionUntil,
     detectedMime,
   };
+}
+
+/** Dieselben Bytes wie beim Vorbereiten? Gibt ihren SHA-256 zurück. */
+export async function assertPreparedBytes(
+  fileData: Buffer,
+  prepared: PreparedBytesCommit,
+): Promise<Buffer> {
+  if (BigInt(fileData.length) !== prepared.sizeBytes) {
+    throw new Error('PREPARED_UPLOAD_MISMATCH: Dateigröße hat sich nach dem Scan geändert.');
+  }
+  const inhaltshash = await sha256(fileData);
+  if (!inhaltshash.equals(prepared.sha256)) {
+    throw new Error('PREPARED_UPLOAD_MISMATCH: Dateiinhalt hat sich nach dem Scan geändert.');
+  }
+  return inhaltshash;
+}
+
+/**
+ * Die Signatur schließt den Hash des Inhalts ein. Steht er schon da, rechnet das SDK ihn
+ * nicht noch einmal in der Ereignisschleife.
+ */
+export function mitInhaltshash(put: PutObjectCommand, inhaltshash: Buffer): PutObjectCommand {
+  put.middlewareStack.add(
+    (next) => (args) => {
+      const { headers } = args.request as { headers: Record<string, string> };
+      headers['x-amz-content-sha256'] = inhaltshash.toString('hex');
+      return next(args);
+    },
+    { step: 'build', name: 'bekannterInhaltshash' },
+  );
+  return put;
 }
 
 /**
@@ -976,14 +1048,12 @@ export async function commitPreparedBytes(input: {
   prepared: PreparedBytesCommit;
 }): Promise<CommitDocumentResult> {
   const { fileData, prepared } = input;
-  if (BigInt(fileData.length) !== prepared.sizeBytes) {
-    throw new Error('PREPARED_UPLOAD_MISMATCH: Dateigröße hat sich nach dem Scan geändert.');
-  }
-  const actualSha256 = createHash('sha256').update(fileData).digest();
-  if (!actualSha256.equals(prepared.sha256)) {
-    throw new Error('PREPARED_UPLOAD_MISMATCH: Dateiinhalt hat sich nach dem Scan geändert.');
-  }
-  if (prepared.targetBucket !== getBucketForTier(prepared.tier)) {
+  const inhaltshash = await assertPreparedBytes(fileData, prepared);
+  const buckets = [
+    getBucketForTier(prepared.tier),
+    getBucketForTier(prepared.tier, 'STAFF_PRIVATE'),
+  ];
+  if (!buckets.includes(prepared.targetBucket)) {
     throw new Error('PREPARED_UPLOAD_MISMATCH: Ziel-Bucket passt nicht zur Schutzstufe.');
   }
   const mustBeImmutable = prepared.tier !== 'NONE';
@@ -999,26 +1069,25 @@ export async function commitPreparedBytes(input: {
     throw new Error('PREPARED_UPLOAD_MISMATCH: Zielschlüssel passt nicht zum Mandanten.');
   }
 
+  const put = new PutObjectCommand({
+    Bucket: prepared.targetBucket,
+    Key: prepared.targetKey,
+    Body: fileData,
+    ContentLength: fileData.length,
+    // Bedingter PUT macht auch SDK-Retries nach verloren gegangener
+    // Erfolgsantwort idempotent: Unter dem Intent-Key darf exakt eine
+    // Objektversion entstehen.
+    IfNoneMatch: '*',
+    ...(prepared.immutable && prepared.retentionUntil
+      ? {
+          ObjectLockMode: lockModeForTier(prepared.tier),
+          ObjectLockRetainUntilDate: prepared.retentionUntil,
+        }
+      : {}),
+  });
   let putResult: PutObjectCommandOutput;
   try {
-    putResult = await s3.send(
-      new PutObjectCommand({
-        Bucket: prepared.targetBucket,
-        Key: prepared.targetKey,
-        Body: fileData,
-        ContentLength: fileData.length,
-        // Bedingter PUT macht auch SDK-Retries nach verloren gegangener
-        // Erfolgsantwort idempotent: Unter dem Intent-Key darf exakt eine
-        // Objektversion entstehen.
-        IfNoneMatch: '*',
-        ...(prepared.immutable && prepared.retentionUntil
-          ? {
-              ObjectLockMode: lockModeForTier(prepared.tier),
-              ObjectLockRetainUntilDate: prepared.retentionUntil,
-            }
-          : {}),
-      }),
-    );
+    putResult = await s3.send(mitInhaltshash(put, inhaltshash));
   } catch (putError) {
     // Ein Timeout kann bedeuten, dass S3 den ersten PUT bereits committed hat.
     // Den festen Key deshalb exakt inventarisieren statt blind erneut zu
@@ -1050,13 +1119,18 @@ export async function commitPreparedBytes(input: {
   };
 }
 
+/** Wirft, wenn der Objektspeicher nicht antwortet oder der Bucket fehlt. */
+export async function assertBucketReachable(bucket: string): Promise<void> {
+  await s3.send(new HeadBucketCommand({ Bucket: bucket }));
+}
+
 /**
  * Rekonstruiert einen mehrdeutigen/abgebrochenen Prepared-Commit anhand des
  * dauerhaft journalisierten Keys. Genau eine Version mit identischen Bytes ist
  * zulässig; mehrere Versionen oder Delete-Marker bleiben ein harter Ops-Fehler.
  *
- * Der Bucket `general` (Schutzstufe NONE) ist nicht versioniert. S3 nennt dort
- * die Nullversion; das Ergebnis trägt dann wie nach dem PUT keine Version. Ein
+ * Objekte aus der Zeit, als `general` (Schutzstufe NONE) nicht versioniert war, tragen
+ * die Nullversion; das Ergebnis nennt dann wie damals nach dem PUT keine Version. Ein
  * geschützter Upload ohne echte Version bleibt ein Fehler.
  */
 export async function recoverPreparedBytesCommit(
@@ -1134,7 +1208,7 @@ async function resolveStorageVersionId(
  * Inhalt auf einer Folgeseite nicht als "gelöscht" übersehen werden. Fehlende
  * Fortsetzungsmarker bei `IsTruncated=true` sind ebenfalls ein harter Fehler.
  */
-async function* listObjectVersionPages(bucket: string, storageKey: string) {
+export async function* listObjectVersionPages(bucket: string, prefix: string) {
   let keyMarker: string | undefined;
   let versionIdMarker: string | undefined;
 
@@ -1142,7 +1216,7 @@ async function* listObjectVersionPages(bucket: string, storageKey: string) {
     const page = await s3.send(
       new ListObjectVersionsCommand({
         Bucket: bucket,
-        Prefix: storageKey,
+        Prefix: prefix,
         ...(keyMarker ? { KeyMarker: keyMarker } : {}),
         ...(versionIdMarker ? { VersionIdMarker: versionIdMarker } : {}),
       }),

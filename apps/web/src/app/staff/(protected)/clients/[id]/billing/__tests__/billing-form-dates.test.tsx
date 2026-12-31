@@ -13,7 +13,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 vi.mock('@/server/auth/client-page-access', () => ({
   requireClientPageAccess: async () => ({ user: { tenantId: 'tenant', staffId: 'staff' } }),
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: async () => undefined }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: async () => undefined }));
 vi.mock('@/server/auth/rbac', () => ({ hasStaffPermission: () => true }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: async (_ctx: unknown, run: (tx: unknown) => unknown) =>

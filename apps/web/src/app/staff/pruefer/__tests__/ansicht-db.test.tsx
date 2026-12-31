@@ -8,7 +8,8 @@
 import '@/__tests__/zugriffsfaelle/umgebung';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { prisma, prismaOwner, withTenantContext } from '@taxtronik/db';
+import { prisma, withTenantContext } from '@taxtronik/db';
+import { prismaOwner } from '@taxtronik/db/owner-client';
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { mandantengrenze } from '@taxtronik/db/testing/mandantengrenze';

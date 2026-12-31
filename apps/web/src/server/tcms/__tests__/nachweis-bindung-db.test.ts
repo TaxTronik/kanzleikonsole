@@ -14,13 +14,13 @@
 //   Härtung D3: document_version_tcms_reference_guard sperrt neue Versionen
 //              gebundener Dokumente für jede Rolle (gleiche Abbildung wie die
 //              Löschsperre); Verknüpfen und neue Version serialisieren sich.
-//   kk-tcms-s10nach (int4, offener Punkt 1): derselbe Scope-Trigger sperrt
+//   Mandantenwechsel: Derselbe Scope-Trigger sperrt
 //              den Wechsel von client_id (anderer Mandant oder NULL) und
 //              tenant_id gebundener Dokumente für jede Rolle.
 // (Schicht c, die Vernichtungsaktion: admin/gwg-retention/__tests__.)
 //
 // Datenbankfehler werden über SQLSTATE und Meldung der Datenbank geprüft
-// (gemeinsame Prüfhilfe @taxtronik/db/testing/db-fehler, kk-tcms-qual), nie
+// (gemeinsame Prüfhilfe @taxtronik/db/testing/db-fehler), nie
 // über die zusammengesetzte Prisma-Meldung mit Codeausschnitt; dazu die
 // Einordnung der Anwendung (database-error.ts: TCMS_EVIDENCE_LOCKED).
 //
@@ -192,7 +192,8 @@ dbSuite('Bindung an das Tax-CMS (RT3B-K-01)', () => {
   ] as const;
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({
         data: { slug: `tcms-bindung-${randomUUID()}`, name: 'TCMS Bindung' },
@@ -305,7 +306,7 @@ dbSuite('Bindung an das Tax-CMS (RT3B-K-01)', () => {
     ['Nachweis', () => alsNachweis()],
     ['Meldungsanlage', () => alsMeldungsanlage()],
   ] as const)(
-    'kk-tcms-s10nach: App- und Owner-Rolle wechseln Mandant und Tenant eines gebundenen Dokuments (%s) nicht',
+    'App- und Owner-Rolle wechseln Mandant und Tenant eines gebundenen Dokuments (%s) nicht',
     async (_art, binden) => {
       const d = await binden();
       const anderer = await weitererMandant(tenantId, admin, 'Seestern GmbH');
@@ -363,7 +364,7 @@ dbSuite('Bindung an das Tax-CMS (RT3B-K-01)', () => {
     },
   );
 
-  it('kk-tcms-s10nach: nach der Freigabe und ohne Bindung bleibt der Mandantenwechsel der Datenbank überlassen', async () => {
+  it('nach der Freigabe und ohne Bindung bleibt der Mandantenwechsel der Datenbank überlassen', async () => {
     const anderer = await weitererMandant(tenantId, admin, 'Möwe GmbH');
     const d = await alsNachweis();
     await nachweisVerknuepfungFreigeben(
@@ -436,11 +437,13 @@ dbSuite('Bindung an das Tax-CMS (RT3B-K-01)', () => {
       rejected: [{ id: geschuetzt.id, error: TCMS_NACHWEIS_UMKLASSIFIZIERUNGSSPERRE }],
     });
     expect(m.speicher).toEqual([]);
-    // Gegenprobe: ein ungebundenes Dokument wird umklassifiziert.
+    // Gegenprobe: ein ungebundenes Dokument geht an der Sperre vorbei bis zum Speicher; Interna
+    // liegen in einem anderen Bucket.
     const frei = await dokument();
     expect(
       await retagDocumentsAction({ documentIds: [frei.id], classification: 'PERSONNEL' }),
-    ).toMatchObject({ ok: true, done: 1, rejected: [] });
+    ).toMatchObject({ ok: false, done: 0, rejected: [{ id: frei.id }] });
+    expect(m.speicher).toHaveLength(1);
   });
 
   it('Schicht b: der GwG-Claim und die DB-Vernichtung weisen ein gebundenes Dokument ab; Versionen bleiben', async () => {

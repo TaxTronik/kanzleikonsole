@@ -57,6 +57,20 @@ code_refs:
   - packages/db/prisma/sql/functions/app.enforce_client_active_for_request().sql
   - packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql
   - packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql
+  - packages/db/prisma/migrations/20261231210400_gwg_gast_einreichung/migration.sql
+  - packages/db/prisma/migrations/20261231420000_anonymisiert_ist_nicht_zugelassen/migration.sql
+  - packages/db/prisma/migrations/20261231430000_deaktivierung_sperrt_mandanten/migration.sql
+  - packages/db/prisma/sql/functions/app.gwg_guest_submit(jsonb,inet,text).sql
+  - packages/db/prisma/sql/functions/app.gwg_deactivate_client_without_valid_check().sql
+  - apps/worker/src/jobs/gwg-expiry-check.ts
+  - apps/worker/src/fibu/ablage.ts
+  - apps/web/src/server/gwg/document-release.ts
+  - apps/web/src/app/api/staff/documents/commit/route.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/actions.ts
+  - apps/web/src/app/staff/(protected)/invoices/actions.ts
+  - apps/web/src/server/poa/create-poa.ts
+  - apps/web/src/server/tcms/durchfuehrung/nachweis-aktion.ts
+  - apps/web/src/server/fibu/stammdaten.ts
 test_refs:
   - packages/db/src/__tests__/gwg-allow-active.test.ts
   - packages/db/src/__tests__/mandantensperre.test.ts
@@ -64,6 +78,11 @@ test_refs:
   - apps/web/src/server/gwg/__tests__/services-db.test.ts
   - apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts
   - apps/worker/src/__tests__/fibu-mandat-gleichstand-db.test.ts
+  - apps/worker/src/jobs/__tests__/gwg-expiry-mandate-end-db.test.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
+  - packages/db/src/__tests__/gwg-gasteinreichung.test.ts
+  - packages/db/src/__tests__/migrationsabbrueche.test.ts
+  - apps/web/src/server/documents/__tests__/gwg-schranke-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -79,7 +98,6 @@ tags:
   - aktivierung
   - fail-closed
   - sorgfaltspflichten
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # GWG-ACTIVATION-GATE-001 — Operative Aktivierung nur nach gültiger GwG-Freigabe
@@ -184,9 +202,24 @@ Weitere Trigger blockieren neue Anforderungen, Rechnungen und Dokumente bei
 inaktiven Mandanten. Für `GWG_EVIDENCE` gibt es nur den beschriebenen
 vorbereitenden Ausnahmeweg. Statusverlust und Ablauf deaktivieren fail-closed.
 
-Vor dieser Prüfung sperrt der Trigger den Mandanten. Läuft gerade eine Anonymisierung,
-wartet die Neuanlage und wird danach abgewiesen. Einen Mandanten, den der Akteur nicht
-sieht, meldet die Datenbank als nicht vorhanden, nicht als inaktiv.
+Damit die Ablehnung nicht erst nach dem Speichern der Datei fällt, stellen Upload der
+Kanzlei, Steuererklärung mit PDF, Fremdrechnung, Vollmacht mit PDF und Nachweis des Tax-CMS
+dieselbe Frage vorab (`assertDocumentReleaseTx`), vor Virenscan, Journal und Object-Write. Die
+Meldung nennt die ausstehende GwG-Prüfung; der Upload antwortet mit 409. Entfällt die Freigabe
+während des Uploads, gilt dieselbe Meldung, und den Rest räumt der Aufräumlauf. Eine neue
+Fassung eines vorhandenen Dokuments ist keine Neuanlage und bleibt möglich. „Buchhaltung
+einrichten“ nennt die Prüfung ebenfalls, weil fibu die Stammdaten erst nach der Freigabe erhält.
+
+Vor dieser Prüfung sperrt der Trigger den Mandanten. Läuft gerade eine Anonymisierung
+oder entzieht der Verlust der letzten gültigen Prüfung die Aktivierung, wartet die
+Neuanlage und wird danach abgewiesen. Umgekehrt wartet die Deaktivierung, bis eine
+begonnene Neuanlage steht. Einen Mandanten, den der Akteur nicht sieht, meldet die
+Datenbank als nicht vorhanden, nicht als inaktiv.
+
+Ein anonymisierter Mandant ist nie zugelassen, auch nicht nach einer neuen GwG-Prüfung
+(Bedingung `client_anonymized_not_active`). Die drei Trigger lesen deshalb nur `allow_active`.
+Wem das Update die Zulassung entzieht, nennt eine Abfrage im Betriebshandbuch („Bestand vor dem
+Update prüfen“).
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -202,9 +235,6 @@ Umsetzung des § 10 Abs. 9 GwG:
   Geschäftsbeziehung oder Transaktion begründet.
 - Bestehende Inhalte und externe Kanzleitätigkeiten werden durch das Gate nicht
   vollständig unterbunden.
-- Die Sperre greift nur gegen Vorgänge, die den Mandanten ausdrücklich zum Ändern
-  sperren. Entzieht ein GwG-Vorgang die Aktivierung ohne diese Sperre, etwa der
-  Ablauflauf, kann eine zugleich begonnene Neuanlage noch durchgehen.
 - Kanzleiweite Risikoanalyse, interne Sicherungsmaßnahmen und Verdachtsmeldungen
   liegen außerhalb dieses Gates.
 
@@ -229,9 +259,16 @@ eine gemeinsame Fallliste das Urteil von Anwendung und Datenbank zum
 Identitätsnachweis. Diese Nachweise bestätigen nur das
 Produktverhalten, nicht dessen fachliche Freigabe.
 
-`mandantensperre.test.ts` hält eine Anonymisierung offen und belegt für Dokument, Rechnung
-und Anforderung, dass die Neuanlage wartet und danach abgewiesen wird.
+`mandantensperre.test.ts` hält eine Anonymisierung und den Ablauf der GwG-Prüfung offen und
+belegt für Dokument, Rechnung und Anforderung, dass die Neuanlage wartet und danach abgewiesen
+wird, und dass beide Vorgänge auf eine begonnene Neuanlage warten.
+`gwg-expiry-mandate-end-db.test.ts` belegt, dass sich der Ablauflauf nicht mit einer zugleich
+begonnenen neuen Prüfung verklemmt.
 
-`fibu-mandat-gleichstand-db.test.ts` belegt, dass die Abholung aus fibu nichts zulässt, was
-die Datenbank für ein nicht aktives Mandat abweist. Die Anonymisierung prüft dabei nur die
-Anwendung.
+`gwg-allow-active.test.ts` belegt, dass sich ein zugelassener Mandant nicht anonymisieren und ein
+anonymisierter nicht zulassen lässt. `fibu-mandat-gleichstand-db.test.ts` belegt, dass die Abholung
+aus fibu dasselbe zulässt wie die Datenbank.
+
+`gwg-schranke-db.test.ts` belegt für die Einstiege der Kanzlei, dass ohne Freigabe weder gescannt
+noch gespeichert wird, für `GWG_EVIDENCE` die Ausnahme bei offener Prüfung, die Meldung bei Entzug
+während des Uploads und die neue Fassung nach dem Entzug.

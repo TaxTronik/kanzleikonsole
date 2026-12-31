@@ -20,7 +20,7 @@ vi.mock('@/server/http/ssrf-guard', () => ({
   urlTargetErrorMessage: () => null,
 }));
 
-import { prismaOwner as owner } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { decryptSecret, encryptSecret, SECRET_SLOTS, secretSlotContext } from '@taxtronik/crypto';
 import N8nSettingsPage from '../n8n/page';
 import { saveN8nAction, testN8nApiAction } from '../n8n-actions';

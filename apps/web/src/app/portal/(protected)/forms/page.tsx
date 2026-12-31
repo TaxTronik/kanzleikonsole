@@ -9,7 +9,7 @@ import { ClipboardList } from 'lucide-react';
 import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requirePortalModulePage } from '@/server/settings/portal-module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { fmtDateNumeric } from '@/lib/fmt';
 import { FORM_SUBMISSION_STATUS_LABELS } from '@/lib/domain-labels';
@@ -40,7 +40,7 @@ async function PortalFormsPage({
 }) {
   const session = await portalAuth();
   if (!session?.user) redirect(await loginPath('portal'));
-  await requireModulePage('portal', 'forms');
+  await requirePortalModulePage('forms');
   const { tenantId, contactId, clientId } = session.user;
   const instanzName = await readInstanzName({
     tenantId,

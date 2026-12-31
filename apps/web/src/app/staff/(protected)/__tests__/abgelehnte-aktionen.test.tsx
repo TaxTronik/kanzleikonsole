@@ -31,7 +31,6 @@ vi.mock('../phone-notes/actions', () => ({
   undoPhoneNoteDoneAction: h.call,
   forwardPhoneNoteAction: h.call,
   phoneNoteToReminderAction: h.call,
-  markPhoneNoteReadAction: h.call,
 }));
 vi.mock('../dashboard/bookmark-actions', () => ({
   toggleBookmarkAction: h.call,

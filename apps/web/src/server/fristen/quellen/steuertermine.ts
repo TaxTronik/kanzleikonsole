@@ -65,10 +65,10 @@ export const steuertermine: KontrollbuchQuelle<Row, Prisma.TaxDeadlineWhereInput
     };
     const fenster = k.nurOffene ? offen : { OR: [offen, erledigt] };
     return {
-      fenster: { ...fenster, ...k.visibleClient },
-      offen: { ...offen, ...k.visibleClient },
+      fenster: k.sichtbar(fenster),
+      offen: k.sichtbar(offen),
       offenVorbehalt: null,
-      erledigt: k.nurOffene ? null : { ...erledigt, ...k.visibleClient },
+      erledigt: k.nurOffene ? null : k.sichtbar(erledigt),
       erledigtVorbehalt: null,
     };
   },

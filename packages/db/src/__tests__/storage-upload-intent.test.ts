@@ -10,9 +10,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
-import type { ActorType, TxClient } from '../tenant-context';
+import type { TxClient } from '../tenant-context';
 import { anwendungAbgewiesen, dbAbgewiesen } from '../testing/db-fehler';
-import { createVerifiedLegalEntityGwgFixture } from '../testing/gwg-fixture';
 import { sitzung, wartetAufSperre } from '../testing/sperren';
 
 const migration = readFileSync(
@@ -78,15 +77,13 @@ let tenantId: string;
 let otherTenantId: string;
 let staffId: string;
 let documentId: string;
-let contactId: string;
-let contactDocumentId: string;
 
 async function inContext<T>(
-  actorType: ActorType,
+  actorType: 'STAFF' | 'SYSTEM',
   work: (tx: TxClient) => Promise<T>,
   tenant: string = tenantId,
 ): Promise<T> {
-  const actorId = { STAFF: staffId, CLIENT_CONTACT: contactId, SYSTEM: '' }[actorType];
+  const actorId = actorType === 'STAFF' ? staffId : '';
   return app.$transaction(async (tx) => {
     await tx.$queryRaw`
       SELECT
@@ -120,16 +117,11 @@ async function journalIntent(input: { key: string; tenant?: string }) {
   });
 }
 
-async function insertVersion(
-  tx: TxClient,
-  key: string,
-  versionNo: number,
-  version = 'v-1',
-  ziel = { documentId, createdById: staffId },
-) {
+async function insertVersion(tx: TxClient, key: string, versionNo: number, version = 'v-1') {
   await tx.documentVersion.create({
     data: {
-      ...ziel,
+      documentId,
+      createdById: staffId,
       versionNo,
       storageBucket: 'general',
       storageKey: key,
@@ -204,40 +196,6 @@ beforeAll(async () => {
       },
     })
   ).id;
-  const clientId = (
-    await owner.client.create({
-      data: { tenantId, kind: 'JURPERS', name: 'Speicherabsicht Muster GmbH' },
-    })
-  ).id;
-  // GwG-Schranke: Dokumente eines Mandanten verlangen einen freigegebenen Mandanten.
-  await createVerifiedLegalEntityGwgFixture(owner, {
-    tenantId,
-    clientId,
-    verifiedBy: staffId,
-    registerNumber: `HRB INTENT ${seed}`,
-  });
-  await owner.client.update({ where: { id: clientId }, data: { allowActive: true } });
-  contactId = (
-    await owner.clientContact.create({
-      data: {
-        tenantId,
-        clientId,
-        email: `intent-kontakt-${seed}@example.test`,
-        fullName: 'Kontakt Muster',
-      },
-    })
-  ).id;
-  contactDocumentId = (
-    await owner.document.create({
-      data: {
-        tenantId,
-        clientId,
-        title: 'Dokument des Mandanten',
-        classification: 'GENERAL',
-        mimeType: 'application/pdf',
-      },
-    })
-  ).id;
 });
 
 afterAll(async () => {
@@ -286,18 +244,14 @@ describeWithDatabase('Speicherabsicht: Datenbank', () => {
     );
   });
 
-  it.each(['STAFF', 'CLIENT_CONTACT', 'SYSTEM'] as const)(
+  // Uploads aus dem Portal führen kein Journal: Dort ist die ungeprüfte Zeile die Absicht.
+  it.each(['STAFF', 'SYSTEM'] as const)(
     'schliesst eine referenzierte Absicht im %s-Kontext atomar als REFERENCED ab',
     async (actorType) => {
       const key = storageKey();
       const intent = await journalIntent({ key });
-      // Der Kontakt lädt zu einem Dokument seines Mandanten hoch.
-      const ziel =
-        actorType === 'CLIENT_CONTACT'
-          ? { documentId: contactDocumentId, createdById: contactId }
-          : { documentId, createdById: staffId };
       await inContext(actorType, async (tx) => {
-        await insertVersion(tx, key, nextVersionNo++, 'v-1', ziel);
+        await insertVersion(tx, key, nextVersionNo++);
         await settle(tx, intent.id, key);
       });
       await expect(
@@ -431,16 +385,19 @@ describeWithDatabase('Speicherabsicht: Datenbank', () => {
     ).resolves.toMatchObject({ resolution: 'REFERENCED' });
   });
 
-  it('wertet den Verweis einer Risikoanalyse eines anderen Tenants nicht als Bezug', async () => {
+  it('lässt eine Risikoanalyse nicht auf Dateien eines anderen Tenants verweisen', async () => {
     const key = storageKey();
     const intent = await journalIntent({ key });
-    await owner.riskAnalysis.create({
-      data: {
-        ...riskAnalysisData(otherTenantId, otherStaffId),
-        rawResultBucket: 'general',
-        rawResultKey: key,
-      },
-    });
+    await dbAbgewiesen(
+      owner.riskAnalysis.create({
+        data: {
+          ...riskAnalysisData(otherTenantId, otherStaffId),
+          rawResultBucket: 'general',
+          rawResultKey: key,
+        },
+      }),
+      { sqlState: '23514', meldung: 'risk_analysis_raw_result_key_ort_check' },
+    );
     await dbAbgewiesen(
       inContext('STAFF', (tx) => settle(tx, intent.id, key)),
       /STORAGE_INTENT_UNREFERENCED/,

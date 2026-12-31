@@ -17,7 +17,8 @@
 // und schreibt der Job je Tenant über die App-Rolle im SYSTEM-Kontext des
 // Tenants (withSystemContext, RLS). Beim Owner-Client bleiben die
 // mandantenübergreifende Liste aktiver Feeds (Tenant und URL) und der globale
-// Nachrichten-Cache tax_news_item ohne Tenantbezug (RLS-Ausnahme).
+// Nachrichten-Cache tax_news_item: Über die App-Rolle legt nur eine Person
+// Nachrichten an, und nur aus ihrem eigenen Feed.
 // =============================================================================
 
 import { createWorker } from '../worker-factory';

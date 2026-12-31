@@ -18,9 +18,10 @@ implementation:
   summary: >-
     TaxTronik verlangt einen gehashten 32-Byte-Linktoken, eine ausdrückliche
     Inhaltsbestätigung und einen kurzlebigen sechsstelligen E-Mail-Code.
-    Schreibende Claims binden sich an den weiterhin aktuellen Link- und
-    Codezustand; der Abschluss schreibt Status und Evidence atomar, ist aber weder eine
-    belastbare Identitätsfeststellung noch eine zugesagte AES oder QES.
+    Link, Zähler und Code prüft die Datenbank; den Code erzeugt und versendet der
+    Worker, das Portal sieht ihn erst bei der Eingabe. Der Abschluss schreibt Status
+    und Evidence atomar, ist aber weder eine belastbare Identitätsfeststellung noch
+    eine zugesagte AES oder QES.
 sources:
   - kind: product_documentation
     citation: ADR 0009, elektronischer Vollmachtsnachweis via Token und E-Mail-Code
@@ -49,29 +50,40 @@ sources:
     primary: false
 code_refs:
   - apps/web/src/app/staff/(protected)/poa/actions.ts
-  - apps/web/src/app/staff/(protected)/poa/sign-actions.ts
+  - apps/web/src/app/poa/sign/actions.ts
   - apps/web/src/app/poa/sign/sign-flow.tsx
   - packages/db/prisma/migrations/20260801002800_iter103_poa_signed_content_binding/migration.sql
   - packages/db/prisma/migrations/20260801003600_poa_signing_snapshot/migration.sql
   - apps/web/src/server/poa/send-for-signature.ts
   - apps/web/src/server/poa/signing-token.ts
   - apps/web/src/server/auth/token-hash.ts
+  - apps/web/src/server/poa/signing-link.ts
+  - apps/web/src/app/poa/sign/document/route.ts
   - apps/web/src/server/rate-limit/index.ts
+  - apps/worker/src/jobs/poa-signing-code.ts
+  - apps/worker/src/worker-registry.ts
+  - packages/config/src/job-queues.ts
   - packages/db/prisma/migrations/20261222102002_poa_signed_portal_notification/migration.sql
   - packages/db/prisma/migrations/20261222114003_poa_signed_recipient_fallback/migration.sql
   - packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql
   - packages/db/prisma/migrations/20261228170200_portal_schutztrigger/migration.sql
-  - packages/db/prisma/sql/functions/app.poa_signing_version(uuid).sql
+  - packages/db/prisma/migrations/20261231220000_vollmacht_link_im_portal/migration.sql
+  - packages/db/prisma/migrations/20261231220100_vollmacht_code_im_worker/migration.sql
+  - packages/db/prisma/migrations/20261231220200_vollmacht_unterschrift_im_portal/migration.sql
+  - packages/db/prisma/migrations/20261231220300_vollmacht_ohne_kontaktzugriff/migration.sql
   - packages/db/prisma/sql/functions/app.poa_protect_integrity().sql
 test_refs:
   - apps/web/src/app/staff/(protected)/poa/__tests__/actions.test.ts
-  - apps/web/src/app/staff/(protected)/poa/__tests__/otp-concurrency.test.ts
+  - apps/web/src/server/poa/__tests__/signing-link-db.test.ts
+  - apps/web/src/server/poa/__tests__/signing-link.test.ts
+  - apps/web/src/app/poa/sign/__tests__/actions.test.ts
+  - apps/worker/src/jobs/__tests__/poa-signing-code.test.ts
+  - apps/worker/src/jobs/__tests__/poa-signing-code-db.test.ts
   - apps/web/src/server/poa/__tests__/signing-snapshot.test.ts
   - packages/db/src/__tests__/poa-signing-integrity.test.ts
   - apps/web/src/server/poa/__tests__/poa-services-db.test.ts
   - apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts
   - apps/web/src/app/poa/sign/__tests__/sign-flow.test.tsx
-  - apps/web/src/server/rate-limit/__tests__/reset-rate-limit.test.ts
   - apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts
 feature_refs:
   - FEATURES.md
@@ -128,7 +140,8 @@ rechtliche Prüfung von Identität, Vollmachtstyp und Form.
 | ausdrückliche Zustimmung fehlt                                   | keinen E-Mail-Code erzeugen                                                                               | bewusste Erklärung vor Codeversand verlangen          |
 | Zustimmung liegt vor und Limits sind frei                        | sechsstelligen Code gehasht speichern, zehn Minuten gültig machen und an dasselbe Postfach senden         | kurzlebige zweite Bestätigungsstufe                   |
 | E-Mail mit dem Code ist nicht zustellbar                         | Fehler melden, keinen Versand behaupten; bei unklarem Ausgang die Codeeingabe trotzdem anbieten           | kein Warten auf einen Code, den es nicht gibt         |
-| Code ist falsch                                                  | Fehlversuch atomar erhöhen und nach den Grenzen sperren                                                   | Online-Ratenbegrenzung und Race-Schutz                |
+| Code wird eingegeben                                             | Eingabe zählen und festschreiben, erst danach vergleichen                                                 | Zurückrollen gibt keinen weiteren Versuch             |
+| Code ist falsch                                                  | nach den Grenzen Link und Code entwerten                                                                  | Online-Ratenbegrenzung und Race-Schutz                |
 | Link oder Code wurde während einer laufenden Anfrage ersetzt     | alten Schreibversuch verweigern; keinen Ersatzcode und keine Fehlversuche in den neuen Zustand übernehmen | wirksame Ablösung auch bei überlappenden Anfragen     |
 | Code, Link, Snapshot und Zustand sind gültig                     | Signaturclaim atomar setzen, Status auf SIGNED wechseln und Evidence schreiben                            | kein Status ohne zugehörigen Nachweis                 |
 | Vorgang wurde bereits abgeschlossen                              | erneuten Abschluss verweigern                                                                             | Einmaligkeit                                          |
@@ -165,42 +178,64 @@ abläuft.
 
 ## Umsetzung in TaxTronik
 
-Die Staff-Actions erzeugen den gehashten Linktoken und versenden den Link. Die
-öffentlichen Sign-Actions prüfen Zustand, Ablauf, Zustimmung, Rate-Limits und
-den gehashten OTP. Die Codeausgabe prüft im schreibenden Claim nochmals den
-aktuellen SENT-Zustand, Linktoken und Ablauf sowie den zuvor gelesenen
-Codezustand. Hat eine andere Anfrage den Link oder Code ersetzt oder den Vorgang
-abgeschlossen, wird kein Code gespeichert oder versandt.
+Die Staff-Actions erzeugen den gehashten Linktoken und versenden den Link. Den
+Weg zur Unterschrift gehen seit dem 29. Dezember 2026 (ungeprüfter Entwurf) drei
+Schritte im Portalprozess, der sich dafür als Gast mit `taxtronik_portal` anmeldet
+(`ACCESS-TENANT-RLS-001`). Er hat kein Recht an der Vollmacht, sondern ruft
+Datenbankfunktionen auf, denen er nur den Hash des Linktokens nennt:
 
-Auch ein Fehlversuch wird nur dem noch aktuellen Link und Code belastet. Die
-dadurch erworbene Zeilensperre bleibt bis zum Transaktionsende einschließlich
-einer gegebenenfalls notwendigen Tokensperre bestehen. Der finale Signaturclaim
-prüft Link und Code erneut einschließlich Ablauf und Fehlversuchsgrenzen;
-Status und Evidence werden gemeinsam geschrieben. Die Prüfung des
-Snapshot-Hashes bleibt zwingend. Die Oberfläche stellt die Zustimmung als
-zwingende Eingabe dar.
+1. **Link öffnen.** `app.poa_signing_open` liefert den versandten Inhalt,
+   `app.poa_signing_document` den Speicherort genau der versandten Fassung
+   (`POA-SIGNING-SNAPSHOT-001`). Ohne gültigen Link bleibt die Antwort leer, gleich aus
+   welchem Grund.
+2. **Code anfordern.** `app.poa_signing_request_code` prüft die Obergrenzen und vermerkt die
+   Anforderung. Der Worker übernimmt sie, würfelt den Code, hinterlegt dessen Hash
+   (`app.poa_signing_issue_code`) und versendet ihn. Hinterlegen darf nur die Owner-Rolle des
+   Workers, kein Webprozess: Wer den Hash bestimmt, kennt den Code. Auftragsdaten und
+   Protokoll des Workers enthalten ihn nicht. Eine Anforderung gilt nur für den aktuellen
+   Link, nur einmal und zwei Minuten lang.
+3. **Unterschreiben.** `app.poa_signing_submit_code` zählt die Eingabe,
+   `app.poa_signing_complete` vergleicht sie in einer zweiten Transaktion und schließt ab.
+   Verglichen wird nur eine Eingabe, deren Zählung festgeschrieben ist. In einem Schritt könnte
+   ein übernommener Portalprozess vergleichen und danach zurückrollen; der Zähler stünde wieder
+   am Anfang. So bleiben ihm fünf Versuche je Code und 15 je Link.
+
+Jeder Schritt sperrt die Vollmacht und prüft danach Status, Link, Ablauf, Snapshot-Hash und
+gebundene Dokumentfassung neu. Ein neuer Code entwertet den alten, ein neuer Link alle Codes des
+alten; Widerruf und Abschluss warten aufeinander. Ein abgelaufener Code zählt nicht als
+Fehlversuch. Status, Evidence und Hinweis an die Kanzlei schreibt der Abschluss in einer
+Transaktion; Inhalt und Beteiligte liest er selbst, der Prozess meldet nur IP-Adresse und
+Browser. Ob zugestimmt wurde, meldet ebenfalls der Prozess; ohne Zustimmung schließt die Funktion
+nicht ab. Die Oberfläche stellt die Zustimmung als zwingende Eingabe dar.
 
 Nachtrag 22. Dezember 2026 (ungeprüfter Entwurf): Ist ein Ansprechpartner als
-Unterzeichner ausgewählt, läuft der Abschluss in dessen Akteurkontext. Der
+Unterzeichner ausgewählt, steht er als Akteur im Prüfprotokoll. Der
 Hinweis `POA_SIGNED` an die Person, die die Vollmacht angelegt hat, fehlte in der
-Positivliste der Datenbank und rollte jede solche Unterschrift zurück. Er ist
-jetzt freigegeben, gebunden an die eigene unterschriebene Vollmacht. Fällt die
+Positivliste der Datenbank und rollte jede solche Unterschrift zurück. Seit dem 29. Dezember 2026 schreibt ihn der Abschluss in der Datenbank selbst. Fällt die
 anlegende Person aus, geht er an den Ersatz nach `POA-LIFECYCLE-001`. Ein
 deaktivierter Portalzugang verhindert die Unterschrift nicht, weil sie ohne
 Portalsitzung erfolgt; zurückgezogen wird eine Vollmacht über den Widerruf.
 
-Nachtrag 28. Dezember 2026 (ungeprüfter Entwurf): Die PDF einer Vollmacht gehört der Kanzlei
-und ist für den Kontakt nicht freigegeben. Beim Abschluss vergleichen Action und Datenbanktrigger
-Kennung und Hash der versandten Fassung deshalb über `app.poa_signing_version`; die Funktion
-antwortet nur dem ausgewählten Unterzeichner und dem Systemkontext und liefert keinen
-Speicherort. Verglichen wird dasselbe wie zuvor.
+Der ausgewählte Ansprechpartner erreicht die Vollmacht nur über den Link; über seinen
+Portalzugang liest und ändert er sie in der Datenbank nicht mehr (29. Dezember 2026, ungeprüfter
+Entwurf).
 
-Die Codeanforderung wertet das Ergebnis des Mailversands aus. Scheitert er
-sicher, nennt die Seite den Fehler und bleibt bei der Anforderung; der nicht
-zugestellte Code gilt nicht und zählt nicht gegen die zehn Ausgaben je Link. Das
-Limit von drei Anforderungen in 15 Minuten gilt weiter. Ist der Ausgang unklar,
-bleibt der Code gültig und zählt; die Seite bietet die Eingabe an, ohne den
-Versand zu behaupten.
+Die Seite wartet auf das Ergebnis des Versands und meldet „gesendet“ nur, wenn der Mailserver
+die Nachricht angenommen hat. Scheitert der Versand sicher, nennt sie den Fehler und bleibt bei
+der Anforderung; der nicht zugestellte Code gilt nicht und zählt nicht gegen die zehn Ausgaben
+je Link. Das Limit von drei Anforderungen in 15 Minuten gilt weiter. Ist der Ausgang unklar,
+bleibt der Code gültig und zählt; die Seite bietet die Eingabe an, ohne den Versand zu
+behaupten. Unklar ist er auch, wenn der Worker nach 25 Sekunden kein Ergebnis vermerkt hat oder
+das Redis des Portals nicht erreichbar ist (Auslegung der Umsetzung, von der Kanzlei noch zu
+bestätigen). Eine Anforderung, die kein Worker übernommen hat, zählt nach zwei Minuten nicht mehr
+gegen die zehn Ausgaben.
+
+Nachtrag 30. Dezember 2026 (ungeprüfter Entwurf): Aus einem bloßen Hash sind sechs Stellen in
+einer Million Versuchen errechnet, und die Zeile der Vollmacht liest die Kanzlei. Zusammen mit
+dem Link, den sie selbst erzeugt, hätte ein übernommener Kanzleiprozess für den Mandanten
+unterschreiben können. In den gespeicherten Wert geht deshalb ein Zufallswert der Anforderung
+ein (`poa_signing_code.code_salt`). Ihn lesen nur die Funktionen der Datenbank und die
+Owner-Rolle des Workers; `sign-contact-db.test.ts` probiert als Kanzlei alle Codes durch.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -211,6 +246,11 @@ Vertretungsmacht und anwendbarer Form außerhalb des Produktumfangs. Auch die
 tatsächliche Kontrolle des E-Mail-Kontos und die Person hinter dem Konto
 werden nicht festgestellt.
 
+Wer den Portalprozess übernimmt, sieht Link und Code in dem Augenblick, in dem die
+unterzeichnende Person sie eingibt, und kann IP-Adresse, Browser und Zustimmung falsch melden.
+Ohne diese Eingabe kommt er nicht an den Code. Wer den Worker oder den Mailserver übernimmt, kennt
+jeden Code.
+
 ## Fachliche Prüffragen
 
 - Für welche Vollmachtstypen reicht dieser technische Nachweis aus?
@@ -218,21 +258,21 @@ werden nicht festgestellt.
 - Ist ein externer Signaturdienst oder eine QES für einzelne Vorgänge notwendig?
 - Sind Aufbewahrung, Zugriff und Zweck der IP-/User-Agent-Daten angemessen dokumentiert?
 - Soll ein nach dem Versand deaktivierter Ansprechpartner die offene Vollmacht weiterhin unterschreiben können?
+- Genügt bei einer Störung des Codeversands der Hinweis auf der Seite, oder soll auch die Kanzlei davon erfahren?
 
 ## Technische Nachweise
 
-Action-Tests belegen Zustimmungspflicht, Token-/OTP-Abläufe, Ablaufzeiten,
-Fehlversuche, Limits und atomare Claims. Die Interleaving-Regressionen in
-`otp-concurrency.test.ts` führen die echten öffentlichen Actions gegen einen
-kontrolliert veränderten Persistenzstand aus: Ein neu ausgegebener Code sperrt
-den alten Signaturversuch, eine Linkrotation verhindert alte Codeausgaben und
-Fehlversuchsbelastungen, und der Abschluss prüft Ablauf auch nach einer
-zwischenzeitlichen Dokumentvalidierung. Ein aktueller Code bleibt genau einmal
-nutzbar. Snapshot- und Datenbanktests belegen
+`signing-link-db.test.ts` ruft jede Funktion als `taxtronik_portal` gegen PostgreSQL 18 auf:
+Zustände des Links, veränderter Inhalt, Fassung des Dokuments, Obergrenzen, Zählung mit
+zurückgerollter Transaktion und mit Savepoint, gleichzeitige Eingaben, gleichzeitiger Abschluss,
+Widerruf während des Abschlusses, neuer Code, neuer Link, Ablauf zwischen Eingabe und Abschluss,
+fehlende Rechte zum Hinterlegen eines Codes, Protokolleintrag und Prüfkette, Hinweise an
+Betreuung und Leitung. `poa-signing-code-db.test.ts` und `poa-signing-code.test.ts` belegen die Seite
+des Workers, auch dass der Code weder im Protokoll noch im Auftrag steht; `signing-link.test.ts`
+und `actions.test.ts` die Wartezeit und die Meldungen der Seite. Snapshot- und Datenbanktests belegen
 die Inhaltsbindung und unveränderliche Evidence. `sign-contact-db.test.ts` führt
 Codeanforderung und Abschluss mit ausgewähltem Ansprechpartner gegen PostgreSQL
-mit der App-Rolle aus, auch bei deaktiviertem Zugang, vertraulichem Mandanten,
-Widerruf und zwölfmal nicht zustellbarem Code, während Dokumente und Personen der Kanzlei für den
-Kontakt gesperrt sind; `sign-flow.test.tsx` belegt die Anzeige.
+mit der Portalrolle bis SIGNED aus, auch bei deaktiviertem Zugang, vertraulichem Mandanten,
+Widerruf und zwölfmal nicht zustellbarem Code; `sign-flow.test.tsx` belegt die Anzeige.
 Diese Tests können weder eine
 Person identifizieren noch eine rechtliche Signaturklasse bestätigen.

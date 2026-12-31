@@ -114,6 +114,7 @@ async function createRequestCore(formData: FormData): Promise<RequestActionResul
           const creationAudit = await tx.auditLog.findFirst({
             where: {
               tenantId,
+              actorType: 'STAFF',
               action: 'request.create',
               resourceType: 'request',
               resourceId: replay.id,
@@ -349,7 +350,7 @@ export async function reopenRequestAction(
   formData: FormData,
 ): Promise<ActionResult> {
   const outcome = await staffAction({
-    run: async ({ ctx, session }) => {
+    run: async ({ tenantId, ctx, session }) => {
       const parsed = parseFormData(CloseSchema, formData);
       if (!parsed.ok) return parsed;
       const { requestId } = parsed.data;
@@ -360,6 +361,7 @@ export async function reopenRequestAction(
           const before = await tx.request.findUnique({
             where: { id: requestId },
             select: {
+              id: true,
               clientId: true,
               status: true,
               closedAt: true,
@@ -400,6 +402,12 @@ export async function reopenRequestAction(
           if (reopened.count !== 1) {
             return { formSubmissionId: before.formSubmissionId, conflict: false };
           }
+          // Ein ungelesener Hinweis zur bisherigen Antwort verschluckte den zur nächsten.
+          await resolveNotificationsTx(tx, {
+            tenantId,
+            resources: clientResponseHints(before),
+            kinds: ['REQUEST_RESPONDED', 'UPLOAD_REJECTED'],
+          });
           await audit(tx, ctx, {
             action: 'request.reopen',
             resourceType: 'request',

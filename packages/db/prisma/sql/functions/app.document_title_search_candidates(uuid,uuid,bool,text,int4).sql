@@ -15,7 +15,7 @@ DECLARE
   v_confidential BOOLEAN;
   v_treffer UUID[];
 BEGIN
-  -- Nur aktive Kanzleipersonen des Tenants aus dem Kontext; Tenant und Akteur
+  -- Nur aktive Kanzleipersonen des Tenants aus dem Kontext, kein Prüferkonto; Tenant und Akteur
   -- kommen nie aus Parametern.
   IF v_tenant_id IS NULL
      OR p_query IS NULL
@@ -27,6 +27,7 @@ BEGIN
         WHERE staff.id = v_actor_id
           AND staff.tenant_id = v_tenant_id
           AND staff.active
+          AND staff.account_kind = 'STAFF'
      ) THEN
     RETURN;
   END IF;
@@ -61,7 +62,7 @@ BEGIN
          AND (NOT doc.requires_payroll_access OR v_payroll)
          AND (NOT doc.vertraulich OR v_confidential)
          AND (doc.analysis_id IS NULL
-           OR app.risk_analysis_documents_visible(doc.tenant_id, doc.analysis_id))
+           OR doc.analysis_id IN (SELECT app.visible_risk_analysis_ids()))
          AND (NOT doc.has_mandate_artifact
            OR app.mandate_artifact_document_allowed(doc.tenant_id, doc.id::text))
        ORDER BY doc.created_at DESC, doc.id DESC

@@ -163,9 +163,14 @@ export default async function AbsencesPage({
       {/* Vertretung: heute abwesende Kolleg:innen + deren offene Vorgänge */}
       {coverage.length > 0 && (
         <div className="card overflow-hidden mb-6">
-          <div className="px-6 py-4 border-b border-default flex items-center gap-2">
-            <UserCheck className="h-4 w-4 text-brand-600" />
-            <h2 className="text-sm font-medium text-primary">Vertretung — heute abwesend</h2>
+          <div className="px-6 py-4 border-b border-default">
+            <h2 className="flex items-center gap-2 text-sm font-medium text-primary">
+              <UserCheck className="h-4 w-4 text-brand-600" />
+              Vertretung — heute abwesend
+            </h2>
+            <p className="mt-1 text-xs text-muted">
+              Gezählt werden offene Anforderungen bei Mandanten, auf die Sie Zugriff haben.
+            </p>
           </div>
           <ul className="divide-y divide-border-subtle">
             {coverage.map((c) => (
@@ -185,7 +190,7 @@ export default async function AbsencesPage({
                 </div>
                 {c.requests.length === 0 ? (
                   <p className="text-xs text-disabled">
-                    Keine offenen Anforderungen bei betreuten Mandanten.
+                    Keine offenen Anforderungen bei Mandanten, auf die Sie Zugriff haben.
                   </p>
                 ) : (
                   <>

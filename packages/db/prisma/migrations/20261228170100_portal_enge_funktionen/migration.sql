@@ -20,53 +20,12 @@ UPDATE public.document d
 ALTER TABLE public.document ENABLE TRIGGER document_origin_immutable;
 
 -- ---------------------------------------------------------------------------
--- Prüfprotokoll
--- ---------------------------------------------------------------------------
-
--- Immer genau eine Zeile: Ohne Ereignis sind beide Spalten leer. So ist eine leere Kette
--- von einer verborgenen zu unterscheiden, die sonst still neu begänne. Vor dem Aufruf
--- steht die Sperre der Kanzlei (EvidenceService.record) als eigenes Statement, damit
--- diese Abfrage das zuletzt festgeschriebene Ereignis sieht.
-CREATE FUNCTION app.audit_chain_head(p_tenant_id uuid)
- RETURNS TABLE(last_id bigint, last_hash bytea)
- LANGUAGE plpgsql
- STABLE SECURITY DEFINER
- SET search_path TO 'pg_catalog', 'pg_temp'
- SET row_security TO 'off'
-AS $function$
-BEGIN
-  -- Anmeldung, Wartung und Worker schreiben über die Owner-Verbindung, teils ohne
-  -- Kontext. session_user, weil current_user hier der Eigentümer der Funktion ist.
-  IF p_tenant_id IS NULL
-     OR (p_tenant_id IS DISTINCT FROM app.current_tenant_id() AND NOT EXISTS (
-       SELECT 1 FROM pg_catalog.pg_roles rolle
-        WHERE rolle.rolname = session_user AND (rolle.rolsuper OR rolle.rolbypassrls)
-     )) THEN
-    RAISE EXCEPTION 'Prüfkette gehört nicht zur Kanzlei des Kontexts'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-  RETURN QUERY
-    SELECT letztes.id, letztes.this_hash
-      FROM (SELECT) AS eine_zeile
-      LEFT JOIN LATERAL (
-        SELECT ereignis.id, ereignis.this_hash
-          FROM public.audit_log ereignis
-         WHERE ereignis.tenant_id = p_tenant_id
-         ORDER BY ereignis.id DESC
-         LIMIT 1
-      ) letztes ON TRUE;
-END;
-$function$;
-
--- ---------------------------------------------------------------------------
 -- Eigener Mandant
 -- ---------------------------------------------------------------------------
 
 -- Mandant des Kontakts im Kontext; ohne solchen Kontakt ein Fehler statt eines leeren
 -- Ergebnisses, das wie „nichts eingestellt“ oder „niemand zuständig“ aussähe.
--- Die Vollmacht wird ohne Portalsitzung unterschrieben, auch nach Ende des Zugangs
--- (POA-SIGNING-CONFIRMATION-001); dafür p_auch_beendet.
-CREATE FUNCTION app.portal_eigener_mandant(p_auch_beendet boolean DEFAULT false)
+CREATE FUNCTION app.portal_eigener_mandant()
  RETURNS uuid
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -83,12 +42,10 @@ BEGIN
    WHERE app.current_actor_type() = 'CLIENT_CONTACT'
      AND kontakt.id = app.current_actor_id()
      AND kontakt.tenant_id = app.current_tenant_id()
-     AND (p_auch_beendet OR (
-       kontakt.active
-       AND mandant.allow_active
-       AND mandant.anonymized_at IS NULL
-       AND mandant.mandate_ended_at IS NULL
-     ));
+     AND kontakt.active
+     AND mandant.allow_active
+     AND mandant.anonymized_at IS NULL
+     AND mandant.mandate_ended_at IS NULL;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Kein aktiver Portalkontakt im Kontext'
       USING ERRCODE = 'insufficient_privilege';
@@ -117,29 +74,12 @@ AS $function$
     JOIN public.client mandant
       ON mandant.id = profil.client_id AND mandant.tenant_id = profil.tenant_id
    WHERE ich.id = app.current_actor_id()
-     AND ich.client_id = app.portal_eigener_mandant()
+     AND app.portal_eigener_mandant() IS NOT NULL
      AND profil.active
      AND mandant.allow_active
      AND mandant.anonymized_at IS NULL
      AND mandant.mandate_ended_at IS NULL
    ORDER BY mandant.name, profil.created_at
-$function$;
-
--- Vermerkt die Anmeldung am Zielprofil; keine Zeile, wenn es nicht zur Auswahl gehört.
-CREATE FUNCTION app.portal_profile_switch(p_contact_id uuid)
- RETURNS TABLE(contact_id uuid, client_id uuid, contact_name text, client_name text)
- LANGUAGE sql
- SECURITY DEFINER
- SET search_path TO 'pg_catalog', 'pg_temp'
- SET row_security TO 'off'
-AS $function$
-  UPDATE public.client_contact ziel
-     SET last_login_at = (statement_timestamp() AT TIME ZONE 'UTC'),
-         updated_at = (statement_timestamp() AT TIME ZONE 'UTC')
-    FROM app.portal_profiles() profil
-   WHERE ziel.id = p_contact_id
-     AND profil.contact_id = ziel.id
-  RETURNING profil.contact_id, profil.client_id, profil.contact_name, profil.client_name
 $function$;
 
 -- ---------------------------------------------------------------------------
@@ -180,7 +120,7 @@ DECLARE
 BEGIN
   -- Fragebogen und eingehende Mail lösen als Systemprozess aus, alles andere der Kontakt.
   IF app.current_actor_type() IS DISTINCT FROM 'SYSTEM'
-     AND app.portal_eigener_mandant(TRUE) IS DISTINCT FROM p_client_id THEN
+     AND app.portal_eigener_mandant() IS DISTINCT FROM p_client_id THEN
     RAISE EXCEPTION 'Empfänger nur zum eigenen Mandanten'
       USING ERRCODE = 'insufficient_privilege';
   END IF;
@@ -216,13 +156,14 @@ CREATE FUNCTION app.portal_inbox_recipients(p_thread_id uuid)
  SET row_security TO 'off'
 AS $function$
 DECLARE
+  v_client_id UUID := app.portal_eigener_mandant();
   v_thread public.portal_inbox_thread;
 BEGIN
   SELECT * INTO v_thread
     FROM public.portal_inbox_thread thread
    WHERE thread.id = p_thread_id
      AND thread.tenant_id = app.current_tenant_id()
-     AND thread.client_id = app.portal_eigener_mandant();
+     AND thread.client_id = v_client_id;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Nachrichtenverlauf gehört nicht zum eigenen Mandanten'
       USING ERRCODE = 'insufficient_privilege';
@@ -360,7 +301,7 @@ CREATE FUNCTION app.portal_settings(p_keys text[])
  SET row_security TO 'off'
 AS $function$
 BEGIN
-  PERFORM app.portal_eigener_mandant(TRUE);
+  PERFORM app.portal_eigener_mandant();
   IF NOT p_keys <@ ARRAY['branding', 'modules', 'portal.features'] THEN
     RAISE EXCEPTION 'Einstellung ist im Portal nicht lesbar'
       USING ERRCODE = 'insufficient_privilege';
@@ -429,11 +370,14 @@ CREATE FUNCTION app.portal_lock_document(p_document_id uuid)
  SET search_path TO 'pg_catalog', 'pg_temp'
  SET row_security TO 'off'
 AS $function$
+DECLARE
+  -- Vor der Suche: Sonst scheiterte ein gesperrter Kontakt nur an vorhandenen Dokumenten.
+  v_client_id UUID := app.portal_eigener_mandant();
 BEGIN
   PERFORM 1 FROM public.document dokument
     WHERE dokument.id = p_document_id
       AND dokument.tenant_id = app.current_tenant_id()
-      AND dokument.client_id = app.portal_eigener_mandant()
+      AND dokument.client_id = v_client_id
       FOR NO KEY UPDATE;
 END;
 $function$;
@@ -467,27 +411,39 @@ AS $function$
      )
 $function$;
 
--- Steuert, ob die Vorschau eine Vollmacht als PDF zeigt.
+-- Steuert, ob die Vorschau eine Vollmacht als PDF zeigt. Antwortet nur zu Dokumenten, die der
+-- Kontakt öffnen darf (document_contact_select, document_mandate_artifact_scope).
 CREATE FUNCTION app.portal_document_is_poa(p_document_id uuid)
  RETURNS boolean
- LANGUAGE sql
+ LANGUAGE plpgsql
  STABLE SECURITY DEFINER
  SET search_path TO 'pg_catalog', 'pg_temp'
  SET row_security TO 'off'
 AS $function$
-  SELECT EXISTS (
-    SELECT 1 FROM public.power_of_attorney vollmacht
+DECLARE
+  -- Vor der Suche: Sonst scheiterte ein gesperrter Kontakt nur an vorhandenen Vollmachten.
+  v_client_id UUID := app.portal_eigener_mandant();
+BEGIN
+  RETURN EXISTS (
+    SELECT 1
+      FROM public.power_of_attorney vollmacht
+      JOIN public.document dokument ON dokument.id = vollmacht.document_id
      WHERE vollmacht.document_id = p_document_id
-       AND vollmacht.tenant_id = app.current_tenant_id()
-       AND vollmacht.client_id = app.portal_eigener_mandant()
-  )
+       AND vollmacht.client_id = v_client_id
+       AND dokument.tenant_id = app.current_tenant_id()
+       AND dokument.client_id = v_client_id
+       AND NOT dokument.requires_payroll_access
+       AND NOT dokument.has_mandate_artifact
+       AND (dokument.shared_with_client_at IS NOT NULL
+         OR dokument.form_submission_id IS NOT NULL
+         OR dokument.origin = 'PORTAL_ASSISTANCE')
+  );
+END;
 $function$;
 
 REVOKE ALL ON FUNCTION
-  app.audit_chain_head(uuid),
-  app.portal_eigener_mandant(boolean),
+  app.portal_eigener_mandant(),
   app.portal_profiles(),
-  app.portal_profile_switch(uuid),
   app.client_event_recipients(uuid, uuid, public.client_responsibility_role[]),
   app.client_management_recipients(uuid),
   app.portal_inbox_recipients(uuid),
@@ -504,9 +460,7 @@ REVOKE ALL ON FUNCTION
 -- Ohne portal_eigener_mandant und client_management_recipients: Sie werden nur aus den
 -- übrigen Funktionen aufgerufen, mit den Rechten des Eigentümers.
 GRANT EXECUTE ON FUNCTION
-  app.audit_chain_head(uuid),
   app.portal_profiles(),
-  app.portal_profile_switch(uuid),
   app.client_event_recipients(uuid, uuid, public.client_responsibility_role[]),
   app.portal_inbox_recipients(uuid),
   app.portal_staff_names(uuid[]),

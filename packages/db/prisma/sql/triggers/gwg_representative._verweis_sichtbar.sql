@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF linked_beneficial_owner_id, person_anchor_id ON public.gwg_representative FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('linked_beneficial_owner_id', 'gwg_beneficial_owner', 'person_anchor_id', 'gwg_person_anchor');

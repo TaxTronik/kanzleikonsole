@@ -55,7 +55,7 @@ eine Auswahl hinausgeht, gehört als Änderungsvorschlag in das TCMS-Repo.
 | Datei-Abrufe (Route Handler)         | Abschnitt 11           | wie Mandantenseite bzw. Portal            |
 
 - **Modulbereich `tcms`** (`apps/web/src/lib/module-registry.ts`): Layout-Gate
-  und `requireModulePage` liefern bei ausgeschaltetem Modul 404. Der
+  und `requireStaffModulePage` bzw. `requirePortalModulePage` liefern bei ausgeschaltetem Modul 404. Der
   Menüpunkt erscheint zusätzlich nur bei konfiguriertem Dienst
   (`dienst: 'tcms'` in `lib/navigation-registry.ts`).
 - **Mandanten-Layout** `clients/[id]/tcms/layout.tsx`: ruft
@@ -98,7 +98,7 @@ export default async function TcmsCockpitPage({ params, searchParams }) {
 Regeln:
 
 1. **Einstieg zuerst.** Der erste Aufruf jeder Seite ist der passende
-   Einstieg aus `server/tcms/seite.ts`. Er prüft Sitzung bzw.
+   Einstieg aus `server/tcms/seite.ts`, im Portal aus `portal-seite.ts`. Er prüft Sitzung bzw.
    Mandantenzugriff (`requireClientPageAccess` als erster Aufruf), Modul,
    Konfiguration und Aktivierung und stellt den Akteur aus. Kein anderer
    Weg zu einem Akteur oder Client ist für Seiten vorgesehen.
@@ -150,7 +150,7 @@ Das Tax-CMS speichert nur Personen-IDs der kanzleikonsole. Namen kommen
   immer aus dem gebundenen Argument der Aktion bzw. der Portal-Sitzung, nie aus
   dem Formular. Die Empfänger von Mitteilungen prüft der Zustell-Worker
   ebenso gegen die kanzleikonsole (MAIL-OUTBOX-001).
-- **Empfänger mit Code im Portal (kk-tcms-s11):** Wer eine Anforderung im
+- **Empfänger mit Code im Portal:** Wer eine Anforderung im
   Portal per Code bestätigt (Freigabe, Risikoakzeptanz, Kenntnisnahme,
   Zielfreigabe), braucht aktiven Portalzugang. Solche Empfänger prüft die
   Aktion mit `freigabeEmpfaengerTx` (Kontakt dieses Mandanten und
@@ -202,8 +202,8 @@ export async function kontaktRollenSetzenAction(
 }
 ```
 
-Ablauf (erzwungen durch `tcmsKanzleiAktion` bzw. `tcmsPortalAktion` in
-`server/tcms/aktion.ts`):
+Ablauf (erzwungen durch `tcmsKanzleiAktion` in `server/tcms/aktion.ts` bzw.
+`tcmsPortalAktion` in `portal-aktion.ts`):
 
 1. Gate von `staffAction`/`portalAction` mit `module: 'tcms'` (bei
    `nurAdmin: true` zusätzlich Admin/Partner), danach `parse`.
@@ -269,8 +269,8 @@ Regeln:
 - **Keine Wiederholung.** Ein Schreibzugriff ohne verlässliche Antwort
   (Zeitlimit, Transport, 5xx, Protokollfehler) meldet „Ausgang offen – bitte neu
   laden“; der Helfer wiederholt nicht und nimmt keinen Erfolg an. Einzige
-  Ausnahme ist die Portal-Meldung mit Idempotenzschlüssel (TCMS s10,
-  kk-tcms-s10nach, `server/tcms/portal/meldevorgang.ts`): Sie wiederholt
+  Ausnahme ist die Portal-Meldung mit Idempotenzschlüssel
+  (`server/tcms/portal/meldevorgang.ts`): Sie wiederholt
   nicht der Helfer, sondern dieselbe Person mit demselben Schlüssel und dem
   verschlüsselt gespeicherten Inhalt innerhalb von 23 Stunden (Formular
   erneut absenden, nächstes Öffnen der Seite, „Jetzt erneut übermitteln“);
@@ -285,7 +285,8 @@ Regeln:
   seines schreibenden Statements (Lease mit Besitzer-Token, bedingtes Löschen
   vor jeder Freigabe; RT3C-K-01).
 - Die Guards `server-action-authz.test.ts` und `server-action-style.test.ts`
-  erkennen die Helfer nur als Import aus `@/server/tcms/aktion`.
+  erkennen die Helfer nur als Import aus `@/server/tcms/aktion` bzw.
+  `portal-aktion`.
 
 ## 6. Fehler und Zustände
 
@@ -359,7 +360,7 @@ mindestens zwei Bereiche sie brauchen.
   `antwortSchema` des Endpunkts geprüft; ändert sich der Vertrag, scheitern
   die Tests statt veraltete Daten zu rendern. Neue Fixtures werden
   **ergänzt** (eine Datei je Antwort, ein Eintrag in `tcmsFixtures`).
-- **Render-Tests:** Seiten-Helfer aus `@/server/tcms/seite` mocken, Antwort
+- **Render-Tests:** Seiten-Helfer aus `@/server/tcms/seite` bzw. `portal-seite` mocken, Antwort
   aus den Fixtures, Seite mit `renderServer` rendern
   (Vorlage: `clients/[id]/tcms/__tests__/seiten.test.tsx`). Zu prüfen: Daten
   der Antwort, Zustände statt Daten, Rechte-Kennzeichen, maskierte Felder,
@@ -376,7 +377,7 @@ mindestens zwei Bereiche sie brauchen.
   `components/tcms/__tests__/isolation.test.tsx`.
 - **Aktions-Tests:** Ablauf und Fehlerabbildung testet
   `server/tcms/__tests__/aktion.test.ts`. Bereichsaktionen testen ihre
-  Verdrahtung mit gemocktem `@/server/tcms/aktion` (Vorlage:
+  Verdrahtung mit gemocktem `@/server/tcms/aktion` bzw. `portal-aktion` (Vorlage:
   `clients/[id]/tcms/__tests__/actions.test.ts`): Mandant aus dem gebundenen
   Argument (auch wenn das Formular einen anderen sendet), `keinRecht`,
   `vorbereiten` mit den Prüfungen der kanzleikonsole, Body des Aufrufs.
@@ -459,7 +460,8 @@ Diese Dateien teilen sich alle Bereiche. Änderungen an ihrer **Semantik**
 (Prüfkette, Bindung von Akteur und Mandant, Fehlerabbildung) brauchen
 Abstimmung und eigene Tests mit Mutationsnachweis:
 
-- `apps/web/src/server/tcms/seite.ts`, `aktion.ts`, `zustand.ts`,
+- `apps/web/src/server/tcms/seite.ts`, `aktion.ts`, `route.ts` samt den
+  Gegenstücken `portal-*.ts`, `seitenabruf.ts`, `routenabruf.ts`, `zustand.ts`,
   `namen.ts`, `personen.ts`, `akteur.ts`
 - `apps/web/src/components/tcms/*.tsx|ts` (außer eigenen Unterordnern)
 - Guard-Tests unter `apps/web/src/__tests__/`
@@ -472,8 +474,8 @@ Nur **ergänzen** (keine bestehenden Einträge ändern): `TCMS_KEIN_RECHT`,
 
 Dateien zu Verweisen des Tax-CMS (Nachweise einer Durchführung, Anlagen
 einer Meldung) liefert die kanzleikonsole über Route Handler aus, nicht über
-Seiten. Einstieg ist `server/tcms/route.ts` (gemeinsamer Baustein der
-Bereiche C und D). Bestehende Abrufe:
+Seiten. Einstieg ist `server/tcms/route.ts` bzw. `portal-route.ts`
+(gemeinsamer Baustein der Bereiche C und D: `routenabruf.ts`). Bestehende Abrufe:
 
 | Route                                                                  | Einstieg               | Lesen                 |
 | ---------------------------------------------------------------------- | ---------------------- | --------------------- |
@@ -510,7 +512,7 @@ export async function GET(
   `mandantId` und Akteur setzt der Helfer, der Aufruf läuft außerhalb jeder
   Transaktion. Andere Endpunkte sind Programmierfehler.
 - **Antworten:** `{ ok: false, antwort }` mit fester JSON-Antwort
-  (`TCMS_ROUTE_ANTWORTEN`: `error`-Code und deutscher Text, nie der Text des
+  (`server/tcms/routenabruf.ts`: `error`-Code und deutscher Text, nie der Text des
   Dienstes; `Cache-Control: private, no-store`, `nosniff`). Ohne Sitzung 401,
   veraltete Sitzung 401 `session_stale`; ungültige ID, fremder oder nicht
   zugänglicher Mandant, Modul aus, Dienst nicht konfiguriert oder inaktiv,
@@ -570,7 +572,7 @@ export async function GET(
   `params` bzw. ohne Argument, keine Importe von Client, Dienst, Akteur,
   Seiten-/Aktions-Helfern oder Sitzung; Reihenfolge im Einstieg selbst) und
   `api-route-authz.test.ts` (erkennt die Einstiege nur als Import aus
-  `@/server/tcms/route`). Semantik: `server/tcms/__tests__/route.test.ts`.
+  `@/server/tcms/route` bzw. `portal-route`). Semantik: `server/tcms/__tests__/route.test.ts`.
 
 ## 12. Zeichenregel (TCMS s8/s9)
 
@@ -625,7 +627,7 @@ durchfuehrung/nachweis-liste.tsx`) nimmt ihn für Link, Entfernen und
 - Die Regel folgt der Unicode-Version der Laufzeit; kanzleikonsole und Dienst
   laufen auf derselben Node-Hauptversion (24).
 
-**Anzeige (kk-tcms-qual):** Weil Freitexte LRM/RLM/ALM enthalten dürfen und
+**Anzeige:** Weil Freitexte LRM/RLM/ALM enthalten dürfen und
 Altbestand tolerant gelesen wird, erscheint jeder Text aus dem Dienst – Titel,
 Namen, Freitexte, Begründungen, Dateinamen, Listen wie Kanäle – nur
 richtungsisoliert über `components/tcms/text.tsx`: inline als `TcmsText`

@@ -17,16 +17,17 @@ vi.mock('../phone-note-check', () => ({ PhoneNoteRow: () => null }));
 
 dbSuite('Widget „GwG läuft bald aus“ gegen PostgreSQL', () => {
   let db: typeof import('@taxtronik/db');
+  let owner: typeof import('@taxtronik/db/owner-client').prismaOwner;
   let tenantId = '';
   let staffId = '';
 
   async function clientWithExpiringCheck(name: string): Promise<string> {
-    const client = await db.prismaOwner.client.create({
+    const client = await owner.client.create({
       data: { tenantId, kind: 'JURPERS', name },
     });
     const { createVerifiedLegalEntityGwgFixture } =
       await import('@taxtronik/db/testing/gwg-fixture');
-    await createVerifiedLegalEntityGwgFixture(db.prismaOwner as never, {
+    await createVerifiedLegalEntityGwgFixture(owner as never, {
       tenantId,
       clientId: client.id,
       verifiedBy: staffId,
@@ -37,13 +38,14 @@ dbSuite('Widget „GwG läuft bald aus“ gegen PostgreSQL', () => {
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
-      await db.prismaOwner.tenant.create({
+      await owner.tenant.create({
         data: { slug: `gwg-widget-${randomUUID()}`, name: 'GwG-Widget' },
       })
     ).id;
     staffId = (
-      await db.prismaOwner.staffUser.create({
+      await owner.staffUser.create({
         data: {
           tenantId,
           email: `${randomUUID()}@example.test`,
@@ -55,11 +57,11 @@ dbSuite('Widget „GwG läuft bald aus“ gegen PostgreSQL', () => {
     await clientWithExpiringCheck('Laufend Beispiel GmbH');
     const ended = await clientWithExpiringCheck('Beendet Beispiel GmbH');
     const anonymized = await clientWithExpiringCheck('Anonymisiert Beispiel GmbH');
-    await db.prismaOwner.client.update({
+    await owner.client.update({
       where: { id: ended },
       data: { mandateEndedAt: new Date() },
     });
-    await db.prismaOwner.client.update({
+    await owner.client.update({
       where: { id: anonymized },
       data: { anonymizedAt: new Date() },
     });

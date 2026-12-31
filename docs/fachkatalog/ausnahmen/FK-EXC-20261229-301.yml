@@ -1,0 +1,28 @@
+id: FK-EXC-20261229-301
+date: '2026-12-29'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/cockpit-blocks.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/onboarding/[id]/page.tsx
+  - apps/web/src/server/documents/__tests__/managed-docs.test.ts
+  - apps/web/src/server/reminders/research.ts
+  - apps/web/src/server/settings/client-layout.ts
+rule_ids:
+  - ACCESS-CLIENT-MODE-001
+  - ACCESS-INTERNAL-DOCUMENT-001
+  - GWG-SELF-ONBOARDING-001
+  - REMINDER-TICKET-001
+  - RISK-ARCHIVE-SNAPSHOT-001
+reason: >-
+  Mandantenakte und Onboarding zeigen dieselben Angaben mit weniger Abfragen: Namen,
+  Zuständige und Rechercheaufträge kommen einmal je Block, die Anordnung der Akte mit den
+  übrigen Einstellungen, die Vorlagen des Anforderungsdialogs erst beim Öffnen. Welche
+  Wiedervorlagen erscheinen, wer einreichen darf und welcher Onboarding-Schritt folgt, ist
+  unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/__tests__/data.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/__tests__/page-streaming.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/__tests__/cockpit-umfang-db.test.tsx
+  - apps/web/src/server/documents/__tests__/managed-docs.test.ts
+  - apps/web/src/components/__tests__/quick-request-dialog.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

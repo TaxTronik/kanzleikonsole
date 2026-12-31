@@ -45,7 +45,7 @@ import { hoechstensMs } from './dienst';
 
 /**
  * So lange wartet eine Seite insgesamt auf den Dienst, auch wenn ein Endpunkt laut Vertrag
- * länger dauern darf (Gesamtprüfung in taxone: 60 s). nginx bricht nach 60 s ab; davor steht
+ * länger dauern darf (Gesamtprüfung in taxone: 60 s). nginx bricht als Vorgabe nach 60 s ab; davor steht
  * noch der Hinweis „nicht erreichbar“ auf der Seite.
  */
 export const SEITE_WARTEZEIT_MS = 50_000;
@@ -54,7 +54,6 @@ export const SEITE_WARTEZEIT_MS = 50_000;
 export interface MandantInfo {
   id: string;
   name: string;
-  datevNo: string | null;
 }
 
 interface SeiteBasis<A> {
@@ -160,7 +159,7 @@ async function mandantImTenant(
 ): Promise<MandantInfo> {
   const mandant = await tx.client.findFirst({
     where: { id: mandantId, tenantId },
-    select: { id: true, name: true, datevNo: true },
+    select: { id: true, name: true },
   });
   if (!mandant) notFound();
   return mandant;

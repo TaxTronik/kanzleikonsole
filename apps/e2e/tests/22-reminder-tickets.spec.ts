@@ -202,7 +202,6 @@ test.describe('REMINDER-TICKET-001 – Ticketbedienung im tatsächlichen Rendere
       )
       .toMatchObject({
         id: ticketDetail.id,
-        alsNachfrage: false,
         alsVerknuepftesTicket: true,
         subject: 'Weitere Belege prüfen',
         dueDate: '2026-09-21',
@@ -291,7 +290,7 @@ test.describe('REMINDER-TICKET-001 – Ticketbedienung im tatsächlichen Rendere
             )?.input,
         ),
       )
-      .toMatchObject({ id: ticketDetail.id, alsNachfrage: false });
+      .toMatchObject({ id: ticketDetail.id });
   });
 
   test('erhält Herkunft und frühere Nachfrageketten neben der Unterhaltung', async ({ page }) => {

@@ -1,0 +1,1 @@
+CREATE TRIGGER tenant_setting_key_guard BEFORE UPDATE ON public.tenant_setting FOR EACH ROW WHEN (((old.key IS DISTINCT FROM new.key) OR (old.tenant_id IS DISTINCT FROM new.tenant_id))) EXECUTE FUNCTION app.guard_tenant_setting_key();

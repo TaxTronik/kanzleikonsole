@@ -1,8 +1,9 @@
 CREATE OR REPLACE FUNCTION app.risk_research_result_visible_to_staff(p_tenant_id uuid, p_result_id text, p_staff_id uuid, p_viewer_id uuid)
  RETURNS boolean
  LANGUAGE sql
- STABLE
+ STABLE SECURITY DEFINER
  SET search_path TO 'pg_catalog', 'pg_temp'
+ SET row_security TO 'off'
 AS $function$
   SELECT p_tenant_id = app.current_tenant_id()
     AND EXISTS (
@@ -19,7 +20,14 @@ AS $function$
         AND (
           -- Nur ein unkorrelierter Kanzleieingang darf ohne auflösbare Analyse erscheinen.
           (p_staff_id IS NULL AND r.research_request_id IS NULL AND r.marking_id IS NULL AND r.shelf_document_id IS NULL)
-          OR a.vertraulich = FALSE OR
+          -- Sonst wie die Policy der Analyse; ohne Mandant führt sie die Leitung. Nur ein
+          -- kanzleiweiter Hinweis des Systems hat keine lesende Person.
+          OR (p_viewer_id IS NULL OR (
+            app.notification_recipient_has_access(a.tenant_id, p_viewer_id, a.client_id)
+            AND (a.client_id IS NOT NULL OR EXISTS (
+              SELECT 1 FROM public.staff_role sr
+               WHERE sr.staff_user_id = p_viewer_id AND sr.role IN ('ADMIN', 'PARTNER')))
+          )) AND (a.vertraulich = FALSE OR
           (a.vertraulich AND a.client_id IS NOT NULL AND EXISTS (
             SELECT 1 FROM public.staff_user s
             WHERE s.id = p_viewer_id AND s.tenant_id = a.tenant_id AND s.active AND (
@@ -32,7 +40,7 @@ AS $function$
                   ELSE GREATEST(0, m.start) < char_length(regexp_replace(a.source_text, U&'[\+010000-\+10FFFF]', 'xx', 'g')) END
                 ELSE FALSE END
             )
-          ))
+          )))
         )
     )
 $function$;

@@ -7,18 +7,18 @@ import 'server-only';
 //
 // Regeln (Portal-Upload der kanzleikonsole + AnlageVerweisSchema des Vertrags):
 //   - Portal-Funktion „Dokumente hochladen“ (`documentUpload`) muss an sein,
-//     geprüft vor Scan/Journal/Write und erneut im Commit (K-06).
+//     geprüft vor dem Ablegen und erneut im Commit (K-06).
 //   - Je Datei höchstens PORTAL_MAX_ANLAGE_BYTES (10 MiB), je Vorgang höchstens
 //     PORTAL_MAX_ANLAGEN (5) Dateien; Prüfung in der Aktion (portalDateienFeld).
 //   - Zusammen höchstens PORTAL_ANLAGEN_GESAMT_BYTES je Vorgang: Server-Actions
 //     nehmen nur SERVER_ACTION_BODY_LIMIT_BYTES an (src/lib/upload-limits.mjs);
 //     5 × 10 MiB passen nicht in einen Aufruf.
-//   - ClamAV, SHA-256, Journal-first und Object Lock über runJournaledUpload
-//     (DOC-UPLOAD-JOURNAL-001, DOC-OBJECT-LOCK-001).
+//   - SHA-256 und Ablage über runPortalUpload; die Datei gilt als ungeprüft, bis der
+//     Worker sie geprüft und abgelegt hat (DOC-UPLOAD-JOURNAL-001).
 //   - Dateityp nach Magic Bytes (M-2): erkannter Typ muss auf der Positivliste
 //     PORTAL_ANLAGE_MIME stehen; ohne Erkennung nur Typen ohne Signatur (CSV,
 //     Text, altes Excel/Word). Eine als PDF oder Bild gemeldete Datei ohne
-//     passende Signatur wird abgewiesen – vor Journal und Object-Write.
+//     passende Signatur wird abgewiesen – vor dem Object-Write.
 //   - Dokument am Sitzungsmandanten, vom Kontakt selbst hochgeladen und deshalb
 //     wie jeder Portal-Upload für den Mandanten freigegeben (DOC-PORTAL-SHARING-001).
 //   - Der Verweis entsteht aus der GESPEICHERTEN Fassung (Dokument-ID,
@@ -32,18 +32,17 @@ import 'server-only';
 //     werden in derselben Commit-Transaktion gebunden
 //     (`meldungsAnlageVerknuepfenTx`, Bezug „Ereignis“); die Ereignis-ID folgt
 //     nach Annahme der Meldung (server/tcms/portal/meldung.ts).
-//   - Nach dem Commit dasselbe n8n-Ereignis wie jeder Portal-Upload
-//     (`document.uploaded`, Quelle `tcms-nachweis` bzw. `tcms-meldung`, ohne
-//     Dateiname und Angaben des Tax-CMS; server/tcms/hochgeladen.ts).
+//   - Nach bestandener Prüfung meldet der Worker n8n dasselbe Ereignis wie bei jedem
+//     Portal-Upload (`document.uploaded`, Quelle `tcms-nachweis` bzw. `tcms-meldung`).
 // =============================================================================
 
-import { createHash } from 'node:crypto';
 import {
   PORTAL_ANLAGE_MIME,
   PORTAL_MAX_ANLAGE_BYTES,
   PORTAL_MAX_ANLAGEN,
 } from '@taxtronik/tcms-contract';
-import type { TenantContext, TxClient } from '@taxtronik/db';
+import { withTenantContext, type TenantContext, type TxClient } from '@taxtronik/db';
+import { sha256 } from '@taxtronik/storage/sha256';
 import { z } from 'zod';
 import {
   SERVER_ACTION_BODY_LIMIT_BYTES,
@@ -51,8 +50,8 @@ import {
 } from '@/lib/upload-limits.mjs';
 import { ActionError } from '@/server/actions/action-error';
 import { audit } from '@/server/actions/audit';
-import { runJournaledUpload, uploadFailureCause } from '@/server/documents/journaled-upload';
-import { createDocumentWithVersion } from '@/server/documents/upload-helpers';
+import { uploadFailureCause } from '@/server/documents/journaled-upload';
+import { createUncheckedDocumentTx, runPortalUpload } from '@/server/documents/portal-upload';
 import { checkPortalWriteLimit } from '@/server/rate-limit';
 import {
   PortalFeatureDisabledError,
@@ -63,17 +62,13 @@ import {
   nachweisVerknuepfenTx,
 } from '@/server/tcms/durchfuehrung/verweis';
 import { tcmsTextBereinigen } from '@/server/tcms/zeichen';
-import { tcmsDokumentHochgeladen, type TcmsUploadQuelle } from '@/server/tcms/hochgeladen';
-import type { NachweisVerknuepft } from '@/server/tcms/durchfuehrung/nachweis-aktion';
+import type { NachweisVerknuepft } from '@/server/tcms/durchfuehrung/nachweis-binden';
 
 export { PORTAL_MAX_ANLAGE_BYTES, PORTAL_MAX_ANLAGEN };
 
 /** Alle Dateien eines Aufrufs zusammen (Body-Limit der Server-Actions ohne Overhead). */
 export const PORTAL_ANLAGEN_GESAMT_BYTES =
   SERVER_ACTION_BODY_LIMIT_BYTES - UPLOAD_ACTION_OVERHEAD_BYTES;
-
-/** Herkunft im Upload-Journal. */
-export const PORTAL_ANLAGE_QUELLE = 'portal.tcms.anlage';
 
 /** Verweis auf eine angenommene Anlage (NachweisVerweis- und AnlageVerweis-tauglich). */
 export interface TcmsAnlageVerweis {
@@ -146,7 +141,7 @@ export function portalDateiname(roh: string): string {
 /**
  * Kontext für die Ablage aus dem Gate der Portal-Aktion, nach dem Schreib-Limit
  * des Portals (S4: jeder schreibende Portal-Pfad, Uploads sättigen sonst Storage
- * und ClamAV).
+ * und Virenprüfung).
  */
 export async function portalAblageKontext(g: PortalAblageKontext): Promise<PortalAblageKontext> {
   const limit = await checkPortalWriteLimit(g.contactId);
@@ -160,20 +155,19 @@ export async function portalAblageKontext(g: PortalAblageKontext): Promise<Porta
 
 /** SHA-256 (hex) des Inhalts einer ausgewählten Datei (Dubletten vor dem Ablegen erkennen). */
 export async function dateiSha256(datei: File): Promise<string> {
-  return createHash('sha256')
-    .update(Buffer.from(await datei.arrayBuffer()))
-    .digest('hex');
+  return (await sha256(new Uint8Array(await datei.arrayBuffer()))).toString('hex');
 }
 
 /**
  * Formularfeld mit Dateien einer Portal-Aktion: Anzahl, Leere, Größe je Datei
- * und zusammen. Ohne Auswahl senden Browser ein leeres Dateifeld (entfernt).
+ * und zusammen. Ohne Auswahl senden Browser ein leeres Dateifeld ohne Dateinamen;
+ * an einer Server-Action kommt es als leere Datei namens `undefined` an (entfernt).
  */
 export function portalDateienFeld(optionen: { pflicht: boolean }) {
   return z
     .array(z.instanceof(File))
     .default([])
-    .transform((liste) => liste.filter((d) => d.size > 0 || d.name !== ''))
+    .transform((liste) => liste.filter((d) => d.size > 0 || !['', 'undefined'].includes(d.name)))
     .refine(
       (liste) => !optionen.pflicht || liste.length > 0,
       'Bitte mindestens eine Datei auswählen.',
@@ -209,7 +203,7 @@ export interface MeldungsAnlageAbgelegt {
  * Legt eine Portal-Anlage einer Ereignismeldung als Dokument des
  * Sitzungsmandanten ab und bindet es in derselben Commit-Transaktion
  * (TCMS-NACHWEIS-001, Bezug „Ereignis“, `created_by` = Kontakt der Sitzung,
- * `schluessel` = Idempotenzschlüssel des Meldevorgangs, kk-tcms-s10nach).
+ * `schluessel` = Idempotenzschlüssel des Meldevorgangs).
  * Liefert den Verweis aus der gespeicherten Fassung samt offener Verknüpfung.
  * Fehler kommen als UI-taugliche Ursache (ActionError, UploadRejectedError)
  * beim zentralen Fehler-Mapping an.
@@ -219,7 +213,7 @@ export function portalAnlageAblegen(
   datei: File,
   schluessel: string | null = null,
 ): Promise<MeldungsAnlageAbgelegt> {
-  return ablegen(g, datei, 'tcms-meldung', async (tx, verweis) => ({
+  return ablegen(g, datei, async (tx, verweis) => ({
     verweis,
     verknuepfungId: await meldungsAnlageVerknuepfenTx(
       tx,
@@ -243,7 +237,7 @@ export function portalNachweisAblegen(
   datei: File,
   durchfuehrungId: string,
 ): Promise<NachweisVerknuepft> {
-  return ablegen(g, datei, 'tcms-nachweis', (tx, verweis) =>
+  return ablegen(g, datei, (tx, verweis) =>
     nachweisVerknuepfenTx(
       tx,
       { tenantId: g.tenantId, mandantId: g.clientId, kontaktId: g.contactId },
@@ -256,24 +250,21 @@ export function portalNachweisAblegen(
 async function ablegen<T>(
   g: PortalAblageKontext,
   datei: File,
-  quelle: TcmsUploadQuelle,
   imCommit: (tx: TxClient, verweis: TcmsAnlageVerweis) => Promise<T>,
 ): Promise<T> {
   pruefePortalDatei(datei);
   const dateiname = portalDateiname(datei.name);
   const gemeldet = datei.type;
-  let abgelegt: { wert: T; dokumentId: string };
   try {
-    const { result } = await runJournaledUpload({
-      context: g.ctx,
-      source: PORTAL_ANLAGE_QUELLE,
+    return await runPortalUpload({
+      tenantId: g.tenantId,
+      runTx: (fn) => withTenantContext(g.ctx, fn),
       check: async (tx) => {
         const funktionen = await readPortalFeaturesTx(tx, g.tenantId);
         if (!funktionen.documentUpload) throw new PortalFeatureDisabledError('documentUpload');
-        return null;
       },
       readBytes: async () => Buffer.from(await datei.arrayBuffer()),
-      storage: () => ({ tier: 'NONE', classification: 'GENERAL' }),
+      storage: { tier: 'NONE', classification: 'GENERAL' },
       afterPrepare: ({ prepared }) => {
         if (prepared.sizeBytes > BigInt(PORTAL_MAX_ANLAGE_BYTES)) {
           throw new TcmsAnlageAbgelehnt('GROESSE');
@@ -282,31 +273,28 @@ async function ablegen<T>(
           throw new TcmsAnlageAbgelehnt('TYP');
         }
       },
-      commitTx: async (tx, { commit }) => {
-        const mime = effektiverPortalMime(commit.detectedMime, gemeldet);
-        if (mime === null) throw new TcmsAnlageAbgelehnt('TYP');
-        const sha256 = Buffer.from(commit.sha256).toString('hex');
-        const { document } = await createDocumentWithVersion(tx, {
+      eintragen: async (tx, { prepared }) => {
+        const mime = effektiverPortalMime(prepared.detectedMime, gemeldet)!;
+        const sha256 = prepared.sha256.toString('hex');
+        const { documentId } = await createUncheckedDocumentTx(tx, {
           documentData: {
             tenantId: g.tenantId,
             clientId: g.clientId,
-            ownerStaffId: null,
             title: dateiname,
             classification: 'GENERAL',
-            mimeType: mime,
-            retentionUntil: commit.retentionUntil,
             // Vom Mandanten selbst hochgeladen: wie jeder Portal-Upload geteilt.
             sharedWithClientAt: new Date(),
             // E3 (K-T02): Eingangsweg Portal.
             origin: 'PORTAL_UPLOAD',
           },
-          commit,
+          prepared,
+          mimeType: mime,
           createdById: g.contactId,
         });
         await audit(tx, g, {
           action: 'document.upload',
           resourceType: 'document',
-          resourceId: document.id,
+          resourceId: documentId,
           after: {
             title: dateiname,
             classification: 'GENERAL',
@@ -315,28 +303,17 @@ async function ablegen<T>(
             source: 'portal.tcms',
           },
         });
-        const wert = await imCommit(tx, {
-          dokumentId: document.id,
+        return imCommit(tx, {
+          dokumentId: documentId,
           dateiname,
           mime,
-          groesse: Number(commit.sizeBytes),
+          groesse: Number(prepared.sizeBytes),
           sha256,
         });
-        return { wert, dokumentId: document.id };
       },
     });
-    abgelegt = result;
   } catch (fehler) {
-    // Ursache statt Phasen-Hülle: ActionError mit Text, Virenscan/Größe über toActionError.
+    // Ursache statt Phasen-Hülle: ActionError mit Text, Größe über toActionError.
     throw uploadFailureCause(fehler);
   }
-  // kk-tcms-s11: dasselbe n8n-Ereignis wie jeder Portal-Upload, nach dem Commit.
-  await tcmsDokumentHochgeladen({
-    tenantId: g.tenantId,
-    mandantId: g.clientId,
-    dokumentId: abgelegt.dokumentId,
-    classification: 'GENERAL',
-    quelle,
-  });
-  return abgelegt.wert;
 }

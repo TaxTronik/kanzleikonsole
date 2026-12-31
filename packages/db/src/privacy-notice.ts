@@ -17,8 +17,7 @@
 // spätere Config-/Anbieteränderungen berühren alte Einwilligungen nicht.
 // =============================================================================
 
-import type { TxClient } from './tenant-context';
-import { readTenantSettingValue } from './tenant-settings';
+import { readTenantSettingValue, type TenantSettingReader } from './tenant-settings';
 
 /** Inhaltliche Version des Standardtextes. Bei Textänderung erhöhen. */
 export const PRIVACY_NOTICE_VERSION = 4;
@@ -57,10 +56,16 @@ export function isPrivacyConfigComplete(cfg: PrivacyConfig): boolean {
   );
 }
 
-export async function readPrivacyConfigTx(tx: TxClient, tenantId: string): Promise<PrivacyConfig> {
-  const value = await readTenantSettingValue(tx, tenantId, PRIVACY_NOTICE_SETTING_KEY);
-  if (value === undefined) return { ...DEFAULT_PRIVACY_CONFIG };
-  return { ...DEFAULT_PRIVACY_CONFIG, ...(value as Partial<PrivacyConfig>) };
+export async function readPrivacyConfigTx(
+  tx: TenantSettingReader,
+  tenantId: string,
+): Promise<PrivacyConfig> {
+  return toPrivacyConfig(await readTenantSettingValue(tx, tenantId, PRIVACY_NOTICE_SETTING_KEY));
+}
+
+/** Angaben aus dem gespeicherten Wert; `undefined`, wenn die Kanzlei noch keine gemacht hat. */
+export function toPrivacyConfig(value: unknown): PrivacyConfig {
+  return { ...DEFAULT_PRIVACY_CONFIG, ...(value as Partial<PrivacyConfig> | undefined) };
 }
 
 /** Eingangsdaten fürs Rendern des Volltextes. */

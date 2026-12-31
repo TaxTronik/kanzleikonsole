@@ -69,8 +69,8 @@ export function checkpointedVerifyOptions(
 ): CheckpointedVerifyOptions {
   return {
     requireExternalTsa,
-    // HMAC-Schlüssel der Prüf-Checkpoints: HKDF aus dem vorhandenen
-    // Worker-Geheimnis (SECRET_BOX_KEY bzw. AUTH_SECRET), eigenes Info-Label.
+    // HMAC-Schlüssel der Prüf-Checkpoints: HKDF aus SECRET_BOX_KEY, eigenes
+    // Info-Label.
     checkpointKey: deriveAuditCheckpointMacKey(),
     fullVerifyIntervalMs: FULL_VERIFY_INTERVAL_MS,
     fullVerifyBudgetMs: FULL_VERIFY_BUDGET_MS,

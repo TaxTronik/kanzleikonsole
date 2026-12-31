@@ -52,6 +52,8 @@ describe('PostgreSQL process tools', () => {
     expect(pgDumpArgs(['-h', 'db'])).toEqual([
       '--format=custom',
       '--no-owner',
+      '--no-large-objects',
+      '--exclude-table-data=public.portal_session',
       '--compress=6',
       '-h',
       'db',
@@ -149,6 +151,57 @@ describe('runPgBackup', () => {
     expect(backupObjectKey(NOW)).toMatch(
       /^pgdump\/2026\/07\/07\/taxtronik-20260707-010203-[0-9a-f]{6}\.sql\.gz$/,
     );
+  });
+
+  describe('auf einem Schema vor den ausstehenden Migrationen', () => {
+    const fehlt = async () => {
+      throw new Error('function app.audit_record does not exist');
+    };
+    const lauf = (umgebung: ReturnType<typeof fakeDb>, migrationOffen?: boolean) => {
+      const warnungen: string[] = [];
+      const ergebnis = runPgBackup({
+        db: umgebung.db,
+        recordAudit: umgebung.recordAudit,
+        sink: streamingBackupSink({
+          upload: async (body) => void (await drain(body)),
+          remove: vi.fn(),
+        }),
+        databaseUrl: DB_URL,
+        bucket: 'backups',
+        now: NOW,
+        migrationOffen,
+        spawnDump: fakeDump(),
+        log: { warn: (_fields, message) => void warnungen.push(message) },
+      });
+      return { ergebnis, warnungen };
+    };
+
+    it('sichert ohne Protokolleintrag und hält den Stand der Sicherung fest', async () => {
+      const umgebung = fakeDb(['t-1']);
+      umgebung.recordAudit.mockImplementation(fehlt);
+      const { ergebnis, warnungen } = lauf(umgebung, true);
+      expect(await ergebnis).toMatchObject({ ok: true, recordId: 'rec-t-1' });
+      expect(umgebung.raw.backupRecord.updateMany).toHaveBeenLastCalledWith({
+        where: { id: 'rec-t-1' },
+        data: expect.objectContaining({ status: 'SUCCESS', sha256: expect.any(Uint8Array) }),
+      });
+      expect(warnungen.join('\n')).toContain('Protokolleintrag backup.run entfällt');
+    });
+
+    it('sichert auch ohne die Liste der Sicherungen', async () => {
+      const umgebung = fakeDb(['t-1']);
+      umgebung.raw.backupRecord.create.mockImplementation(fehlt);
+      umgebung.raw.backupRecord.updateMany.mockImplementation(fehlt);
+      const { ergebnis } = lauf(umgebung, true);
+      expect(await ergebnis).toMatchObject({ ok: true, sha256: expect.any(String) });
+      expect((await ergebnis).recordId).toBeUndefined();
+    });
+
+    it('scheitert ohne ausstehende Migration weiter an einem fehlenden Protokolleintrag', async () => {
+      const umgebung = fakeDb(['t-1']);
+      umgebung.recordAudit.mockImplementation(fehlt);
+      await anwendungAbgewiesen(lauf(umgebung).ergebnis, /audit_record/);
+    });
   });
 
   it('streams the dump, marks every record SUCCESS and audits backup.run in the same tx', async () => {

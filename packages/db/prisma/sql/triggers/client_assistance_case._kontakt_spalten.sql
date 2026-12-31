@@ -1,0 +1,1 @@
+CREATE TRIGGER _kontakt_spalten BEFORE UPDATE ON public.client_assistance_case FOR EACH ROW EXECUTE FUNCTION app.guard_kontakt_spalten('answers', 'revision', 'status', 'confirmed_at', 'submitted_by_contact', 'source_document_version_id', 'source_hash', 'review_note', 'reviewed_by_staff', 'external_document_version_id', 'external_document_hash');

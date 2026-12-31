@@ -34,7 +34,7 @@ vi.mock('@/server/tcms/aktion', () => ({
     return h.ergebnis;
   }),
 }));
-// kk-tcms-s11: Empfänger einer Freigabe = Kontakt mit aktivem Portalzugang.
+// Empfänger einer Freigabe = Kontakt mit aktivem Portalzugang.
 vi.mock('@/server/tcms/personen', () => ({ freigabeEmpfaengerTx: h.kontakte }));
 vi.mock('@/server/tcms/programm/zustaendigkeit', () => ({
   tcmsZustaendigkeitTx: h.zust,

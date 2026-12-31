@@ -8,7 +8,7 @@
 import type { TxClient } from '@taxtronik/db';
 import type { TenantContext } from '@taxtronik/db';
 import { withTenantContext } from '@taxtronik/db';
-import { writeTenantSettingValue } from '@taxtronik/db/tenant-settings';
+import { writeTenantSettingValue, type TenantSettingReader } from '@taxtronik/db/tenant-settings';
 import {
   leseKanzleiRegion,
   lockTaxScheduleTx,
@@ -31,7 +31,7 @@ export async function readTaxRegionSetting(ctx: TenantContext): Promise<TaxRegio
 
 /** Verwendet eine bereits geöffnete Tenant-Transaktion (kein zweiter Pool-Slot). */
 export async function readTaxRegionSettingTx(
-  tx: TxClient,
+  tx: TenantSettingReader,
   tenantId: string,
 ): Promise<TaxRegionSetting> {
   // Eine Quelle mit der Fristen-Engine und dem Worker (@taxtronik/tax, steuerregion.ts).

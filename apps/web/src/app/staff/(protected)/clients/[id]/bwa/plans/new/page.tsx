@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { BWA_PERIOD_ORDER } from '@/server/bwa/period';
 import { bwaPlanBases } from '@/server/bwa/plan-basis';
@@ -13,7 +13,7 @@ import { createStaffPlanAction } from '../actions';
 export default async function StaffNewPlanPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: clientId } = await params;
   const session = await requireClientPageAccess(clientId);
-  await requireModulePage('staff', 'bwa');
+  await requireStaffModulePage('bwa');
   const { tenantId, staffId } = session.user;
 
   const data = await withTenantContext(

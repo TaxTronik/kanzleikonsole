@@ -151,20 +151,28 @@ for scenario in known other-value; do
   fi
 done
 
-# Regelkennungen des Fachkatalogs und der AUTH_SECRET-Dummy: genau diese Zeilen
+# Regelkennungen des Fachkatalogs und die AUTH_SECRET-Dummys: genau diese Zeilen
 # bestehen; ein Wert hinter den Kennungen und ein anderes AUTH_SECRET nicht.
-for scenario in known extra-value other-secret; do
+for scenario in known extra-value changelog-value other-secret other-content; do
   CASE_REPO="$TMP/kennung-$scenario"
-  mkdir -p "$CASE_REPO/apps/web/src" "$CASE_REPO/scripts/tests"
+  INHALT_TEST='apps/web/src/server/tcms/__tests__/meldungsinhalt.test.ts'
+  mkdir -p "$CASE_REPO/$(dirname "$INHALT_TEST")" "$CASE_REPO/scripts/tests"
   git -C "$CASE_REPO" init -q
   git -C "$CASE_REPO" config user.email test@example.invalid
   git -C "$CASE_REPO" config user.name 'Gitleaks Config Test'
   kennungen="// Fachkatalog: %s-CLIENT-MODE-001, RISK-AI-SUGGESTION-001"
+  changelog="(%s-CLIENT-MODE-001, FIBU-AKTEUR-001; [Bericht](bericht.md))"
   dummy="0123456789abcdef0123456789abcdef0123456789ab"
+  inhalt="synthetic-other-secret-with-at-least-32-chars"
   if [[ "$scenario" == extra-value ]]; then kennungen+=", apiKey = '$SYNTHETIC_VALUE'"; fi
+  if [[ "$scenario" == changelog-value ]]; then changelog="(%s-CLIENT-MODE-001, $SYNTHETIC_VALUE;)"; fi
   if [[ "$scenario" == other-secret ]]; then dummy="$SYNTHETIC_VALUE"; fi
+  if [[ "$scenario" == other-content ]]; then inhalt="$SYNTHETIC_VALUE"; fi
   # shellcheck disable=SC2059 # Zeilen erst zur Laufzeit zusammensetzen (History-Scan)
   printf "$kennungen\n" ACCESS > "$CASE_REPO/apps/web/src/kennung.test.ts"
+  # shellcheck disable=SC2059
+  printf "  Bedingung weg $changelog.\n" ACCESS > "$CASE_REPO/CHANGELOG.md"
+  printf "  env.AUTH_%s = '%s';\n" SECRET "$inhalt" > "$CASE_REPO/$INHALT_TEST"
   printf '    export AUTH_%s=%s NEXTAUTH_URL=http://localhost:3000\n' SECRET "$dummy" > \
     "$CASE_REPO/scripts/tests/ops-lib.test.sh"
   git -C "$CASE_REPO" add .
@@ -183,4 +191,4 @@ for scenario in known extra-value other-secret; do
   fi
 done
 
-echo "13 gitleaks allowlist regression tests passed."
+echo "15 gitleaks allowlist regression tests passed."

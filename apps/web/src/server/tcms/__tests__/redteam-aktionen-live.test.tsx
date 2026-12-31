@@ -1,5 +1,5 @@
 // =============================================================================
-// Red Team kk-tcms-redteam3b (TCMS Stufe 3/4): ausgeführte Angriffe auf die
+// Ausgeführte Angriffe auf die
 // Server-Aktionen und Route-Handler gegen einen LAUFENDEN TCMS-Dienst mit
 // Demo-Daten (Opt-in, nicht in CI – wie oberflaechen-live.test.tsx).
 //
@@ -70,7 +70,7 @@ const ERSATZ_FREIGABE = 'freigabe0000000000000001';
   /** Dieselbe Person (gleiche E-Mail) als Kontakt von Pixelhafen. */
   const janaAnders = randomUUID();
   const JANA_MAIL = 'jana.beispiel@talwind.example';
-  /** kk-tcms-s11 Punkt 4: Kontakt von Talwind ohne Portalzugang (nie angemeldet). */
+  /** Kontakt von Talwind ohne Portalzugang (nie angemeldet). */
   const ohneZugang = randomUUID();
   let dokTalwind = '';
   let dokAnders = '';
@@ -109,7 +109,6 @@ const ERSATZ_FREIGABE = 'freigabe0000000000000001';
         contactId,
         clientId,
         sessionIssuedAt: 0,
-        sessionOriginContactId: contactId,
       },
       expires: inEinerStunde(),
     };
@@ -173,7 +172,7 @@ const ERSATZ_FREIGABE = 'freigabe0000000000000001';
   }
 
   beforeAll(async () => {
-    ({ prismaOwner: owner } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     fetchSpy = vi.spyOn(globalThis, 'fetch');
     await aufraeumen();
     await owner.tenant.create({

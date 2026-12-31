@@ -11,7 +11,7 @@ const OPTIONAL_ID = '55555555-5555-4555-8555-555555555555';
 
 const mocks = vi.hoisted(() => ({
   withPortalContext: vi.fn(),
-  lock: vi.fn(),
+  lock: vi.fn(async () => [{ id: 'mandant' }]),
   contactFindFirst: vi.fn(),
   consentFindFirst: vi.fn(),
   consentCreate: vi.fn(),
@@ -34,7 +34,7 @@ vi.mock('@/server/logger', () => ({ log: { warn: mocks.logWarn } }));
 import { revokeOwnConsentAction, saveNotificationSettingAction } from '../actions';
 
 const tx = {
-  $executeRaw: mocks.lock,
+  $queryRaw: mocks.lock,
   clientContact: { findFirst: mocks.contactFindFirst },
   clientConsent: {
     findFirst: mocks.consentFindFirst,
@@ -131,6 +131,7 @@ describe('revokeOwnConsentAction', () => {
         },
         isRevocation: true,
       }),
+      select: { id: true },
     });
     expect(mocks.evidenceRecord).toHaveBeenCalledWith(
       tx,

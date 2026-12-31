@@ -197,7 +197,7 @@ interface EinrichtungModell {
   rollen: ReturnType<typeof aktiveRollen>;
   namen: TcmsNamen;
   kanzlei: TcmsZustaendigkeit['kanzlei'];
-  /** Kontakte (IDs klein) mit aktivem Portalzugang (kk-tcms-s11). */
+  /** Kontakte (IDs klein) mit aktivem Portalzugang. */
   portalzugang: ReadonlySet<string>;
   schritt: 1 | 2 | 3 | 4 | 5;
   /** Höchster erreichbarer Schritt. */
@@ -501,7 +501,7 @@ export default async function TcmsEinrichtungPage({
     rollen,
     namen,
     kanzlei: zust.kanzlei,
-    // kk-tcms-s11: Empfänger der Zielfreigabe nur mit aktivem Portalzugang.
+    // Empfänger der Zielfreigabe nur mit aktivem Portalzugang.
     portalzugang: await tcmsTenantLesen(seite, (tx) =>
       kontakteMitPortalzugangTx(tx, bezug, e.gesetzlicheVertreter),
     ),

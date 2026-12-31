@@ -36,6 +36,8 @@ import {
   type VerifyCheckpointKind,
 } from '../verify-checkpoint';
 import { verifyChainInSegments, verifyChainStepwise } from '../verify-segments';
+import type { EvidenceTx as RecorderTx } from '../recorder';
+import { mitGestellterUhr } from '../testing/gestellte-uhr';
 import {
   LocalTimestampAdapter,
   type TimestampPort,
@@ -135,7 +137,7 @@ dbSuite('P-04: checkpointgestützte Kettenprüfung (PostgreSQL)', () => {
     ).rejects.toBe(ROLLBACK);
   }
 
-  async function record(tx: EvidenceTx, count: number, action = 'test.checkpoint') {
+  async function record(tx: RecorderTx, count: number, action = 'test.checkpoint') {
     for (let i = 0; i < count; i++) {
       await service.record(tx, {
         tenantId,
@@ -154,7 +156,7 @@ dbSuite('P-04: checkpointgestützte Kettenprüfung (PostgreSQL)', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       vi.setSystemTime(at);
-      await record(tx, count);
+      await record(mitGestellterUhr(tx), count);
     } finally {
       vi.useRealTimers();
     }

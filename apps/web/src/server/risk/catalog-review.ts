@@ -89,6 +89,8 @@ export async function loadReviewableCatalogMarkingIds(
     tx.auditLog.findMany({
       where: {
         tenantId: ctx.tenantId,
+        // Ein Kontakt wählt Aktion und Inhalt seiner Einträge frei; er legt keine Begriffe an.
+        actorType: 'STAFF',
         action: 'risk.catalog.defined',
         resourceType: 'risk_marking',
         resourceId: { in: markings.map((marking) => marking.id) },
@@ -154,6 +156,7 @@ export async function setKatalogReviewStatus(
     tx.auditLog.findFirst({
       where: {
         tenantId: ctx.tenantId,
+        actorType: 'STAFF',
         action: 'risk.catalog.defined',
         AND: [
           { after: { path: ['begriffId'], equals: input.begriffId } },

@@ -144,26 +144,32 @@ export async function loadAppointmentMailOptionsTx(
   ]);
   const anonymized = new Map(clients.map((c) => [c.id, c.anonymizedAt !== null]));
   const requestById = new Map(requests.map((r) => [r.id, r]));
+  const contactsByClient = new Map<string, ContactCandidate[]>();
+  for (const contact of contacts) {
+    const known = contactsByClient.get(contact.clientId);
+    if (known) known.push(contact);
+    else contactsByClient.set(contact.clientId, [contact]);
+  }
+  // Termine ohne Terminanfrage: ein Ergebnis je Mandant, geteilt von allen seinen Terminen.
+  const byClient = new Map<string | null, AppointmentClientMailOption>();
   const result = new Map<string, AppointmentClientMailOption>();
-  for (const appointment of appointments) {
-    const request = appointment.fromRequestId
-      ? requestById.get(appointment.fromRequestId)
-      : undefined;
+  for (const { id, clientId, fromRequestId } of appointments) {
+    const request = fromRequestId ? requestById.get(fromRequestId) : undefined;
     // Ein inzwischen einem anderen Mandanten zugeordneter Termin informiert
     // dessen Kontakte, nicht den Anfragenden des alten Mandanten.
-    const fromRequest = Boolean(request && request.clientId === appointment.clientId);
-    result.set(
-      appointment.id,
+    const fromRequest = Boolean(request && request.clientId === clientId);
+    const shared = fromRequest ? undefined : byClient.get(clientId);
+    const option =
+      shared ??
       appointmentMailRecipients({
-        clientId: appointment.clientId,
-        clientAnonymized: appointment.clientId
-          ? (anonymized.get(appointment.clientId) ?? false)
-          : false,
+        clientId,
+        clientAnonymized: clientId ? (anonymized.get(clientId) ?? false) : false,
         fromRequest,
         requestContact: fromRequest ? (request?.createdByContactRel ?? null) : null,
-        clientContacts: contacts.filter((c) => c.clientId === appointment.clientId),
-      }),
-    );
+        clientContacts: (clientId && contactsByClient.get(clientId)) || [],
+      });
+    if (!fromRequest) byClient.set(clientId, option);
+    result.set(id, option);
   }
   return result;
 }

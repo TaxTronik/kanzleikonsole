@@ -2,7 +2,7 @@
 //
 // Wer eine Zeile zu einem Mandanten anlegt, sperrt ihn vor der Prüfung seines Stands. Sonst
 // legt ein gleichzeitig laufender Vorgang noch Daten zu einem Mandanten an, der inzwischen
-// anonymisiert ist.
+// anonymisiert ist oder dessen GwG-Prüfung abläuft.
 import { randomUUID } from 'node:crypto';
 
 import type { Prisma } from '@prisma/client';
@@ -359,22 +359,30 @@ async function gesperrt(tx: Tx, clientId: string): Promise<boolean> {
   return zeile!.gesperrt;
 }
 
+/** Der Ablauf der einzigen gültigen Prüfung; ein Trigger deaktiviert den Mandanten. */
+const ablaufen = (tx: Tx, m: Mandant) =>
+  tx.gwgCheck.updateMany({
+    where: { clientId: m.id, status: 'VERIFIED' },
+    data: { status: 'EXPIRED' },
+  });
+
 /**
  * Der Halter sperrt den Mandanten wie Anonymisierung und Mandatsende, die Anlage wartet
- * nachweislich darauf, dann ändert der Halter den Mandanten und schließt ab.
+ * nachweislich darauf, dann ändert der Halter den Mandanten und schließt ab. Ohne Änderung
+ * läuft stattdessen die GwG-Prüfung ab.
  */
 async function anlageWaehrend(
   fall: Fall,
   m: Mandant,
-  aenderung: Prisma.ClientUncheckedUpdateInput,
+  aenderung?: Prisma.ClientUncheckedUpdateInput,
 ): Promise<PromiseSettledResult<unknown>> {
   let anlage: Promise<PromiseSettledResult<unknown>[]> | undefined;
   await alsApp(halter, async (tx) => {
-    await sperren(tx, m.id);
+    await (aenderung ? sperren(tx, m.id) : ablaufen(tx, m));
     const vorgang = alsApp(anleger, (tx2) => fall.anlegen(tx2, m));
     anlage = Promise.allSettled([vorgang]);
     await wartetAufSperre(owner, await sitzung(tx), vorgang);
-    await tx.client.update({ where: { id: m.id }, data: aenderung });
+    if (aenderung) await tx.client.update({ where: { id: m.id }, data: aenderung });
   });
   return (await anlage!)[0]!;
 }
@@ -394,6 +402,19 @@ async function mitPolicy(policy: string, fn: (tx: Tx) => Promise<unknown>): Prom
   } catch (error) {
     if (!(error instanceof Zurueck)) throw error;
   }
+}
+
+/** Ruft die Sperre wie die Tabellen auf: als App-Rolle aus einem Trigger. */
+async function ausTrigger(tx: Tx, tenant: string, client: string, aufruf: string): Promise<void> {
+  await tx.$executeRaw`RESET ROLE`;
+  await tx.$executeRaw`CREATE TEMP TABLE ausloeser (tenant uuid, client uuid) ON COMMIT DROP`;
+  await tx.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION pg_temp.ausloesen() RETURNS trigger
+    LANGUAGE plpgsql AS $$ BEGIN PERFORM ${aufruf}; RETURN NEW; END $$`);
+  await tx.$executeRaw`CREATE TRIGGER ausloesen BEFORE INSERT ON ausloeser
+    FOR EACH ROW EXECUTE FUNCTION pg_temp.ausloesen()`;
+  await tx.$executeRaw`GRANT INSERT ON ausloeser TO taxtronik_app`;
+  await tx.$executeRaw`SET LOCAL ROLE taxtronik_app`;
+  await tx.$executeRaw`INSERT INTO ausloeser VALUES (${tenant}::uuid, ${client}::uuid)`;
 }
 
 describe.skipIf(!hasDatabase)('Mandant bei der Anlage gesperrt', () => {
@@ -468,6 +489,40 @@ describe.skipIf(!hasDatabase)('Mandant bei der Anlage gesperrt', () => {
     });
   });
 
+  describe.each(faelle.filter((fall) => fall.anonymisiert === gwgSchranke))(
+    'GWG-ACTIVATION-GATE-001: $tabelle, während die GwG-Prüfung abläuft',
+    (fall) => {
+      it('wartet auf den Ablauf und wird danach abgewiesen', async () => {
+        const m = await mandant();
+        const vorher = await fall.zaehlen(owner, m);
+        const ergebnis = await anlageWaehrend(fall, m);
+        await dbAbgewiesen(async () => {
+          if (ergebnis.status === 'rejected') throw ergebnis.reason;
+        }, gwgSchranke);
+        expect(await fall.zaehlen(owner, m)).toBe(vorher);
+      });
+
+      it('lässt den Ablauf warten, bis die Zeile steht', async () => {
+        const m = await mandant();
+        const vorher = await fall.zaehlen(owner, m);
+        let ablauf: Promise<number> | undefined;
+        await alsApp(anleger, async (tx) => {
+          await fall.anlegen(tx, m);
+          ablauf = alsApp(halter, async (tx2) => {
+            await ablaufen(tx2, m);
+            return fall.zaehlen(tx2, m);
+          });
+          ablauf.catch(() => undefined);
+          await wartetAufSperre(owner, await sitzung(tx), ablauf);
+        });
+        await expect(ablauf).resolves.toBe(vorher + 1);
+        await expect(
+          owner.client.findUniqueOrThrow({ where: { id: m.id } }),
+        ).resolves.toMatchObject({ allowActive: false });
+      });
+    },
+  );
+
   it('meldet einen verborgenen Mandanten wie einen, den es nicht gibt', async () => {
     const m = await mandant();
     for (const fall of geprueft) {
@@ -492,7 +547,12 @@ describe.skipIf(!hasDatabase)('Mandant bei der Anlage gesperrt', () => {
     const m = await mandant();
     await mitPolicy('FOR UPDATE USING (false)', async (tx) => {
       expect(await sperren(tx, m.id)).toEqual([]);
-      await tx.$executeRaw`SELECT app.lock_referenced_client(${tenantId}::uuid, ${m.id}::uuid, 'document')`;
+      await ausTrigger(
+        tx,
+        tenantId,
+        m.id,
+        `app.lock_referenced_client(NEW.tenant, NEW.client, 'document')`,
+      );
       expect(await gesperrt(tx, m.id)).toBe(true);
       for (const fall of geprueft) await fall.anlegen(tx, m);
     });
@@ -510,9 +570,7 @@ describe.skipIf(!hasDatabase)('Mandant bei der Anlage gesperrt', () => {
       owner.$transaction(async (tx) => {
         await tx.$executeRaw`SET LOCAL ROLE taxtronik_app`;
         await kontext(tx);
-        const [antwort] = await tx.$queryRaw<Array<{ antwort: string }>>`
-          SELECT app.lock_own_client(${tenant}::uuid, ${client}::uuid)::text AS antwort`;
-        expect(antwort).toEqual({ antwort: '' });
+        await ausTrigger(tx, tenant, client, 'app.lock_own_client(NEW.tenant, NEW.client)');
         await tx.$executeRaw`RESET ROLE`;
         return gesperrt(tx, client);
       });
@@ -521,7 +579,15 @@ describe.skipIf(!hasDatabase)('Mandant bei der Anlage gesperrt', () => {
     expect(await sperrt(tenantId, fremder.id)).toBe(false);
   });
 
-  it('läuft nur für App- und Eigentümerrolle, die Sperre mit festem Suchpfad als Eigentümer', async () => {
+  it('sperrt nichts, wenn jemand sie außerhalb eines Triggers aufruft', async () => {
+    const m = await mandant();
+    await alsApp(halter, async (tx) => {
+      await tx.$executeRaw`SELECT app.lock_own_client(${tenantId}::uuid, ${m.id}::uuid)`;
+      expect(await gesperrt(tx, m.id)).toBe(false);
+    });
+  });
+
+  it('läuft nur für die Rollen der Anwendung, die Sperre mit festem Suchpfad als Eigentümer', async () => {
     const funktionen = await owner.$queryRaw`
       SELECT p.proname::text AS name, p.prosecdef AS definer, p.proconfig AS config,
              (SELECT array_agg(DISTINCT CASE WHEN a.grantee = 0 THEN 'PUBLIC'
@@ -538,13 +604,13 @@ describe.skipIf(!hasDatabase)('Mandant bei der Anlage gesperrt', () => {
         name: 'lock_own_client',
         definer: true,
         config: [suchpfad, 'row_security=off'],
-        rechte: ['taxtronik_app', 'taxtronik_owner'],
+        rechte: ['taxtronik_app', 'taxtronik_owner', 'taxtronik_portal'],
       },
       {
         name: 'lock_referenced_client',
         definer: false,
         config: [suchpfad],
-        rechte: ['taxtronik_app', 'taxtronik_owner'],
+        rechte: ['taxtronik_app', 'taxtronik_owner', 'taxtronik_portal'],
       },
     ]);
   });

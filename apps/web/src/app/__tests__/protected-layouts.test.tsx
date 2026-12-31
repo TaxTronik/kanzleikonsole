@@ -17,8 +17,7 @@ const mocks = vi.hoisted(() => ({
   hasCookie: vi.fn(() => false),
   readStaffLayoutData: vi.fn(),
   readPortalLayoutData: vi.fn(),
-  readBrandingForSlug: vi.fn(),
-  readLegalForSlug: vi.fn(),
+  readLoginPageSettings: vi.fn(),
   userMenu: vi.fn(),
   tcmsKonfiguriert: vi.fn(() => false),
   pathname: '/staff/dashboard',
@@ -58,11 +57,14 @@ vi.mock('@/server/settings/layout-data', () => ({
   readStaffLayoutData: mocks.readStaffLayoutData,
   readPortalLayoutData: mocks.readPortalLayoutData,
 }));
-vi.mock('@/server/settings/branding', () => ({ readBrandingForSlug: mocks.readBrandingForSlug }));
-vi.mock('@/server/settings/legal', () => ({ readLegalForSlug: mocks.readLegalForSlug }));
-vi.mock('@/server/actions/accessible-display', () => ({
+vi.mock('@/server/settings/login-page', () => ({
+  readLoginPageSettings: mocks.readLoginPageSettings,
+}));
+vi.mock('@/server/actions/accessible-display-staff', () => ({
   saveStaffAccessibleDisplayAction: vi.fn(async () => ({ ok: true })),
   saveStaffAccessibleDisplayOptionsAction: vi.fn(async () => ({ ok: true })),
+}));
+vi.mock('@/server/actions/accessible-display-portal', () => ({
   savePortalAccessibleDisplayAction: vi.fn(async () => ({ ok: true })),
   savePortalAccessibleDisplayOptionsAction: vi.fn(async () => ({ ok: true })),
 }));
@@ -146,8 +148,10 @@ beforeEach(() => {
     clientName: 'Muster GmbH',
     profiles: [],
   });
-  mocks.readBrandingForSlug.mockResolvedValue(BRANDING);
-  mocks.readLegalForSlug.mockResolvedValue({ imprintUrl: null, privacyUrl: null });
+  mocks.readLoginPageSettings.mockResolvedValue({
+    branding: BRANDING,
+    legal: { imprintUrl: null, privacyUrl: null },
+  });
 });
 
 const page = <p>Seiteninhalt</p>;
@@ -326,7 +330,7 @@ describe('geschütztes Portal-Layout', () => {
       expect(mocks.readPortalLayoutData).toHaveBeenCalledOnce();
       expect(mocks.readPortalLayoutData).toHaveBeenCalledWith(
         { tenantId: TENANT, actorId: CONTACT, actorType: 'CLIENT_CONTACT' },
-        { clientId: CLIENT, email: 'max@mandant.example' },
+        { clientId: CLIENT },
       );
       expect(displayMarker()).toBe(String(enabled));
     },

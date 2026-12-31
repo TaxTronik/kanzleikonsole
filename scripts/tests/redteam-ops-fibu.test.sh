@@ -154,19 +154,20 @@ test_rt_cron_line_and_rotation_cannot_be_abused() {
 
 test_rt_tampered_rotation_state_is_refused() {
   local state="$TMP_DIR/rt-state" out="$TMP_DIR/rt-state.out" variante
-  for variante in rechte phase kennung doppelt; do
+  for variante in rechte phase kennung doppelt aufrufer; do
     {
       printf 'format=1\nkind=token\nphase=%s\n' "$([[ "$variante" == phase ]] && printf 'fertig' || printf 'published')"
       printf 'old_id=%s\n' "$([[ "$variante" == kennung ]] && printf 'tok:$(id)' || printf 'tok:%s' "$(printf '1%.0s' {1..16})")"
       printf 'new_id=tok:%s\ncreated_at_epoch=1700000000\nswitched_at_epoch=\n' "$(printf '2%.0s' {1..16})"
       [[ "$variante" != doppelt ]] || printf 'phase=switched\n'
+      [[ "$variante" != aufrufer ]] || printf 'caller=portal$(id)\n'
     } >"$state"
     if [[ "$variante" == rechte ]]; then chmod 0644 "$state"; else chmod 0600 "$state"; fi
     if ( FIBU_ROTATION_STATE="$state"; dienst_rotation_lesen fibu ) >"$out" 2>&1; then
       test_fail "tampered rotation state accepted: $variante"
     fi
   done
-  pass "a tampered rotation state (mode, phase, ids, duplicates) is refused instead of guessed"
+  pass "a tampered rotation state (mode, phase, ids, duplicates, caller) is refused instead of guessed"
 }
 
 test_rt_urls_with_credentials_query_or_control_chars_are_rejected() {

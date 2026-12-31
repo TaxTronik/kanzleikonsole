@@ -8,10 +8,11 @@
 // exakt geprüften MDS-/Policy-Stand.
 // =============================================================================
 
+import { withEmptyContext, withSystemContext } from '@taxtronik/db/tenant-context';
 import { evidenceService } from '@/server/container';
-import { prismaOwner } from '@/server/db/prisma-owner';
 import { log } from '@/server/logger';
 import { auditIp } from './login-audit';
+import { withStaffAccount, type StaffAccountRef } from './staff-context';
 import { consumeHardwareCeremony, parseAuthenticationResponse } from './webauthn-ceremony';
 import { lockMatchingHardwareMetadataSerial } from './webauthn-metadata';
 import { HardwareAccessVerificationError } from './webauthn-shared';
@@ -30,26 +31,26 @@ export type HardwareLoginUser = {
   authRevision: number;
 };
 
-async function recordKnownHardwareLoginFailure(input: {
-  tenantId: string;
-  staffUserId: string;
-  ip: string | null;
-}): Promise<void> {
+/** Im Systemkontext, weil ein deaktiviertes Konto selbst nichts mehr schreiben kann. */
+async function recordKnownHardwareLoginFailure(
+  { tenantId, staffUserId }: StaffAccountRef,
+  ip: string | null,
+): Promise<void> {
   try {
-    await prismaOwner.$transaction(async (tx) => {
-      await evidenceService.record(tx, {
-        tenantId: input.tenantId,
+    await withSystemContext(tenantId, (tx) =>
+      evidenceService.record(tx, {
+        tenantId,
         actorType: 'STAFF',
-        actorId: input.staffUserId,
+        actorId: staffUserId,
         action: 'auth.login.failure',
         resourceType: 'staff_user',
-        resourceId: input.staffUserId,
+        resourceId: staffUserId,
         // Absichtlich generisch: weder Credential-ID noch AAGUID, E-Mail oder
         // Verifikationsdetail duerfen zu einem Enumerations-/Geheimnisleck werden.
         after: { method: 'security_key', reason: 'security_key' },
-        ip: auditIp(input.ip),
-      });
-    });
+        ip: auditIp(ip),
+      }),
+    );
   } catch {
     // Eine nicht verfuegbare Audit-DB darf die ohnehin abgewiesene Anmeldung
     // weder erfolgreich machen noch mit einem unterscheidbaren Fehler versehen.
@@ -58,6 +59,17 @@ async function recordKnownHardwareLoginFailure(input: {
       'Abgewiesene Hardware-Anmeldung konnte nicht auditiert werden',
     );
   }
+}
+
+/** Konto zu einer Schlüsselkennung, bevor die Kanzlei feststeht; auch zu gesperrten. */
+async function lookUpHardwareAccount(credentialId: string): Promise<StaffAccountRef | null> {
+  const rows = await withEmptyContext(
+    (tx) => tx.$queryRaw<StaffAccountRef[]>`
+      SELECT tenant_id AS "tenantId", staff_user_id AS "staffUserId"
+        FROM app.staff_webauthn_login_lookup(${credentialId})
+    `,
+  );
+  return rows[0] ?? null;
 }
 
 export async function authenticateStaffHardwareCredential(input: {
@@ -70,16 +82,20 @@ export async function authenticateStaffHardwareCredential(input: {
     purpose: 'login',
   });
   const response = parseAuthenticationResponse(input.responseJson);
-  const credential = await prismaOwner.staffWebAuthnCredential.findUnique({
-    where: { credentialId: response.id },
-    include: {
-      staffUser: {
-        include: { roles: true, permissions: true },
+  const account = await lookUpHardwareAccount(response.id);
+  if (!account) return null;
+  const credential = await withStaffAccount(account, (tx) =>
+    tx.staffWebAuthnCredential.findUnique({
+      where: { credentialId: response.id },
+      include: {
+        staffUser: {
+          include: { roles: true, permissions: true },
+        },
       },
-    },
-  });
-  if (!credential) return null;
+    }),
+  );
   if (
+    !credential ||
     credential.revokedAt ||
     !credential.aaguid ||
     credential.authenticatorVersion === null ||
@@ -89,11 +105,7 @@ export async function authenticateStaffHardwareCredential(input: {
     !credential.staffUser.hardwareOnlyEnabledAt ||
     (credential.staffUser.lockedUntil && credential.staffUser.lockedUntil > new Date())
   ) {
-    await recordKnownHardwareLoginFailure({
-      tenantId: credential.tenantId,
-      staffUserId: credential.staffUserId,
-      ip: input.ip,
-    });
+    await recordKnownHardwareLoginFailure(account, input.ip);
     return null;
   }
 
@@ -119,18 +131,14 @@ export async function authenticateStaffHardwareCredential(input: {
       requireUserHandle: true,
     });
   } catch (error) {
-    await recordKnownHardwareLoginFailure({
-      tenantId: credential.tenantId,
-      staffUserId: credential.staffUserId,
-      ip: input.ip,
-    });
+    await recordKnownHardwareLoginFailure(account, input.ip);
     throw error;
   }
 
   const now = new Date();
   let committed: boolean;
   try {
-    committed = await prismaOwner.$transaction(async (tx) => {
+    committed = await withStaffAccount(account, async (tx) => {
       await lockMatchingHardwareMetadataSerial(tx, assertion.metadataSerial);
       const keyUpdated = await tx.staffWebAuthnCredential.updateMany({
         where: {
@@ -170,19 +178,11 @@ export async function authenticateStaffHardwareCredential(input: {
       return true;
     });
   } catch (error) {
-    await recordKnownHardwareLoginFailure({
-      tenantId: credential.tenantId,
-      staffUserId: credential.staffUserId,
-      ip: input.ip,
-    });
+    await recordKnownHardwareLoginFailure(account, input.ip);
     throw error;
   }
   if (!committed) {
-    await recordKnownHardwareLoginFailure({
-      tenantId: credential.tenantId,
-      staffUserId: credential.staffUserId,
-      ip: input.ip,
-    });
+    await recordKnownHardwareLoginFailure(account, input.ip);
     return null;
   }
 

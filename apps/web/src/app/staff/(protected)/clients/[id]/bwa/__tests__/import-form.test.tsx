@@ -97,7 +97,7 @@ describe('BwaImportForm: Zeichensatz der Addison-CSV', () => {
 
   it.each([
     ['leere', '', 'Die Datei ist leer.'],
-    ['zu große', 'x'.repeat(2_000_001), 'Die Datei ist zu groß (höchstens 2 Mio. Zeichen).'],
+    ['zu große', 'x'.repeat(1_000_001), 'Die Datei ist zu groß (höchstens 1 Mio. Zeichen).'],
   ])('nennt für eine %s Datei den Grund und sendet sie nicht', async (_art, inhalt, meldung) => {
     importiere(utf8(inhalt));
     expect((await screen.findByRole('alert')).textContent).toBe(meldung);

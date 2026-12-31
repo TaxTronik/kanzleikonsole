@@ -2,7 +2,7 @@ import 'server-only';
 
 // =============================================================================
 // Ereignismeldung aus dem Portal mit Anlagen (TCMS s7, Integration;
-// TCMS-NACHWEIS-001; idempotent seit kk-tcms-s10nach, TCMS s10). Das Tax-CMS
+// TCMS-NACHWEIS-001; idempotent). Das Tax-CMS
 // speichert zu jeder Anlage nur einen Verweis (Dokument-ID, SHA-256); die
 // kanzleikonsole bindet das Dokument deshalb wie einen Nachweis
 // (`tcms_document_reference`, Bezug „Ereignis“), damit es nicht gelöscht oder

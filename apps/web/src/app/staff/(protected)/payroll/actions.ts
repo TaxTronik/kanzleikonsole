@@ -1,16 +1,16 @@
 'use server';
 import { z } from 'zod';
+import { staffAccess } from '@/server/actions/staff-access';
 import { staffAction } from '@/server/actions/staff-action';
+import { saveEmployer, issueEmployeeInvite } from '@/server/payroll/service';
 import {
   createPayroll,
-  saveEmployer,
-  issueEmployeeInvite,
   discardPayrollUpload,
   reviewPayroll,
   confirmPayrollNumbers,
   recordImmediateRegistration,
   checkDatevGate,
-} from '@/server/payroll/service';
+} from '@/server/payroll/staff-service';
 import { PAYROLL_REVALIDATE_PATHS, payrollActionError } from '@/server/payroll/action-result';
 import type { PayrollActionResult } from '@/components/payroll-action-form';
 import { persistPayrollFile } from '@/server/payroll/storage';
@@ -75,11 +75,11 @@ export async function createPayrollAction(data: FormData) {
   }));
 }
 export async function saveEmployerDraftAction(data: FormData) {
-  return payrollStaffAction(() => saveEmployer('staff', data));
+  return payrollStaffAction(() => saveEmployer(staffAccess, data));
 }
 export async function issueEmployeeInviteAction(data: FormData) {
   return payrollStaffAction(async () => ({
-    link: await issueEmployeeInvite('staff', data),
+    link: await issueEmployeeInvite(staffAccess, data),
     message:
       'Neuer Einmallink erstellt. Frühere Einladungen und ihre Sessions sind widerrufen. Nur der betroffenen Person sicher übermitteln.',
   }));
@@ -109,7 +109,7 @@ export async function uploadPayrollAction(data: FormData) {
   return payrollStaffAction(async () => {
     const id = z.uuid().parse(data.get('id'));
     const result = await persistPayrollFile({
-      surface: 'staff',
+      access: staffAccess,
       intakeId: id,
       ...payrollUploadFromForm(data),
     });

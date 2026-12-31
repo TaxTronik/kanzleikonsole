@@ -111,7 +111,7 @@ export async function findDueGwgDeletionDocs(
   const out: GwgDeletionItem[] = [];
   for (const d of documents) {
     if (!d.clientId || !d.client) continue;
-    // kk-tcms-s11: erst nach dem Aufbewahrungsende (z. B. steuerliche Frist eines
+    // Erst nach dem Aufbewahrungsende (z. B. steuerliche Frist eines
     // früheren Tax-CMS-Nachweises) fällig – wie Aktion und Claim.
     if (!gwgAufbewahrungAbgelaufen(d.retentionUntil, now)) continue;
     const start = gwgDocumentEffectiveStart(

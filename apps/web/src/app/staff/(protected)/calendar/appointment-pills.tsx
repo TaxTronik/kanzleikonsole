@@ -7,10 +7,11 @@
 // Pillen eines Tages verdrängen.
 // =============================================================================
 
-import { berlinWallClock, fmtTimeShort } from '@/lib/fmt';
+import { berlinWallClock } from '@/lib/fmt';
 import type { AppointmentClientMailOption } from '@/server/appointments/client-mail';
 import type { AppointmentStaffOption } from './appointment-form-fields';
-import { EditAppointmentDialog, type EditableAppointment } from './edit-appointment-dialog';
+import { AppointmentPillList, type CancelledAppointment } from './appointment-pill-list';
+import type { EditableAppointment } from './edit-appointment-dialog';
 
 export interface CalendarAppointment {
   id: string;
@@ -61,6 +62,18 @@ export function editableAppointment(
   };
 }
 
+function cancelledAppointment(appointment: CalendarAppointment): CancelledAppointment {
+  const { id, title, client } = appointment;
+  return {
+    id,
+    title,
+    status: 'CANCELLED',
+    client: client && { name: client.name },
+    startsAt: berlinWallClock(appointment.startsAt),
+    endsAt: berlinWallClock(appointment.endsAt),
+  };
+}
+
 export function AppointmentPills({
   appointments,
   staffOptions,
@@ -72,42 +85,19 @@ export function AppointmentPills({
   limit?: number;
   offset?: number;
 }) {
+  const shown = sortCancelledLast(appointments).slice(
+    offset,
+    limit === undefined ? undefined : offset + limit,
+  );
+  if (shown.length === 0) return null;
   return (
-    <>
-      {sortCancelledLast(appointments)
-        .slice(offset, limit === undefined ? undefined : offset + limit)
-        .map((appointment) => {
-          const time = fmtTimeShort(appointment.startsAt);
-          const label = `${time} – ${fmtTimeShort(appointment.endsAt)}: ${appointment.title}${appointment.client ? ' · ' + appointment.client.name : ''}`;
-          if (appointment.status === 'CANCELLED') {
-            return (
-              <span
-                key={appointment.id}
-                className="cal-pill cal-pill-cancelled"
-                title={`Abgesagt — ${label}`}
-              >
-                <span className="font-medium">Abgesagt</span>
-                <s>
-                  {' '}
-                  · {time}
-                  {appointment.client && ` · ${appointment.client.name}`} · {appointment.title}
-                </s>
-              </span>
-            );
-          }
-          return (
-            <EditAppointmentDialog
-              key={appointment.id}
-              appointment={editableAppointment(appointment, appointment.status)}
-              staffOptions={staffOptions}
-              label={`${label} — bearbeiten oder absagen`}
-            >
-              <span className="font-medium">{time}</span>
-              {appointment.client && <span> · {appointment.client.name}</span>}
-              <span className="opacity-70"> · {appointment.title}</span>
-            </EditAppointmentDialog>
-          );
-        })}
-    </>
+    <AppointmentPillList
+      appointments={shown.map((appointment) =>
+        appointment.status === 'CANCELLED'
+          ? cancelledAppointment(appointment)
+          : editableAppointment(appointment, appointment.status),
+      )}
+      staffOptions={staffOptions}
+    />
   );
 }

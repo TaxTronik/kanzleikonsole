@@ -5,7 +5,7 @@ import { notFound, redirect } from 'next/navigation';
 import { TripFormView } from '@taxone/ui';
 import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite } from '@/server/fibu/portal-seite';
 import { TAXONE_PORTAL_BASE } from '@/server/fibu/taxone/pfade';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { deleteTrip, savePlace, saveTrip } from '../../_aktionen/fahrten';

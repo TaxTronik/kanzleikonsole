@@ -28,7 +28,8 @@ import {
   type AnchorAttempt,
   type SettledAnchorAttempt,
 } from '../anchor-lease';
-import { ANCHOR_LEASE_EXPIRED_REASON, EvidenceService, type EvidenceTx } from '../service';
+import { ANCHOR_LEASE_EXPIRED_REASON, EvidenceService } from '../service';
+import type { EvidenceTx } from '../recorder';
 import type { TimestampPort, TimestampResult } from '../ports/timestamp';
 
 type Tx = Prisma.TransactionClient;
@@ -142,13 +143,18 @@ dbSuite('P-05: Rolling-Anchor-Takt (PostgreSQL)', () => {
    * Audit-Zeilen ohne Kettenlogik: der Takt liest nur IDs, Aktionen und
    * Zeitpunkte (clock_timestamp, damit die Reihenfolge in einer Transaktion steigt).
    */
-  async function entries(tx: Tx, tenantId: string, actions: string[]): Promise<void> {
+  async function entries(
+    tx: Tx,
+    tenantId: string,
+    actions: string[],
+    actorType: 'SYSTEM' | 'STAFF' | 'CLIENT_CONTACT' = 'SYSTEM',
+  ): Promise<void> {
     for (const action of actions) {
       await tx.$executeRaw`
         INSERT INTO audit_log (
           tenant_id, occurred_at, actor_type, action, resource_type, prev_hash, this_hash
         ) VALUES (
-          ${tenantId}::uuid, clock_timestamp(), 'SYSTEM', ${action}, 'test',
+          ${tenantId}::uuid, clock_timestamp(), ${actorType}::audit_actor_type, ${action}, 'test',
           ${sha256(randomUUID())}, ${sha256(randomUUID())}
         )
       `;
@@ -200,6 +206,7 @@ dbSuite('P-05: Rolling-Anchor-Takt (PostgreSQL)', () => {
         old: await tenant(tx, 'anchor-old'),
         settled: await tenant(tx, 'anchor-settled'),
         backoff: await tenant(tx, 'anchor-backoff'),
+        contact: await tenant(tx, 'anchor-contact'),
       };
       // Ältester offener Eintrag zuerst: "old" vor "fresh".
       await entries(tx, ids.old, ['client.update']);
@@ -214,13 +221,21 @@ dbSuite('P-05: Rolling-Anchor-Takt (PostgreSQL)', () => {
         ids.stbvvInvoice,
         ids.lookalike,
         ids.settled,
+        ids.contact,
       ]) {
         await entries(tx, id, ['client.update']);
         await anchorAll(tx, id, 5);
       }
       await entries(tx, ids.recent, ['document.upload', 'client.update']);
       await entries(tx, ids.recentInvoice, ['client.update', 'invoice.send']);
-      await entries(tx, ids.recentGwg, ['gwg.check.verify']);
+      await entries(tx, ids.recentGwg, ['gwg.check.verify'], 'STAFF');
+      // Die Aktion nennt der Portalprozess selbst; sie verkürzt den Abstand nicht.
+      await entries(
+        tx,
+        ids.contact,
+        ['invoice.send', 'gwg.onboarding.submit', 'client.update.gwg_relevant'],
+        'CLIENT_CONTACT',
+      );
       await entries(tx, ids.gwgClient, ['client.update.gwg_relevant']);
       await entries(tx, ids.gwgExpired, ['client.deactivate.gwg_expired']);
       await entries(tx, ids.stbvvInvoice, ['stbvv.invoice.draft']);

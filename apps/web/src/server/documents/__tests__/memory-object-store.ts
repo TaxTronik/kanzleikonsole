@@ -1,7 +1,7 @@
 // Object Store im Speicher für DB-Suiten der Dokumentwege. Typerkennung,
 // Zielbucket und Frist rechnet das echte Speicherpaket (ohne ClamAV); ersetzt sind
-// nur Schreiben, Lesen und Löschen der Objekte. Wie im ausgelieferten Speicher
-// vergibt nur der geschützte Bucket Versionen.
+// nur Schreiben, Lesen und Löschen der Objekte. Uploads aus dem Portal landen im
+// Eingang; den Abschluss durch den Worker stellt upload-abschluss.ts nach.
 //
 //   vi.mock('@taxtronik/storage', async (importOriginal) =>
 //     (await import('…/memory-object-store')).memoryStorageModule(await importOriginal()),
@@ -72,7 +72,7 @@ export function memoryStorageModule(actual: StorageModule): StorageModule {
     },
     commitPreparedBytes: async ({ fileData, prepared }) => {
       await memoryObjects.duringPut?.(prepared.targetKey);
-      const storageVersionId = prepared.immutable ? `object-${randomUUID()}` : null;
+      const storageVersionId = `object-${randomUUID()}`;
       memoryObjects.objects.set(locationOf(prepared.targetBucket, prepared.targetKey), {
         bytes: fileData,
         versionId: storageVersionId,
@@ -80,6 +80,14 @@ export function memoryStorageModule(actual: StorageModule): StorageModule {
       });
       const { tier: _tier, tenantId: _tenantId, ...commit } = prepared;
       return { ...commit, storageVersionId };
+    },
+    legeInEingang: async ({ fileData, prepared }) => {
+      await memoryObjects.duringPut?.(prepared.targetKey);
+      memoryObjects.objects.set(locationOf('eingang', prepared.targetKey), {
+        bytes: fileData,
+        versionId: `object-${randomUUID()}`,
+        retentionUntil: null,
+      });
     },
     fetchVerifiedObjectBytes: async (ref, integrity) => Buffer.from(read(ref, integrity)),
     streamVerifiedObject: async (ref, integrity) => {

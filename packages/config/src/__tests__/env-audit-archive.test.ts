@@ -11,8 +11,10 @@ import { parseEnvProfileFrom } from '../env-schema';
 const WORKER: NodeJS.ProcessEnv = {
   NODE_ENV: 'development',
   DATABASE_URL: 'postgres://owner:pw@localhost:5432/taxtronik',
+  DATABASE_APP_URL: 'postgres://app:pw@localhost:5432/taxtronik',
   REDIS_URL: 'redis://localhost:6379',
   AUTH_SECRET: 'a-securely-generated-secret-of-at-least-32-chars',
+  SECRET_BOX_KEY: 'a-securely-generated-box-key-of-at-least-32-chars',
   PORTAL_PUBLIC_URL: 'http://localhost:3001/',
   S3_ENDPOINT: 'http://localhost:9000',
   S3_ACCESS_KEY: 'seaweedfs',

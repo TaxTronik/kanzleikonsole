@@ -1,11 +1,12 @@
 # =============================================================================
-# Compose-Override fuer die Konfigurationspruefung des Web-Profils (B-05 b/c).
+# Compose-Override fuer die Konfigurationspruefung der Webdienste (B-05 b/c).
 #
 # Nur ./taxtronik setzt diese Datei zusaetzlich ein (run_app_env_check in
 # scripts/ops/deploy.sh, vor Backup und Migration sowie in doctor):
 #   compose run --rm --no-deps -T app node dist/env-check.js --profile web
-# startet damit das Worker-Image des Ziel-Releases, das dist/env-check.js
-# enthaelt, mit genau der Umgebung, die Compose dem app-Container gibt. Ports
+#   compose run --rm --no-deps -T portal node dist/env-check.js --profile portal
+# starten damit das Worker-Image des Ziel-Releases, das dist/env-check.js
+# enthaelt, mit genau der Umgebung, die Compose dem jeweiligen Container gibt. Ports
 # veroeffentlicht `compose run` nicht, container_name gilt fuer einmalige
 # Laeufe nicht, --no-deps startet weder Datenbank noch Migration.
 #
@@ -13,7 +14,7 @@
 # infra/compose/docker-compose.app.yml entsprechen (Test in
 # scripts/tests/ops-lib.test.sh).
 #
-# Beide Profile laufen ohne Bind-Mounts: Die Pruefung liest nur die Umgebung
+# Alle Profile laufen ohne Bind-Mounts: Die Pruefung liest nur die Umgebung
 # und Compose-Secrets (fibu), laeuft aber vor backup-dir-init. Mit dem
 # restore-drill-Mount des Workers scheiterte sie dort, wo Docker das
 # Verzeichnis auf der Ablage nicht selbst anlegen darf (NFS mit root_squash).
@@ -23,5 +24,7 @@ services:
   app:
     image: ${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/worker:${TAXTRONIK_VERSION:-dev}${TAXTRONIK_WORKER_DIGEST_SUFFIX:-}
     volumes: !override []
+  portal:
+    image: ${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/worker:${TAXTRONIK_VERSION:-dev}${TAXTRONIK_WORKER_DIGEST_SUFFIX:-}
   worker:
     volumes: !override []

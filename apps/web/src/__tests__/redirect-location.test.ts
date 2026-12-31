@@ -159,10 +159,15 @@ describe('Proxy-Redirects hinter HOSTNAME=0.0.0.0', () => {
     vi.resetModules();
   });
 
-  async function throughNextAdapter(url: string, headers: Record<string, string> = {}) {
+  async function throughNextAdapter(
+    prozess: 'kanzlei' | 'portal',
+    url: string,
+    headers: Record<string, string> = {},
+  ) {
     process.env = {
       ...ORIGINAL_ENV,
       NODE_ENV: 'production',
+      TAXTRONIK_PROZESS: prozess,
       NEXTAUTH_URL: 'https://kanzlei.example.test',
       PORTAL_PUBLIC_URL: undefined,
     };
@@ -184,13 +189,13 @@ describe('Proxy-Redirects hinter HOSTNAME=0.0.0.0', () => {
   }
 
   it('macht die Weiterleitung zur Anmeldung relativ (Next-Adapter wie im Server)', async () => {
-    const staff = await throughNextAdapter(`${BIND_ORIGIN}/staff/dashboard`, {
+    const staff = await throughNextAdapter('kanzlei', `${BIND_ORIGIN}/staff/dashboard`, {
       host: 'kanzlei.example.test',
     });
     expect(staff.status).toBe(307);
     expect(staff.headers.get('location')).toBe('/staff/login?returnTo=%2Fstaff%2Fdashboard');
 
-    const portal = await throughNextAdapter(`${BIND_ORIGIN}/portal/documents`);
+    const portal = await throughNextAdapter('portal', `${BIND_ORIGIN}/portal/documents`);
     expect(portal.headers.get('location')).toBe('/portal/login?returnTo=%2Fportal%2Fdocuments');
   });
 });

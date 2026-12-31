@@ -18,11 +18,6 @@ vi.mock('@/server/container', () => ({ evidenceService: { record: h.evidence } }
 vi.mock('@/server/notifications/service', () => ({ notify: vi.fn() }));
 vi.mock('@/server/settings/portal-features', () => ({ assertPortalFeature: vi.fn() }));
 vi.mock('@/server/rate-limit', () => ({ checkRateLimit: vi.fn() }));
-vi.mock('@/server/auth/rbac', async () => ({
-  // F-03: echtes Fehler-Mapping statt Nachbau (toActionError, Fehlerklassen).
-  ...(await import('@/server/actions/to-action-error')),
-  canOtherStaffAccessClientTx: vi.fn(),
-}));
 vi.mock('@/server/actions/portal-action', async () => ({
   ActionError: (await import('@/server/actions/action-error')).ActionError,
   portalActionGuard: vi.fn(),

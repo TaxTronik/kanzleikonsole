@@ -46,13 +46,18 @@ export function decideClientAccess(input: {
   return input.isResponsible;
 }
 
-const KEY_ACCESS = 'access';
+/** Schlüssel des Zugriffsmodells in `tenant_setting`. */
+export const SETTING_KEY_ACCESS = 'access';
 
-export async function readAccessPolicyTx(tx: TxClient, tenantId: string): Promise<AccessPolicy> {
-  const stored = await readTenantSettingValue(tx, tenantId, KEY_ACCESS);
+/** Zugriffsmodell aus dem gespeicherten Wert; `undefined` ist die Voreinstellung. */
+export function accessPolicyFromSetting(stored: unknown): AccessPolicy {
   if (stored === undefined) return { ...DEFAULT_ACCESS_POLICY };
   const value = stored as Partial<AccessPolicy>;
   return { clientAccessMode: value.clientAccessMode === 'RESTRICTED' ? 'RESTRICTED' : 'OPEN' };
+}
+
+export async function readAccessPolicyTx(tx: TxClient, tenantId: string): Promise<AccessPolicy> {
+  return accessPolicyFromSetting(await readTenantSettingValue(tx, tenantId, SETTING_KEY_ACCESS));
 }
 
 /**
@@ -77,10 +82,11 @@ export async function filterStaffAccessClientTx(
 
 /**
  * Batch-Variante von filterStaffAccessClientTx für viele Mandanten (P-15) in
- * einer Abfrage. Das Urteil fällt die Datenbank (`app.staff_client_access_pairs`):
- * Es hängt nicht davon ab, ob der Aufrufer den Mandanten oder die Zuständigkeiten
- * selbst sieht. Die Transaktion braucht den Kontext der Kanzlei `tenantId`; ohne
- * ihn oder mit einem anderen ist niemand berechtigt.
+ * einer Abfrage. Das Urteil fällt die Datenbank (`app.staff_client_access_pairs`)
+ * auch ohne Sicht auf die Zuständigkeiten. Zu einem Mandanten, den die fragende
+ * Person selbst nicht öffnen darf, nennt sie niemanden; Systemprozess und Kontakt
+ * erhalten jeden Berechtigten. Die Transaktion braucht den Kontext der Kanzlei
+ * `tenantId`; ohne ihn oder mit einem anderen ist niemand berechtigt.
  *
  * Liefert für jeden übergebenen Mandanten einen (ggf. leeren) Eintrag.
  */

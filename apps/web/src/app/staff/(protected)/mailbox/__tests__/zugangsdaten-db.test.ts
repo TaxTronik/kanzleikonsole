@@ -14,7 +14,7 @@ vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
-import { prismaOwner as owner } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { decryptSecret, SECRET_SLOTS, secretSlotContext } from '@taxtronik/crypto';
 import { replaceMailboxSecret, saveMailbox, setMailboxEnabled } from '../actions';
 

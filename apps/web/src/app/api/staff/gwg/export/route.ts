@@ -1,5 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { withTenantContext } from '@taxtronik/db';
+import { isSnapshotConflict } from '@/server/actions/database-error';
+import { SNAPSHOT_CONFLICT_MESSAGE } from '@/server/actions/to-action-error';
 import { bytesResponseBody } from '@taxtronik/storage';
 import { staffAuth } from '@/server/auth/staff';
 import { checkStaffExportLimit, getClientIp } from '@/server/rate-limit';
@@ -54,6 +56,8 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     if (error instanceof GwgControlListTooLargeError)
       return NextResponse.json({ error: error.message }, { status: 422 });
+    if (isSnapshotConflict(error))
+      return NextResponse.json({ error: SNAPSHOT_CONFLICT_MESSAGE }, { status: 409 });
     throw error;
   }
 }

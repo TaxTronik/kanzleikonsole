@@ -45,7 +45,10 @@ bleibt erreichbar; „Mandant aufnehmen“ wird nur mit `CLIENT_CREATE` angebote
   notfalls gegen einen Dummy-Hash gleicher Kosten (S-09). Solange sich noch ein
   Konto mit einem früheren bcrypt-Hash anmelden kann, kommt bei jedem Versuch ein
   bcrypt-Vergleich dazu, auch bei unbekannten Konten; sonst fiele das alte Konto
-  durch die längere Antwortzeit auf. Die Anmeldung ersetzt den alten Hash und hält
+  durch die längere Antwortzeit auf. Jede Ablehnung wartet nach dem Vergleich ein
+  zufälliges Fenster von 250 bis 500 ms ab (`server/auth/anti-timing.ts`); es
+  überdeckt Zähler und Protokolleintrag, die nur ein bestehendes Konto
+  verursacht. Die Anmeldung ersetzt den alten Hash und hält
   das in der Prüfkette fest (`auth.password_hash.renew`). Backup-Codes mit altem
   Hash gelten bis zu ihrem Verbrauch. Verfahren und Parameter:
   [ADR 0025](../../adr/0025-passwort-hashes-argon2id.md). Der Vergleich
@@ -184,10 +187,11 @@ bleibt erreichbar; „Mandant aufnehmen“ wird nur mit `CLIENT_CREATE` angebote
 - **Portal:** ausschließlich Magic-Link (32-Byte-Token, nur SHA-256-Hash in
   DB, 30 min TTL, atomarer One-Time-Consume in einer Tx mit Audit,
   POST-Consume gegen Mail-Scanner-Prefetch, Versand-Throttle).
-  Anti-Enumeration: Alle Zweige der Anforderung antworten innerhalb
-  desselben Zufallsfensters von 250 bis 500 ms; der Versand wird vor der
-  Antwort gestartet und nicht abgewartet. Einladungen aus der Kanzlei
-  warten den Versand weiterhin ab.
+  Anti-Enumeration: Das Portal legt für jede Adresse denselben Auftrag ab
+  (`login_link_request`) und antwortet innerhalb desselben Zufallsfensters
+  von 250 bis 500 ms; Kontensuche, Token und Versand gehören dem Worker-Job
+  `login-link-deliver`. Einladungen aus der Kanzlei gehen denselben Weg und
+  warten den Versand bis zu 20 Sekunden ab.
 - **Lockout/Rate-Limits:** IP-Limits je Login-Schritt; Kontosperre erst bei
   Fehlversuchen von ≥5 **distinkten** Quell-IPs (kein Fremd-Lockout).
   IPv6-Adressen zählen für Buckets und distinkte Quellen je /64-Präfix;
@@ -292,6 +296,12 @@ bleibt erreichbar; „Mandant aufnehmen“ wird nur mit `CLIENT_CREATE` angebote
   Bestandsmitarbeiter (auch deaktivierte — sie behalten die Rechte bei
   späterer Reaktivierung; kein Verhaltensbruch), `ABSENCE_DECIDE` bleibt
   bei Admin/Partner bis zur expliziten Delegation.
+- **Datenbank:** Rollen, Einzelrechte, Konten und Einstellungen schützen Policies
+  und der Trigger `staff_user_column_guard` nach denselben Regeln
+  (`ACCESS-STAFF-PERMISSION-001`). Eine neue Spalte in `staff_user` ist am eigenen
+  Konto gesperrt, bis `app.staff_guard_account_columns` sie nennt. Eine neue
+  Einstellung schreibt nur die Leitung oder der Systemprozess. Abweisungen tragen
+  SQLSTATE 42501.
 
 Der Mandantenposteingang kombiniert `PORTAL_INBOX_MANAGE` stets mit dem
 aktuellen Mandantenzugriff. Das Einzelrecht allein erlaubt weder Liste, Suche,
@@ -315,17 +325,23 @@ Einen kanzleiweiten Hinweis liest jede Person für sich (`notification_read`,
 
 - Mandantenzugriff: Policy OPEN (alle aktiven Staff außer vertrauliche
   Mandanten) oder RESTRICTED (nur Zuständige laut `ClientResponsibility`);
-  zentral `canAccessClient(Tx)`, für Mengen `accessibleClientsWhereFor` als
-  Relationsfilter (`client-access-filter.ts`, keine NOT-IN-Listen).
+  zentral `canAccessClient(Tx)`, für Mengen `accessibleClientsWhereFor` samt
+  `client-access-filter.ts`: eine kurze Liste der eigenen (RESTRICTED) oder der gesperrten
+  vertraulichen Mandanten (OPEN), ab 1.000 Einträgen als Relationsfilter. Listen hängen sie
+  mit `withClientAccess(where, …)` an; das prüft `client_id` direkt, statt zu jeder Zeile
+  `client` samt dessen Policy erneut zu lesen.
 - **RLS-Backstop:** App-Rolle `taxtronik_app` ohne BYPASSRLS; jede Query
   via `withTenantContext` (`set_config('app.current_tenant_id', …)`) gegen
-  FORCE-RLS-Policies; Owner-Verbindung (`prismaOwner`) nur für Auth und
-  Token-Flows vor dem Tenant-Kontext, die Credential-Prüfung der Callbacks,
-  die n8n-Outbox, CLI und Wartungspfade (vollständige Liste im
+  FORCE-RLS-Policies; Owner-Verbindung (`prismaOwner`) nur für die Token-Flows
+  von GwG-Selbstauskunft und Vollmacht vor dem Tenant-Kontext, CLI und Wartungspfade (vollständige Liste im
   [Threat Model](../../assurance/threat-model.md), Abschnitt
-  Datenbankrollen); mandantenbezogene Worker-Jobs, n8n-Callbacks und der
-  iCal-Feed laufen über die App-Rolle im SYSTEM-Kontext
-  (`withSystemContext`, S-01); App-Client fail-closed ohne Owner-Fallback.
+  Datenbankrollen); mandantenbezogene Worker-Jobs und n8n-Callbacks
+  laufen über die App-Rolle im SYSTEM-Kontext (`withSystemContext`, S-01), der
+  iCal-Feed im Kontext des Kontakts; App-Client fail-closed ohne Owner-Fallback.
+- **Vor der Kanzlei:** Personal- und Portalanmeldung, Kalenderabo, Anmeldeseite und Rückrufe fragen über
+  `withEmptyContext` einzelne Funktionen, die mit gesetzter Kanzlei oder Person
+  abweisen. Danach ist das Konto Akteur seiner eigenen Zeile
+  (`withStaffAccount`), auch bei jeder Sitzungsprüfung.
 - **Policies einmal je Anweisung:** Zugriffsfunktionen stehen in Policies als
   `(SELECT app.f())` ohne Spalten der Zeile, sonst laufen sie je gelesener Zeile.
   Den Mandanten der Zeile vergleicht `CASE (SELECT app.client_scope())` mit
@@ -336,12 +352,26 @@ Einen kanzleiweiten Hinweis liest jede Person für sich (`notification_read`,
   `app.contact_client_id()` (aktiver Zugang), `app.contact_open_client_id()`
   (laufendes Mandat), `app.contact_inbox_client_id()` (Mandantenpost an).
   `policy-zugriffsfunktionen.test.ts` führt die Ausnahmen je Zeile mit Grund.
+- **Mandantengrenze je Tabelle:** Jede Tabelle mit Mandantendaten hat eine Policy
+  `<tabelle>_staff_system` und, wo das Portal sie braucht, `<tabelle>_contact_select`,
+  `_insert`, `_update`, `_delete`. Permissive Policies ergänzen sich: Eine weitere breite
+  hebt die engen auf. Kindtabellen fragen ihre Elternzeile mit `EXISTS`; fragt die
+  Elterntabelle zurück, bricht PostgreSQL mit „infinite recursion“ ab. Eine neue Tabelle
+  braucht eine Klasse in `packages/db/src/testing/schutzklassen.ts`, Portalrechte oder einen
+  Platz in `PORTAL_ZU` (`packages/db/src/testing/portalrechte.ts`), mit `client_id` einen Eintrag
+  in `rls-cross-tenant.test.ts` und eine Entscheidung zur Anonymisierung in
+  `apps/web/src/server/dsgvo/client-data-register.ts`.
+  Eine gesperrte Zeile fehlt ohne Fehler, auch bei `FOR UPDATE` und in Zählungen. Braucht
+  ein Ablauf sie trotzdem, bekommt er eine enge Funktion oder einen begründeten
+  `withSystemContext` nach der Zugriffsprüfung, keine weitere Policy. Zurück geht es mit
+  `packages/db/prisma/rollback/`
+  ([Disaster Recovery](../../operations/disaster-recovery.md), Abschnitt 9.3).
 - **Owner ohne Superuser (S-01):** app und worker verbinden für den
   Owner-Client als `taxtronik_owner` (BYPASSRLS, nur DML, Audit-Tabellen
   append-only); der Superuser `taxtronik` bleibt Migrationen und der
   Operator-CLI vorbehalten, der Restore-Drill nutzt `taxtronik_drill`
   ([ADR 0002](../../adr/0002-rls-und-app-level-tenancy.md)).
-- Maschinelle Guards: alle ~225 Server-Actions müssen ein Auth-Primitiv
+- Maschinelle Guards: alle Server-Actions müssen ein Auth-Primitiv
   referenzieren (AST-Test), jede `new PrismaClient`-Stelle steht auf einer
   begründeten Allowlist.
 
@@ -362,7 +392,7 @@ Einen kanzleiweiten Hinweis liest jede Person für sich (`notification_read`,
 | Cross-Tenant unmöglich (DB-Ebene)                 | RLS-Policies                               | `rls-cross-tenant.test.ts` (CI-Pflicht)                                                                           |
 | Kein Owner-Fallback                               | db/client fail-closed                      | `client-fail-closed.test.ts`                                                                                      |
 | Owner-Verbindung ohne Superuser (S-01)            | Rolle `taxtronik_owner` + Migration        | `owner-role-privileges.test.ts` + ops-Tests (`./taxtronik doctor`)                                                |
-| Magic-Link-Lebenszyklus                           | auth/magic-link                            | `magic-link.test.ts` + Security-Audit 2026-06 (One-Time/Replay/Prefetch verifiziert)                              |
+| Magic-Link-Lebenszyklus                           | auth/magic-link + Worker login-link        | `portal-anmeldung-db.test.ts` (Portalrolle) + `login-link-db.test.ts` + `magic-link.test.ts`                      |
 | Lockout ohne Fremd-Aussperrung                    | auth/lockout                               | `lockout.test.ts`                                                                                                 |
 | TOTP-Helfer                                       | auth/totp                                  | `totp.test.ts`                                                                                                    |
 | TOTP-Setup und Reset-Rennen                       | login/actions.ts                           | `totp-setup-race.test.ts` + `totp-enrollment.test.ts`                                                             |
@@ -488,21 +518,12 @@ S-05: Je Oberfläche gibt es genau eine Session-Fabrik
 `portalSessionFactory`). Auth.js, die Server-Auth, die direkten Ausstellungen,
 Logout und Layout lesen, schreiben und löschen Session-Cookies nur darüber; in
 Production gilt ausschließlich der konfigurierte `__Host-`/`__Secure-`-Name.
-Das Portal besitzt keinen Auth.js-Provider mehr, der öffentliche
-Credentials-Callback stellt dort keine Session aus. Sessions enden absolut
+Das Portal besitzt keinen Auth.js-Provider. Sessions enden absolut
 24 h nach der ursprünglichen Anmeldung; ein Portal-Profilwechsel verlängert sie
 nicht.
 
-B5: Über HTTP reichen die Auth.js-Routen nur noch die genutzten Endpunkte
-weiter (`server/auth/authjs-route.ts`): `GET csrf` und `POST signout` beider
-Oberflächen sowie `POST callback/credentials` und `POST callback/hardware-key`
-des Staff-Surface. `session` (früher eine Cookie-Erneuerung), `signin`,
-`providers`, `error`, `verify-request`, `webauthn-options` und der
-Portal-Callback antworten 404, eine erlaubte Aktion mit anderer Methode 405,
-jeweils ohne Auth.js aufzurufen. Anmeldung und Abmeldung rufen Auth.js
-serverseitig direkt auf (Login-Actions, Logout-Routen) und sind davon nicht
-betroffen. Fehler der verbleibenden Endpunkte leiten auf die Anmeldeseite der
-Oberfläche statt auf die gesperrte Auth.js-Fehlerseite.
+Auth.js hat keine Route: Anmeldung und Abmeldung rufen es auf dem Server auf
+(Login-Actions, Logout-Routen), unter `/api/auth/` antwortet jeder Prozess mit 404. Fehler leiten auf die Anmeldeseite der Oberfläche.
 
 ACCESS-TENANT-RLS-001: JWT-Erneuerung, Session-Callback und direkte Server-Auth
 verwenden dieselbe laufende Konto-/Mandatsprüfung. Ein widerrufenes Token wird
@@ -543,15 +564,52 @@ behält bei einem Klick das Layout; gilt es noch für ein anderes Profil, zeigt
 das Layout. `shown-client-page.test.tsx` meldet eine Seite ohne die Hülle; ausgenommen
 sind die Seiten von taxone (Modul fibu).
 
-Portalcode fragt Personen der Kanzlei, Rollen, Rechte, Zuständigkeiten, Einstellungen,
+Der Portalprozess meldet sich als `taxtronik_portal` an (ACCESS-TENANT-RLS-001). Die Rolle
+kann nie Personal oder System sein und hat nur die Rechte aus
+`packages/db/src/testing/portalrechte.ts`. Portalcode fragt Personen der Kanzlei, Rollen, Rechte, Zuständigkeiten, Einstellungen,
 Formularvorlagen und Kontakte anderer Mandanten nicht aus den Tabellen ab
 (ACCESS-TENANT-RLS-001). Namen und Auswahl liefert `server/portal/staff.ts`, Empfänger
 `server/notifications/client-recipients.ts`, Einstellungen `readTenantSettingValue`.
 Gemeinsamer Code erkennt die Transaktion eines Kontakts mit `isContactTransaction`
 (`@taxtronik/db/transaction-actor`). Eine Zeile, die der Kontakt nicht ändern darf, sperrt
 nur eine Funktion wie `app.portal_lock_document`; `FOR UPDATE` und `FOR SHARE` fänden sie
-ohne Fehler nicht. Braucht ein neuer Portalweg ein weiteres Recht, gehört es in
-`packages/db/src/testing/portalrechte.ts`; eine DB-Suite mit `portalprobeAn` zeigt, was fehlt.
+ohne Fehler nicht.
+
+Lesen läuft im Portal über gleichnamige Sichten im Schema `portal` (Suchpfad der Rolle). Sie zeigen
+nur eigene Zeilen und geben Inhalte über `app.portal_value` heraus, damit `EXPLAIN ANALYZE` keine
+verborgenen Werte verrät. Schreiben und Sperren läuft an den Tabellen. `WHERE` und `RETURNING` eines
+`update` oder `create` nennen deshalb nur Spalten, die in `portalrechte.ts` für die Tabelle freigegeben
+sind (Feld `t`); alles andere endet mit `permission denied`. Dasselbe gilt für Policies, sie laufen mit
+den Rechten des Aufrufers. Eine neue Spalte, die das Portal lesen soll, kommt mit
+`app.portal_view(…)` in die Sicht; ändert eine Migration den Typ einer Spalte, legt sie die Sicht neu an.
+
+Braucht ein neuer Portalweg ein weiteres Recht, kommt es mit einer Migration und einem Eintrag
+in `portalrechte.ts`. Bei einer Tabelle mit Spaltenliste braucht jeder Aufruf ein `select`,
+auch `create`, `update` und `delete`: Prisma liest sonst alle Spalten zurück. Vorgabewerte des
+Schemas (`@default`) schreibt Prisma mit und braucht dafür das Recht zum Anlegen. Eine neue
+Funktion bekommt `REVOKE ALL … FROM PUBLIC` und nur die Rollen, die sie aufrufen.
+
+Wer nur einen Link hat, ist Gast ohne Kanzlei und ohne Tabellenrechte. Für die
+GwG-Selbstauskunft setzt `withGwgInviteContext` den Tokenhash, und jede Funktion
+`app.gwg_guest_*` bestimmt daraus Einladung, Kanzlei und Mandant (GWG-SELF-ONBOARDING-001).
+Dabei gilt:
+
+- Kennungen aus dem Browser sind nur Parameter. Die Funktion prüft, ob sie zur Einladung
+  gehören, und antwortet sonst wie bei einer unbekannten.
+- Kanzlei und Akteurart stehen in der Definition der Funktion leer beziehungsweise auf
+  `PORTAL_GAST`. So beginnt sie unabhängig vom Aufrufer, und was sie selbst setzt, endet mit ihr.
+- Innere Hilfen bekommen kein `EXECUTE`, auch nicht für `taxtronik_app`.
+- Eine zurückgestellte Prüfung (`DEFERRABLE`) liefe erst beim Commit und damit ohne Kanzlei.
+  Die Funktion zieht sie mit `SET CONSTRAINTS … IMMEDIATE` vor.
+- Was trotz einer Ablehnung gespeichert bleiben soll, etwa die Entwertung eines Links, meldet
+  die Funktion als Ergebnis. Eine Ausnahme nähme es zurück.
+
+Eine DB-Suite für das Portal importiert als Erstes `@taxtronik/db/testing/portalprozess`: Danach
+meldet sich der App-Client als `taxtronik_portal` an, und `withTenantContext` lehnt `STAFF` und
+`SYSTEM` ab. Schritte der Kanzlei im selben Test laufen in `imKanzleiprozess`. Handelt
+überwiegend die Kanzlei, importiert die Suite `testing/zwei-prozesse` und stellt die
+Portalschritte in `imPortalprozess`. `permission denied for table …` heißt: Das Recht fehlt in der
+Liste, oder ein `select` fehlt.
 
 Angaben im Browser: `LogoutForm` räumt vor dem Abmelden und beim Verlassen der Seite
 `localStorage` und `sessionStorage` (`lib/browser-data.ts`). Was bleiben soll, steht
@@ -573,15 +631,13 @@ Widerruf; die Ablehnung alter Cookies ohne Claim bleibt unverändert.
 CLIENT-MANDATE-LIFECYCLE-001: Auch unabhängige Kalenderabonnements prüfen das
 aktuelle Mandatsende vor dem Laden von Terminen und Fristen.
 
-ACCESS-TENANT-RLS-001: Portal-Profilwechsel bewahren den ursprünglichen
-Anmeldezeitpunkt und den signierten `sessionOriginContactId`. Die Server-Auth
-prüft das ausgewählte Profil und diesen Ursprung auf Tenant, verifizierte
-E-Mail, Aktivität, Mandatsstatus und Widerruf. Eine inzwischen geänderte
-Kontaktadresse darf keine andere Mailbox-Identität erschließen. Auch Logout
-aus einem Schwesterprofil widerruft den Ursprung. Nach diesem Deployment
-benötigen bestehende Portal-Cookies ohne Ursprungsanker einmalig eine neue
-Mail-Anmeldung; historische Profilwechsel werden nicht durch einen geratenen
-Anker übernommen. Staff-Cookies benötigen diesen Portal-Claim nicht.
+ACCESS-TENANT-RLS-001: Portalsitzungen führt die Datenbank (`portal_session`, Migration
+`20261231100050_portalsitzung`). `app.portal_login_link_redeem` stellt beim Anmelden ein
+Geheimnis aus; das Cookie trägt es verschlüsselt. `withTenantContext` nennt es im
+Portalprozess zu Beginn jeder Transaktion, die Quelle setzt `portal-session.ts`
+(`setPortalSessionSource`). Ein Profilwechsel (`app.portal_profile_switch`) ändert die Zeile,
+nicht das Cookie. Abmelden, Sperre, neue Adresse und Mandatsende löschen sie. Beim Update ist
+einmalig eine neue Anmeldung nötig.
 
 Die Redis-Cutoffs werden atomar monoton erhöht. Ein später eintreffender
 älterer Widerruf setzt keinen neueren Cutoff zurück; beschädigte Werte bleiben

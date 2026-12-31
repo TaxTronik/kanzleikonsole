@@ -34,14 +34,16 @@ vi.mock('@/server/tcms/aktion', () => ({
   }),
 }));
 vi.mock('@/server/tcms/durchfuehrung/verweis', () => ({ nachweisQuelleTx: h.quelle }));
+vi.mock('@/server/tcms/durchfuehrung/nachweis-binden', () => ({
+  nachweisAnhaengenUndBinden: h.anhaengen,
+  nachweisEntfernenUndFreigeben: h.entfernen,
+}));
 vi.mock('@/server/tcms/durchfuehrung/nachweis-aktion', async () => {
   const { createHash } = await import('node:crypto');
   return {
     nachweisVorpruefung: h.vorpruefung,
     nachweisDateiAblegen: h.ablegen,
     nachweisDokumentVerknuepfen: h.verknuepfen,
-    nachweisAnhaengenUndBinden: h.anhaengen,
-    nachweisEntfernenUndFreigeben: h.entfernen,
     nachweisNichtAngehaengt: h.nichtAngehaengt,
     sha256Hex: (b: Buffer) => createHash('sha256').update(b).digest('hex'),
     vorhandenerNachweis: (

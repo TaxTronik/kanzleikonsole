@@ -80,9 +80,9 @@ test('verify-deploy bekommt alles, was die Prüfungen lesen', () => {
 });
 
 test('hängt in den Netzen des Betriebs, nach außen nur der Dienst für fremde Ziele', () => {
-  assert.deepEqual(Object.keys(services.werkzeug.networks), ['daten', 'dienste']);
+  assert.deepEqual(Object.keys(services.werkzeug.networks), ['daten', 'intern-dienste']);
   assert.deepEqual(Object.keys(services['werkzeug-ausgang'].networks), ['daten', 'ausgang']);
-  for (const netz of ['daten', 'dienste']) {
+  for (const netz of ['daten', 'intern-dienste']) {
     assert.deepEqual(networks[netz], { name: BASIS.networks[netz].name, external: true });
     assert.equal(BASIS.networks[netz].internal, true, netz);
   }

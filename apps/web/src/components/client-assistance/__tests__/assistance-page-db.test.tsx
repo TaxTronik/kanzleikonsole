@@ -1,7 +1,8 @@
 // Fachkatalog: CLIENT-ASSISTANCE-001
-// Assistentenvorgänge gegen echtes PostgreSQL (Rolle taxtronik_app): Der direkt
+// Assistentenvorgänge gegen echtes PostgreSQL (Rolle taxtronik_app und taxtronik_portal): Der direkt
 // verlinkte Vorgang öffnet sich unabhängig davon, wie viele neuere es gibt, und
 // Liste wie Fassungsverlauf lassen sich vollständig durchblättern.
+import { imPortalprozess } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, expect, it, vi } from 'vitest';
@@ -25,7 +26,11 @@ vi.mock('next/navigation', async (importOriginal) => ({
   usePathname: () => '/staff/client-assistance',
 }));
 
-import { prisma, prismaOwner as owner } from '@taxtronik/db';
+import { prisma } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
+import { portalAccess } from '@/server/actions/portal-access';
+import { staffAccess } from '@/server/actions/staff-access';
+import { DEFAULT_MODULES } from '@/server/settings/modules';
 import { CASE_DEFINITIONS } from '@/server/client-assistance/definitions';
 import { saveAssistance } from '@/server/client-assistance/service';
 import { AssistancePage } from '../assistance-page';
@@ -43,7 +48,7 @@ dbSuite('CLIENT-ASSISTANCE-001 Vorgangsliste', () => {
     tenantId: f.tenantId,
     clientId,
     kind: 'EIGENBELEG',
-    title: `Eigenbeleg ${String(n).padStart(3, '0')}`,
+    title: 'Titel aus dem Portal',
     schemaSnapshot: CASE_DEFINITIONS.EIGENBELEG as object,
     answers: { purpose: `Zweck ${n}` },
     revision: 1,
@@ -67,7 +72,7 @@ dbSuite('CLIENT-ASSISTANCE-001 Vorgangsliste', () => {
     otherClient = other.clientId;
     for (let revision = 0; revision < CASES; revision += 1)
       revised = (
-        await saveAssistance('staff', {
+        await saveAssistance(staffAccess, {
           ...(revision ? { id: revised } : {}),
           clientId: otherClient,
           kind: 'EIGENBELEG',
@@ -79,16 +84,22 @@ dbSuite('CLIENT-ASSISTANCE-001 Vorgangsliste', () => {
       ).id;
   }, 120_000);
 
-  const render = async (surface: 'staff' | 'portal', search: Record<string, string> = {}) =>
-    renderToStaticMarkup(
-      await AssistancePage({
-        surface,
-        search: { clientId: f.clientId, kind: 'EIGENBELEG', ...search },
+  const render = async (
+    surface: 'staff' | 'portal',
+    { clientId = f.clientId, ...search }: Record<string, string> = {},
+  ) => {
+    const seite = () =>
+      AssistancePage({
+        access: surface === 'staff' ? staffAccess : portalAccess,
+        modules: { ...DEFAULT_MODULES, expenseAssistance: true },
+        clientId,
+        search: { kind: 'EIGENBELEG', ...search },
         saveAction: async () => ({ ok: true }),
         archiveAction: async () => ({ ok: true }),
         reimportAction: async () => ({ ok: true }),
-      }),
-    );
+      });
+    return renderToStaticMarkup(await (surface === 'portal' ? imPortalprozess(seite) : seite()));
+  };
   /** Folgt „Weiter“ bis zur letzten Seite und sammelt die Treffer. */
   async function walk(pageParam: string, search: Record<string, string>, pattern: RegExp) {
     const found = new Set<string>();
@@ -111,8 +122,9 @@ dbSuite('CLIENT-ASSISTANCE-001 Vorgangsliste', () => {
   );
 
   it('blättert durch alle Vorgänge und alle Fassungen', async () => {
-    const titles = await walk('page', { id: oldest }, />(Eigenbeleg \d{3}) ·/g);
-    expect(titles.size).toBe(CASES);
+    // Den Namen gibt die Art, nicht der gespeicherte Titel: Den schreibt das Portal, bis 1 MiB lang.
+    const cases = await walk('page', { id: oldest }, /[?;]id=([0-9a-f-]{36})[^"]*">Eigenbeleg ·/g);
+    expect(cases.size).toBe(CASES);
     const versions = await walk('versions', { clientId: otherClient, id: revised }, />V(\d+) ·/g);
     expect(versions.size).toBe(CASES);
   });
@@ -132,7 +144,7 @@ dbSuite('CLIENT-ASSISTANCE-001 Vorgangsliste', () => {
         documentId: document.id,
         versionNo: 1,
         storageBucket: 'general',
-        storageKey: `pruefung/${document.id}.pdf`,
+        storageKey: `tenants/${f.tenantId}/none/pruefung/${document.id}.pdf`,
         sha256: Buffer.alloc(32, 1),
         sizeBytes: 12n,
         createdById: f.adminId,

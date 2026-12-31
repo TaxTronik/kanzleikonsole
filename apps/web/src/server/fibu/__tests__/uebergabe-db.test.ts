@@ -14,6 +14,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { alsPortalkontakt, portalClient } from '@taxtronik/db/testing/portalanmeldung';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { Prisma } from '@prisma/client';
@@ -54,13 +55,11 @@ dbSuite('FP-A9-10: nicht übergebene Belege', () => {
   const app = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_APP_URL)),
   });
+  const portalApp = portalClient();
   let tenantId: string, staffId: string, mandantA: string, mandantB: string;
 
   const alsKontakt = <T>(kontakt: string, fn: (tx: Prisma.TransactionClient) => Promise<T>) =>
-    app.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${tenantId},true), set_config('app.current_actor_id',${kontakt},true), set_config('app.current_actor_type','CLIENT_CONTACT',true)`;
-      return fn(tx);
-    });
+    alsPortalkontakt(portalApp, owner, kontakt, fn);
 
   const imTenant = <T>(fn: (tx: Prisma.TransactionClient) => Promise<T>, tenant = tenantId) =>
     app.$transaction(async (tx) => {
@@ -92,7 +91,7 @@ dbSuite('FP-A9-10: nicht übergebene Belege', () => {
       })
     ).id;
 
-  async function dokument(titel: string, clientId: string, geteilt = false) {
+  async function dokument(titel: string, clientId: string, geteilt = false, createdAt?: Date) {
     const angelegt = await owner.document.create({
       data: {
         tenantId,
@@ -101,6 +100,7 @@ dbSuite('FP-A9-10: nicht übergebene Belege', () => {
         classification: 'GOBD_INVOICE',
         mimeType: 'application/pdf',
         ...(geteilt ? { sharedWithClientAt: new Date() } : {}),
+        createdAt,
       },
     });
     const version = await owner.documentVersion.create({
@@ -108,7 +108,7 @@ dbSuite('FP-A9-10: nicht übergebene Belege', () => {
         documentId: angelegt.id,
         versionNo: 1,
         storageBucket: 'gobd',
-        storageKey: `tenants/${tenantId}/${angelegt.id}.bin`,
+        storageKey: `tenants/${tenantId}/none/${angelegt.id}.bin`,
         storageVersionId: 'v1',
         sha256: SHA,
         sizeBytes: 10n,
@@ -131,6 +131,7 @@ dbSuite('FP-A9-10: nicht übergebene Belege', () => {
       kontakt?: string;
       /** Vorgabe: ein Upload im Portal ist im Portal sichtbar, sonst nicht. */
       geteilt?: boolean;
+      hochgeladenAm?: Date;
       stand?: Stand;
     } = {},
   ): Promise<string> {
@@ -139,6 +140,7 @@ dbSuite('FP-A9-10: nicht übergebene Belege', () => {
       titel,
       clientId,
       opts.geteilt ?? opts.kontakt !== undefined,
+      opts.hochgeladenAm,
     );
     const bezug = opts.abholung
       ? {
@@ -207,7 +209,7 @@ dbSuite('FP-A9-10: nicht übergebene Belege', () => {
 
   // Bindungen sind unlöschbar: Der synthetische Tenant bleibt in der Wegwerf-Datenbank.
   afterAll(async () => {
-    await Promise.all([owner.$disconnect(), app.$disconnect()]);
+    await Promise.all([owner.$disconnect(), app.$disconnect(), portalApp.$disconnect()]);
   });
 
   it('nennt Mandant, Beleg, Grund und Versuche genau der Belege, die in fibu fehlen', async () => {
@@ -506,7 +508,7 @@ dbSuite('FP-A9-10: nicht übergebene Belege', () => {
       );
       return Object.fromEntries(meldungen.map((z) => [z.titel, z.text]));
     };
-    const { verzoegert, inKlaerung, nichtLesbar } = BELEGMELDUNG_TEXTE;
+    const { verzoegert, inKlaerung, nichtLesbar, abgewiesen } = BELEGMELDUNG_TEXTE;
     const portal = { clientId: m, kontakt };
     await bindung('speicher.pdf', { ...portal, stand: gescheitert('SPEICHER', 8) });
     await bindung('intern.pdf', { ...portal, stand: gescheitert('INTERN', 8) });
@@ -515,8 +517,13 @@ dbSuite('FP-A9-10: nicht übergebene Belege', () => {
     await bindung('steht-aus.pdf', portal);
     // Die Datei fehlt oder ist verändert: Das klärt sich nie von selbst.
     await bindung('fehlt.pdf', { ...portal, stand: gescheitert('DATEI_FEHLT') });
+    await bindung('befallen.pdf', { ...portal, stand: gescheitert('NICHT_SAUBER') });
     await bindung('anders.pdf', { ...portal, stand: gescheitert('DATEI_ABWEICHUNG') });
-    const sofort = { 'fehlt.pdf': nichtLesbar, 'anders.pdf': nichtLesbar };
+    const sofort = {
+      'befallen.pdf': abgewiesen,
+      'fehlt.pdf': nichtLesbar,
+      'anders.pdf': nichtLesbar,
+    };
     expect(await texte(23)).toEqual({
       ...sofort,
       'speicher.pdf': verzoegert,
@@ -629,11 +636,6 @@ dbSuite('FP-A9-10: nicht übergebene Belege', () => {
       uebergabeZweck: 'KONTOAUSZUG',
       uebergabeHinweis: 'Konto ohne lesbare IBAN',
     };
-    const am = async (documentId: string, tag: string) => {
-      const createdAt = new Date(`${tag}T09:00:00Z`);
-      await owner.document.update({ where: { id: documentId }, data: { createdAt } });
-      return createdAt;
-    };
     /** Wiederholung des Workers: Die Ablehnung ist abgelöst, eine jüngere Bindung trägt den Stand. */
     const wiederholt = async (documentId: string, stand: Stand) => {
       const alt = await owner.fibuDocumentReference.findFirstOrThrow({ where: { documentId } });
@@ -659,15 +661,15 @@ dbSuite('FP-A9-10: nicht übergebene Belege', () => {
         await tx.fibuDocumentReference.update({ where: { id }, data: stand });
       });
     };
-    const frueh = await bindung('frueh.csv', { ...portal, stand: abgelehnt });
-    const spaet = await bindung('spaet.csv', { ...portal, stand: abgelehnt });
-    const hinweisFrueh = await bindung('hinweis-frueh.csv', { ...portal, stand: abgelehnt });
-    const hinweisSpaet = await bindung('hinweis-spaet.csv', { ...portal, stand: hinweis });
-    const [ersterTag, zweiterTag] = [await am(frueh, '2026-12-01'), await am(spaet, '2026-12-02')];
-    const [dritterTag, vierterTag] = [
-      await am(hinweisFrueh, '2026-12-03'),
-      await am(hinweisSpaet, '2026-12-04'),
-    ];
+    const [ersterTag, zweiterTag, dritterTag, vierterTag] = [1, 2, 3, 4].map(
+      (tag) => new Date(`2026-12-0${tag}T09:00:00Z`),
+    );
+    const am = (titel: string, hochgeladenAm: Date | undefined, stand: Stand) =>
+      bindung(titel, { ...portal, hochgeladenAm, stand });
+    const frueh = await am('frueh.csv', ersterTag, abgelehnt);
+    const spaet = await am('spaet.csv', zweiterTag, abgelehnt);
+    const hinweisFrueh = await am('hinweis-frueh.csv', dritterTag, abgelehnt);
+    const hinweisSpaet = await am('hinweis-spaet.csv', vierterTag, hinweis);
     await wiederholt(frueh, abgelehnt);
     await wiederholt(hinweisFrueh, hinweis);
 

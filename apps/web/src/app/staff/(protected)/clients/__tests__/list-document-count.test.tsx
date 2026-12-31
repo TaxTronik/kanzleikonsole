@@ -29,14 +29,6 @@ vi.mock('@/server/auth/rbac', () => ({
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: vi.fn(async (_ctx: unknown, fn: (tx: typeof h.tx) => unknown) => fn(h.tx)),
 }));
-vi.mock('@/server/request-creation-options', () => ({
-  readRequestCreationOptionsTx: vi.fn(async () => ({
-    requestTemplates: [],
-    requestFormTemplates: [],
-    templatesLimited: false,
-    formTemplatesLimited: false,
-  })),
-}));
 vi.mock('@/components/recent-clients', () => ({ RecentClients: () => null }));
 vi.mock('@/components/saved-views', () => ({ SavedViews: () => null }));
 vi.mock('@/components/quick-request-dialog', () => ({ QuickRequestDialog: () => null }));
@@ -47,6 +39,8 @@ vi.mock('@/app/staff/(protected)/clients/[id]/requests/actions', () => ({
 import ClientsPage from '../page';
 
 const CLIENT_ID = '01234567-89ab-4def-8abc-0123456789ab';
+/** Onboarding abgeschlossen. */
+const DONE_ID = '11234567-89ab-4def-8abc-0123456789ab';
 const anzahl = (_all: number) => (_all ? [{ clientId: CLIENT_ID, _count: { _all } }] : []);
 
 beforeEach(() => {
@@ -64,6 +58,17 @@ beforeEach(() => {
       name: 'Muster GmbH',
       kind: 'JURPERS',
       datevNo: '10001',
+      addisonNo: null,
+      allowActive: true,
+      onboardingCompletedAt: null,
+      priority: null,
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    },
+    {
+      id: DONE_ID,
+      name: 'Beispiel GmbH',
+      kind: 'JURPERS',
+      datevNo: '10002',
       addisonNo: null,
       allowActive: true,
       onboardingCompletedAt: new Date('2026-01-01T00:00:00.000Z'),
@@ -88,8 +93,9 @@ describe('Mandantenliste — Dokumentzähler', () => {
   it('zählt nur nicht gelöschte Dokumente und zeigt den Zähler unverändert an', async () => {
     const html = renderToStaticMarkup(await ClientsPage({ searchParams: Promise.resolve({}) }));
 
-    // Alle Zähler nur für die Mandanten dieser Seite; die Liste selbst zählt nicht mit.
-    const seite = { clientId: { in: [CLIENT_ID] } };
+    // Alle Zähler nur für die Mandanten dieser Seite, die für den Onboarding-Stand nur für
+    // offene; die Liste selbst zählt nicht mit.
+    const seite = { clientId: { in: [CLIENT_ID, DONE_ID] } };
     const where = (model: keyof typeof h.tx) =>
       (h.tx[model] as { groupBy: ReturnType<typeof vi.fn> }).groupBy.mock.calls.map(
         ([args]) => args.where,
@@ -97,8 +103,19 @@ describe('Mandantenliste — Dokumentzähler', () => {
     expect(where('document')).toEqual([{ ...seite, deletedAt: null }]);
     expect(where('clientContact')).toEqual([{ ...seite, active: true }]);
     for (const model of ['gwgCheck', 'gwgOnboardingInvite', 'powerOfAttorney', 'request'] as const)
-      expect(where(model)).toEqual([seite]);
+      expect(where(model)).toEqual([{ clientId: { in: [CLIENT_ID] } }]);
     expect(h.tx.client.findMany.mock.calls[0]![0].select).not.toHaveProperty('_count');
     expect(html).toContain('<td class="px-6 py-3 text-secondary">4</td>');
+  });
+
+  it('zählt für den Onboarding-Stand nichts, wenn alle Mandanten fertig sind', async () => {
+    const [, done] = await h.tx.client.findMany();
+    h.tx.client.findMany.mockResolvedValue([done]);
+
+    const html = renderToStaticMarkup(await ClientsPage({ searchParams: Promise.resolve({}) }));
+
+    expect(html).toContain('Beispiel GmbH');
+    for (const model of ['gwgCheck', 'gwgOnboardingInvite', 'powerOfAttorney', 'request'] as const)
+      expect(h.tx[model].groupBy).not.toHaveBeenCalled();
   });
 });

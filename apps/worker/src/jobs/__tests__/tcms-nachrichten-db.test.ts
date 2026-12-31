@@ -7,8 +7,8 @@
 // Belegt: Empfänger nur aus der kanzleikonsole (Kontakt genau dieses
 // Mandanten, aktiv, bestätigt; Kanzleiperson mit Zugriff), Code nur
 // verschlüsselt und nach dem Versand weg, Meldung erst nach dem Commit und
-// „zugestellt“ erst nach der Annahme durch den Mailserver (kk-tcms-s11:
-// EINGEPLANT → ANGENOMMEN/GESCHEITERT → gemeldet, jeder Endstatus des
+// „zugestellt“ erst nach der Annahme durch den Mailserver
+// (EINGEPLANT → ANGENOMMEN/GESCHEITERT → gemeldet, jeder Endstatus des
 // Versandauftrags mit festem Grund, Nachführung ohne erneuten Abruf), 404 =
 // erledigt, keine Doppelzustellung (zweiter Lauf, zwei gleichzeitige
 // Einplanungen, zwei gleichzeitige Läufe), einmaliger Admin-Hinweis ohne
@@ -412,7 +412,7 @@ dbSuite('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
       });
     };
 
-    // Erster Lauf: eingeplant, Versand läuft – noch keine Meldung (kk-tcms-s11).
+    // Erster Lauf: eingeplant, Versand läuft – noch keine Meldung.
     const ergebnis = await lauf();
 
     expect(ergebnis).toMatchObject({ abgerufen: 1, eingeplant: 1, gemeldet: 0, fehler: 0 });
@@ -512,7 +512,7 @@ dbSuite('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
       planeTcmsNachrichtEin(deps(), tenantId, n, jetzt),
     ]);
     expect(ergebnisse.filter((e) => e.art === 'eingeplant')).toHaveLength(1);
-    // Wer nach der Einplanung kommt, findet den wartenden Auftrag (kk-tcms-s11).
+    // Wer nach der Einplanung kommt, findet den wartenden Auftrag.
     expect(ergebnisse.every((e) => ['eingeplant', 'wartet', 'konkurrenz'].includes(e.art))).toBe(
       true,
     );
@@ -635,7 +635,7 @@ dbSuite('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
       data: { lastLoginAt: jetzt },
     });
     const danach = await lauf();
-    // Eingeplant, aber noch nicht versendet: keine Meldung (kk-tcms-s11).
+    // Eingeplant, aber noch nicht versendet: keine Meldung.
     expect(danach).toMatchObject({ eingeplant: 1, gemeldet: 0, zurueckgestellt: 1 });
     expect(await zeile(korrigiert.id)).toMatchObject({ status: 'EINGEPLANT', grund: null });
     expect(await auftraege()).toHaveLength(1);
@@ -783,7 +783,7 @@ dbSuite('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
   });
 
   it.each(['QUEUED', 'SENDING', 'RETRY_PENDING'] as const)(
-    'kk-tcms-s11: ein wartender Auftrag (%s) wird nie als zugestellt oder unzustellbar gemeldet',
+    'ein wartender Auftrag (%s) wird nie als zugestellt oder unzustellbar gemeldet',
     async (status) => {
       const n = code();
       postausgang.nachrichten = [n];
@@ -821,7 +821,7 @@ dbSuite('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
     ],
     ['SKIPPED', TCMS_VERWORFEN_TEXTE.ADRESSE_GEAENDERT, 'VERSAND_VERWORFEN', 'SONSTIGES'],
   ] as const)(
-    'kk-tcms-s11: Endstatus %s (%s) → gescheitert (%s), gemeldet als unzustellbar (%s)',
+    'Endstatus %s (%s) → gescheitert (%s), gemeldet als unzustellbar (%s)',
     async (status, vermerk, grund, gemeldet) => {
       const n = code();
       postausgang.nachrichten = [n];
@@ -844,7 +844,7 @@ dbSuite('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
     },
   );
 
-  it('kk-tcms-s11: fehlt der Auftrag, ist die Mitteilung gescheitert (fail closed)', async () => {
+  it('fehlt der Auftrag, ist die Mitteilung gescheitert (fail closed)', async () => {
     const n = code();
     postausgang.nachrichten = [n];
     await lauf();
@@ -858,7 +858,7 @@ dbSuite('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
     );
   });
 
-  it('kk-tcms-s11: führt ohne erneuten Abruf nach (im Tax-CMS verworfen) und wiederholt eine gescheiterte Meldung mit demselben Grund', async () => {
+  it('führt ohne erneuten Abruf nach (im Tax-CMS verworfen) und wiederholt eine gescheiterte Meldung mit demselben Grund', async () => {
     const angenommen = code();
     const gescheitert = anforderung();
     postausgang.nachrichten = [angenommen, gescheitert];
@@ -942,7 +942,7 @@ dbSuite('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
   it('meldet ein Ereignis nur der Kanzleiperson mit Zugriff (Nummer und Titel)', async () => {
     const zuBearbeiter = ereignis(bearbeiterId);
     postausgang.nachrichten = [zuBearbeiter];
-    // Ein In-App-Hinweis ist mit der Einplanung zugestellt (ANGENOMMEN, kk-tcms-s11).
+    // Ein In-App-Hinweis ist mit der Einplanung zugestellt (ANGENOMMEN).
     expect(await lauf()).toMatchObject({ eingeplant: 1, angenommen: 1, gemeldet: 1 });
     expect(await zeile(zuBearbeiter.id)).toMatchObject({ status: 'ANGENOMMEN', grund: null });
     expect(postausgang.melden).toHaveBeenCalledExactlyOnceWith(expect.anything(), zuBearbeiter.id);
@@ -1090,7 +1090,7 @@ dbSuite('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
         unzustellbar: 1,
         gemeldet: 1,
       });
-      // „zugestellt“ erst nach der Annahme durch den Mailserver (kk-tcms-s11).
+      // „zugestellt“ erst nach der Annahme durch den Mailserver.
       await versende();
       expect(await lauf(postausgangUeber(client))).toMatchObject({ angenommen: 1, gemeldet: 1 });
     } finally {
@@ -1114,7 +1114,7 @@ dbSuite('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
     }
   });
 
-  it('löscht Meldevorgänge des Portals nach Ablauf des Fensters (echte Zeit), Anlagen bleiben gebunden (kk-tcms-s10nach)', async () => {
+  it('löscht Meldevorgänge des Portals nach Ablauf des Fensters (echte Zeit), Anlagen bleiben gebunden', async () => {
     // Gültiger Secret-Box-v3-Wert (Format; Inhalt hier ohne Bedeutung).
     const v3 = `v3:0123456789abcdef:${'A'.repeat(16)}:${'B'.repeat(22)}==:${'C'.repeat(40)}`;
     const vor = (ms: number) => new Date(Date.now() - ms);

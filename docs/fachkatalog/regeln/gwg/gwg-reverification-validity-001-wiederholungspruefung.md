@@ -47,7 +47,6 @@ code_refs:
   - apps/web/src/server/gwg/risk-score.ts
   - apps/web/src/server/gwg/review-snapshot.ts
   - apps/web/src/server/gwg/snapshot-normalize.ts
-  - apps/web/src/server/gwg-onboarding/invite-draft-revision.ts
   - apps/web/src/server/tax-master-data/service.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/edit/actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/change-requests/actions.ts
@@ -61,13 +60,17 @@ code_refs:
   - packages/gwg/src/expiry.ts
   - apps/web/src/app/staff/(protected)/dashboard/widgets/list-widgets.tsx
   - apps/web/src/server/n8n/operations.ts
-  - packages/db/src/portal-session-revocation.ts
-  - packages/db/prisma/migrations/20261007100300_client_portal_session_revocation_pending/migration.sql
+  - packages/db/prisma/migrations/20261231100050_portalsitzung/migration.sql
   - apps/web/src/server/clients/master-data.ts
   - apps/web/src/server/actions/country-iso.ts
   - apps/web/src/lib/countries.ts
   - apps/web/src/app/portal/(protected)/stammdaten/actions.ts
   - apps/web/src/server/gwg-onboarding/submission-master-data.ts
+  - apps/web/src/server/gwg-onboarding/invite-binding.ts
+  - packages/db/prisma/migrations/20261231210000_gwg_einladung_bindung/migration.sql
+  - packages/db/prisma/sql/functions/app.gwg_invite_check_revision(uuid,text).sql
+  - packages/db/prisma/sql/functions/app.gwg_guest_start_review(public.gwg_onboarding_invite).sql
+  - packages/db/prisma/sql/functions/app.gwg_changed_master_data(jsonb,jsonb).sql
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
   - apps/web/src/components/__tests__/gwg-submission-summary.test.tsx
@@ -78,7 +81,6 @@ test_refs:
   - apps/web/src/server/gwg/__tests__/snapshot-copy.test.ts
   - apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx
-  - apps/web/src/server/gwg-onboarding/__tests__/invite-draft-revision.test.ts
   - apps/web/src/server/tax-master-data/__tests__/service.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
   - apps/worker/src/jobs/__tests__/gwg-expiry-check.test.ts
@@ -88,10 +90,13 @@ test_refs:
   - apps/web/src/app/staff/(protected)/dashboard/__tests__/gwg-expiring-widget-db.test.ts
   - apps/web/src/server/n8n/__tests__/operations-db.test.ts
   - packages/gwg/src/__tests__/expiry.test.ts
-  - packages/db/src/__tests__/portal-session-revocation-pending.test.ts
+  - apps/web/src/server/auth/__tests__/portal-anmeldung-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/edit/__tests__/laendercode-db.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/edit/__tests__/stammdaten-db.test.tsx
   - apps/web/src/server/gwg-onboarding/__tests__/submission-master-data.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/einladung-bindung-db.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/gast-gleichstand-db.test.ts
+  - packages/db/src/__tests__/gwg-gasteinreichung.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -150,8 +155,7 @@ stattfinden, werden nicht automatisch erkannt.
 - Anlass des neuen Zyklus und Vorgänger-ID
 - Gültigkeitsdaten vorhandener Identitätsdokumente
 - zuständige Hauptbearbeiter, Berufsträger und Admin-/Partner-Fallbacks
-- aktive Portal-Kontakte des Mandanten und ein noch offener Session-Widerruf
-  aus einer früheren Deaktivierung
+- aktive Portal-Kontakte des Mandanten
 
 ## Entscheidungslogik
 
@@ -183,12 +187,8 @@ stattfinden, werden nicht automatisch erkannt.
 - Ländercodes werden vor Vergleich und Speichern vereinheitlicht („ de“ und „DE“
   sind gleich) und müssen in der Länderliste stehen. Ein vor dieser Prüfung
   gestellter Portal-Antrag mit unbekanntem Code lässt sich nur ablehnen.
-- Scheitert nach der Deaktivierung der Widerruf bestehender Portal-Sessions,
-  etwa weil Redis nicht erreichbar ist, oder bricht der Lauf davor ab, bleibt
-  ein Widerrufsmarker am Mandanten stehen. Der Lauf schlägt fehl; seine
-  Wiederholung und jeder spätere Lauf holen den Widerruf vor allen anderen
-  Schritten nach. Bis dahin weist das Portal Sessions des deaktivierten
-  Mandanten bei jedem Request ab.
+- Die Deaktivierung beendet bestehende Portalsitzungen in derselben Transaktion. Nach einer
+  erneuten Freigabe melden sich die Kontakte neu an.
 - Für ein beendetes (`mandateEndedAt`) oder anonymisiertes (`anonymizedAt`)
   Mandat setzt der Worker den Check bei Ablauf weiterhin auf `EXPIRED`. Die 90-
   und 30-Tage-Warnungen, der Ablaufhinweis, die Ausweiswarnung samt Anforderung,
@@ -248,18 +248,9 @@ Check nicht mehr fand. Ein Fehler an einem Check, einem Ausweis oder einer
 Kanzlei hält die übrigen nicht auf; der Lauf endet danach als Fehler und wird
 wiederholt.
 
-Deaktiviert der Worker einen Mandanten, widerruft er nach dem Commit die
-Portal-Sessions aller aktiven Kontakte (Redis, monoton und fail-closed). In
-derselben Transaktion wie die Deaktivierung setzt er
-`client.portal_session_revocation_pending_at`; erst ein bestätigter Widerruf
-löscht diesen Marker, und zwar nur, solange er noch den gelesenen Wert trägt.
-Offene Marker arbeitet jeder Lauf zuerst ab, auch für Tenants ohne Admin oder
-Partner. Ein nicht bestätigter Widerruf lässt den Lauf nach allen Tenants
-scheitern, damit die automatische Wiederholung ihn nachholt; vorher fand die
-Wiederholung den abgelaufenen Check nicht mehr als Kandidaten und widerrief
-nicht erneut. Ein nachgeholter Widerruf erfasst alle bis zu seinem Zeitpunkt
-ausgestellten Sessions: Wer sich nach einer zwischenzeitlichen Reaktivierung
-neu angemeldet hat, muss sich einmal erneut anmelden.
+Deaktiviert der Worker einen Mandanten, enden die Sitzungen aller seiner Kontakte in
+derselben Transaktion (Trigger `client_portal_sessions`, `ACCESS-TENANT-RLS-001`, 30. Dezember 2026). Marker und nachgeholter Widerruf in Redis entfallen damit; das Update
+entfernt die Spalte `client.portal_session_revocation_pending_at`.
 
 `requireGwgReverificationTx` serialisiert den Mandanten-Lifecycle, setzt
 gültige Checks auf `EXPIRED`, deaktiviert den Mandanten und erstellt oder
@@ -292,15 +283,15 @@ dem SQL-Schritt erfasst wurden. Der Rollout stoppt alte Writer und führt den
 Nachweislauf vor Wiederöffnung durch. Es werden keine E-Mails automatisch
 erneut versandt.
 
+Ungeprüfter Entwurf (29. Dezember 2026): Bei einer Selbstauskunft beendet die Datenbank ältere
+Prüfungen und nimmt die Freigabe des Mandanten zurück (`app.gwg_guest_start_review`). Den Stand
+einer Einladung rechnet sie für Kanzlei und Gast mit derselben Funktion. Der Vergleich der
+Stammdaten folgt derselben Regel wie `changedGwgFields`; beide prüft
+`gast-gleichstand-db.test.ts` gegeneinander.
+
 ## Bekannte Abweichungen und Grenzen
 
-Innerhalb der beschriebenen Produktpolicy ist eine technische Grenze bekannt:
-Bleibt der Session-Widerruf auch in allen automatischen Wiederholungen
-unbestätigt, holt ihn erst der nächste tägliche Lauf nach. Wird der Mandant
-vorher wieder aktiviert, gelten vor der Deaktivierung ausgestellte, noch nicht
-abgelaufene Portal-Sessions (höchstens 24 Stunden ab Anmeldung) bis dahin
-wieder. Die Policy deckt die gesetzliche laufende Überwachung jedoch nicht
-vollständig ab:
+Die Policy deckt die gesetzliche laufende Überwachung nicht vollständig ab:
 
 - 365 und 1095 Tage sind feste Dauern, keine im Gesetz vorgegebenen
   Kalenderfristen und keine dynamische Einzelfallentscheidung.
@@ -341,13 +332,8 @@ Vorgängerlinie und das Kopieren ohne Bestätigungen. Worker-Tests prüfen
 Anforderungen, gegen PostgreSQL auch für einen Ausweis aus zwei Dateien. Diese Tests bestätigen die Produktpolicy, nicht die fachliche
 Angemessenheit des Zeitabstands.
 
-Für den Session-Widerruf belegen die Worker-Tests den Marker aus der
-Deaktivierungs-Transaktion, das Löschen erst nach bestätigtem Widerruf, das
-Scheitern des Laufs und das Nachholen vor allen anderen Schritten in der
-Wiederholung, auch für Tenants ohne Admin/Partner und nach einem Fehler beim
-Löschen. `portal-session-revocation-pending.test.ts` prüft gegen PostgreSQL
-als Worker-Rolle das Setzen in der Transaktion, das Compare-and-Set beim
-Löschen, die Tenant-Bindung und das unveränderte `updated_at`.
+`portal-anmeldung-db.test.ts` belegt gegen PostgreSQL, dass eine Sitzung mit der Deaktivierung des
+Mandanten endet, auch bei gleichzeitiger Anmeldung, und nach erneuter Freigabe nicht auflebt.
 
 `gwg-expiry-mandate-end-db.test.ts` prüft gegen PostgreSQL den Ablauf ohne
 Hinweise und Anforderungen bei beendetem und anonymisiertem Mandat sowie den
@@ -359,7 +345,7 @@ Zusätzliche Regressionen belegen die USt-ID-unabhängigen v2-Hashes, die Bindun
 geänderter Dokumentansichten und das Speichern rein steuerlicher Änderungen
 ohne GwG-Statuswechsel. `snapshot-copy.test.ts` und `freigabe-gleichstand-db.test.ts`
 belegen die Übernahme aller Angaben einer Vertretung in den neuen Zyklus,
-`review-snapshot.test.ts` ihre Bindung im v3-Hash und `invite-draft-revision.test.ts`
+`review-snapshot.test.ts` ihre Bindung im v3-Hash und `einladung-bindung-db.test.ts`
 die weitere Gültigkeit von v2-Einladungen. Sie ersetzen keine fachliche Prüfung des neuen
 Prüfumfangs durch einen Berufsträger.
 

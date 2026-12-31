@@ -1,7 +1,6 @@
 import net from 'node:net';
 
-function parseRedisUrl(): { host: string; port: number; database: number } {
-  const raw = process.env['E2E_REDIS_URL'] ?? process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
+function parseRedisUrl(raw: string): { host: string; port: number; database: number } {
   const url = new URL(raw);
   // This intentionally small test helper supports unauthenticated TCP Redis only.
   // Never silently discard TLS, credentials, options or the selected database.
@@ -30,12 +29,20 @@ function parseRedisUrl(): { host: string; port: number; database: number } {
   };
 }
 
+/** Leert das Redis der Kanzlei und, falls es ein eigenes hat, das des Portals (ADR 0019). */
 export async function flushRedisDb(): Promise<void> {
   // Die A11Y-Stichprobe darf auf einem gemeinsam genutzten Dev-Stack keine
   // Worker-/Signal-Jobs oder fremde Sitzungsdaten pauschal entfernen.
   if (process.env['E2E_PRESERVE_SHARED_SERVICES'] === 'true') return;
-  const { host, port, database } = parseRedisUrl();
+  const kanzlei =
+    process.env['E2E_REDIS_URL'] ?? process.env['REDIS_URL'] ?? 'redis://127.0.0.1:6379';
+  const portal = process.env['E2E_PORTAL_REDIS_URL'];
+  await flush(kanzlei);
+  if (portal) await flush(portal);
+}
 
+async function flush(raw: string): Promise<void> {
+  const { host, port, database } = parseRedisUrl(raw);
   await new Promise<void>((resolve, reject) => {
     const socket = net.createConnection({ host, port });
     let settled = false;

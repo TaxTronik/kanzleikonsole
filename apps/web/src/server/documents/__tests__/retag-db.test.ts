@@ -30,21 +30,12 @@ const fixture = vi.hoisted(() => {
     transactions: 0,
     run: async (_ctx: TenantContext, _run: (tx: TxClient) => unknown): Promise<unknown> =>
       undefined,
+    /** Eigene Systemtransaktionen des Upload-Journals (storage-intent.ts). */
+    journal: async (_tenantId: string, _run: (tx: TxClient) => unknown): Promise<unknown> =>
+      undefined,
     record: async (_tx: TxClient, _event: AuditEventInput): Promise<unknown> => undefined,
   };
-  return {
-    state,
-    // Owner-Verbindung des Upload-Journals (storage-intent.ts): echte Zeilen in
-    // storage_orphan, erst nach dem Aufbau der Verbindung zugewiesen.
-    prismaOwner: {
-      $transaction: (operations: Array<Promise<unknown>>) =>
-        state.owner.$transaction(operations as never),
-      storageOrphan: {
-        create: (args: never) => state.owner.storageOrphan.create(args),
-        updateMany: (args: never) => state.owner.storageOrphan.updateMany(args),
-      },
-    },
-  };
+  return { state };
 });
 
 /** Bytes eines Bestandsobjekts; die Versionszeilen tragen ihren echten Hash. */
@@ -65,7 +56,6 @@ const store = vi.hoisted(() => ({
 
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
-vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: fixture.prismaOwner }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: (ctx: TenantContext, run: (tx: TxClient) => unknown) =>
     fixture.state.run(ctx, run),
@@ -73,12 +63,14 @@ vi.mock('@taxtronik/db', () => ({
 vi.mock('@taxtronik/db/tenant-context', () => ({
   withTenantContext: (ctx: TenantContext, run: (tx: TxClient) => unknown) =>
     fixture.state.run(ctx, run),
+  withSystemContext: (tenant: string, run: (tx: TxClient) => unknown) =>
+    fixture.state.journal(tenant, run),
 }));
 vi.mock('@taxtronik/storage', async () => {
   const { createHash: hash, randomUUID: uuid } = await import('node:crypto');
   const { classificationToTier } = await import('@taxtronik/storage/tiers');
   const { UploadRejectedError } = await import('@taxtronik/storage/errors');
-  const { ObjectLockExtensionError } =
+  const { getBucketForTier, ObjectLockExtensionError } =
     await vi.importActual<typeof import('@taxtronik/storage')>('@taxtronik/storage');
   const retentionYears: Record<string, number> = {
     GOBD_INVOICE: 8,
@@ -88,6 +80,7 @@ vi.mock('@taxtronik/storage', async () => {
   return {
     UploadRejectedError,
     ObjectLockExtensionError,
+    getBucketForTier,
     extendObjectLockRetention: async (ref: { versionId: string }, retainUntil: Date) => {
       if (store.extendFails) {
         throw new ObjectLockExtensionError('OBJECT_LOCK_EXTEND_UNVERIFIED', 'Attrappe');
@@ -116,7 +109,7 @@ vi.mock('@taxtronik/storage', async () => {
       return {
         tier: input.tier,
         tenantId: input.tenantId,
-        targetBucket: input.tier.toLowerCase(),
+        targetBucket: getBucketForTier(input.tier, input.classification),
         targetKey: `tenants/${input.tenantId}/${input.tier.toLowerCase()}/retag-${uuid()}.bin`,
         sha256: hash('sha256').update(input.fileData).digest(),
         sizeBytes: BigInt(input.fileData.length),
@@ -172,7 +165,7 @@ dbSuite('K-03 Retag-Service gegen PostgreSQL', () => {
   });
   const evidence = new EvidenceService(new LocalTimestampAdapter());
   let tenantId: string, staffId: string, openClient: string, secretClient: string;
-  let generalType: string, lettersType: string, invoiceType: string;
+  let generalType: string, lettersType: string, privateType: string, invoiceType: string;
   let contractType: string, taxType: string, customInvoiceType: string, gwgType: string;
   let staff: StaffCtx;
 
@@ -225,6 +218,7 @@ dbSuite('K-03 Retag-Service gegen PostgreSQL', () => {
       ).id;
     generalType = await type('Allgemein', 'NONE', 'GENERAL', null);
     lettersType = await type('Korrespondenz', 'NONE', null, null);
+    privateType = await type('Interne Notiz', 'NONE', 'STAFF_PRIVATE', null);
     invoiceType = await type('Rechnung', 'GOBD', 'GOBD_INVOICE', 8);
     contractType = await type('Vertrag', 'GOBD', 'GOBD_CONTRACT', 6);
     taxType = await type('Steuerunterlage', 'GOBD', 'GOBD_TAX', 10);
@@ -245,6 +239,15 @@ dbSuite('K-03 Retag-Service gegen PostgreSQL', () => {
       } finally {
         fixture.state.inTransaction = false;
       }
+    };
+    // Das Journal darf weder in der Fachtransaktion laufen noch neben ihr warten.
+    fixture.state.journal = async (tenant, run) => {
+      expect(tenant).toBe(tenantId);
+      expect(fixture.state.inTransaction).toBe(false);
+      return app.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${tenantId},true), set_config('app.current_actor_type','SYSTEM',true)`;
+        return run(tx);
+      });
     };
     fixture.state.record = (tx, event) => evidence.record(tx, event);
     staff = {
@@ -290,7 +293,7 @@ dbSuite('K-03 Retag-Service gegen PostgreSQL', () => {
     const immutable = seed.immutable ?? false;
     const pending = seed.scanStatus === 'PENDING';
     const storageBucket = immutable ? 'gobd' : 'general';
-    const storageKey = `tenants/${tenantId}/seed/${documentId}-v${versionNo}.bin`;
+    const storageKey = `tenants/${tenantId}/${immutable ? 'gobd' : 'none'}/${documentId}-v${versionNo}.bin`;
     const bytes = storedBytes(storageBucket, storageKey);
     return owner.documentVersion.create({
       data: {
@@ -411,12 +414,13 @@ dbSuite('K-03 Retag-Service gegen PostgreSQL', () => {
     await expect(retagEinzeln(staff, pending.id, { documentTypeId: invoiceType })).resolves.toEqual(
       {
         ok: false,
-        error: 'Dokument-Upload ist noch nicht abgeschlossen. Bitte zuerst den Upload fortsetzen.',
+        error: 'Upload oder Virenprüfung einer Version ist noch nicht abgeschlossen.',
       },
     );
+    // Verborgen und unbekannt klingen gleich.
     await expect(retagEinzeln(staff, secret.id, { documentTypeId: lettersType })).resolves.toEqual({
       ok: false,
-      error: 'Kein Zugriff auf diesen Mandanten.',
+      error: NOT_FOUND,
     });
     await expect(
       retagEinzeln(staff, randomUUID(), { classification: 'GOBD_TAX' }),
@@ -489,6 +493,38 @@ dbSuite('K-03 Retag-Service gegen PostgreSQL', () => {
     ]);
     // Das alte ungeschützte Objekt wird nach dem Commit entfernt.
     expect(store.deleted).toEqual([['object', 'general', doc.version.storageKey]]);
+    await expectIntactChainTail();
+  });
+
+  it('legt Interna in den Bucket, den das Portal nicht erreicht, und holt sie von dort zurück', async () => {
+    const doc = await document('Notiz');
+
+    await expect(retagEinzeln(staff, doc.id, { documentTypeId: privateType })).resolves.toEqual({
+      ok: true,
+      changed: true,
+      clientId: openClient,
+    });
+    const [intern] = await versions(doc.id);
+    expect(intern).toMatchObject({
+      id: doc.version.id,
+      storageBucket: 'staff-private',
+      immutable: false,
+      scanStatus: 'CLEAN',
+    });
+    expect(store.deleted).toEqual([['object', 'general', doc.version.storageKey]]);
+    expect(await journal(intern!.storageKey)).toEqual([
+      expect.objectContaining({ storageBucket: 'staff-private', resolution: 'REFERENCED' }),
+    ]);
+
+    await expect(
+      retagEinzeln(staff, doc.id, { documentTypeId: generalType }),
+    ).resolves.toMatchObject({ ok: true, changed: true });
+    expect(await versions(doc.id)).toEqual([
+      expect.objectContaining({ id: doc.version.id, storageBucket: 'general' }),
+    ]);
+    expect(store.deleted.at(-1)).toEqual(
+      expect.arrayContaining(['staff-private', intern!.storageKey]),
+    );
     await expectIntactChainTail();
   });
 
@@ -755,7 +791,7 @@ dbSuite('K-03 Retag-Service gegen PostgreSQL', () => {
 
     await expect(retagEinzeln(staff, doc.id, { documentTypeId: invoiceType })).resolves.toEqual({
       ok: false,
-      error: 'Dokument-Upload ist noch nicht abgeschlossen. Bitte zuerst den Upload fortsetzen.',
+      error: 'Upload oder Virenprüfung einer Version ist noch nicht abgeschlossen.',
     });
     expect(store.prepared).toEqual([]);
     expect(await versions(doc.id)).toEqual([doc.version, ...doc.later]);
@@ -883,7 +919,7 @@ dbSuite('K-03 Retag-Service gegen PostgreSQL', () => {
         documentId: doc.id,
         versionNo: 2,
         storageBucket: 'gobd',
-        storageKey: `tenants/${tenantId}/seed/${doc.id}-v2.bin`,
+        storageKey: `tenants/${tenantId}/gobd/${doc.id}-v2.bin`,
         storageVersionId: `seed-version-${randomUUID()}`,
         sha256: createHash('sha256').update('Vertrag 2026').digest(),
         sizeBytes: 12n,
@@ -926,7 +962,7 @@ dbSuite('K-03 Retag-Service gegen PostgreSQL', () => {
     let parallelKey = '';
     store.duringPut = async () => {
       // Ein paralleler Upload legt zwischen Vorprüfung und Commit Version 2 an.
-      parallelKey = `tenants/${tenantId}/seed/${doc.id}-v2.bin`;
+      parallelKey = `tenants/${tenantId}/none/${doc.id}-v2.bin`;
       await owner.documentVersion.create({
         data: {
           documentId: doc.id,
@@ -1012,7 +1048,7 @@ dbSuite('K-03 Retag-Service gegen PostgreSQL', () => {
       done: 3,
       rejected: expect.arrayContaining([
         { id: shorter.id, error: expect.stringContaining('Kürzere Aufbewahrungsfrist') },
-        { id: secret.id, error: 'Kein Zugriff auf diesen Mandanten.' },
+        { id: secret.id, error: NOT_FOUND },
       ]),
       pending: [],
       // Erst der Metadaten-Block, dann die Re-Stores.

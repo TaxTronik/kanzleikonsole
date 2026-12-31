@@ -50,6 +50,7 @@ prepare_source_version_for_checkout() {
 # Versions-/Image-Logik
 # ---------------------------------------------------------------------------
 app_port() { printf '%s' "${APP_BIND_PORT:-3000}"; }
+portal_port() { printf '%s' "${PORTAL_BIND_PORT:-3001}"; }
 image_tag() { printf '%s' "${TAXTRONIK_VERSION:-latest}"; }
 
 # Der explizite Bezugsweg ist die Wahrheit. Fuer bestehende Installationen ohne
@@ -219,7 +220,7 @@ verify_release_checkout() {
   local checkout
   checkout="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || true)"
   [[ "$checkout" == "$UPDATE_COMMIT_SHA" ]] || \
-    die "Checkout $checkout entspricht nicht dem signierten Release-Commit $UPDATE_COMMIT_SHA."
+    die "Checkout $checkout entspricht nicht dem signierten Release-Commit $UPDATE_COMMIT_SHA. Den Stand dieses Release holen: git fetch --tags && git checkout $UPDATE_COMMIT_SHA; dann den Befehl wiederholen."
   # shellcheck disable=SC2015 # gewollt: die, sobald eine der beiden Pruefungen scheitert
   git -C "$ROOT" diff --quiet && git -C "$ROOT" diff --cached --quiet || \
     die "Registry-Deploy verweigert: getrackte lokale Aenderungen im Deployment-Checkout."

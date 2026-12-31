@@ -3,6 +3,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { NextRequest } from 'next/server';
+import { schliesseUploadsAb } from '@/server/documents/__tests__/upload-abschluss';
 import { GEHEIM, type Kanzlei } from './kanzlei';
 import { welt } from './welt';
 
@@ -23,13 +24,13 @@ export async function dokument(
       ...daten,
     },
   });
-  const key = `tenants/${k.tenantId}/${id}/${randomUUID()}`;
-  welt.objekte.set(`standard/${key}`, PDF);
+  const key = `tenants/${k.tenantId}/none/${id}/${randomUUID()}`;
+  welt.objekte.set(`general/${key}`, PDF);
   const fassung = await k.owner.documentVersion.create({
     data: {
       documentId: id,
       versionNo: 1,
-      storageBucket: 'standard',
+      storageBucket: 'general',
       storageKey: key,
       storageVersionId: 'v1',
       sha256: createHash('sha256').update(PDF).digest(),
@@ -42,6 +43,21 @@ export async function dokument(
   });
   return { id, fassungId: fassung.id };
 }
+
+/** Prüft die offenen Uploads aus dem Portal wie der Worker. */
+export const workerPrueftUploads = (k: Kanzlei) =>
+  schliesseUploadsAb(k.owner, k.tenantId, {
+    speicher: {
+      objects: {
+        get: (ort) => {
+          const bytes = welt.objekte.get(ort);
+          return bytes && { bytes: Buffer.from(bytes), versionId: null };
+        },
+        set: (ort, { bytes }) => welt.objekte.set(ort, bytes),
+        delete: (ort) => welt.objekte.delete(ort),
+      },
+    },
+  });
 
 /** Anfrage an einen Route-Handler. */
 export const anfrage = (pfad: string, init?: ConstructorParameters<typeof NextRequest>[1]) =>

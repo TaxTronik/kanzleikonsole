@@ -9,6 +9,20 @@
 -- hinzukommt, und offene Anträge behalten jeden Wechsel, den die Anwendung anbietet.
 BEGIN;
 
+-- ACCESS-TENANT-RLS-001: Woraus ein Trigger ohne Eigentümerrecht Inhalte liest. taxtronik_portal
+-- hat an den Tabellen nur Kennungen und liest über die Sichten im Schema portal.
+CREATE FUNCTION app.read_schema()
+ RETURNS text
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'pg_catalog', 'pg_temp'
+AS $function$
+  SELECT CASE current_user WHEN 'taxtronik_portal' THEN 'portal' ELSE 'public' END;
+$function$;
+
+REVOKE ALL ON FUNCTION app.read_schema() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.read_schema() TO taxtronik_app, taxtronik_owner;
+
 CREATE OR REPLACE FUNCTION app.protect_dsgvo_terminal_evidence()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -122,6 +136,7 @@ CREATE OR REPLACE FUNCTION app.check_workflow_expansion_scope()
  LANGUAGE plpgsql
  SET search_path TO 'pg_catalog', 'public', 'pg_temp'
 AS $function$
+DECLARE unveraendert BOOLEAN;
 BEGIN
  IF TG_TABLE_NAME='year_end_campaign' THEN
    IF TG_OP='UPDATE' THEN RAISE EXCEPTION 'Campaign revision is immutable'; END IF;
@@ -145,7 +160,14 @@ BEGIN
       PERFORM id FROM public.request WHERE id=NEW.request_id AND status IN ('OPEN','IN_PROGRESS') FOR UPDATE;
       IF NOT FOUND THEN RAISE EXCEPTION 'Interaction request is closed'; END IF;
       NEW.responded_at:=CURRENT_TIMESTAMP;
-      IF NEW.kind='NOTICE' AND NOT EXISTS(SELECT 1 FROM public.tax_notice n JOIN public.document d ON d.id=n.document_id JOIN public.document_version v ON v.document_id=d.id WHERE n.id=NEW.source_id AND n.status='GEPRUEFT' AND n.updated_at=(NEW.snapshot->>'noticeUpdatedAt')::timestamptz AND d.shared_with_client_at IS NOT NULL AND d.deleted_at IS NULL AND v.id=(NEW.snapshot->>'documentVersionId')::uuid AND NOT EXISTS(SELECT 1 FROM public.document_version newer WHERE newer.document_id=d.id AND newer.version_no>v.version_no)) THEN RAISE EXCEPTION 'Notice revision changed'; END IF;
+      IF NEW.kind='NOTICE' THEN
+        EXECUTE format($q$SELECT EXISTS(
+          SELECT 1 FROM %1$I.tax_notice n JOIN %1$I.document d ON d.id=n.document_id JOIN %1$I.document_version v ON v.document_id=d.id
+           WHERE n.id=$1 AND n.status='GEPRUEFT' AND n.updated_at=$2 AND d.shared_with_client_at IS NOT NULL AND d.deleted_at IS NULL AND v.id=$3
+             AND NOT EXISTS(SELECT 1 FROM %1$I.document_version newer WHERE newer.document_id=d.id AND newer.version_no>v.version_no))$q$, app.read_schema())
+          INTO unveraendert USING NEW.source_id,(NEW.snapshot->>'noticeUpdatedAt')::timestamptz,(NEW.snapshot->>'documentVersionId')::uuid;
+        IF NOT unveraendert THEN RAISE EXCEPTION 'Notice revision changed'; END IF;
+      END IF;
     END IF;
    END IF;
  END IF;

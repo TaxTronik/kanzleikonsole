@@ -1,6 +1,6 @@
 // =============================================================================
 // Richtungsisolierte Anzeige von Texten aus dem Tax-CMS (TCMS Stufe 3,
-// s9-Restpunkt; kk-tcms-qual).
+// s9-Restpunkt).
 //
 // Der Vertrag lässt in Freitexten die Richtungsmarken LRM, RLM und ALM zu und
 // liest gespeicherte Texte tolerant (Altbestand, nur Länge). Ohne Isolation

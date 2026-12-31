@@ -1,0 +1,15 @@
+id: FK-EXC-20261230-401
+date: '2026-12-30'
+paths:
+  - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/actions.test.ts
+rule_ids:
+  - DSGVO-MANDATE-ANONYMIZATION-001
+  - GWG-SELF-ONBOARDING-001
+reason: >-
+  Portalsitzungen beendet die Datenbank; die Aktionen rufen keinen Widerruf in Redis mehr auf. Die
+  Tests ersetzen ihn deshalb nicht mehr. Geprüfte Sollwerte bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/actions.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

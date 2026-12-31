@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Steht in den Tests der Operator-CLI vor dem echten docker im PATH: Ein Test ohne eigene
+# Attrappe darf die Container einer Installation auf demselben Rechner nicht anfassen.
+# Durch geht nur, was Compose ohne Daemon beantwortet; alles andere scheitert wie ohne Docker.
+case " $* " in
+  " compose "*" config "* | " compose version "*)
+    echte="$(type -aP docker | grep -vxF "$(type -P docker)" | head -n1)"
+    [[ -z "$echte" ]] || exec "$echte" "$@"
+    ;;
+esac
+[[ -z "${DOCKER_ERSATZ_LOG:-}" ]] || printf '%s\n' "$*" >>"$DOCKER_ERSATZ_LOG"
+exit 1

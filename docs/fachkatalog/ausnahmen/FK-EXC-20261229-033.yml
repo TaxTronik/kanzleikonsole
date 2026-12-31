@@ -1,0 +1,16 @@
+id: FK-EXC-20261229-033
+date: '2026-12-29'
+paths:
+  - apps/web/src/server/auth/magic-link.ts
+rule_ids:
+  - ACCESS-NOTIFICATION-RECIPIENT-001
+  - TENANT-DISPLAY-NAME-001
+reason: >-
+  Das zufällige Antwortfenster der Magic-Link-Anforderung liegt jetzt in
+  anti-timing.ts, weil auch der Passwortschritt des Personals es abwartet
+  (ACCESS-TENANT-RLS-001). Empfänger, Kanzleiname, Versand und Dauer des Fensters
+  bleiben unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/auth/__tests__/magic-link.test.ts
+  - apps/web/src/server/auth/__tests__/magic-link-request-limit.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

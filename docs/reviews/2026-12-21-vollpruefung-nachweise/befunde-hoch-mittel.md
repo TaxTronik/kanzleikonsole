@@ -459,8 +459,8 @@ an.
 aufnehmen und einen DB-Test ergänzen, der eine Vollmacht mit signerContactId bis SIGNED durchläuft.
 
 **Stellen.**
-[sign-actions.ts:468](<../../../apps/web/src/app/staff/(protected)/poa/sign-actions.ts>) ·
-[sign-actions.ts:334](<../../../apps/web/src/app/staff/(protected)/poa/sign-actions.ts>) ·
+[sign-actions.ts:468](../../../apps/web/src/app/poa/sign/actions.ts) ·
+[sign-actions.ts:334](../../../apps/web/src/app/poa/sign/actions.ts) ·
 [migration.sql:63](../../../packages/db/prisma/migrations/20260824030000_notification_client_contact_insert/migration.sql) ·
 [new/form.tsx:71](<../../../apps/web/src/app/staff/(protected)/poa/new/form.tsx>) ·
 [POA-SIGNING-CONFIRMATION-001](../../fachkatalog/regeln/vollmachten-und-signaturen/poa-signing-confirmation-001-token-und-email-code.md) ·

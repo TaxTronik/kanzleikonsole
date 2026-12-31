@@ -70,7 +70,7 @@ async function main(): Promise<void> {
     `[reset-admin-password] Hardware-only deaktiviert; ${result.revokedHardwareKeys} Sicherheitsschluessel gesperrt.`,
   );
   console.log(
-    `Admin-Zugangsdaten sicher und exklusiv gespeichert in: ${credentialPath} (POSIX: 0600).`,
+    `Admin-Zugangsdaten sicher und exklusiv gespeichert in: ${process.env['ADMIN_CREDENTIALS_ANZEIGE']?.trim() || credentialPath} (POSIX: 0600).`,
   );
 }
 

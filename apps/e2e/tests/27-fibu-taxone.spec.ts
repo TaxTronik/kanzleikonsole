@@ -31,6 +31,7 @@
 // an), DEV_SKIP_TOTP, MailHog für den Magic-Link wie im CI-Job e2e-paranoid.
 import { randomInt, randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
+import { portalUrl } from './helpers/adressen';
 import { ADMIN_EMAIL } from './helpers/auth';
 import { berlinToday, loginAs, snapshot, sqlText } from './helpers/fibu';
 import { gotoReady } from './helpers/page-ready';
@@ -137,7 +138,7 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
 
     // 2. Portal: Rechnung mit neuem Kunden und der Leistung als Entwurf.
     await loginAsMandant(page, request);
-    await page.goto('/portal/taxone/rechnungen/neu');
+    await page.goto(portalUrl('/portal/taxone/rechnungen/neu'));
     const kunde = `Beispiel Kunde ${run} GmbH`;
     await page.getByRole('button', { name: /^Neuer Kunde/ }).click();
     const dialog = page.getByRole('dialog', { name: 'Neuer Kunde' });
@@ -170,7 +171,7 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
       },
     ]);
     await expect(
-      page.getByText(`„beleg-${run}.pdf“ ist angekommen. Die Auswertung läuft noch`, {
+      page.getByText(`„beleg-${run}.pdf“ ist angekommen. Virenprüfung und Auswertung laufen noch`, {
         exact: false,
       }),
     ).toBeVisible();
@@ -206,7 +207,7 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     // hält nur die Thread-ID; die Betreuung bekommt eine E-Mail ohne Text, die
     // Antwort der Kanzlei steht als Nachricht im selben Thread.
     const frage = `Gehört der Beleg ${run} zum Betrieb?`;
-    await gotoReady(page, '/portal/taxone/fragen', page.getByLabel('Ihre Frage'));
+    await gotoReady(page, portalUrl('/portal/taxone/fragen'), page.getByLabel('Ihre Frage'));
     await page.getByLabel('Ihre Frage').fill(frage);
     await page.getByRole('button', { name: /abgeben$/ }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Abgegeben' })).toBeVisible();
@@ -442,7 +443,7 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     await lead.context().close();
 
     await loginAsMandant(page, request);
-    const eingang = '/portal/taxone/eingang';
+    const eingang = portalUrl('/portal/taxone/eingang');
     await openInbound(page);
     await chooseFiles(page, [
       { name: `umsaetze-${run}.csv`, mimeType: 'text/csv', buffer: statementCsv(run, 105) },
@@ -502,7 +503,7 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     // Hinter der letzten Seite steht die letzte; Unlesbares fällt auf die Vorgabe.
     await page.goto(`${eingang}?konto=999&stapel=zwei&beleg=neu`);
     await expect(pager).toContainText(/Seite (\d+) von \1$/);
-    await page.goto('/portal/taxone/rechnungen?ansicht=entwurf&jahr=1&seite=999');
+    await page.goto(portalUrl('/portal/taxone/rechnungen?ansicht=entwurf&jahr=1&seite=999'));
     await expect(page.getByRole('heading', { name: 'Rechnungen', level: 1 })).toBeVisible();
     await expect(page.getByRole('link', { name: /^Entwürfe/ })).toHaveAttribute(
       'aria-current',
@@ -523,7 +524,7 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     // Die erste Fahrt über das Formular, mit Ausgangsort und Ziel.
     await loginAsMandant(page, request);
     const save = page.getByRole('button', { name: 'Fahrt speichern' });
-    await gotoReady(page, '/portal/taxone/fahrten/neu', save);
+    await gotoReady(page, portalUrl('/portal/taxone/fahrten/neu'), save);
     const base = page.getByRole('button', { name: 'Ausgangsort anlegen' });
     if (await base.isVisible()) {
       await base.click();
@@ -569,7 +570,7 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     );
     expect(saved).toBe(50);
 
-    await page.goto('/portal/taxone/fahrten');
+    await page.goto(portalUrl('/portal/taxone/fahrten'));
     const trips = page.getByRole('link').filter({ hasText: /Besuch [0-9a-f]{8} \d+\./ });
     const pager = page.getByRole('navigation', { name: 'Fahrten blättern' });
     await expect(pager).toContainText(/Seite 1 von \d+/);
@@ -581,7 +582,7 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     expect(firstPage).not.toContain(await trips.first().innerText());
     await snapshot(page, testInfo, '8-fahrten-seite-2');
     // Hinter der letzten Seite steht die letzte.
-    await page.goto('/portal/taxone/fahrten?seite=999');
+    await page.goto(portalUrl('/portal/taxone/fahrten?seite=999'));
     await expect(pager).toContainText(/Seite (\d+) von \1$/);
     await expect(trips.first()).toBeVisible();
   });

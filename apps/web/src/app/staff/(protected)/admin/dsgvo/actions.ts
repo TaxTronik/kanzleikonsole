@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { withTenantContext, type DsgvoRequest } from '@taxtronik/db';
-import { revokeAllSessions } from '@/server/auth/revocation';
 import { anonymizeContactInTx } from '@/server/dsgvo/anonymize-contact';
 import { dsgvoResponseDeadline } from '@/server/dsgvo/deadline';
 import { validateDsgvoStatusEvidence } from '@/server/dsgvo/workflow';
@@ -454,7 +453,6 @@ export async function anonymizeContactAction(
           select: { id: true },
         });
         if (!target) throw new ActionError('Ansprechpartner nicht gefunden.');
-        await revokeAllSessions('portal', contactId);
         await anonymizeContactInTx(tx, { tenantId, staffId, contactId });
       });
     },

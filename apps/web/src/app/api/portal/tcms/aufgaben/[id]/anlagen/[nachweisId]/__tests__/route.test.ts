@@ -20,8 +20,8 @@ vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/rate-limit', () => ({ checkPortalReadLimit: h.limit }));
 vi.mock('@/server/tcms/abruf/auslieferung', () => ({ tcmsVerweisAusliefern: h.ausliefern }));
 // Gemeinsamer Einstieg mit echten Antworten; nur Einstieg und Lesen ersetzt.
-vi.mock('@/server/tcms/route', async (original) => ({
-  ...(await original<typeof import('@/server/tcms/route')>()),
+vi.mock('@/server/tcms/portal-route', async (original) => ({
+  ...(await original<typeof import('@/server/tcms/portal-route')>()),
   tcmsPortalRoute: h.route,
   tcmsRouteLesen: h.lesen,
 }));

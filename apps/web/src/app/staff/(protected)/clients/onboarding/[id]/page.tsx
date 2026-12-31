@@ -31,6 +31,7 @@ import {
   isRunningMandate,
   type GwgInviteBlocker,
 } from '@/server/gwg-onboarding/invite-availability';
+import { isPrivacyConfigComplete, readPrivacyConfigTx } from '@/server/privacy/notice';
 import type { InviteIdentitySource } from '@/server/gwg-onboarding/invite-identity';
 import { loadInviteUploadedDocumentsTx } from '@/server/gwg-onboarding/invite-uploads';
 import { Stepper } from '../stepper';
@@ -58,14 +59,9 @@ import { OnboardingContactForm } from './contact-form';
 import { GwgInviteForm, GwgOfficeCaptureForm } from './gwg-step-forms';
 import { GwgConflictNotice } from '../../[id]/gwg/conflict-notice';
 import { FormRevision } from '@/components/form-revision';
-import { readRequestCreationOptionsTx } from '@/server/request-creation-options';
 import { loadMailDeliveryTx } from '@/server/mail/delivery-status';
 import { MailDeliveryStatusList } from '@/components/mail-delivery-status';
 import type { MailDeliverySummary } from '@/lib/mail-delivery-status';
-import type {
-  RequestFormTemplateOption,
-  RequestTemplateOption,
-} from '@/components/requests/new-request-form';
 
 interface Search {
   step?: string;
@@ -137,51 +133,39 @@ export default async function OnboardingStepPage({
         },
       });
       if (!client) return null;
-      const [contactCount, latestInvite, gwgCheck, poaCount, requestCount, requestCreationOptions] =
-        await Promise.all([
-          tx.clientContact.count({ where: { clientId: id, active: true } }),
-          tx.gwgOnboardingInvite.findFirst({
-            where: { clientId: id },
-            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-            select: {
-              id: true,
-              inviteEmail: true,
-              inviteName: true,
-              cancellationReason: true,
-              status: true,
-              createdAt: true,
-              expiresAt: true,
-              submittedAt: true,
-              gwgCheck: { select: { destroyedAt: true } },
+      const [contactCount, latestInvite, gwgCheck, poaCount, requestCount] = await Promise.all([
+        tx.clientContact.count({ where: { clientId: id, active: true } }),
+        tx.gwgOnboardingInvite.findFirst({
+          where: { clientId: id },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          select: {
+            id: true,
+            inviteEmail: true,
+            inviteName: true,
+            cancellationReason: true,
+            status: true,
+            createdAt: true,
+            expiresAt: true,
+            submittedAt: true,
+            gwgCheck: { select: { destroyedAt: true } },
+          },
+        }),
+        tx.gwgCheck.findFirst({
+          where: { clientId: id },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          include: {
+            beneficialOwners: { orderBy: { createdAt: 'asc' } },
+            representatives: { select: { id: true, linkedBeneficialOwnerId: true } },
+            idDocuments: {
+              where: { supersededAt: null },
+              orderBy: { createdAt: 'asc' },
+              include: { document: true },
             },
-          }),
-          tx.gwgCheck.findFirst({
-            where: { clientId: id },
-            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-            include: {
-              beneficialOwners: { orderBy: { createdAt: 'asc' } },
-              representatives: { select: { id: true, linkedBeneficialOwnerId: true } },
-              idDocuments: {
-                where: { supersededAt: null },
-                orderBy: { createdAt: 'asc' },
-                include: { document: true },
-              },
-            },
-          }),
-          tx.powerOfAttorney.count({ where: { clientId: id } }),
-          tx.request.count({ where: { clientId: id } }),
-          // Bei deaktiviertem Vollmachtsmodul wird `poa` weiter unten direkt
-          // auf `first_request` abgebildet. Die Vorlagen müssen deshalb schon
-          // für beide möglichen Roh-Schritte bereitstehen.
-          step === 'first_request' || step === 'poa'
-            ? readRequestCreationOptionsTx(tx)
-            : Promise.resolve({
-                requestTemplates: [],
-                requestFormTemplates: [],
-                templatesLimited: false,
-                formTemplatesLimited: false,
-              }),
-        ]);
+          },
+        }),
+        tx.powerOfAttorney.count({ where: { clientId: id } }),
+        tx.request.count({ where: { clientId: id } }),
+      ]);
       const gwgInvite = latestInvite && !isDestroyedGwgInvite(latestInvite) ? latestInvite : null;
       // D-08: Uploads der Einladung über document.gwg_onboarding_invite_id.
       const uploadedDocuments = gwgInvite
@@ -202,9 +186,9 @@ export default async function OnboardingStepPage({
         gwgCheck,
         poaCount,
         requestCount,
-        requestCreationOptions,
         firstContact,
         uploadedDocuments,
+        privacyComplete: isPrivacyConfigComplete(await readPrivacyConfigTx(tx, tenantId)),
       };
     }),
   ]);
@@ -218,7 +202,6 @@ export default async function OnboardingStepPage({
     gwgInviteMail,
     poaCount,
     requestCount,
-    requestCreationOptions,
     firstContact,
     uploadedDocuments,
   } = data;
@@ -346,7 +329,9 @@ export default async function OnboardingStepPage({
               hasSubmission={hasGwgSubmission}
               professionallyReviewed={gwgProfessionallyReviewed}
               inviteBlocked={
-                gwgProfessionallyReviewed ? null : blockedInviteNotice(client, data.gwgCheck)
+                gwgProfessionallyReviewed
+                  ? null
+                  : blockedInviteNotice(client, data.gwgCheck, data.privacyComplete)
               }
             />
           </GwgConflictNotice>
@@ -361,14 +346,7 @@ export default async function OnboardingStepPage({
       )}
 
       {activeStep === 'first_request' && (
-        <FirstRequestStep
-          client={client}
-          requestCount={requestCount}
-          templates={requestCreationOptions.requestTemplates}
-          formTemplates={requestCreationOptions.requestFormTemplates}
-          templatesLimited={requestCreationOptions.templatesLimited}
-          formTemplatesLimited={requestCreationOptions.formTemplatesLimited}
-        />
+        <FirstRequestStep client={client} requestCount={requestCount} />
       )}
 
       {activeStep === 'done' && (
@@ -551,6 +529,10 @@ const BLOCKED_INVITE: Record<
     text: 'Mindestens ein aktueller Ausweis hat mehr als zwei Dateien. Entfernen Sie in der GwG-Prüfung die Zuordnung der überzähligen Datei; danach ist eine Einladung möglich.',
     link: 'GwG-Prüfung öffnen',
   },
+  PRIVACY_INCOMPLETE: {
+    text: 'Die Datenschutzangaben der Kanzlei sind unvollständig; das Formular bliebe für den Mandanten gesperrt. Eine Einladung ist möglich, sobald sie unter Administration → Datenschutz ergänzt sind. Sie können die Angaben auch selbst erfassen.',
+    link: 'GwG-Prüfung öffnen',
+  },
   REJECTED: {
     text: 'Die letzte GwG-Prüfung wurde abgelehnt. Eine Einladung ist erst mit einem neuen Prüfzyklus möglich.',
     link: NEW_CYCLE,
@@ -569,8 +551,9 @@ const BLOCKED_INVITE: Record<
 function blockedInviteNotice(
   client: Pick<Client, 'id' | 'kind' | 'name' | 'mandateEndedAt' | 'anonymizedAt'>,
   check: (GwgCheck & InviteIdentitySource) | null,
+  privacyComplete: boolean,
 ): BlockedInviteNotice | null {
-  const blocker = gwgInviteBlocker(isRunningMandate(client), client, check);
+  const blocker = gwgInviteBlocker(isRunningMandate(client), client, check, privacyComplete);
   if (blocker !== 'CLOSED') return blocker && BLOCKED_INVITE[blocker];
   if (check?.status === 'REJECTED') return BLOCKED_INVITE.REJECTED;
   const expired =
@@ -716,10 +699,6 @@ function PoaStep({
 function FirstRequestStep({
   client,
   requestCount,
-  templates,
-  formTemplates,
-  templatesLimited,
-  formTemplatesLimited,
 }: {
   client: {
     id: string;
@@ -727,10 +706,6 @@ function FirstRequestStep({
     allowActive: boolean;
   };
   requestCount: number;
-  templates: RequestTemplateOption[];
-  formTemplates: RequestFormTemplateOption[];
-  templatesLimited: boolean;
-  formTemplatesLimited: boolean;
 }) {
   return (
     <div className="card p-6">
@@ -765,10 +740,6 @@ function FirstRequestStep({
               addisonNo: null,
               allowActive: client.allowActive,
             }}
-            templates={templates}
-            formTemplates={formTemplates}
-            templatesLimited={templatesLimited}
-            formTemplatesLimited={formTemplatesLimited}
             buttonLabel="Anforderung anlegen"
             buttonClassName="btn-primary text-sm"
           />

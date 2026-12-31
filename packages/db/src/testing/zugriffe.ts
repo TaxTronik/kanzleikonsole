@@ -1,5 +1,6 @@
 // =============================================================================
-// Zählt Tabellenzugriffe für DB-Suiten, die den Aufwand einer Abfrage prüfen.
+// Zählt Tabellenzugriffe und Anweisungen für DB-Suiten, die den Aufwand einer
+// Abfrage oder einer Seite prüfen.
 //
 // Die RLS-Funktionen lesen je geprüfter Zeile dieselben Tabellen (Kontakt,
 // Kanzleiperson). Die Zahl dieser Zugriffe sagt, wie viele Zeilen eine Abfrage
@@ -7,6 +8,7 @@
 // =============================================================================
 
 import type { Prisma } from '@prisma/client';
+import { Client } from 'pg';
 import type { PrismaClientInstance } from '../prisma-client';
 
 type Transaktion = Pick<Prisma.TransactionClient, '$queryRaw'>;
@@ -43,4 +45,27 @@ export function beiAbfrage(
   (
     client as unknown as { $on(typ: 'query', melde: (ereignis: Prisma.QueryEvent) => void): void }
   ).$on('query', melde);
+}
+
+/**
+ * Führt `work` aus und sammelt die Anweisungen aller Verbindungen dieses Prozesses. Beginn,
+ * Ende und Kontext der Transaktionen fehlen darin: Sie kosten weder Planung noch Policies.
+ */
+export async function mitAnweisungen<T>(
+  work: () => Promise<T>,
+): Promise<{ result: T; anweisungen: string[] }> {
+  const original = Client.prototype.query as (...args: unknown[]) => unknown;
+  const anweisungen: string[] = [];
+  Client.prototype.query = function (this: Client, ...args: unknown[]) {
+    const [abfrage] = args as [string | { text: string }];
+    const sql = typeof abfrage === 'string' ? abfrage : abfrage.text;
+    if (/^\s*(select|insert|update|delete|with)\b/i.test(sql) && !/\bset_config\(/i.test(sql))
+      anweisungen.push(sql);
+    return original.apply(this, args);
+  } as typeof Client.prototype.query;
+  try {
+    return { result: await work(), anweisungen };
+  } finally {
+    Client.prototype.query = original as typeof Client.prototype.query;
+  }
 }

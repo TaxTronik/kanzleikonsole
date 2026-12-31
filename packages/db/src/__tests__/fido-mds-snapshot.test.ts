@@ -191,7 +191,7 @@ describeWithDatabase('P-23 FIDO-MDS-Snapshot (PostgreSQL)', () => {
       snapshot_sha256: 'a'.repeat(64),
       snapshot_entries: snapshot().entries,
     });
-    await expect(readFidoMdsTrustState(owner)).resolves.toEqual({
+    await expect(readFidoMdsTrustState(app)).resolves.toEqual({
       blobSerial: 7n,
       nextUpdate: '2099-01-01',
       verifiedAt: expect.any(Date),
@@ -202,35 +202,35 @@ describeWithDatabase('P-23 FIDO-MDS-Snapshot (PostgreSQL)', () => {
 
     // AAGUIDs unabhängig von der Schreibweise, Reihenfolge wie im BLOB.
     await expect(
-      readFidoMdsSnapshotEntries(owner, {
+      readFidoMdsSnapshotEntries(app, {
         blobSerial: 7n,
         aaguids: [AAGUID_A.toUpperCase(), AAGUID_B],
       }),
     ).resolves.toEqual({ blobSha256: 'a'.repeat(64), entries: [entry(AAGUID_B), entry(AAGUID_A)] });
     await expect(
-      readFidoMdsSnapshotEntries(owner, { blobSerial: 7n, aaguids: [AAGUID_A] }),
+      readFidoMdsSnapshotEntries(app, { blobSerial: 7n, aaguids: [AAGUID_A] }),
     ).resolves.toEqual({ blobSha256: 'a'.repeat(64), entries: [entry(AAGUID_A)] });
     // Snapshot vorhanden, aber kein freigegebenes Modell enthalten.
     await expect(
-      readFidoMdsSnapshotEntries(owner, {
+      readFidoMdsSnapshotEntries(app, {
         blobSerial: 7n,
         aaguids: ['cccccccc-cccc-4ccc-8ccc-cccccccccccc'],
       }),
     ).resolves.toEqual({ blobSha256: 'a'.repeat(64), entries: [] });
     // Für eine andere Serie gibt es keinen Snapshot.
     await expect(
-      readFidoMdsSnapshotEntries(owner, { blobSerial: 8n, aaguids: [AAGUID_A] }),
+      readFidoMdsSnapshotEntries(app, { blobSerial: 8n, aaguids: [AAGUID_A] }),
     ).resolves.toBeNull();
   });
 
   it('meldet einen Anker ohne Snapshot (Bestand vor P-23) explizit ohne Prüfsumme', async () => {
     await insertAnchor(5);
-    await expect(readFidoMdsTrustState(owner)).resolves.toMatchObject({
+    await expect(readFidoMdsTrustState(app)).resolves.toMatchObject({
       blobSerial: 5n,
       snapshotSha256: null,
     });
     await expect(
-      readFidoMdsSnapshotEntries(owner, { blobSerial: 5n, aaguids: [AAGUID_A] }),
+      readFidoMdsSnapshotEntries(app, { blobSerial: 5n, aaguids: [AAGUID_A] }),
     ).resolves.toBeNull();
   });
 
@@ -240,19 +240,19 @@ describeWithDatabase('P-23 FIDO-MDS-Snapshot (PostgreSQL)', () => {
     await owner.$executeRaw`
       UPDATE public."fido_mds_trust_state" SET "blob_serial" = 8, "verified_at" = CURRENT_TIMESTAMP
     `;
-    await expect(readFidoMdsTrustState(owner)).resolves.toMatchObject({
+    await expect(readFidoMdsTrustState(app)).resolves.toMatchObject({
       blobSerial: 8n,
       snapshotSha256: null,
     });
     await expect(
-      readFidoMdsSnapshotEntries(owner, { blobSerial: 8n, aaguids: [AAGUID_A] }),
+      readFidoMdsSnapshotEntries(app, { blobSerial: 8n, aaguids: [AAGUID_A] }),
     ).resolves.toBeNull();
 
     // Der nächste Worker-Lauf mit Serie 8 stellt einen gültigen Snapshot her.
     await expect(
       storeFidoMdsSnapshot(owner, snapshot({ serial: 8, blobSha256: 'c'.repeat(64) })),
     ).resolves.toBe('stored');
-    await expect(readFidoMdsTrustState(owner)).resolves.toMatchObject({
+    await expect(readFidoMdsTrustState(app)).resolves.toMatchObject({
       blobSerial: 8n,
       snapshotSha256: 'c'.repeat(64),
     });
@@ -305,7 +305,7 @@ describeWithDatabase('P-23 FIDO-MDS-Snapshot (PostgreSQL)', () => {
       ),
     ).resolves.toBe('stored');
     await expect(
-      readFidoMdsSnapshotEntries(owner, { blobSerial: 7n, aaguids: [AAGUID_A, AAGUID_B] }),
+      readFidoMdsSnapshotEntries(app, { blobSerial: 7n, aaguids: [AAGUID_A, AAGUID_B] }),
     ).resolves.toEqual({ blobSha256: 'b'.repeat(64), entries: [entry(AAGUID_A)] });
   });
 
@@ -330,7 +330,7 @@ describeWithDatabase('P-23 FIDO-MDS-Snapshot (PostgreSQL)', () => {
       snapshot_entries: [entry(AAGUID_A, 'REVOKED')],
     });
     await expect(
-      readFidoMdsSnapshotEntries(owner, { blobSerial: 7n, aaguids: [AAGUID_A] }),
+      readFidoMdsSnapshotEntries(app, { blobSerial: 7n, aaguids: [AAGUID_A] }),
     ).resolves.toBeNull();
   });
 
@@ -381,6 +381,64 @@ describeWithDatabase('P-23 FIDO-MDS-Snapshot (PostgreSQL)', () => {
     await storeFidoMdsSnapshot(owner, snapshot({ serial: 8, blobSha256: 'c'.repeat(64) }));
     await expect(guard(7n)).resolves.toEqual([{ matches: false }]);
     await expect(guard(8n)).resolves.toEqual([{ matches: true }]);
+  });
+
+  describe('Funktionen der App-Rolle', () => {
+    const claim = async (revision: bigint | null, hash: string | null) => {
+      const [row] = await app.$queryRaw<Array<{ claimed: boolean }>>`
+        SELECT app.fido_mds_claim_policy(${revision}, ${hash}) AS "claimed"`;
+      return row!.claimed;
+    };
+    const HASH_A = 'a'.repeat(64);
+    const HASH_B = 'b'.repeat(64);
+
+    it('bindet eine Policy nur vorwärts und lässt den Stand des Workers unberührt', async () => {
+      // Ohne Anker entsteht einer ohne Snapshot: Hardware-Vorgänge bleiben gesperrt.
+      await expect(claim(2n, HASH_A)).resolves.toBe(true);
+      expect(await anchor()).toMatchObject({ blob_serial: 0n, snapshot_serial: null });
+
+      await storeFidoMdsSnapshot(owner, snapshot());
+      const { policy_revision: _r, policy_hash: _h, ...stand } = (await anchor())!;
+      for (const [revision, hash, erwartet] of [
+        [2n, HASH_A, true], // erneuter Start desselben Prozesses
+        [2n, HASH_B, false], // geänderte Liste ohne neue Revision
+        [1n, HASH_A, false], // ältere Fassung der Anwendung
+        [3n, HASH_B, true],
+        [2n, HASH_A, false],
+      ] as const)
+        await expect(claim(revision, hash)).resolves.toBe(erwartet);
+      expect(await anchor()).toEqual({ ...stand, policy_revision: 3n, policy_hash: HASH_B });
+    });
+
+    it('weist Revisionen ausserhalb der Konfiguration und fremde Hashformate ab', async () => {
+      for (const revision of [null, 0n, -1n, 9007199254740992n])
+        await dbAbgewiesen(claim(revision, HASH_A), { sqlState: '22023', meldung: /Revision/ });
+      for (const hash of ['A'.repeat(64), 'a'.repeat(63), ''])
+        await dbAbgewiesen(claim(1n, hash), { sqlState: ['23514', '22001'] });
+      await dbAbgewiesen(claim(1n, null), { sqlState: '23502' });
+      expect(await anchor()).toBeUndefined();
+    });
+
+    it('liefert Einträge nur zu genannten Modellen und höchstens 128 je Abfrage', async () => {
+      await storeFidoMdsSnapshot(owner, snapshot());
+      const lies = (aaguids: Array<string | null> | null) =>
+        app.$queryRaw<Array<{ entry: unknown }>>`
+          SELECT entry FROM app.fido_mds_entries(7, ${aaguids}::text[])`;
+      const ohneEintrag = [{ entry: null }];
+      for (const aaguids of [null, [], [null], ['%'], [''], [AAGUID_A.slice(0, 8)]])
+        await expect(lies(aaguids)).resolves.toEqual(ohneEintrag);
+      const viele = Array.from({ length: 128 }, () => AAGUID_A);
+      await expect(lies(viele)).resolves.toEqual([{ entry: entry(AAGUID_A) }]);
+      await dbAbgewiesen(lies([...viele, AAGUID_B]), { sqlState: '22023', meldung: /128/ });
+    });
+
+    it('schreibt Serie, Prüfzeitpunkt und Einträge weiterhin nur als Eigentümer', async () => {
+      await insertAnchor(5);
+      await dbAbgewiesen(
+        app.$executeRaw`UPDATE public."fido_mds_trust_state" SET "blob_serial" = 9`,
+        { sqlState: '42501' },
+      );
+    });
   });
 
   it('weist ungültige Eingaben vor jedem Datenbankzugriff ab', async () => {

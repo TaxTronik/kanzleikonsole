@@ -1,14 +1,33 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { CASE_KINDS } from './definitions';
+import { CASE_KINDS, type CaseField } from './definitions';
 
 /** Bei jeder Änderung der erzeugten Bytes erhöhen; Ausgaben sind daran gebunden. */
 export const ASSISTANCE_GENERATOR = 'client-assistance/2';
+/** Alle bisherigen Stände; andere erzeugt die Anwendung nicht. Beim Wechsel ergänzen. */
+export const ASSISTANCE_GENERATORS = ['client-assistance/1', ASSISTANCE_GENERATOR];
 export const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 /** Word-Fassungen: Typ genau dieser Version, ohne eigene Angabe der des Dokuments. */
 export const DOCX_VERSION_WHERE = {
   OR: [{ mimeType: DOCX_MIME }, { mimeType: null, document: { mimeType: DOCX_MIME } }],
 };
+/** Jedes Feld einmal: Unter vielen Feldern stünde dieselbe lange Antwort beliebig oft auf der Seite. */
+const CaseFieldsSchema = z
+  .array(
+    z.object({
+      key: z.string(),
+      label: z.string(),
+      required: z.boolean().optional(),
+      type: z.enum(['date', 'text', 'textarea', 'money']).optional(),
+    }),
+  )
+  .max(100)
+  .refine((fields) => new Set(fields.map(({ key }) => key)).size === fields.length);
+/** Felder des Vorgangs beim Anlegen; das Portal schreibt sie, fremde Form ergibt keine. */
+export function caseFields(schemaSnapshot: unknown): CaseField[] {
+  const stored = z.object({ fields: CaseFieldsSchema }).safeParse(schemaSnapshot);
+  return stored.success ? stored.data.fields : [];
+}
 export const AssistanceSnapshotSchema = z.object({
   version: z.literal(1),
   caseId: z.uuid(),
@@ -21,14 +40,7 @@ export const AssistanceSnapshotSchema = z.object({
   schema: z.object({
     title: z.string(),
     version: z.number(),
-    fields: z.array(
-      z.object({
-        key: z.string(),
-        label: z.string(),
-        required: z.boolean().optional(),
-        type: z.enum(['date', 'text', 'textarea', 'money']).optional(),
-      }),
-    ),
+    fields: CaseFieldsSchema,
   }),
   sourceVersionId: z.uuid().nullable(),
   sourceHash: z.string().nullable(),

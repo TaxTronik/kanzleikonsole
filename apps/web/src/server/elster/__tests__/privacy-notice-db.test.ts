@@ -80,10 +80,10 @@ dbSuite('ELSTER-Kenntnisnahme gegen PostgreSQL', () => {
 
   beforeAll(async () => {
     const db = await import('@taxtronik/db');
-    owner = db.prismaOwner;
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     withTenantContext = db.withTenantContext;
     disconnect = async () => {
-      await Promise.all([db.prismaOwner.$disconnect(), db.prisma.$disconnect()]);
+      await Promise.all([owner.$disconnect(), db.prisma.$disconnect()]);
     };
     tenantId = (
       await owner.tenant.create({

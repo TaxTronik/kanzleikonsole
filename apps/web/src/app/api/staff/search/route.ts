@@ -13,10 +13,10 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { staffAuth } from '@/server/auth/staff';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
-import { clientAccessFilter, optionalClientAccessFilter } from '@/server/auth/client-access-filter';
+import { optionalClientAccessFilter, withClientAccess } from '@/server/auth/client-access-filter';
 import { checkStaffSearchLimit } from '@/server/rate-limit';
 import { visibleSearchHitsTx } from '@/server/search/staff-candidates';
-import { withTenantContext } from '@taxtronik/db';
+import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import {
   DOCUMENT_CLASSIFICATION_LABELS,
@@ -40,6 +40,23 @@ export interface SearchResult {
   title: string;
   subtitle?: string;
   href: string;
+}
+
+/** Namen zu den gezeigten Treffern aller Kategorien, einmal unter RLS geladen. */
+async function clientNamesTx(
+  tx: TxClient,
+  hits: ReadonlyArray<{ clientId: string | null }>,
+): Promise<(clientId: string | null) => string> {
+  const ids = [...new Set(hits.flatMap((hit) => hit.clientId ?? []))];
+  const clients =
+    ids.length === 0
+      ? []
+      : await tx.client.findMany({
+          where: { id: { in: ids } },
+          select: { id: true, name: true },
+        });
+  const names = new Map(clients.map((client) => [client.id, client.name]));
+  return (clientId) => (clientId === null ? 'kein Mandant' : (names.get(clientId) ?? 'Mandant'));
 }
 
 export async function GET(req: NextRequest) {
@@ -72,10 +89,9 @@ export async function GET(req: NextRequest) {
 
   const { results, limited } = await withTenantContext(ctx, async (tx) => {
     // Zugriffsmodell (vertraulich-Flag / RESTRICTED): EINMAL pro Request die
-    // Sichtbarkeitsregel lesen und als Relationsfilter an alle client-
+    // Sichtbarkeitsregel lesen und an alle client-
     // gebundenen Treffer-Queries hängen. Admin/Partner: keine Zusatz-Bedingung.
     const clientAccess = await accessibleClientsWhereFor(tx, session);
-    const viaVisibleClient = clientAccessFilter(clientAccess);
 
     // Zweistufig (P-10): Unter RLS darf PostgreSQL ILIKE nicht als
     // Indexbedingung nutzen (nicht LEAKPROOF) und läse jede Tenant-Zeile samt
@@ -107,12 +123,11 @@ export async function GET(req: NextRequest) {
       ),
       visibleSearchHitsTx(tx, 'request', q, SEARCH_LIMIT + 1, (ids, take) =>
         tx.request.findMany({
-          where: {
-            id: { in: ids },
-            ...viaVisibleClient,
-            OR: [{ title: contains }, { description: contains }],
-          },
-          select: { id: true, title: true, status: true, client: { select: { name: true } } },
+          where: withClientAccess(
+            { id: { in: ids }, OR: [{ title: contains }, { description: contains }] },
+            clientAccess,
+          ),
+          select: { id: true, title: true, status: true, clientId: true },
           take,
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         }),
@@ -130,7 +145,7 @@ export async function GET(req: NextRequest) {
             id: true,
             title: true,
             classification: true,
-            client: { select: { name: true } },
+            clientId: true,
           },
           take,
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -141,17 +156,16 @@ export async function GET(req: NextRequest) {
       modules.invoiceMode !== 'OFF'
         ? visibleSearchHitsTx(tx, 'invoice', q, SEARCH_LIMIT + 1, (ids, take) =>
             tx.invoice.findMany({
-              where: {
-                id: { in: ids },
-                ...viaVisibleClient,
-                OR: [{ number: contains }, { subject: contains }],
-              },
+              where: withClientAccess(
+                { id: { in: ids }, OR: [{ number: contains }, { subject: contains }] },
+                clientAccess,
+              ),
               select: {
                 id: true,
                 number: true,
                 subject: true,
                 status: true,
-                client: { select: { name: true } },
+                clientId: true,
               },
               take,
               orderBy: [{ issueDate: 'desc' }, { id: 'desc' }],
@@ -177,6 +191,11 @@ export async function GET(req: NextRequest) {
 
     const out: SearchResult[] = [];
     const gezeigt = <T>(treffer: readonly T[]) => treffer.slice(0, SEARCH_LIMIT);
+    const mandant = await clientNamesTx(tx, [
+      ...gezeigt(requests),
+      ...gezeigt(documents),
+      ...gezeigt(invoices),
+    ]);
     for (const c of gezeigt(clients)) {
       const idParts = [
         c.datevNo ? `DATEV ${c.datevNo}` : null,
@@ -195,7 +214,7 @@ export async function GET(req: NextRequest) {
         type: 'request',
         id: r.id,
         title: r.title,
-        subtitle: `Anforderung · ${r.client.name} · ${REQUEST_STATUS_LABELS[r.status]}`,
+        subtitle: `Anforderung · ${mandant(r.clientId)} · ${REQUEST_STATUS_LABELS[r.status]}`,
         href: `/staff/requests/${r.id}`,
       });
     }
@@ -204,7 +223,7 @@ export async function GET(req: NextRequest) {
         type: 'invoice',
         id: i.id,
         title: `${i.number} — ${i.subject}`,
-        subtitle: `Rechnung · ${i.client.name} · ${domainLabel(INVOICE_STATUS_LABELS, i.status)}`,
+        subtitle: `Rechnung · ${mandant(i.clientId)} · ${domainLabel(INVOICE_STATUS_LABELS, i.status)}`,
         href: `/staff/invoices/${i.id}`,
       });
     }
@@ -213,7 +232,7 @@ export async function GET(req: NextRequest) {
         type: 'document',
         id: d.id,
         title: d.title,
-        subtitle: `Dokument · ${d.client?.name ?? 'kein Mandant'} · ${domainLabel(DOCUMENT_CLASSIFICATION_LABELS, d.classification)}`,
+        subtitle: `Dokument · ${mandant(d.clientId)} · ${domainLabel(DOCUMENT_CLASSIFICATION_LABELS, d.classification)}`,
         // Deep-Link auf die Dokument-Detailseite statt der generischen Liste
         // (konsistent zu allen anderen Treffertypen).
         href: `/staff/documents/${d.id}`,

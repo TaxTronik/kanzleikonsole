@@ -49,6 +49,8 @@ Schadsoftware geprüft. Eine auffällige Datei wird abgewiesen und nirgends
 gespeichert. Ist der Virenscanner nicht erreichbar, wird der Upload
 ebenfalls abgewiesen (Sicherheitsprinzip: im Zweifel keine Annahme) —
 in dem Fall später erneut versuchen und ggf. die Administration informieren.
+Für Uploads aus dem Mandanten-Portal gilt
+[ein anderer Ablauf](#6-dokumente-im-mandanten-portal).
 
 **Freigabe.** Von der Kanzlei hochgeladene Dokumente sind zunächst
 **privat** (für Mandanten unsichtbar). Erst die ausdrückliche Freigabe macht
@@ -93,8 +95,12 @@ Prüfprotokoll; dasselbe gilt für den DATEV-Belegexport eines Mandanten.
 
 Der **DATEV-Belegexport** enthält die aktuelle Fassung jedes GoBD-Belegs, dessen
 Virenprüfung bestanden ist. Belege im Papierkorb fehlen darin. Ausgelassene
-Belege stehen mit Anzahl und Titel in `manifest.txt`. Der gewählte Zeitraum
-richtet sich nach dem Tag der Ablage (deutsche Zeit).
+Belege stehen mit Anzahl und Titel in `manifest.txt`. Belege, die Sie nicht sehen
+dürfen, etwa Lohnunterlagen, nennt es nur mit ihrer Anzahl. Der Zeitraum neben der
+Schaltfläche richtet sich nach dem Tag der Ablage (deutsche Zeit); ohne Angabe
+umfasst der Export alle Belege. Mehr als 40.000 Belege auf einmal, Belege mit sehr
+langen Titeln oder über 1 GB lehnt er mit einem Hinweis ab, statt welche wegzulassen.
+Dann einen kürzeren Zeitraum wählen und die Belege in mehreren Exporten abrufen.
 
 ### Dokument-Detailseite
 
@@ -111,7 +117,8 @@ zeigt die Vorschau nur den Anfang.
 Pro Dokument (Schalter in der Zeile) oder als Mehrfach-Aktion. Nur
 Dokumente, die einem Mandanten zugeordnet sind, lassen sich freigeben —
 kanzlei-interne Dateien nicht. Jede Freigabe und jeder Entzug wird im
-Prüfprotokoll festgehalten.
+Prüfprotokoll festgehalten. Enthält die Auswahl schon freigegebene Dokumente,
+bleibt deren Freigabe mit Zeit und Person unverändert.
 
 Das PDF zu einer Steuererklärung oder einem Bescheid braucht eine eigene
 Freigabe. Unter **Steuer** im Mandantenportal erscheint der PDF-Link erst, wenn
@@ -195,6 +202,8 @@ Fristen in der Prüfliste (Tax-CMS-Handbuch, „Nachweise“).
 Mandanten sehen unter **Dokumente** ausschließlich die für sie
 freigegebenen Unterlagen (Titel, Typ, Größe, Datum) und können sie ansehen
 bzw. herunterladen. Eigene Dateien laden Mandanten — sofern die Kanzlei die
-Funktion aktiviert hat — direkt hoch oder als Antwort auf eine Anforderung;
-auch diese Uploads durchlaufen den Virenscan. Eine Versionshistorie ist im
+Funktion aktiviert hat — direkt hoch oder als Antwort auf eine Anforderung.
+Bis zum Ergebnis des Virenscans steht die Datei auf „Virenprüfung läuft“,
+meist wenige Sekunden; so lange kann sie niemand öffnen oder übernehmen. Eine
+befallene Datei wird gelöscht und als abgewiesen angezeigt. Eine Versionshistorie ist im
 Portal nicht sichtbar; es zählt immer der aktuelle Stand.

@@ -1,13 +1,14 @@
 // Fachkatalog: DOC-PORTAL-SHARING-001
 //
 // Steuererklärung von der Freigabe bis zum Abruf im Portal gegen PostgreSQL als
-// Rolle taxtronik_app: echte Actions, Kanzlei- und Portalseite und die echte
+// Rolle taxtronik_app und taxtronik_portal: echte Actions, Kanzlei- und Portalseite und die echte
 // Download-Route. Ersetzt sind Sitzungen, next/cache, das Limit und das Lesen der
 // Bytes aus dem Object Store.
 //
 // Belegt: Die Freigabe der Erklärung gibt das PDF nicht mit frei. Die Kanzlei
 // erfährt das beim Freigeben, und das Portal verlinkt ein PDF genau dann, wenn
 // die Route es ausliefert (Berechnung und Bescheid).
+import { portalmodul } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
 import { Children, isValidElement, type ComponentProps, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -19,6 +20,8 @@ import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-f
 
 const m = vi.hoisted(() => ({ staff: null as unknown, portal: null as unknown }));
 
+vi.mock('@/app/api/portal/documents/[id]/download/route', (laden) => portalmodul(laden));
+vi.mock('@/app/portal/(protected)/steuer/page', (laden) => portalmodul(laden));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -27,7 +30,7 @@ vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => m.portal }));
 vi.mock('@/server/auth/client-page-access', () => ({
   requireClientPageAccess: async () => m.staff,
 }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: async () => undefined }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: async () => undefined }));
 vi.mock('@/server/rate-limit', async (original) => ({
   ...(await original<Record<string, unknown>>()),
   checkPortalReadLimit: async () => ({ ok: true, remaining: 1, retryAfter: 0 }),
@@ -70,7 +73,7 @@ dbSuite('Steuererklärung im Portal (PostgreSQL)', () => {
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
-    owner = db.prismaOwner;
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({
         data: { slug: `erklaerung-${randomUUID()}`, name: 'Erklärungsfreigabe' },
@@ -135,7 +138,7 @@ dbSuite('Steuererklärung im Portal (PostgreSQL)', () => {
           create: {
             versionNo: 1,
             storageBucket: 'gobd',
-            storageKey: `tenants/${tenantId}/${randomUUID()}.pdf`,
+            storageKey: `tenants/${tenantId}/none/${randomUUID()}.pdf`,
             sha256: Buffer.alloc(32, 1),
             sizeBytes: 8n,
             scanStatus: 'CLEAN',

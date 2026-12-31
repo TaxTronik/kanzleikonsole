@@ -1,4 +1,5 @@
 // Fachkatalog: ACCESS-CLIENT-MODE-001, PORTAL-INBOX-SUBMISSION-001, MAIL-INBOX-001
+import { imPortalprozess } from '@taxtronik/db/testing/zwei-prozesse';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { fall, formular, liefertDatei, pruefeZugriff } from './pruefe';
@@ -21,7 +22,7 @@ import {
   createPortalInboxUploadBatchTx,
 } from '@/server/inbox/portal-mutations';
 import { stageInboxAttachment } from '@/server/inbox/staging-upload';
-import { anfrage, PDF, pfad } from './bausteine';
+import { anfrage, PDF, pfad, workerPrueftUploads } from './bausteine';
 import { GEHEIM, type Kanzlei } from './kanzlei';
 import { welt } from './welt';
 
@@ -58,7 +59,8 @@ async function verlauf(
     actorId: kontakt.contactId,
     actorType: 'CLIENT_CONTACT' as const,
   };
-  const alsKontakt = <T>(tun: (tx: TxClient) => Promise<T>) => withTenantContext(context, tun);
+  const alsKontakt = <T>(tun: (tx: TxClient) => Promise<T>) =>
+    imPortalprozess(() => withTenantContext(context, tun));
   let batchId: string | undefined;
   let attachmentId = '';
   if (mitAnlage) {
@@ -66,12 +68,14 @@ async function verlauf(
       createPortalInboxUploadBatchTx(tx, kontakt, { purpose: 'NEW_THREAD' }),
     );
     batchId = batch.id;
-    ({ attachmentId } = await stageInboxAttachment({
-      actor: { context, ...kontakt },
-      batchId,
-      fileData: PDF,
-      originalName: `${GEHEIM}.pdf`,
-    }));
+    ({ attachmentId } = await imPortalprozess(() =>
+      stageInboxAttachment({
+        actor: { context, ...kontakt },
+        batchId: batch.id,
+        fileData: PDF,
+        originalName: `${GEHEIM}.pdf`,
+      }),
+    ));
   }
   const { threadId } = await alsKontakt((tx) =>
     createPortalInboxThreadTx(tx, kontakt, {
@@ -82,6 +86,7 @@ async function verlauf(
       batchId,
     }),
   );
+  await workerPrueftUploads(k);
   await k.owner.portalInboxThread.update({ where: { id: threadId }, data: daten });
   return { threadId, attachmentId };
 }
@@ -126,7 +131,7 @@ async function mailanhang(
   const { id: messageId } = await k.owner.inboundMessage.create({
     data: { mailboxId, uidValidity: '1', uid: 1, status: 'COMPLETE' },
   });
-  const storageKey = `tenants/${k.tenantId}/inbound/${randomUUID()}`;
+  const storageKey = `${k.tenantId}/inbound-staging/${randomUUID()}/${SHA256.toString('hex')}`;
   welt.objekte.set(`${getBucketForTier('NONE')}/${storageKey}`, PDF);
   const { id } = await k.owner.inboundAttachment.create({
     data: {

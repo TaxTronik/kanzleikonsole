@@ -53,6 +53,10 @@ mit `CI=true` scheitern, statt sie still zu überspringen.
 Suiten und prüft je Datei Wache, ausführenden Schritt und archiviertes
 Protokoll.
 
+Suiten für Wege des Mandantenportals melden sich als `taxtronik_portal` an wie der
+Portalprozess, nicht als `taxtronik_app` (`packages/db/src/testing/portalprozess.ts`,
+Gebrauch in `docs/development/module/zugriffsschutz.md`).
+
 Jeder Testprozess arbeitet auf einer eigenen Kopie der migrierten Datenbank
 (`packages/db/src/testing/prozess-datenbanken.ts`), auch in `packages/db`.
 Suiten verschiedener Prozesse laufen gleichzeitig und sehen einander nicht. Im
@@ -183,57 +187,10 @@ Die A11Y-Gates und ihre Grenzen sind in der
 beschrieben. Insbesondere ersetzt ein bestandener Axe-Lauf keine manuelle
 Tastatur-, Screenreader-, Reflow-, Kontrast- und Reduced-Motion-Prüfung.
 
-### Alte und neue Policies vergleichen
-
-Wird eine Policy enger, liefert eine Abfrage weniger Zeilen und meldet keinen
-Fehler. `DB_SICHTEN=vergleich` zeigt, welche Abläufe das trifft: Die DB-Suiten aller
-fünf Pakete laufen unverändert mit den alten Policies, und jede Anweisung der Rolle
-`taxtronik_app` läuft zusätzlich unter SAVEPOINT mit den neuen. Der Test erhält das
-alte Ergebnis, Unterschiede stehen im Bericht.
-
-```bash
-export DB_SICHTEN=vergleich DB_STAND_NEU=/pfad/neue-policies.sql DB_SICHTEN_BERICHT=/pfad/bericht
-pnpm --filter @taxtronik/web run test:db
-pnpm --filter @taxtronik/db sichten:auswerten /pfad/bericht [ausnahmen.json]
-```
-
-| Variable                       | Bedeutung                                                                                                                                                                                           |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DB_SICHTEN`                   | `vergleich` beobachtet; `alt` und `neu` lassen die Suiten nur mit diesem Stand laufen                                                                                                               |
-| `DB_STAND_ALT`, `DB_STAND_NEU` | Datenbank (`postgresql://…`), SQL-Datei auf der migrierten Datenbank oder Verzeichnis mit kanonischen Quellen (`packages/db/prisma/sql` eines anderen Commits); ohne Angabe die migrierte Datenbank |
-| `DB_SICHTEN_BERICHT`           | Ordner der Meldungen, je Paket ein eigener                                                                                                                                                          |
-
-Umgeschaltet wird nur per DDL in den Kopien der Testprozesse
-(`packages/db/src/testing/sichten/`). Produktcode, Migrationen und kanonische Quellen
-kennen den Schalter nicht; das prüft `scripts/tests/db-suites-ci.test.mjs`.
-
-Die Auswertung endet mit 1, solange ein Unterschied offen ist:
-
-- `SYSTEM` und die Leitung (`ADMIN`, `PARTNER`) dürfen nichts verlieren, und niemand
-  darf mehr sehen als vorher. Dafür gibt es keine Ausnahme.
-- Alles andere ist `ungeklärt`, bis `ausnahmen.json` den Fingerabdruck der Anweisung
-  mit Grund als `gewollt` oder `wortlaut` nennt (die Anwendung weist danach selbst ab,
-  nur die Meldung ändert sich). Ein Eintrag ohne Unterschied ist ebenfalls ein Fehler.
-- `Nie mit verborgenen Zeilen gelaufen` nennt Tabellen und zählt Anweisungen, bei
-  denen es für den Akteur nichts zu verbergen gab. „Kein Unterschied“ belegt dort nichts.
-
-Der Vergleich sieht nicht alles. Er beurteilt eine Anweisung nach der anderen; was die
-Anwendung mit weniger Zeilen danach anders macht, zeigt erst ein Lauf mit
-`DB_SICHTEN=neu`. Trigger, Tabellenrechte und der RLS-Schalter einer Tabelle werden
-nicht umgeschaltet, sondern im Bericht genannt. Anweisungen ohne Kanzleikontext und mit
-Sitzungssperren laufen einmal. Die Suiten in `AUSGENOMMEN` (`sichten/lauf.ts`) prüfen
-Pläne oder Policies selbst und laufen ohne Beobachter.
-
-`DB_SICHTEN=alt` nimmt neue Policies in den Testkopien zurück. Damit belegen die
-Zugriffsfälle, dass die Anwendung auch ohne sie abweist:
-
-```bash
-DB_SICHTEN=alt DB_STAND_ALT=/pfad/vorheriger-commit/packages/db/prisma/sql \
-  pnpm --filter @taxtronik/web run test:db src/__tests__/zugriffsfaelle
-```
+### Policy-Änderungen an echten Daten prüfen
 
 Ob eine Policy an echten Daten jemandem etwas wegnimmt, zeigt in der Installation
-`pnpm verify:client-access`
+`./taxtronik werkzeug client-access`, im Checkout `pnpm verify:client-access`
 ([Day-2 Operations](../operations/day-2-operations.md#zugriff-je-person-prüfen)).
 
 ## 2. Zielabdeckung und belegter Ist-Stand

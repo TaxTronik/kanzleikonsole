@@ -213,8 +213,8 @@ async function buildFixture(tx: TxClient): Promise<Fixture> {
       data: {
         documentId: created.id,
         versionNo: 1,
-        storageBucket: 'p01-test',
-        storageKey: `p01-test/${created.id}/v1`,
+        storageBucket: 'general',
+        storageKey: `tenants/${data.tenantId ?? tenantId}/none/${created.id}/v1`,
         sha256,
         sizeBytes: 1n,
         immutable: false,
@@ -364,7 +364,7 @@ async function policyExpressions(tx: TxClient) {
   `;
   const byName = new Map(rows.map((row) => [row.name, row]));
   return {
-    isolation: byName.get('document_isolation')!.qual!,
+    isolation: byName.get('document_staff_system')!.qual!,
     payroll: byName.get('document_payroll_restriction')!.qual!,
     artifactUsing: byName.get('document_mandate_artifact_scope')!.qual!,
     artifactCheck: byName.get('document_mandate_artifact_scope')!.withCheck!,

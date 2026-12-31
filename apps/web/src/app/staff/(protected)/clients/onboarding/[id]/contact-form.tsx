@@ -23,7 +23,7 @@ export function OnboardingContactForm({
 }) {
   const { state, formProps } = useActionForm(action);
   return (
-    <form id={id} autoComplete="off" className="space-y-4" {...formProps}>
+    <form id={id} className="space-y-4" {...formProps}>
       <FormErrorSummary error={state?.error} fieldErrors={state?.fieldErrors} fieldIds={fieldIds} />
       <ExistingContactConfirmation contact={state?.existingContact} />
       <FieldErrorsProvider fieldErrors={state?.fieldErrors}>{children}</FieldErrorsProvider>

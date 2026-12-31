@@ -3,7 +3,8 @@
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { withTenantContext } from '@taxtronik/db';
-import { emitN8nEvent } from '@/server/n8n/emit';
+import { documentVersionReadiness, NEUESTE_FASSUNG } from '@taxtronik/db/document-version-ready';
+import { meldePortalEreignis } from '@/server/n8n/portal-events';
 import { acceptClientResponseTx, notifyClientResponseTx } from '@/server/requests/client-response';
 import { checkPortalWriteLimit } from '@/server/rate-limit';
 import { portalAction, ActionError, type ActionResult } from '@/server/actions/portal-action';
@@ -40,7 +41,10 @@ export async function addPortalResponseAction(formData: FormData): Promise<Actio
 
       const answered = await withTenantContext(ctx, async (tx) => {
         // Sicherheits-Check: gehört der Request wirklich diesem Mandanten?
-        const req = await tx.request.findFirst({ where: { id: requestId, clientId } });
+        const req = await tx.request.findFirst({
+          where: { id: requestId, clientId },
+          select: { status: true },
+        });
         if (!req) throw new ActionError('Anforderung nicht gefunden.');
         const [managed] = await tx.$queryRaw<
           Array<{ managed: boolean }>
@@ -65,9 +69,16 @@ export async function addPortalResponseAction(formData: FormData): Promise<Actio
               deletedAt: null,
               sharedWithClientAt: { not: null },
             },
-            select: { id: true },
+            select: { versions: NEUESTE_FASSUNG },
           });
           if (!doc) throw new ActionError('Dokument nicht gefunden.');
+          // Läuft die Prüfung noch, geht die Antwort ab; den Stand zeigt die Seite.
+          const [fassung] = doc.versions;
+          if (fassung && documentVersionReadiness(fassung) === 'scan_rejected') {
+            throw new ActionError(
+              'Die Datei hat die Virenprüfung nicht bestanden. Bitte hängen Sie eine andere an.',
+            );
+          }
         }
 
         // Statuswechsel vor dem Response-Insert. Schließt die Race zum parallelen
@@ -87,6 +98,7 @@ export async function addPortalResponseAction(formData: FormData): Promise<Actio
             message,
             documentId: documentId || null,
           },
+          select: { id: true },
         });
 
         await notifyClientResponseTx(tx, {
@@ -107,11 +119,7 @@ export async function addPortalResponseAction(formData: FormData): Promise<Actio
       });
 
       if (answered) {
-        await emitN8nEvent(
-          'request.responded',
-          { tenantId, requestId, by: 'CLIENT_CONTACT' },
-          { tenantId },
-        );
+        await meldePortalEreignis(ctx, { art: 'anforderung-beantwortet', requestId });
       }
       revalidatePath(`/portal/requests/${requestId}`);
     },

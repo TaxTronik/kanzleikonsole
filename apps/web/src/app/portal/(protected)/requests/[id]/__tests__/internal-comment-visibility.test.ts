@@ -28,11 +28,11 @@ vi.mock('@/server/auth/portal', () => ({
     },
   })),
 }));
-vi.mock('@/server/auth/portal-profiles', () => ({ findPortalProfilesForContact: vi.fn() }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: vi.fn(async (_ctx: unknown, fn: (tx: unknown) => unknown) =>
     fn({
       request: { findFirst: h.findFirst },
+      requestResponse: { findMany: async () => [] },
       $queryRaw: h.queryRaw,
       // Jeder Zugriff auf das Kommentarmodell aus der Portalseite fällt auf.
       get requestInternalComment() {
@@ -71,7 +71,6 @@ beforeEach(() => {
     status: 'OPEN',
     dueAt: null,
     createdAt: new Date('2026-10-06T08:00:00.000Z'),
-    responses: [],
     formSubmission: null,
     internalComments: [
       { id: 'comment-1', authorName: 'Erika Muster', body: 'Nur intern', createdAt: new Date() },
@@ -86,7 +85,7 @@ describe('Anforderungsdetail (Portal)', () => {
     );
     expect(screen.getByRole('heading', { level: 1, name: 'Belege Q3' })).toBeTruthy();
     const [args] = h.findFirst.mock.calls[0]!;
-    expect(Object.keys(args.include)).not.toContain('internalComments');
+    expect(Object.keys(args.select)).not.toContain('internalComments');
     expect(args.where).toEqual({ id: REQUEST_ID, clientId: 'client-1' });
     expect(document.body.textContent).not.toMatch(/Kanzlei-intern|Nur intern|Erika Muster/);
     expect(screen.queryByRole('form', { name: 'Interner Kommentar' })).toBeNull();

@@ -85,8 +85,6 @@ export async function rolloutCampaignTx(
   // P-19: Fortschritt der noch leeren Antworten (für alle Einträge gleich) wird
   // gleich mitgespeichert; die Übersicht berechnet ihn nicht mehr im Render.
   const progress = answerProgressColumns({ schemaSnapshot: campaign.schemaSnapshot }, {});
-  // form_submission.request_id hat keinen Fremdschlüssel; die vorab vergebene
-  // Request-ID ersetzt das frühere Insert-dann-Update je Mandant.
   await tx.formSubmission.createMany({
     data: rows.map((row) => ({
       id: row.submissionId,
@@ -96,7 +94,6 @@ export async function rolloutCampaignTx(
       schemaSnapshot: campaign.schemaSnapshot as Prisma.InputJsonValue,
       name: title,
       createdByStaff: g.staffId,
-      requestId: row.requestId,
       ...progress,
     })),
   });
@@ -113,6 +110,12 @@ export async function rolloutCampaignTx(
       createdByStaff: g.staffId,
     })),
   });
+  // Formular und Anforderung nennen einander; der zweite Verweis folgt für alle zusammen.
+  await tx.$executeRaw`
+    UPDATE form_submission formular SET request_id = anforderung.id
+      FROM request anforderung
+     WHERE anforderung.form_submission_id = formular.id
+       AND anforderung.id = ANY(${rows.map((row) => row.requestId)}::uuid[])`;
   await tx.yearEndCampaignEntry.createMany({
     data: rows.map((row) => ({
       tenantId: g.tenantId,

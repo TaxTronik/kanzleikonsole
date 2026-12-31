@@ -91,7 +91,9 @@ LABEL org.opencontainers.image.title="taxtronik-worker" \
 # postgresql18-client: pg_restore für den monatlichen Restore-Drill
 # (jobs/backup-drill.ts). Client-Major MUSS >= Server-Major (18) sein —
 # ein älterer pg_restore kann 18er-Dumps nicht lesen.
-RUN apk add --no-cache openssl postgresql18-client tzdata 'zlib>=1.4-r0' && \
+# busybox (samt busybox-binsh und ssl_client): Alpine behebt CVE-2026-140044, CVE-2026-38754 und
+# CVE-2026-124747 erst mit r35, das gepinnte Basis-Image bringt r31 mit.
+RUN apk add --no-cache openssl postgresql18-client tzdata 'zlib>=1.4-r0' 'busybox>=1.37.0-r35' && \
     rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* && \
     rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
       /usr/local/bin/yarn /usr/local/bin/yarnpkg
@@ -133,12 +135,14 @@ RUN set -eux; \
     test -r /app/packages/db/scripts/migrate-deploy.mjs && \
     test -r /app/packages/db/scripts/check-migration-line-endings.mjs && \
     test -r /app/packages/db/scripts/inspect-migration-recovery.mjs && \
+    test -r /app/packages/db/scripts/open-migration.mjs && \
     test -r /app/packages/db/scripts/verify-migration-ledger.mjs && \
     test -r /app/packages/db/prisma/migrations/20260801003400_gwg_fail_closed_and_destruction/migration.sql && \
     test ! -w /app/packages/db/scripts/migrate-deploy.sh && \
     test ! -w /app/packages/db/scripts/migrate-deploy.mjs && \
     test ! -w /app/packages/db/scripts/check-migration-line-endings.mjs && \
     test ! -w /app/packages/db/scripts/inspect-migration-recovery.mjs && \
+    test ! -w /app/packages/db/scripts/open-migration.mjs && \
     test ! -w /app/packages/db/scripts/verify-migration-ledger.mjs && \
     test ! -w /app/packages/db/prisma/migrations/20260801003400_gwg_fail_closed_and_destruction/migration.sql && \
     sh -n /app/packages/db/scripts/migrate-deploy.sh && \

@@ -85,6 +85,18 @@ describe('Mandanten-Dokumentblock — Seitennavigation', () => {
     expect(html).toContain('Weiter →');
   });
 
+  // DOC-VERSION-IMMUTABILITY-001: Der Export lehnt sehr viele Belege ab und verweist auf den Zeitraum.
+  it('bietet zum DATEV-Belegexport den Zeitraum an, den die Ablehnung nennt', async () => {
+    expect(await render()).not.toContain('datev-belege-export');
+    h.loadPage.mockResolvedValue(pageData({ hasDatevDocuments: true }));
+    const [formular] = /<form [^>]*>.*?<\/form>/s.exec(await render())!;
+    expect(formular).toMatch(
+      /^<form [^>]*action="\/api\/staff\/clients\/client-1\/datev-belege-export"/,
+    );
+    expect(formular).toMatch(/^<form [^>]*target="_blank"/);
+    expect(formular).toMatch(/type="date" name="from".*type="date" name="to"/s);
+  });
+
   it('deaktiviert die Navigation an den Rändern und blendet sie bei einer Seite aus', async () => {
     h.loadPage.mockResolvedValue(pageData({ page: 1, from: 1, to: 50 }));
     const first = await render({ page: 1 });

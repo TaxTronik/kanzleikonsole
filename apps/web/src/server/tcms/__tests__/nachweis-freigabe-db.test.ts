@@ -1,7 +1,7 @@
 // =============================================================================
 // Freigabe bestätigter Verknüpfungen, wenn die Antwort auf das Entfernen bzw.
 // Verwerfen verloren ging (Vollprüfung 2026-12-21, M73) – gegen echtes
-// PostgreSQL über die App-Rolle (RLS, Trigger). Die Attrappe des Tax-CMS führt
+// PostgreSQL über die App- und Portalrolle (RLS, Trigger). Die Attrappe des Tax-CMS führt
 // die Nachweise wie der Dienst: Entfernte bleiben mit `entfernt: true` lesbar,
 // ein zweites Entfernen ist 404.
 //
@@ -12,17 +12,20 @@
 //   - Ohne Bestätigung des Dienstes (Lesefehler, Nachweis weiter aktiv, fremde
 //     Durchführung) bleibt sie bestehen;
 //   - Anlagen eines verworfenen Ereignisses werden beim Öffnen der Ereignisse
-//     frei, alle anderen nicht.
+//     frei, alle anderen nicht;
+//   - Verliert die Person den Mandanten, während der Dienst antwortet, steht das
+//     Ergebnis trotzdem an der Verknüpfung.
 //
 //   DB_TESTS=1 (db_suite_env) pnpm exec vitest run --config vitest.db.config.ts \
 //     src/server/tcms/__tests__/nachweis-freigabe-db.test.ts
-// Fachkatalog: TCMS-NACHWEIS-001
+// Fachkatalog: TCMS-NACHWEIS-001, ACCESS-CLIENT-MODE-001
 // =============================================================================
+import { imPortalprozess } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
 import { TcmsNichtGefunden, TcmsNichtVerfuegbar } from '@taxtronik/tcms-client';
 import type { PrismaClient, TxClient } from '@taxtronik/db';
 import { erwarteDbFehler } from '@taxtronik/db/testing/db-fehler';
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
@@ -77,8 +80,12 @@ import {
   offeneNachweiseAbgleichen,
   verworfeneEreignisseFreigeben,
 } from '../durchfuehrung/abgleich';
-import { nachweisEntfernenUndFreigeben } from '../durchfuehrung/nachweis-aktion';
 import {
+  nachweisAnhaengenUndBinden,
+  nachweisEntfernenUndFreigeben,
+} from '../durchfuehrung/nachweis-binden';
+import {
+  meldungsAnlagenFreigeben,
   meldungsAnlageVerknuepfenTx,
   nachweisVerknuepfenTx,
   nachweisVerknuepfungBestaetigen,
@@ -162,6 +169,25 @@ dbSuite('Freigabe nach verlorener Antwort (M73)', () => {
     return { ...eintrag, ref: verknuepfungId };
   }
 
+  /** Dokument als Anlage eines gemeldeten Ereignisses. */
+  async function anlage(ereignisId: string) {
+    const dokumentId = await dokument();
+    const ref = await imTenant((tx) =>
+      meldungsAnlageVerknuepfenTx(
+        tx,
+        { tenantId, mandantId: mandant, kontaktId: randomUUID() },
+        dokumentId,
+      ),
+    );
+    await imTenant((tx) =>
+      tx.tcmsDocumentReference.update({
+        where: { id: ref },
+        data: { tcmsEventId: ereignisId },
+      }),
+    );
+    return { dokumentId, ref };
+  }
+
   /** Aktive Nachweise einer Durchführung, wie der Dienst sie ausliefert. */
   const detail = (id = durchf) => ({
     id,
@@ -225,7 +251,8 @@ dbSuite('Freigabe nach verlorener Antwort (M73)', () => {
   });
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({
         data: { slug: `tcms-freigabe-${randomUUID()}`, name: 'TCMS Freigabe' },
@@ -309,7 +336,9 @@ dbSuite('Freigabe nach verlorener Antwort (M73)', () => {
     const n = await nachweis();
     const { ENDPUNKTE } = await import('@taxtronik/tcms-contract');
     const entfernen = (d: never) =>
-      nachweisEntfernenUndFreigeben(d, portalCtx(), ziel(n), ENDPUNKTE.portalAnlageEntfernen);
+      imPortalprozess(() =>
+        nachweisEntfernenUndFreigeben(d, portalCtx(), ziel(n), ENDPUNKTE.portalAnlageEntfernen),
+      );
     await expect(entfernen(dienst({ verloren: true }))).rejects.toBeInstanceOf(TcmsNichtVerfuegbar);
     const zweites = dienst() as { rufe: ReturnType<typeof vi.fn> };
     await entfernen(zweites as never);
@@ -369,23 +398,6 @@ dbSuite('Freigabe nach verlorener Antwort (M73)', () => {
   });
 
   it('verworfenes Ereignis, Antwort verloren: Anlagen beim Öffnen der Ereignisse frei', async () => {
-    const anlage = async (ereignisId: string) => {
-      const dokumentId = await dokument();
-      const ref = await imTenant((tx) =>
-        meldungsAnlageVerknuepfenTx(
-          tx,
-          { tenantId, mandantId: mandant, kontaktId: randomUUID() },
-          dokumentId,
-        ),
-      );
-      await imTenant((tx) =>
-        tx.tcmsDocumentReference.update({
-          where: { id: ref },
-          data: { tcmsEventId: ereignisId },
-        }),
-      );
-      return { dokumentId, ref };
-    };
     const verworfen = await anlage('cmvfverworfen00000001');
     const offen = await anlage('cmvfoffen000000000001');
     await expect(
@@ -396,5 +408,101 @@ dbSuite('Freigabe nach verlorener Antwort (M73)', () => {
     ).resolves.toBe(1);
     await erwarteFrei(verworfen, 'DISCARDED');
     await erwarteGesperrt(offen);
+  });
+
+  describe('Person verliert den Mandanten, während der Dienst antwortet', () => {
+    let person = '';
+    const ihrKontext = () => ({ tenantId, actorId: person, actorType: 'STAFF' as const });
+    const vertraulich = (wert: boolean) =>
+      owner.client.update({ where: { id: mandant }, data: { vertraulich: wert } });
+    /** Der Dienst antwortet erst, nachdem der Zugriff entzogen ist. */
+    const nachEntzug = (antwort: () => unknown) =>
+      ({
+        rufe: async () => {
+          await vertraulich(true);
+          return antwort();
+        },
+      }) as never;
+    const verknuepft = async () => {
+      const dokumentId = await dokument();
+      const v = await imTenant((tx) =>
+        nachweisVerknuepfenTx(
+          tx,
+          { tenantId, mandantId: mandant, staffId: person },
+          dokumentId,
+          durchf,
+        ),
+      );
+      return { dokumentId, ref: v.verknuepfungId, ...v };
+    };
+
+    beforeAll(async () => {
+      person = (
+        await owner.staffUser.create({
+          data: {
+            tenantId,
+            email: `entzogen-${randomUUID()}@example.test`,
+            fullName: 'Max Muster',
+            passwordHash: 'synthetic',
+            roles: { create: [{ role: 'EMPLOYEE' }] },
+          },
+        })
+      ).id;
+    });
+    afterEach(() => vertraulich(false));
+
+    it('Anhängen angenommen: Die Nachweis-ID steht an der Verknüpfung', async () => {
+      const v = await verknuepft();
+      await nachweisAnhaengenUndBinden(
+        nachEntzug(() => ({ daten: { nachweis: { id: 'nwangenommen01' } } })),
+        ihrKontext(),
+        durchf,
+        v,
+      );
+      expect(await zeile(v.ref)).toMatchObject({
+        tcmsEvidenceId: 'nwangenommen01',
+        releasedAt: null,
+      });
+    });
+
+    it('Anhängen abgelehnt: Das Dokument ist wieder frei', async () => {
+      const v = await verknuepft();
+      await expect(
+        nachweisAnhaengenUndBinden(
+          nachEntzug(() => {
+            throw new TcmsNichtGefunden({ status: 404 });
+          }),
+          ihrKontext(),
+          durchf,
+          v,
+        ),
+      ).rejects.toBeInstanceOf(TcmsNichtGefunden);
+      await erwarteFrei(v, 'NOT_ATTACHED', person);
+    });
+
+    it('Nachweis entfernt: Das Dokument ist wieder frei', async () => {
+      const n = await nachweis();
+      await nachweisEntfernenUndFreigeben(
+        nachEntzug(() => ({ daten: { entfernt: true } })),
+        ihrKontext(),
+        ziel(n),
+      );
+      await erwarteFrei(n, 'REMOVED', person);
+    });
+
+    it('Ereignis verworfen: Seine Anlagen sind wieder frei, andere nicht', async () => {
+      const verworfen = await anlage('cmvfentzogen000000001');
+      const offen = await anlage('cmvfentzogen000000002');
+      await vertraulich(true);
+      await expect(
+        meldungsAnlagenFreigeben(
+          ihrKontext(),
+          { mandantId: mandant, ereignisId: 'cmvfentzogen000000001' },
+          'DISCARDED',
+        ),
+      ).resolves.toBe(1);
+      await erwarteFrei(verworfen, 'DISCARDED', person);
+      await erwarteGesperrt(offen);
+    });
   });
 });

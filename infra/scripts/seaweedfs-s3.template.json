@@ -1,4 +1,14 @@
 {
+  "policies": [
+    {
+      "name": "web",
+      "content": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:ListBucket\", \"s3:ListBucketVersions\"], \"Resource\": [\"arn:aws:s3:::gobd\", \"arn:aws:s3:::gwg\", \"arn:aws:s3:::general\", \"arn:aws:s3:::staff-private\"]}, {\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:GetObjectVersion\", \"s3:PutObject\"], \"Resource\": [\"arn:aws:s3:::gobd/*\", \"arn:aws:s3:::gwg/*\", \"arn:aws:s3:::general/*\", \"arn:aws:s3:::staff-private/*\"]}, {\"Effect\": \"Allow\", \"Action\": [\"s3:GetObjectRetention\", \"s3:PutObjectRetention\"], \"Resource\": [\"arn:aws:s3:::gobd/*\", \"arn:aws:s3:::gwg/*\"]}, {\"Effect\": \"Allow\", \"Action\": [\"s3:DeleteObject\", \"s3:DeleteObjectVersion\"], \"Resource\": [\"arn:aws:s3:::gwg/*\", \"arn:aws:s3:::general/*\", \"arn:aws:s3:::staff-private/*\"]}, {\"Effect\": \"Allow\", \"Action\": [\"s3:BypassGovernanceRetention\"], \"Resource\": [\"arn:aws:s3:::gwg/*\"]}]}"
+    },
+    {
+      "name": "portal",
+      "content": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Action\": [\"s3:GetObject\", \"s3:GetObjectVersion\"], \"Resource\": [\"arn:aws:s3:::general/tenants/*\", \"arn:aws:s3:::gobd/tenants/*/gobd/*\", \"arn:aws:s3:::gwg/tenants/*/gwg/*\"]}, {\"Effect\": \"Allow\", \"Action\": [\"s3:PutObject\"], \"Resource\": [\"arn:aws:s3:::eingang/tenants/*\"]}, {\"Effect\": \"Deny\", \"Action\": [\"s3:PutObject\"], \"Resource\": [\"arn:aws:s3:::eingang/*/.*\", \"arn:aws:s3:::eingang/*.versions/*\"]}, {\"Effect\": \"Deny\", \"Action\": [\"s3:CreateMultipartUpload\"], \"Resource\": [\"arn:aws:s3:::eingang/*\"]}]}"
+    }
+  ],
   "identities": [
     {
       "name": "init",
@@ -18,25 +28,19 @@
           "secretKey": "__S3_SECRET_KEY_WEB__"
         }
       ],
-      "actions": [
-        "Read:gobd",
-        "Write:gobd",
-        "List:gobd",
-        "Read:gwg",
-        "Write:gwg",
-        "List:gwg",
-        "Read:general",
-        "Write:general",
-        "List:general",
-        "Read:staff-private",
-        "Write:staff-private",
-        "List:staff-private",
-        "GetObjectRetention:gobd",
-        "PutObjectRetention:gobd",
-        "GetObjectRetention:gwg",
-        "PutObjectRetention:gwg",
-        "BypassGovernanceRetention:gwg"
-      ]
+      "actions": [],
+      "policyNames": ["web"]
+    },
+    {
+      "name": "portal",
+      "credentials": [
+        {
+          "accessKey": "__S3_ACCESS_KEY__-portal",
+          "secretKey": "__S3_SECRET_KEY_PORTAL__"
+        }
+      ],
+      "actions": [],
+      "policyNames": ["portal"]
     },
     {
       "name": "worker",
@@ -59,13 +63,17 @@
         "Read:staff-private",
         "Write:staff-private",
         "List:staff-private",
+        "Read:eingang",
+        "Write:eingang",
+        "List:eingang",
         "Read:backups",
         "Write:backups",
         "List:backups",
         "GetObjectRetention:gobd",
         "PutObjectRetention:gobd",
         "GetObjectRetention:gwg",
-        "PutObjectRetention:gwg"
+        "PutObjectRetention:gwg",
+        "BypassGovernanceRetention:gwg"
       ]
     },
     {
@@ -89,6 +97,9 @@
         "Read:staff-private",
         "Write:staff-private",
         "List:staff-private",
+        "Read:eingang",
+        "Write:eingang",
+        "List:eingang",
         "Read:backups",
         "Write:backups",
         "List:backups",

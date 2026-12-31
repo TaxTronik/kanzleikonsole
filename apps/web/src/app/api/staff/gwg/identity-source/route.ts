@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { withTenantContext } from '@taxtronik/db';
+import { mitDateiCsp } from '@/lib/datei-csp';
 import { staffAuth } from '@/server/auth/staff';
 import { canAccessClientTx } from '@/server/auth/rbac';
 import { evidenceService } from '@/server/container';
@@ -15,6 +16,10 @@ const Query = z.object({
   documentId: z.string().uuid(),
 });
 export async function GET(request: NextRequest) {
+  return mitDateiCsp(await ausweisquelle(request));
+}
+
+async function ausweisquelle(request: NextRequest): Promise<Response> {
   const session = await staffAuth();
   if (!session?.user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   const query = Query.safeParse(Object.fromEntries(request.nextUrl.searchParams));

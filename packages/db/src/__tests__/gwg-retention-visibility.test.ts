@@ -135,8 +135,8 @@ async function fixture(tx: TxClient) {
       data: {
         documentId: created.id,
         versionNo: 1,
-        storageBucket: 'w15-test',
-        storageKey: `w15-test/${created.id}/v1`,
+        storageBucket: 'general',
+        storageKey: `tenants/${tenantId}/none/${created.id}/v1`,
         sha256,
         sizeBytes: 1n,
         immutable: false,

@@ -23,7 +23,7 @@ vi.mock('@/server/auth/client-page-access', () => ({
   requireClientPageAccess: async () => ({ user: { tenantId: 'kanzlei', staffId: PERSON } }),
 }));
 vi.mock('@/server/auth/rbac', () => ({ assertClientAccessTx: vi.fn() }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: async () => ({}) }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: async () => ({}) }));
 vi.mock('@/server/gwg/screening-gate', () => ({ latestScreeningContextTx: async () => null }));
 vi.mock('../actions', () => ({
   recordPepResearchAction: vi.fn(),

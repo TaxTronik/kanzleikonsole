@@ -7,7 +7,13 @@ import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { GetObjectCommand, ListBucketsCommand, S3Client } from '@aws-sdk/client-s3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ignoreReceiverPauses, S3_BACKUP_TIMEOUTS, S3_TIMEOUTS } from '../s3-timeouts';
+import { S3RequestHandler } from '../client';
+import {
+  ignoreReceiverPauses,
+  S3_BACKUP_TIMEOUTS,
+  S3_HINTERGRUND_TIMEOUTS,
+  S3_TIMEOUTS,
+} from '../s3-timeouts';
 
 const ROOT = join(import.meta.dirname, '../../../..');
 /** Begrenzt nur den Fehlerfall. */
@@ -61,6 +67,41 @@ describe('Zeitlimits der S3-Verbindungen', () => {
       (error: Error) => error.name,
     );
     expect(ergebnis).toBe('TimeoutError');
+  });
+
+  // Je Anfrage drei Versuche, je Upload zwei Anfragen: Ein Object Store, der stand, hielt den
+  // Upload 198 Sekunden auf und mit ihm seinen Platz am Reverse Proxy.
+  it('fragt nach einem abgelaufenen Zeitlimit kurz nicht mehr und danach wieder', async () => {
+    let antwortet = false;
+    const angefragt = vi.fn((socket: Socket) => {
+      if (antwortet) socket.end('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n');
+    });
+    const { config } = await s3Gegen(angefragt, { socketTimeout: 200 });
+    const s3 = new S3Client({
+      ...{ endpoint: config.endpoint!, region: config.region, credentials: config.credentials },
+      forcePathStyle: true,
+      requestHandler: new S3RequestHandler({ ...S3_TIMEOUTS, socketTimeout: 200 }),
+    });
+    const frage = () => s3.send(new GetObjectCommand({ Bucket: 'gobd', Key: 'dokument' }));
+
+    await expect(frage()).rejects.toMatchObject({ name: 'TimeoutError' });
+    await expect(frage()).rejects.toMatchObject({ name: 'TimeoutError' });
+    expect(angefragt).toHaveBeenCalledTimes(1);
+
+    // Nach der Pause sieht nur eine Anfrage nach, sonst hingen alle wieder zugleich.
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5_001);
+    await Promise.all(
+      [frage(), frage(), frage()].map((antwort) =>
+        expect(antwort).rejects.toMatchObject({ name: 'TimeoutError' }),
+      ),
+    );
+    expect(angefragt).toHaveBeenCalledTimes(2);
+
+    antwortet = true;
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5_001);
+    await expect(frage()).resolves.toBeDefined();
+    await expect(Promise.all([frage(), frage()])).resolves.toHaveLength(2);
+    vi.restoreAllMocks();
   });
 
   it('bricht auch eine Übertragung ab, die mittendrin stehen bleibt', async () => {
@@ -176,13 +217,13 @@ describe('Zeitlimits der S3-Verbindungen', () => {
         const quelle = readFileSync(join(ROOT, ordner, datei), 'utf8');
         for (const [aufruf] of quelle.matchAll(/new S3Client\(\{[\s\S]*?\n\s*\}\);/g)) {
           gefunden += 1;
-          if (!/requestHandler: .*(TIMEOUTS|socketTimeout)/.test(aufruf)) ohne.push(datei);
+          if (!/requestHandler:[\s\S]*?(TIMEOUTS|socketTimeout)/.test(aufruf)) ohne.push(datei);
         }
       }
     }
     expect(gefunden).toBeGreaterThanOrEqual(8);
     expect(ohne).toEqual([]);
-    for (const limits of [S3_TIMEOUTS, S3_BACKUP_TIMEOUTS])
+    for (const limits of [S3_TIMEOUTS, S3_HINTERGRUND_TIMEOUTS, S3_BACKUP_TIMEOUTS])
       expect(Object.values(limits).every((limit) => limit > 0)).toBe(true);
   });
 });

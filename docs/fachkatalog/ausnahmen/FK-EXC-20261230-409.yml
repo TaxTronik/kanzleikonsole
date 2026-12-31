@@ -1,0 +1,36 @@
+id: FK-EXC-20261230-409
+date: '2026-12-30'
+paths:
+  - packages/storage/src/ausfall.ts
+  - packages/storage/src/client.ts
+  - packages/storage/src/s3-timeouts.ts
+  - packages/storage/src/__tests__/lazy-config.test.ts
+  - packages/storage/src/__tests__/s3-timeouts.test.ts
+  - packages/storage/src/service.ts
+  - apps/web/src/lib/csv-text.ts
+  - apps/web/src/app/gwg-onboarding/actions.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/angriff-upload-argument.test.ts
+rule_ids:
+  - DOC-OBJECT-LOCK-001
+  - DOC-VERSION-IMMUTABILITY-001
+  - DOC-UPLOAD-JOURNAL-001
+  - BWA-IMPORT-MAPPING-001
+  - GWG-SELF-ONBOARDING-001
+reason: >-
+  Nur technische Grenzen ändern sich. Antwortet der Object Store in den
+  Webprozessen fünf statt dreißig Sekunden lang nicht oder steht der
+  Virenscanner, scheitern Uploads früher und danach fünf Sekunden lang
+  sofort; ungeprüft angenommen wird weiterhin nichts. Worker und
+  Werkzeuge warten auf den Object Store weiter dreißig Sekunden.
+  Ablageort, Objektversion, Aufbewahrungssperre und Speicherabsicht
+  bleiben unverändert. Der CSV-Import nimmt höchstens 1 Mio. statt
+  2 Mio. Zeichen an, die Zuordnung der Konten ist dieselbe. Der
+  Ausweis-Upload der Selbstauskunft übernimmt aus seinem Argument nur
+  noch Token, Art und Name, dieselben drei Angaben wie bisher.
+  Keine fachliche Freigabe.
+tests:
+  - packages/storage/src/__tests__/s3-timeouts.test.ts
+  - packages/storage/src/__tests__/lazy-config.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/bwa/__tests__/import-form.test.tsx
+  - apps/web/src/app/gwg-onboarding/__tests__/angriff-upload-argument.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

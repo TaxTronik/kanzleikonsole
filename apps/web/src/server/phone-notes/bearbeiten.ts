@@ -34,8 +34,12 @@ type Telefonnotiz = Prisma.PhoneNoteGetPayload<{ select: typeof SELECT }>;
 export const TELEFONNOTIZ: Datensatzart<Telefonnotiz> = {
   modul: 'phoneNotes',
   unbekannt: 'Telefonnotiz nicht gefunden.',
-  laden: (tx, { tenantId }, id) =>
-    tx.phoneNote.findUnique({ where: { id, tenantId }, select: SELECT }),
+  // Gesperrt: Ein gleichzeitiger zweiter Aufruf sieht den Stand des ersten.
+  laden: async (tx, { tenantId }, id) => {
+    await tx.$queryRaw`SELECT id FROM phone_note
+      WHERE id = ${id}::uuid AND tenant_id = ${tenantId}::uuid FOR NO KEY UPDATE`;
+    return tx.phoneNote.findUnique({ where: { id, tenantId }, select: SELECT });
+  },
   // Ohne Mandant liest und bearbeitet sie das ganze Team.
   mandant: ({ clientId }) => clientId ?? OHNE_MANDANT,
   // Das Dashboard zeigt und zählt offene Telefonnotizen.
@@ -156,8 +160,9 @@ export async function markiereGelesenTx(
 
 export async function erledigeNotizTx(
   tx: TxClient,
-  { g, id }: Vorgang<Telefonnotiz>,
+  { g, id, satz }: Vorgang<Telefonnotiz>,
 ): Promise<Aenderung> {
+  if (satz.doneAt) return { protokoll: { ohne: 'War schon erledigt.' } };
   const now = new Date();
   await tx.phoneNote.update({
     where: { id },
@@ -175,8 +180,9 @@ export async function erledigeNotizTx(
 
 export async function oeffneNotizWiederTx(
   tx: TxClient,
-  { g, id }: Vorgang<Telefonnotiz>,
+  { g, id, satz }: Vorgang<Telefonnotiz>,
 ): Promise<Aenderung> {
+  if (!satz.doneAt) return { protokoll: { ohne: 'War noch offen.' } };
   await tx.phoneNote.update({ where: { id }, data: { doneAt: null, doneByStaff: null } });
   return {
     protokoll: await audit(tx, g, {
@@ -196,13 +202,10 @@ export async function leiteWeiterTx(
   if (satz.doneAt) throw new ActionError('Erledigte Zettel können nicht übertragen werden.');
   if (forwardToStaff === toStaffId) return { protokoll: { ohne: 'Liegt schon bei der Person.' } };
   await pruefeEmpfaengerTx(tx, g.tenantId, toStaffId, clientId);
-  const { count } = await tx.phoneNote.updateMany({
-    where: { id, doneAt: null, forwardToStaff },
+  await tx.phoneNote.update({
+    where: { id },
     data: { forwardToStaff: toStaffId, readAt: null },
   });
-  if (count === 0) {
-    throw new ActionError('Telefonzettel wurde parallel geändert. Bitte Seite neu laden.');
-  }
   await loeseHinweiseTx(tx, g.tenantId, id);
   await meldeWeiterleitungTx(
     tx,
@@ -223,7 +226,10 @@ export async function leiteWeiterTx(
   };
 }
 
-/** Legt eine verknüpfte Wiedervorlage an; die Notiz bleibt offen. */
+/**
+ * Legt eine verknüpfte Wiedervorlage an; die Notiz bleibt offen. Mehrere je Notiz
+ * sind erlaubt, dieselbe (Frist und Person) erst wieder nach dem Erledigen.
+ */
 export async function uebernimmAlsWiedervorlageTx(
   tx: TxClient,
   { g, id, satz }: Vorgang<Telefonnotiz>,
@@ -232,6 +238,7 @@ export async function uebernimmAlsWiedervorlageTx(
   const { tenantId, staffId } = g;
   const { clientId, callerName, callerPhone } = satz;
   const { dueDate } = data;
+  const faellig = new Date(dueDate);
   await assertModuleEnabledTx(tx, tenantId, 'reminders');
   if (!clientId) {
     throw new ActionError('Telefonzettel ohne Mandantenbezug — Wiedervorlage nicht möglich.');
@@ -239,6 +246,16 @@ export async function uebernimmAlsWiedervorlageTx(
   if (satz.doneAt) throw new ActionError('Bereits erledigt.');
   const zustaendig = data.assigneeStaffId ?? satz.forwardToStaff ?? staffId;
   await pruefeEmpfaengerTx(tx, tenantId, zustaendig, clientId);
+  const dieselbe = await tx.clientReminder.findFirst({
+    where: {
+      phoneNoteId: id,
+      dueDate: faellig,
+      doneAt: null,
+      assignees: { some: { staffId: zustaendig } },
+    },
+    select: { id: true },
+  });
+  if (dieselbe) return { protokoll: { ohne: 'Schon als Wiedervorlage übernommen.' } };
 
   const reminder = await createReminderTx(
     tx,
@@ -246,7 +263,7 @@ export async function uebernimmAlsWiedervorlageTx(
       tenantId,
       clientId,
       phoneNoteId: id,
-      dueDate: new Date(dueDate),
+      dueDate: faellig,
       subject: `${callerName}: ${satz.subject}`,
       notes: `Telefonnotiz vom ${fmtDateShort(satz.createdAt)}${callerPhone ? ' (Tel ' + callerPhone + ')' : ''}\n\n${satz.body}`,
       priority: 'NORMAL',

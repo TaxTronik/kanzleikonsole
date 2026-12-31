@@ -7,7 +7,7 @@ import { ClipboardList, Plus, FileText } from 'lucide-react';
 import { clientAccessFilter } from '@/server/auth/client-access-filter';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { requireStaffPage } from '@/server/auth/staff-page';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { countsBy, idsOf } from '@/server/db/counts-by';
 import { CreateFormForm } from './create-form';
@@ -15,7 +15,7 @@ import { FormRowActions } from './row-forms';
 
 export default async function FormsListPage() {
   const session = await requireStaffPage();
-  await requireModulePage('staff', 'forms');
+  await requireStaffModulePage('forms');
   const { tenantId, staffId } = session.user;
 
   const { templates, fieldCount, submissionCount } = await withTenantContext(

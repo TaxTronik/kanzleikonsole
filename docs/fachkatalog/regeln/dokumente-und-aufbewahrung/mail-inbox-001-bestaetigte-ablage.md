@@ -48,6 +48,8 @@ code_refs:
   - packages/db/prisma/migrations/20260831150000_smart_mailbox/migration.sql
   - packages/db/prisma/migrations/20260831290000_mailbox_receipt_delete_guard/migration.sql
   - packages/db/prisma/migrations/20261222108000_inbound_message_body_truncated/migration.sql
+  - packages/db/prisma/migrations/20261230233100_posteingang_mail_je_anweisung/migration.sql
+  - packages/db/prisma/rollback/20261230233100_posteingang_mail_je_anweisung.sql
 test_refs:
   - packages/mail/src/__tests__/imap.test.ts
   - packages/mail/src/__tests__/imap-abruf-db.test.ts
@@ -66,7 +68,9 @@ test_refs:
   - packages/db/src/__tests__/mailbox-oauth-cache.test.ts
   - packages/db/src/__tests__/mailbox-rls.test.ts
   - packages/db/src/__tests__/mailbox-document-types.test.ts
+  - apps/web/src/__tests__/regelgleichstand-db.test.ts
   - apps/web/src/app/__tests__/prisma-client-guard.test.ts
+  - packages/db/src/__tests__/kennungslisten.test.ts
 feature_refs:
   - docs/development/module/smart-mailbox.md
 related_rules:
@@ -202,6 +206,17 @@ schützt Postfachprofile und Empfangs-/Anhangsnachweise vor Entfernung durch die
 App-Rolle. Eine bekannte UID kann dadurch nicht nach Löschung ihres Nachweises
 als neuer Eingang importiert werden. Diese technische Sperre ist keine neue
 fachliche Aufbewahrungsfrist.
+
+### Sicht auf eine Nachricht (Nachtrag, ungeprüfter Entwurf)
+
+Eine Nachricht sieht, wer das Recht „Posteingang verwalten“ hat und jeden Mandanten sehen darf,
+dem ein Anhang der Nachricht zugeordnet ist. Ein gelöschter Mandant oder der einer anderen
+Kanzlei verbirgt sie ebenfalls. Diese Regel galt schon; seit
+`20261230233100_posteingang_mail_je_anweisung` bestimmt die Datenbank die sichtbaren
+Nachrichten einmal je Anweisung (`app.visible_inbound_message_ids()`) statt je Nachricht.
+Belege: `mailbox-rls.test.ts`, für Aufrufe ohne Recht oder Akteur `regelgleichstand-db.test.ts`.
+Personal kann die Funktion selbst aufrufen; sie nennt deshalb keine verborgene Nachricht
+(`kennungslisten.test.ts`).
 
 ## Bekannte Abweichungen und Grenzen
 

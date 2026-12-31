@@ -1,0 +1,11 @@
+# Zugänge am Redis des Mandantenportals (ADR 0019). redis-entrypoint.sh setzt die
+# SHA-256-Werte der Passwörter ein; Zeilen mit # entfallen dabei.
+#
+# Das Portal zählt hier seine Limits, setzt Schalter für Jobs des Workers und liest, ob ein
+# Worker läuft. Der Worker löscht nur Schalter und schreibt sein Lebenszeichen; er liest
+# nichts, was das Portal geschrieben hat. SCRIPT KILL und SHUTDOWN braucht der Healthcheck.
+# Diese Instanz speichert nichts und liest beim Start nichts ein; der Standardnutzer braucht
+# deshalb anders als am Redis der Kanzlei keine Rechte.
+user default off
+user portal on #__REDIS_PASSWORD_PORTAL__ ~rl:* ~taxtronik:anstoss:* %R~taxtronik:worker:aktiv -@all +@read +@write +eval +eval_ro +evalsha +time -@dangerous +info +ping +client|setname +client|setinfo
+user worker on #__REDIS_PASSWORD_PORTAL_WORKER__ ~taxtronik:* -@all +del +set +info +ping +client|setname +client|setinfo +script|kill +shutdown

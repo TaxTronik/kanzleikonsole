@@ -1,5 +1,5 @@
 // Fachkatalog: ACCESS-TENANT-RLS-001.
-// Logout-Routen mit echter Session-Fabrik, echter Widerrufsprüfung und echtem
+// Logout-Route der Kanzlei mit echter Session-Fabrik, echter Widerrufsprüfung und echtem
 // Widerrufsschreiber; simuliert sind nur Request-, DB- und Redis-Grenze.
 // Ein bereits widerrufenes oder überholtes Token darf den Widerrufsstichtag
 // des Kontos nicht erneut vorschieben (sonst beendet sein Besitzer beliebig oft
@@ -9,7 +9,7 @@ import type { NextAuthConfig } from 'next-auth';
 import { NextRequest } from 'next/server';
 
 const h = vi.hoisted(() => ({
-  configs: {} as Record<'staff' | 'portal', NextAuthConfig>,
+  config: null as unknown as NextAuthConfig,
   cookie: '',
   cutoffs: new Map<string, string>(),
   advanced: [] as string[],
@@ -28,7 +28,7 @@ vi.mock('next/headers', () => ({
 }));
 vi.mock('next-auth', () => ({
   default: (config: NextAuthConfig) => {
-    h.configs[config.basePath?.endsWith('staff') ? 'staff' : 'portal'] = config;
+    h.config = config;
     return { handlers: {}, signIn: vi.fn(), signOut: vi.fn() };
   },
 }));
@@ -41,7 +41,6 @@ vi.mock('@taxtronik/config', () => ({
   },
   portalBaseUrl: 'http://localhost:3000',
 }));
-vi.mock('../magic-link', () => ({ verifyMagicLink: vi.fn() }));
 vi.mock('../staff-login', () => ({ DEV_SKIP_TOTP: false, completeStaffLogin: vi.fn() }));
 vi.mock('../webauthn', () => ({ authenticateStaffHardwareCredential: vi.fn() }));
 vi.mock('@/server/logger', () => ({ log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
@@ -52,13 +51,14 @@ vi.mock('@/server/rate-limit', () => ({
 }));
 vi.mock('@/server/redis', () => ({
   getRedis: () => ({
-    // Zwei Keys: Lesen des Stichtags (persönlich, global, Redis-Uhr).
-    // Ein Key: atomares Vorschieben des Stichtags (revokeAllSessions).
-    eval: async (_script: string, keyCount: number, key: string, globalKey: string) => {
+    // Lesen des Stichtags (persönlich, global, Redis-Uhr).
+    eval_ro: async (_script: string, _keyCount: number, key: string, globalKey: string) => {
       if (h.redisFailure) throw new Error('fixture Redis unavailable');
-      if (keyCount === 2) {
-        return [h.cutoffs.get(key) ?? null, h.cutoffs.get(globalKey) ?? null, Date.now()];
-      }
+      return [h.cutoffs.get(key) ?? null, h.cutoffs.get(globalKey) ?? null, Date.now()];
+    },
+    // Atomares Vorschieben des Stichtags (revokeAllSessions).
+    eval: async (_script: string, _keyCount: number, key: string) => {
+      if (h.redisFailure) throw new Error('fixture Redis unavailable');
       h.advanced.push(key);
       h.cutoffs.set(key, String(Date.now()));
       return 'OK';
@@ -69,60 +69,32 @@ vi.mock('@/server/redis', () => ({
     },
   }),
 }));
-vi.mock('@/server/db/prisma-owner', () => ({
-  prismaOwner: {
-    staffUser: {
-      findUnique: async () => {
-        if (h.dbFailure) throw new Error('fixture DB unavailable');
-        return {
-          active: h.accountActive,
-          tenantId: 'tenant',
-          authRevision: h.authRevision,
-          hardwareOnlyEnabledAt: null,
-          roles: [{ role: 'EMPLOYEE' }],
-          permissions: [],
-        };
+vi.mock('@taxtronik/db/tenant-context', async () =>
+  (await import('./anmelde-kontext')).anmeldeKontext({
+    tx: {
+      staffUser: {
+        findUnique: async () => {
+          if (h.dbFailure) throw new Error('fixture DB unavailable');
+          return {
+            active: h.accountActive,
+            tenantId: 'tenant',
+            authRevision: h.authRevision,
+            hardwareOnlyEnabledAt: null,
+            roles: [{ role: 'EMPLOYEE' }],
+            permissions: [],
+          };
+        },
       },
     },
-    clientContact: {
-      findUnique: async () => {
-        if (h.dbFailure) throw new Error('fixture DB unavailable');
-        return {
-          active: h.accountActive,
-          tenantId: 'tenant',
-          clientId: 'client',
-          email: 'contact@example.test',
-          client: { allowActive: true, anonymizedAt: null, mandateEndedAt: null },
-        };
-      },
-    },
-  },
-}));
+  }),
+);
 
 import { staffAuth } from '../staff';
-import { portalAuth } from '../portal';
-import { PORTAL_SESSION_COOKIE, STAFF_SESSION_COOKIE } from '../session-cookie';
+import { STAFF_SESSION_COOKIE } from '../session-cookie';
 import { POST as staffLogout } from '@/app/api/staff/force-logout/route';
-import { POST as portalLogout } from '@/app/api/portal/logout/route';
 
 const NOW = new Date('2026-09-06T12:00:00Z');
-type Surface = 'staff' | 'portal';
-const SURFACES = {
-  staff: {
-    auth: staffAuth,
-    logout: staffLogout,
-    path: '/api/staff/force-logout',
-    cookie: STAFF_SESSION_COOKIE,
-    key: 'revoke:staff:staff',
-  },
-  portal: {
-    auth: portalAuth,
-    logout: portalLogout,
-    path: '/api/portal/logout',
-    cookie: PORTAL_SESSION_COOKIE,
-    key: 'revoke:portal:contact',
-  },
-};
+const KEY = 'revoke:staff:staff';
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -138,8 +110,8 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 /** Cookie wie von der Session-Fabrik, ausgestellt `ageMs` vor NOW. */
-async function issueCookie(surface: Surface, ageMs = 60_000) {
-  const config = h.configs[surface];
+async function issueCookie(ageMs = 60_000) {
+  const { config } = h;
   vi.setSystemTime(new Date(NOW.getTime() - ageMs));
   h.cookie = await config.jwt!.encode!({
     secret: config.secret!,
@@ -148,125 +120,113 @@ async function issueCookie(surface: Surface, ageMs = 60_000) {
     token: {
       sessionIssuedAt: Math.floor(Date.now() / 1000),
       sessionIssuedAtMs: Date.now(),
-      sub: surface,
+      sub: 'staff',
       tenantId: 'tenant',
       fullName: 'Fixture',
-      ...(surface === 'staff'
-        ? {
-            staffId: 'staff',
-            roles: ['EMPLOYEE'],
-            permissions: [],
-            authMethod: 'totp',
-            authRevision: 0,
-          }
-        : {
-            contactId: 'contact',
-            sessionOriginContactId: 'contact',
-            clientId: 'client',
-            email: 'contact@example.test',
-          }),
+      staffId: 'staff',
+      roles: ['EMPLOYEE'],
+      permissions: [],
+      authMethod: 'totp',
+      authRevision: 0,
     },
   });
   vi.setSystemTime(NOW);
 }
 
-function logout(surface: Surface) {
-  const { logout: post, path, cookie } = SURFACES[surface];
-  return post(
-    new NextRequest(`http://localhost:3000${path}`, {
+function logout() {
+  return staffLogout(
+    new NextRequest('http://localhost:3000/api/staff/force-logout', {
       method: 'POST',
       headers: {
         'sec-fetch-site': 'same-origin',
         origin: 'http://localhost:3000',
-        cookie: `${cookie}=${h.cookie}`,
+        cookie: `${STAFF_SESSION_COOKIE}=${h.cookie}`,
       },
     }),
   );
 }
 
-describe.each<Surface>(['staff', 'portal'])('%s-Logout und Sitzungswiderruf', (surface) => {
-  const { auth, cookie, key } = SURFACES[surface];
-
+describe('Staff-Logout und Sitzungswiderruf', () => {
   it('gültige Sitzung: widerruft alle Sitzungen und löscht die Cookies', async () => {
-    await issueCookie(surface);
-    expect(await auth()).not.toBeNull();
+    await issueCookie();
+    expect(await staffAuth()).not.toBeNull();
 
-    const response = await logout(surface);
+    const response = await logout();
 
     expect(response.status).toBe(303);
-    expect(h.advanced).toEqual([key]);
-    expect(response.cookies.get(cookie)?.value).toBe('');
-    expect(await auth()).toBeNull();
+    expect(h.advanced).toEqual([KEY]);
+    expect(response.cookies.get(STAFF_SESSION_COOKIE)?.value).toBe('');
+    expect(await staffAuth()).toBeNull();
   });
 
   it('Token vor dem Widerrufsstichtag: Cookies gelöscht, kein erneuter Widerruf', async () => {
-    await issueCookie(surface);
+    await issueCookie();
     const cutoff = String(NOW.getTime() - 30_000);
-    h.cutoffs.set(key, cutoff);
-    expect(await auth()).toBeNull();
+    h.cutoffs.set(KEY, cutoff);
+    expect(await staffAuth()).toBeNull();
 
-    const response = await logout(surface);
+    const response = await logout();
 
     expect(response.status).toBe(303);
-    expect(response.cookies.get(cookie)?.value).toBe('');
+    expect(response.cookies.get(STAFF_SESSION_COOKIE)?.value).toBe('');
     expect(h.advanced).toEqual([]);
     // Eine nach dem Stichtag begonnene Sitzung bleibt unberührt.
-    expect(h.cutoffs.get(key)).toBe(cutoff);
+    expect(h.cutoffs.get(KEY)).toBe(cutoff);
   });
 
   it('Token vor dem globalen Stichtag (revoke:all): kein erneuter Widerruf', async () => {
-    await issueCookie(surface);
+    await issueCookie();
     h.cutoffs.set('revoke:all', String(NOW.getTime() - 30_000));
 
-    const response = await logout(surface);
+    const response = await logout();
 
     expect(response.status).toBe(303);
-    expect(response.cookies.get(cookie)?.value).toBe('');
+    expect(response.cookies.get(STAFF_SESSION_COOKIE)?.value).toBe('');
     expect(h.advanced).toEqual([]);
   });
 
   it('deaktiviertes Konto: kein erneuter Widerruf', async () => {
-    await issueCookie(surface);
+    await issueCookie();
     h.accountActive = false;
 
-    const response = await logout(surface);
+    const response = await logout();
 
     expect(response.status).toBe(303);
-    expect(response.cookies.get(cookie)?.value).toBe('');
+    expect(response.cookies.get(STAFF_SESSION_COOKIE)?.value).toBe('');
     expect(h.advanced).toEqual([]);
   });
 
   it('Redis-Ausfall: meldet keinen Erfolg (503), löscht aber die Cookies', async () => {
-    await issueCookie(surface);
+    await issueCookie();
     h.redisFailure = true;
 
-    const response = await logout(surface);
+    const response = await logout();
 
     expect(response.status).toBe(503);
     await expect(response.json()).resolves.toEqual({ error: 'session_revocation_unavailable' });
-    expect(response.cookies.get(cookie)?.value).toBe('');
+    expect(response.cookies.get(STAFF_SESSION_COOKIE)?.value).toBe('');
     expect(h.advanced).toEqual([]);
   });
 
   it('DB-Ausfall: meldet keinen Erfolg (503) statt den Widerruf still zu überspringen', async () => {
-    await issueCookie(surface);
+    await issueCookie();
     h.dbFailure = true;
 
-    const response = await logout(surface);
+    const response = await logout();
 
     expect(response.status).toBe(503);
-    expect(response.cookies.get(cookie)?.value).toBe('');
+    expect(response.cookies.get(STAFF_SESSION_COOKIE)?.value).toBe('');
     expect(h.advanced).toEqual([]);
   });
 });
 
 describe('staff-Logout: überholte authRevision', () => {
   it('Token mit älterer authRevision schiebt den Stichtag nicht vor', async () => {
-    await issueCookie('staff');
+    await issueCookie();
     h.authRevision = 1;
     expect(await staffAuth()).toBeNull();
 
-    const response = await logout('staff');
+    const response = await logout();
 
     expect(response.status).toBe(303);
     expect(response.cookies.get(STAFF_SESSION_COOKIE)?.value).toBe('');

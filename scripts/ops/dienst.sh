@@ -33,6 +33,10 @@
 #                     Sicherungsstempel widerlegt sein kann
 #   zeitplan          Zeitangabe der crontab fuer die taegliche Sicherung
 #   ausgangsnetz      das eine Netz, das nicht internal ist (falls vorhanden)
+#   arten_<aufrufer>  Akteursarten, fuer die dessen Schluessel signieren darf
+#   staende_ohne_aufrufer  Vertragsstaende (vertragsstand.json), deren Images
+#                     noch Listen ohne Aufrufer lesen; abgeschlossen
+#   ablage            wo die Zugangswerte liegen
 #   verschieden_von   Dienst, dessen Token und Schluessel hier nicht gelten
 #                     duerfen (falls doctor sie dann schon kennt)
 #   *_ohne_api        nur, wenn ein fehlender API-Digest eine eigene Meldung hat
@@ -226,7 +230,7 @@ dienst_stage_release_pins() {
 # Wird ein neuer Dienst nicht gesund, startet der Last-Good-Stand aus .env
 # wieder; der Ablauf bricht dann ab, STATE bleibt Last-Good.
 dienst_start_for_deploy() {
-  local d="$1" key
+  local d="$1" key bisherige_form _DIENST_STAND_COMMIT=""
   local -a bisher=() neu=()
   "${d}_managed" || return 0
   for key in ${DIENST[$d.image_werte]}; do bisher+=("$(get_env "$key")"); done
@@ -237,7 +241,11 @@ dienst_start_for_deploy() {
   fi
   warn "${DIENST[$d.neu_ungesund]}"
   for key in ${DIENST[$d.image_werte]}; do neu+=("${!key:-}"); done
-  if [[ -n "${bisher[0]}" && "${bisher[*]}" != "${neu[*]}" ]]; then
+  bisherige_form="$(dienst_form_des_commits "$d" "$(state_value current_commit)")"
+  # Im Source-Kanal kann der Tag gleich bleiben und nur die Form der Listen wechseln.
+  if [[ -n "${bisher[0]}" ]] && \
+     [[ "${bisher[*]}" != "${neu[*]}" || "$bisherige_form" != "$(dienst_form_des_stands "$d")" ]]; then
+    _DIENST_STAND_COMMIT="$(state_value current_commit)"
     "${DIENST[$d.rueckfall]}" "${bisher[@]}" || warn "${DIENST[$d.rueckfall_ungesund]}"
   fi
   return 1
@@ -254,12 +262,23 @@ dienst_prepare_rollback() {
   "${DIENST[$d.startsperre]}" "Rollback verweigert."
   git -C "$ROOT" cat-file -e "${target_commit}:infra/compose/docker-compose.$d.yml" 2>/dev/null || \
     die "Rollback-Ziel ${target_commit:0:12} kennt das verwaltete ${DIENST[$d.titel]} nicht; zuerst ./taxtronik $d disable (Daten bleiben im Volume $d-db-data)."
+  dienst_assert_rotation_ruecknehmbar "$d" "$target_commit"
   declare -gA _PIN=()
   if images_from_registry; then dienst_pins_lesen "$d" "$current_commit" || true
   else _PIN[version]="${!version:-}"; fi
   export "${gut}_VERSION=${_PIN[version]:-}"
   for role in ${DIENST[$d.rollen]}; do export "${gut}_${role^^}=${_PIN[$role]:+@${_PIN[$role]}}"; done
   if images_from_registry; then "${d}_stage_release_pins" "$target_commit"; fi
+}
+
+# Eine offene Rotation der Kanzlei geht mit zurueck: Zustand und Eintraege kennt
+# auch ein Ziel ohne Aufrufer. Die des Portals koennte dort niemand fortsetzen.
+dienst_assert_rotation_ruecknehmbar() {
+  local datei="${1^^}_ROTATION_STATE"
+  [[ -e "${!datei}" && "$(dienst_form_des_commits "$1" "$2")" == "alt" ]] || return 0
+  dienst_rotation_lesen "$1"
+  [[ "$_ROT_AUFRUFER" == "kanzlei" ]] || \
+    die "Rollback verweigert: Eine ${DIENST[$1.rotation]} des Portalzugangs ist nicht abgeschlossen, und das Ziel kennt diesen Zugang nicht; zuerst $(dienst_rotation_befehl "$1")."
 }
 
 # Rollback-Aktivierung mit den Ziel-Images, ohne Migrationsschritt (Rollback
@@ -295,6 +314,229 @@ dienst_mit_images() {
     shift || true
   done
   "$befehl"
+}
+
+# ---------------------------------------------------------------------------
+# Aufrufer und Listen der API
+# ---------------------------------------------------------------------------
+# Jeder Aufrufer hat einen eigenen Zugang aus Token, Schluesselpaar und kid:
+#   kanzlei  app und worker, <P>_SERVICE_TOKEN, <P>_ACTOR_PRIVATE_KEY, <P>_ACTOR_KEY_ID
+#   portal   das Mandantenportal, dieselben Namen mit <P>_PORTAL_
+# Die Listen der API ordnen sie zu, kommagetrennt:
+#   <P>_SERVICE_TOKENS     <aufrufer>:<token>
+#   <P>_ACTOR_PUBLIC_KEYS  <aufrufer>:<kid>:<ART>[+<ART>...]=<SPKI>
+# Images aus der Zeit davor lesen nur `<token>` und `<kid>=<SPKI>` (Form "alt"),
+# neuere nur die Form "neu". Welche gilt, sagt der Vertrag im Commit des Stands,
+# dessen Images starten; compose() stellt vor jedem Aufruf, der den Container der
+# API erzeugt, mit dienst_listen_angleichen um, vorwaerts wie zurueck.
+DIENST_AUFRUFER=(kanzlei portal)
+
+dienst_praefix() {
+  if [[ "$2" == "kanzlei" ]]; then printf '%s' "${1^^}"; else printf '%s_%s' "${1^^}" "${2^^}"; fi
+}
+
+dienst_listenname() {
+  if [[ "$2" == "token" ]]; then printf '%s_SERVICE_TOKENS' "${1^^}"; else printf '%s_ACTOR_PUBLIC_KEYS' "${1^^}"; fi
+}
+
+# Eintraege eines Aufrufers aus einer Liste gleich welcher Form, in der Form
+# "alt" (Token bzw. kid=SPKI). Was keinen Aufrufer nennt, gehoert der Kanzlei.
+dienst_eintraege() {
+  local aufrufer="$2" entry out=""
+  local -a entries
+  IFS=',' read -r -a entries <<<"$1"
+  for entry in "${entries[@]}"; do
+    [[ "$entry" == *:* ]] || entry="kanzlei:$entry"
+    [[ "${entry%%:*}" == "$aufrufer" ]] || continue
+    entry="${entry#*:}"
+    [[ "$entry" != *:* ]] || entry="${entry%%:*}=${entry#*=}"
+    out+="${out:+,}$entry"
+  done
+  printf '%s' "$out"
+}
+
+# <dienst> <token|key> <eintraege der Kanzlei> <eintraege des Portals>: Liste in der Form "neu".
+dienst_liste() {
+  local d="$1" art="$2" aufrufer entry out=""
+  local -a entries
+  shift 2
+  for aufrufer in "${DIENST_AUFRUFER[@]}"; do
+    IFS=',' read -r -a entries <<<"$1"
+    shift
+    for entry in "${entries[@]}"; do
+      [[ "$art" == "token" ]] || entry="${entry%%=*}:${DIENST[$d.arten_$aufrufer]}=${entry#*=}"
+      out+="${out:+,}$aufrufer:$entry"
+    done
+  done
+  printf '%s' "$out"
+}
+
+# Form einer Liste: neu, alt oder leer. rc 1: ungueltig, auch gemischt, mit
+# fremdem Aufrufer oder anderen Arten als denen des Aufrufers.
+dienst_liste_form() {
+  local d="$1" art="$2" liste="$3" pruefen=tcms_valid_token_list kanzlei portal
+  [[ "$art" == "token" ]] || pruefen=tcms_valid_public_key_list
+  [[ -n "$liste" ]] || { printf 'leer'; return 0; }
+  if [[ "$liste" != *:* ]]; then
+    "$pruefen" "$liste" || return 1
+    printf 'alt'
+    return 0
+  fi
+  kanzlei="$(dienst_eintraege "$liste" kanzlei)"
+  portal="$(dienst_eintraege "$liste" portal)"
+  "$pruefen" "$kanzlei${kanzlei:+${portal:+,}}$portal" || return 1
+  [[ "$(tr ',' '\n' <<<"$liste" | sort)" == "$(dienst_liste "$d" "$art" "$kanzlei" "$portal" | tr ',' '\n' | sort)" ]] || return 1
+  printf 'neu'
+}
+
+# Form, die das Image eines Commits liest: neu, alt oder unbekannt (Commit oder
+# Vertrag nicht lesbar). Vor vertragsstand.json gab es keine Aufrufer.
+dienst_form_des_commits() {
+  local d="$1" commit="$2" pfad="packages/$1-contract" datei stand form=unbekannt
+  # Ohne Last-Good-Stand laese git den Index.
+  [[ -n "$commit" ]] || { printf '%s' "$form"; return 0; }
+  if datei="$(git -C "$ROOT" show "$commit:$pfad/vertragsstand.json" 2>/dev/null)"; then
+    stand="$(sed -n 's/^ *"stand": *"\([0-9a-f]\{64\}\)".*/\1/p' <<<"$datei")"
+    if [[ " ${DIENST[$d.staende_ohne_aufrufer]} " == *" $stand "* ]]; then form=alt
+    elif [[ -n "$stand" ]]; then form=neu; fi
+  elif git -C "$ROOT" cat-file -e "$commit:$pfad/VENDOR.json" 2>/dev/null; then
+    form=alt
+  fi
+  printf '%s' "$form"
+}
+
+# Dasselbe fuer die Images, die jetzt starten: waehrend einer Aktivierung die des
+# Ziels, sonst die des Last-Good-Stands. _DIENST_STAND_COMMIT setzt der Rueckfall.
+dienst_form_des_stands() {
+  local commit="${_DIENST_STAND_COMMIT:-}"
+  if [[ -z "$commit" && "${_TAXTRONIK_INTERNAL_RELEASE_CONTRACT_STAGED:-0}" == "1" ]]; then
+    commit="${TAXTRONIK_RELEASE_COMMIT:-HEAD}"
+  elif [[ -z "$commit" ]]; then
+    commit="$(state_value current_commit)"
+  fi
+  dienst_form_des_commits "$1" "${commit:-HEAD}"
+}
+
+# <dienst> <token|key> <aufrufer> <eintraege>: Liste, in der dieser Aufrufer genau
+# diese Eintraege hat. Ihre Form bleibt, eine leere bekommt die des Stands.
+dienst_liste_mit() {
+  local d="$1" art="$2" aufrufer="$3" name form kanzlei portal
+  name="$(dienst_listenname "$d" "$art")"
+  form="$(dienst_liste_form "$d" "$art" "${!name:-}")" || die "$name ist ungueltig; nichts veraendert (./taxtronik doctor)."
+  [[ "$form" != "leer" ]] || form="$(dienst_form_des_stands "$d")"
+  kanzlei="$(dienst_eintraege "${!name:-}" kanzlei)"
+  portal="$(dienst_eintraege "${!name:-}" portal)"
+  if [[ "$aufrufer" == "kanzlei" ]]; then kanzlei="$4"; else portal="$4"; fi
+  if [[ "$form" != "alt" ]]; then dienst_liste "$d" "$art" "$kanzlei" "$portal"
+  elif [[ "$aufrufer" == "kanzlei" ]]; then printf '%s' "$kanzlei"
+  else die "$name nennt noch keine Aufrufer; zuerst ./taxtronik update bzw. deploy abschliessen."; fi
+}
+
+dienst_eintraege_setzen() {
+  local name neu
+  neu="$(dienst_liste_mit "$@")" || exit 1
+  name="$(dienst_listenname "$1" "$2")"
+  [[ "$neu" == "${!name:-}" ]] || "${1}_set" "$name" "$neu"
+}
+
+# Beide Listen vor dem Start der API, wiederholbar und ohne Verlust: $2 ist die
+# Form, die ihr Image liest; sonst behaelt jede Liste ihre. Die Form "alt" nennt
+# nur die Kanzlei; der Zugang des Portals bleibt gespeichert und kommt mit der
+# Form "neu" wieder in die Listen.
+dienst_listen_angleichen() {
+  local d="$1" ziel="${2:-unbekannt}" art name form neu portal=""
+  local -a werte=()
+  for art in token key; do
+    name="$(dienst_listenname "$d" "$art")"
+    form="$(dienst_liste_form "$d" "$art" "${!name:-}")" || \
+      die "$name ist ungueltig; ${DIENST[$d.name]} startet so nicht, nichts veraendert (./taxtronik doctor)."
+    [[ "$form" != "leer" ]] || continue
+    [[ "$ziel" == "unbekannt" ]] || form="$ziel"
+    neu="$(dienst_eintraege "${!name}" kanzlei)"
+    if [[ "$form" == "neu" ]]; then
+      [[ -n "$portal" ]] || dienst_portal_sichern "$d"
+      portal="$(dienst_portal_eintraege "$d" "$art")" || exit 1
+      neu="$(dienst_liste "$d" "$art" "$neu" "$portal")"
+    fi
+    [[ "$neu" == "${!name}" ]] || werte+=("$name" "$neu")
+  done
+  (( ${#werte[@]} > 0 )) || return 0
+  "${d}_set" "${werte[@]}"
+  if [[ "$ziel" == "alt" ]]; then info "${DIENST[$d.name]}-Listen ohne Aufrufer geschrieben, wie sie die Images dieses Stands lesen."
+  else info "${DIENST[$d.name]}-Listen nennen je Eintrag den Aufrufer: ${DIENST_AUFRUFER[*]}."; fi
+}
+
+# Eintraege des Portals: genau sein aktueller Zugang, waehrend einer Rotation
+# die schon gelisteten. Beim Schluessel entscheidet dann die kid: Brach die
+# Rotation zwischen privatem Schluessel und kid ab, passen beide nicht zusammen,
+# gelistet sind aber der alte und der neue; rotate-key vervollstaendigt das Paar.
+dienst_portal_eintraege() {
+  local d="$1" art="$2" name gelistet aktuell datei="${1^^}_ROTATION_STATE" public
+  local token="${1^^}_PORTAL_SERVICE_TOKEN" privat="${1^^}_PORTAL_ACTOR_PRIVATE_KEY" kid="${1^^}_PORTAL_ACTOR_KEY_ID"
+  name="$(dienst_listenname "$d" "$art")"
+  gelistet="$(dienst_eintraege "${!name:-}" portal)"
+  if [[ "$art" == "token" ]]; then
+    aktuell="${!token}"
+    [[ ! -e "${!datei}" ]] || ! tcms_token_list_contains "$gelistet" "$aktuell" || aktuell="$gelistet"
+  elif [[ -e "${!datei}" && -n "$(tcms_public_key_of_kid "$gelistet" "${!kid}")" ]]; then
+    aktuell="$gelistet"
+  else
+    public="$(tcms_public_key_for_private "${!privat}")" || die "$privat: oeffentlicher Teil nicht ableitbar (openssl pruefen)."
+    aktuell="${!kid}=$public"
+  fi
+  printf '%s' "$aktuell"
+}
+
+# Zugang des Portals anlegen, soweit er fehlt. Anders als der der Kanzlei gilt er
+# erst, wenn die Listen ihn nennen: Ein neuer ersetzt dort den alten. Ein
+# ungueltiger Wert bleibt stehen, bis jemand ihn klaert.
+dienst_portal_sichern() {
+  local d="$1" p="${1^^}_PORTAL" token privat kid ablage="${DIENST[$1.ablage]}"
+  token="$(tcms_effective_env "${p}_SERVICE_TOKEN")"
+  privat="$(tcms_effective_env "${p}_ACTOR_PRIVATE_KEY")"
+  kid="$(tcms_effective_env "${p}_ACTOR_KEY_ID")"
+  if [[ -z "$token" ]]; then
+    token="$(dienst_token_erzeugen)"
+    "${d}_set" "${p}_SERVICE_TOKEN" "$token"
+    info "${DIENST[$d.name]}-Dienst-Token fuer das Mandantenportal erzeugt."
+  elif ! tcms_valid_token "$token"; then
+    die "${p}_SERVICE_TOKEN hat kein gueltiges Format und wird nicht ersetzt: aus der Sicherung zuruecklegen oder leeren ($ablage), dann ./taxtronik doctor --fix."
+  fi
+  if [[ -n "$privat" ]] && ! tcms_valid_private_key "$privat"; then
+    die "${p}_ACTOR_PRIVATE_KEY ist kein PKCS#8-Ed25519-Schluessel und wird nicht ersetzt: aus der Sicherung zuruecklegen oder leeren ($ablage), dann ./taxtronik doctor --fix."
+  fi
+  if [[ -z "$privat" ]] || ! tcms_valid_kid "$kid"; then
+    [[ -z "$privat" ]] || warn "${p}_ACTOR_KEY_ID fehlt oder ist ungueltig; das Schluesselpaar des Mandantenportals wird ersetzt."
+    dienst_keypair_anlegen "$d" portal
+  fi
+}
+
+# doctor --fix: nur, was dem Portal fehlt. Die Listen einer offenen Rotation gehoeren
+# ihrem eigenen Prozess; sie nehmen den Zugang beim naechsten Neustart der API auf.
+dienst_portal_nachziehen() {
+  local d="$1" mode datei="${1^^}_ROTATION_STATE" vorher
+  local tokenliste="${1^^}_SERVICE_TOKENS" schluesselliste="${1^^}_ACTOR_PUBLIC_KEYS"
+  mode="$("${d}_deployment_mode" 2>/dev/null)" || return 0
+  [[ "$mode" != "disabled" ]] || return 0
+  "${d}_zugang_laden"
+  dienst_portal_sichern "$d"
+  if [[ "$mode" == "external" ]]; then dienst_print_eintraege "$d"
+  elif [[ ! -e "${!datei}" ]]; then
+    vorher="${!tokenliste:-} ${!schluesselliste:-}"
+    dienst_listen_angleichen "$d"
+    [[ "$vorher" == "${!tokenliste:-} ${!schluesselliste:-}" ]] || \
+      info "Der Zugang des Mandantenportals gilt erst nach einem Neustart von $d-api: ./taxtronik $d setup managed (deploy und update starten sie selbst neu)."
+  fi
+}
+
+# Dienste der Konsole, die den Zugang dieser Aufrufer tragen. Ein Stand ohne
+# Portaldienst hat fuer dessen Zugang keinen.
+dienst_konsolendienste() {
+  local aufrufer
+  for aufrufer in "$@"; do
+    if [[ "$aufrufer" == "kanzlei" ]]; then printf 'app\nworker\n'
+    elif portal_vorgesehen; then printf 'portal\n'; fi
+  done
 }
 
 # ---------------------------------------------------------------------------
@@ -351,39 +593,55 @@ dienst_ensure_db_passwords() {
 # Dienst-Token fuer managed: erzeugen, wenn es fehlt; ein vorhandenes muss zur
 # Liste passen (keine stille Reparatur).
 dienst_ensure_token() {
-  local d="$1" p="${1^^}" token
+  local d="$1" p="${1^^}" token liste
   local -n _wert="${1^^}_SERVICE_TOKEN" _liste="${1^^}_SERVICE_TOKENS"
   if [[ -z "${_wert:-}" ]]; then
     [[ -z "${_liste:-}" ]] || die "${p}_SERVICE_TOKEN fehlt, ${p}_SERVICE_TOKENS ist gesetzt: Konfiguration klaeren (./taxtronik doctor)${DIENST[$d.zugang_neu]:-}."
     token="$(dienst_token_erzeugen)"
-    "${d}_set" "${p}_SERVICE_TOKEN" "$token" "${p}_SERVICE_TOKENS" "$token"
+    liste="$(dienst_liste_mit "$d" token kanzlei "$token")" || exit 1
+    "${d}_set" "${p}_SERVICE_TOKEN" "$token" "${p}_SERVICE_TOKENS" "$liste"
     info "${DIENST[$d.name]}-Dienst-Token erzeugt."
   elif [[ -z "${_liste:-}" ]]; then
     tcms_valid_token "$_wert" || die "${p}_SERVICE_TOKEN hat kein gueltiges Format; ./taxtronik $d rotate-token nach Korrektur."
-    "${d}_set" "${p}_SERVICE_TOKENS" "$_wert"
+    dienst_eintraege_setzen "$d" token kanzlei "$_wert"
   fi
 }
 
-# Verschieden von den laufenden Tokens beider Dienste.
-dienst_token_erzeugen() { tcms_generate_token "${TCMS_SERVICE_TOKEN:-}" "${FIBU_SERVICE_TOKEN:-}"; }
+# Verschieden von den laufenden Tokens aller Aufrufer beider Dienste.
+dienst_token_erzeugen() {
+  local key
+  local -a vergeben=()
+  for key in {TCMS,FIBU}{,_PORTAL}_SERVICE_TOKEN{,_NEXT}; do vergeben+=("${!key:-}"); done
+  tcms_generate_token "${vergeben[@]}"
+}
 
-# Neues Akteurspaar; _TCMS_GEN_PUBLIC nennt danach den oeffentlichen Teil.
+# Neues Akteurspaar, $2: Aufrufer (kanzlei); _TCMS_GEN_PUBLIC nennt danach den
+# oeffentlichen Teil.
 dienst_keypair_anlegen() {
-  local d="$1" p="${1^^}"
+  local d="$1" p fuer="${DIENST[$1.schluessel_fuer]:-}"
+  p="$(dienst_praefix "$d" "${2:-kanzlei}")"
+  [[ "${2:-kanzlei}" == "kanzlei" ]] || fuer+=" (Mandantenportal)"
   tcms_generate_keypair ""
   "${d}_set" "${p}_ACTOR_PRIVATE_KEY" "$_TCMS_GEN_PRIVATE" "${p}_ACTOR_KEY_ID" "$_TCMS_GEN_KID"
   unset _TCMS_GEN_PRIVATE
-  info "Ed25519-Akteursschluessel${DIENST[$d.schluessel_fuer]:-} erzeugt (kid $_TCMS_GEN_KID)."
+  info "Ed25519-Akteursschluessel$fuer erzeugt (kid $_TCMS_GEN_KID)."
 }
 
-# Eigener oeffentlicher Schluessel fuer die Betreiber eines externen Dienstes.
-# Oeffentlich und damit ausgebbar; der private Schluessel bleibt hier.
-dienst_print_public_key_entry() {
-  local p="${1^^}" public
-  public="$(tcms_public_key_for_private "$(tcms_effective_env "${p}_ACTOR_PRIVATE_KEY")")" || return 0
+# Was der Betreiber eines externen Dienstes hinterlegen muss, damit beide Aufrufer
+# hineinkommen. Oeffentliche Schluessel sind ausgebbar, von einem Token nur, wo
+# er liegt.
+dienst_print_eintraege() {
+  local d="$1" p="${1^^}" aufrufer eigen public tokens="" schluessel="" ablage="${DIENST[$1.ablage]}"
+  for aufrufer in "${DIENST_AUFRUFER[@]}"; do
+    eigen="$(dienst_praefix "$d" "$aufrufer")"
+    public="$(tcms_public_key_for_private "$(tcms_effective_env "${eigen}_ACTOR_PRIVATE_KEY")")" || return 0
+    schluessel+="  $aufrufer:$(tcms_effective_env "${eigen}_ACTOR_KEY_ID"):${DIENST[$d.arten_$aufrufer]}=$public"$'\n'
+    tokens+="  $aufrufer:<Wert von ${eigen}_SERVICE_TOKEN aus $ablage>"$'\n'
+  done
   # Wie info: Nicht schreibbar (volle Platte) bricht die schon wirksame Einrichtung nicht ab.
-  printf '\nOeffentlicher Akteursschluessel fuer das externe %s (an %s_ACTOR_PUBLIC_KEYS anhaengen):\n' "${DIENST[$1.titel]}" "$p" || true
-  printf '  %s=%s\n\n' "$(tcms_effective_env "${p}_ACTOR_KEY_ID")" "$public" || true
+  printf '\nEintraege fuer das externe %s, je Aufrufer einer.\n%s_ACTOR_PUBLIC_KEYS (oeffentlich):\n%s' \
+    "${DIENST[$d.titel]}" "$p" "$schluessel" || true
+  printf '%s_SERVICE_TOKENS (geheim, nur auf einem geschuetzten Weg uebergeben):\n%s\n' "$p" "$tokens" || true
 }
 
 # external: Der oeffentliche Schluessel liegt beim Betreiber des externen
@@ -397,12 +655,12 @@ dienst_assert_external_keypair() {
     die "$private fehlt oder ist ungueltig; bei ${p}_DEPLOYMENT=external wird er nicht ersetzt. $2 zuruecklegen oder ein neues Paar anlegen und beim externen $titel hinterlegen: ./taxtronik $d setup external."
   if ! tcms_valid_kid "${!kid:-}"; then
     public="$(tcms_public_key_for_private "${!private}" 2>/dev/null)" || public=""
-    die "$kid fehlt oder ist ungueltig; bei ${p}_DEPLOYMENT=external wird der vorhandene Schluessel nicht ersetzt. Die Kennung steht beim externen $titel in ${p}_ACTOR_PUBLIC_KEYS vor dem oeffentlichen Schluessel ${public:-(openssl fehlt)}; als $kid in $ENVFILE eintragen. Ist er dort nicht hinterlegt: ./taxtronik $d setup external (neues Paar)."
+    die "$kid fehlt oder ist ungueltig; bei ${p}_DEPLOYMENT=external wird der vorhandene Schluessel nicht ersetzt. Die Kennung steht beim externen $titel in ${p}_ACTOR_PUBLIC_KEYS im Eintrag mit dem oeffentlichen Schluessel ${public:-(openssl fehlt)}; als $kid in $ENVFILE eintragen. Ist er dort nicht hinterlegt: ./taxtronik $d setup external (neues Paar)."
   fi
 }
 
 dienst_configure_external() {
-  local d="$1" p="${1^^}" titel="${DIENST[$1.titel]}" url token intern="${1^^}_MANAGED_URL"
+  local d="$1" p="${1^^}" titel="${DIENST[$1.titel]}" url token portal intern="${1^^}_MANAGED_URL"
   "${d}_zugang_laden"
   url="${1^^}_URL"; url="${!url:-}"
   token="${1^^}_SERVICE_TOKEN"; token="${!token:-}"
@@ -416,11 +674,19 @@ dienst_configure_external() {
     printf '\n'
   fi
   tcms_valid_token "$token" || die "Dienst-Token fehlt oder hat kein gueltiges Format (32-512 Zeichen, kein Platzhalter)."
+  portal="$(tcms_effective_env "${p}_PORTAL_SERVICE_TOKEN")"
+  if [[ -z "$portal" && -t 0 ]]; then
+    read -rsp "Eigenes Dienst-Token des Mandantenportals (leer: hier erzeugen; wird nicht angezeigt): " portal || true
+    printf '\n'
+  fi
+  [[ -z "$portal" ]] || tcms_valid_token "$portal" || die "Dienst-Token des Mandantenportals hat kein gueltiges Format (32-512 Zeichen, kein Platzhalter)."
+  [[ "$portal" != "$token" ]] || die "Kanzlei und Mandantenportal brauchen verschiedene Dienst-Tokens."
   "${d}_external_keypair_anlegen"
   # Dienstseitige Listen (TOKENS, PUBLIC_KEYS) gehoeren dem externen Betreiber.
-  "${d}_set" "${p}_URL" "${url%/}" "${p}_SERVICE_TOKEN" "$token" \
+  "${d}_set" "${p}_URL" "${url%/}" "${p}_SERVICE_TOKEN" "$token" "${p}_PORTAL_SERVICE_TOKEN" "$portal" \
     "${p}_SERVICE_TOKENS" "" "${p}_ACTOR_PUBLIC_KEYS" "" "${p}_DEPLOYMENT" external
-  dienst_print_public_key_entry "$d"
+  dienst_portal_sichern "$d"
+  dienst_print_eintraege "$d"
 }
 
 # Nicht-interaktiver Teil von deploy/update (prepare_env_interactive). Ein
@@ -428,18 +694,29 @@ dienst_configure_external() {
 # nachfragt; einschalten nur bewusst per ./taxtronik <dienst> setup oder im
 # Initialsetup.
 dienst_configure_for_env() {
-  local d="$1" key="${1^^}_DEPLOYMENT" url="${1^^}_URL" intern="${1^^}_MANAGED_URL" mode
+  local d="$1" key="${1^^}_DEPLOYMENT" url="${1^^}_URL" intern="${1^^}_MANAGED_URL" mode rest
   mode="$("${d}_deployment_mode")" || die "$key muss managed, external oder disabled sein."
   [[ "$mode" == "disabled" ]] || "${d}_zugang_laden"
   case "$mode" in
-    disabled) [[ -n "$(get_env "$key")" ]] || set_env "$key" disabled ;;
+    disabled)
+      [[ -n "$(get_env "$key")" ]] || set_env "$key" disabled
+      # Nach einem rollback kennt `disable` des aelteren Stands den Zugang des
+      # Portals nicht und laesst ihn stehen.
+      for rest in "${d^^}"_PORTAL_{SERVICE_TOKEN,ACTOR_PRIVATE_KEY,ACTOR_KEY_ID}{,_NEXT}; do "${d}_leeren" "$rest"; done
+      ;;
     managed)
       # deploy/update enden hier, bevor sie etwas veraendern.
       "${DIENST[$d.startsperre]}" "deploy/update verweigert."
       "${d}_ensure_geheimnisse"
       [[ "${!url:-}" == "${!intern}" ]] || "${d}_set" "$url" "${!intern}"
       ;;
-    external) "${d}_assert_external_keypair" ;;
+    external)
+      "${d}_assert_external_keypair"
+      # Bis der Betreiber den Zugang des Portals hinterlegt, weist sein Dienst nur
+      # das Portal ab; die Kanzlei arbeitet weiter.
+      dienst_portal_sichern "$d"
+      dienst_print_eintraege "$d"
+      ;;
   esac
 }
 
@@ -469,12 +746,28 @@ dienst_diagnose() {
   compose --profile "$1" logs --no-color --tail 80 "$2" >&2 || true
 }
 
-# App und Worker mit der aktuellen Umgebung neu erzeugen (Netze, Zugangswerte).
+# Dienste der Konsole mit der aktuellen Umgebung neu erzeugen (Netze,
+# Zugangswerte). $2...: nur die dieser Aufrufer.
 dienst_restart_writers() {
-  info "App und Worker mit neuer ${DIENST[$1.name]}-Konfiguration neu starten"
-  compose up -d --no-deps --force-recreate --wait --wait-timeout 300 app worker || \
-    die "App/Worker konnten nicht neu gestartet werden."
-  smoke_app || die "App nach dem Neustart nicht healthy."
+  local d="$1"
+  local -a dienste
+  shift
+  (( $# > 0 )) || set -- "${DIENST_AUFRUFER[@]}"
+  mapfile -t dienste < <(dienst_konsolendienste "$@")
+  if (( ${#dienste[@]} == 0 )); then
+    info "Dieser Stand startet keinen Dienst mit dem Zugang $*; kein Neustart noetig."
+    return 0
+  fi
+  if [[ " ${dienste[*]} " == *" portal "* ]] && portal_angehalten; then
+    info "Das Mandantenportal laeuft nicht und bleibt aus; es uebernimmt die neue Konfiguration beim naechsten Start (./taxtronik up -d portal)."
+    mapfile -t dienste < <(printf '%s\n' "${dienste[@]}" | grep -vx portal)
+    (( ${#dienste[@]} > 0 )) || return 0
+  fi
+  info "Mit neuer ${DIENST[$d.name]}-Konfiguration neu starten: ${dienste[*]}"
+  compose up -d --no-deps --force-recreate --wait --wait-timeout 300 "${dienste[@]}" || \
+    die "Nicht neu gestartet: ${dienste[*]}."
+  [[ " ${dienste[*]} " != *" app "* ]] || smoke_app || die "App nach dem Neustart nicht healthy."
+  [[ " ${dienste[*]} " != *" portal "* ]] || smoke_portal || die "Mandantenportal nach dem Neustart nicht healthy."
 }
 
 # Aktiviert einen verwalteten Dienst auf einer laufenden Installation.
@@ -565,8 +858,11 @@ dienst_sync_roles_from_env() {
 # Neue Geheimnisse liegen bis zur Umstellung als *_NEXT in der .env bzw. Ablage
 # (0600), nie in dieser Datei. Hier stehen die Schritte zwischen den Zustaenden.
 #
+# Eine Rotation gehoert einem Aufrufer (_ROT_AUFRUFER) und startet neben der API
+# nur dessen Dienste neu; die Eintraege des anderen bleiben unberuehrt.
+#
 # Akteursbestaetigungen leben <= 120 s; der alte oeffentliche Schluessel bleibt
-# >= 5 Minuten nach dem Neustart von app/worker gelistet. Tokens: keine Wartezeit
+# >= 5 Minuten nach dem Neustart der Aufrufer gelistet. Tokens: keine Wartezeit
 # (alte Prozesse existieren nach dem Neustart nicht mehr).
 declare -gA DIENST_ROTATION_MIN_WAIT=([key]=300 [token]=0)
 
@@ -578,7 +874,7 @@ rotation_zustand() {
   _ROT_PROBLEM=""
   ausgabe="$(betrieb rotation "$@")" || rc=$?
   if (( rc == 0 )); then
-    read -r _ROT_KIND _ROT_PHASE _ROT_OLD _ROT_NEW _ _ROT_SEIT <<<"$ausgabe"
+    read -r _ROT_KIND _ROT_PHASE _ROT_OLD _ROT_NEW _ _ROT_AUFRUFER _ROT_SEIT <<<"$ausgabe"
   else
     _ROT_PROBLEM="${ausgabe:-nicht lesbar}"
   fi
@@ -600,8 +896,16 @@ dienst_rotation_schritt() {
   (( rc == 0 )) || die "${DIENST[$d.rotation_schreibfehler]}"
 }
 
+# Befehl, der die offene Rotation fortsetzt.
+dienst_rotation_befehl() {
+  printf './taxtronik %s rotate-%s' "$1" "$_ROT_KIND"
+  [[ "$_ROT_AUFRUFER" == "kanzlei" ]] || printf ' --aufrufer %s' "$_ROT_AUFRUFER"
+}
+
 dienst_rotation_next_id() {
-  local token="${1^^}_SERVICE_TOKEN_NEXT" private="${1^^}_ACTOR_PRIVATE_KEY_NEXT" kid="${1^^}_ACTOR_KEY_ID_NEXT"
+  local p token private kid
+  p="$(dienst_praefix "$1" "$_ROT_AUFRUFER")"
+  token="${p}_SERVICE_TOKEN_NEXT" private="${p}_ACTOR_PRIVATE_KEY_NEXT" kid="${p}_ACTOR_KEY_ID_NEXT"
   if [[ "$_ROT_KIND" == "token" ]]; then
     [[ -n "${!token:-}" ]] && tcms_token_id "${!token}"
   else
@@ -611,94 +915,106 @@ dienst_rotation_next_id() {
 }
 
 dienst_rotation_current_id() {
-  local token="${1^^}_SERVICE_TOKEN" kid="${1^^}_ACTOR_KEY_ID"
+  local p token kid
+  p="$(dienst_praefix "$1" "$_ROT_AUFRUFER")"
+  token="${p}_SERVICE_TOKEN" kid="${p}_ACTOR_KEY_ID"
   if [[ "$_ROT_KIND" == "token" ]]; then tcms_token_id "${!token:-}"
   else printf '%s' "${!kid:-}"; fi
 }
 
 dienst_rotation_clear_next() {
+  local p
+  p="$(dienst_praefix "$1" "$_ROT_AUFRUFER")"
   if [[ "$_ROT_KIND" == "token" ]]; then
-    "${1}_leeren" "${1^^}_SERVICE_TOKEN_NEXT"
+    "${1}_leeren" "${p}_SERVICE_TOKEN_NEXT"
   else
-    "${1}_leeren" "${1^^}_ACTOR_PRIVATE_KEY_NEXT"
-    "${1}_leeren" "${1^^}_ACTOR_KEY_ID_NEXT"
+    "${1}_leeren" "${p}_ACTOR_PRIVATE_KEY_NEXT"
+    "${1}_leeren" "${p}_ACTOR_KEY_ID_NEXT"
   fi
 }
 
-# Aktuelle Konfiguration muss konsistent sein, bevor rotiert wird.
+# Aktuelle Konfiguration des Aufrufers ($3) muss konsistent sein, bevor rotiert wird.
 dienst_assert_rotation_baseline() {
-  local d="$1" p="${1^^}" public
-  local -n _token="${1^^}_SERVICE_TOKEN" _tokens="${1^^}_SERVICE_TOKENS" _privat="${1^^}_ACTOR_PRIVATE_KEY"
-  local -n _kid="${1^^}_ACTOR_KEY_ID" _oeffentlich="${1^^}_ACTOR_PUBLIC_KEYS"
-  if [[ "$2" == "token" ]]; then
+  local d="$1" art="$2" aufrufer="$3" p name form eintraege public
+  p="$(dienst_praefix "$d" "$aufrufer")"
+  name="$(dienst_listenname "$d" "$art")"
+  local -n _token="${p}_SERVICE_TOKEN" _privat="${p}_ACTOR_PRIVATE_KEY" _kid="${p}_ACTOR_KEY_ID"
+  form="$(dienst_liste_form "$d" "$art" "${!name:-}")" || die "$name ist ungueltig."
+  [[ "$aufrufer" == "kanzlei" || "$form" == "neu" ]] || \
+    die "$name nennt noch keine Aufrufer; zuerst ./taxtronik update bzw. deploy abschliessen."
+  eintraege="$(dienst_eintraege "${!name:-}" "$aufrufer")"
+  if [[ "$art" == "token" ]]; then
     tcms_valid_token "${_token:-}" || die "${p}_SERVICE_TOKEN hat kein gueltiges Format."
-    tcms_valid_token_list "${_tokens:-}" || die "${p}_SERVICE_TOKENS ist ungueltig."
-    [[ "$_tokens" == "$_token" ]] || \
-      die "${p}_SERVICE_TOKENS muss vor einer Rotation genau das aktuelle Token enthalten (./taxtronik $d status)."
+    [[ "$eintraege" == "$_token" ]] || \
+      die "$name muss vor einer Rotation fuer $aufrufer genau das aktuelle Token enthalten (./taxtronik $d status)."
   else
-    tcms_valid_public_key_list "${_oeffentlich:-}" || die "${p}_ACTOR_PUBLIC_KEYS ist ungueltig."
     public="$(tcms_public_key_for_private "${_privat:-}")" || \
       die "${p}_ACTOR_PRIVATE_KEY ist kein PKCS#8-Ed25519-Schluessel."
-    [[ "$_oeffentlich" == "${_kid:-}=${public}" ]] || \
-      die "${p}_ACTOR_PUBLIC_KEYS muss vor einer Rotation genau den aktuellen Schluessel enthalten (./taxtronik $d status)."
+    [[ "$eintraege" == "${_kid:-}=${public}" ]] || \
+      die "$name muss vor einer Rotation fuer $aufrufer genau den aktuellen Schluessel enthalten (./taxtronik $d status)."
   fi
 }
 
 dienst_rotation_begin() {
-  local d="$1" kind="$2" p="${1^^}" token
-  local -n _token="${1^^}_SERVICE_TOKEN" _kid="${1^^}_ACTOR_KEY_ID" _oeffentlich="${1^^}_ACTOR_PUBLIC_KEYS"
-  dienst_assert_rotation_baseline "$d" "$kind"
+  local d="$1" kind="$2" aufrufer="$3" p name token
+  p="$(dienst_praefix "$d" "$aufrufer")"
+  name="${d^^}_ACTOR_PUBLIC_KEYS"
+  local -n _token="${p}_SERVICE_TOKEN" _kid="${p}_ACTOR_KEY_ID"
+  dienst_assert_rotation_baseline "$d" "$kind" "$aufrufer"
   if [[ "$kind" == "token" ]]; then
     token="$(dienst_token_erzeugen)"
-    dienst_rotation_schritt "$d" beginnen token "$(tcms_token_id "$_token")" "$(tcms_token_id "$token")" "$(tcms_now)"
+    dienst_rotation_schritt "$d" beginnen token "$(tcms_token_id "$_token")" "$(tcms_token_id "$token")" "$(tcms_now)" "$aufrufer"
     "${d}_set" "${p}_SERVICE_TOKEN_NEXT" "$token"
   else
-    tcms_generate_keypair "$_oeffentlich"
-    dienst_rotation_schritt "$d" beginnen key "$_kid" "$_TCMS_GEN_KID" "$(tcms_now)"
+    tcms_generate_keypair "$(dienst_eintraege "${!name}" kanzlei),$(dienst_eintraege "${!name}" portal)"
+    dienst_rotation_schritt "$d" beginnen key "$_kid" "$_TCMS_GEN_KID" "$(tcms_now)" "$aufrufer"
     "${d}_set" "${p}_ACTOR_KEY_ID_NEXT" "$_TCMS_GEN_KID" "${p}_ACTOR_PRIVATE_KEY_NEXT" "$_TCMS_GEN_PRIVATE"
     unset _TCMS_GEN_PRIVATE
   fi
-  info "${DIENST[$d.rotation]} vorbereitet: ${_ROT_OLD} -> ${_ROT_NEW}"
+  info "${DIENST[$d.rotation]} vorbereitet ($aufrufer): ${_ROT_OLD} -> ${_ROT_NEW}"
 }
 
 # Phase prepared: neuen Eintrag veroeffentlichen und die API neu starten.
 dienst_rotation_publish() {
-  local d="$1" p="${1^^}" next_id public
-  local -n _token="${1^^}_SERVICE_TOKEN_NEXT" _tokens="${1^^}_SERVICE_TOKENS"
-  local -n _privat="${1^^}_ACTOR_PRIVATE_KEY_NEXT" _oeffentlich="${1^^}_ACTOR_PUBLIC_KEYS"
+  local d="$1" p name eintraege next_id public
+  p="$(dienst_praefix "$d" "$_ROT_AUFRUFER")"
+  name="$(dienst_listenname "$d" "$_ROT_KIND")"
+  local -n _token="${p}_SERVICE_TOKEN_NEXT" _privat="${p}_ACTOR_PRIVATE_KEY_NEXT"
   next_id="$(dienst_rotation_next_id "$d")"
   if [[ "$next_id" != "$_ROT_NEW" ]]; then
     # Abbruch vor dem Schreiben des neuen Werts: nichts wurde veroeffentlicht.
     warn "Unterbrochene Vorbereitung ohne neuen Wert gefunden; Rotation beginnt neu."
     dienst_rotation_clear_next "$d"
-    dienst_rotation_begin "$d" "$_ROT_KIND"
+    dienst_rotation_begin "$d" "$_ROT_KIND" "$_ROT_AUFRUFER"
     next_id="$_ROT_NEW"
   fi
+  eintraege="$(dienst_eintraege "${!name:-}" "$_ROT_AUFRUFER")"
   if [[ "$_ROT_KIND" == "token" ]]; then
-    tcms_token_list_contains "${_tokens:-}" "$_token" || \
-      "${d}_set" "${p}_SERVICE_TOKENS" "${_tokens:+$_tokens,}$_token"
-    tcms_valid_token_list "$_tokens" || die "${p}_SERVICE_TOKENS waere ungueltig; Rotation angehalten."
+    tcms_token_list_contains "$eintraege" "$_token" || eintraege+="${eintraege:+,}$_token"
+    tcms_valid_token_list "$eintraege" || die "$name waere ungueltig; Rotation angehalten."
   else
     public="$(tcms_public_key_for_private "$_privat")" || \
       die "Neuer privater Schluessel ist ungueltig; Rotation angehalten."
-    [[ -n "$(tcms_public_key_of_kid "${_oeffentlich:-}" "$next_id")" ]] || \
-      "${d}_set" "${p}_ACTOR_PUBLIC_KEYS" "${_oeffentlich:+$_oeffentlich,}${next_id}=${public}"
-    [[ "$(tcms_public_key_of_kid "$_oeffentlich" "$next_id")" == "$public" ]] || \
+    [[ -n "$(tcms_public_key_of_kid "$eintraege" "$next_id")" ]] || eintraege+="${eintraege:+,}${next_id}=${public}"
+    [[ "$(tcms_public_key_of_kid "$eintraege" "$next_id")" == "$public" ]] || \
       die "kid $next_id ist mit einem anderen Schluessel gelistet; Rotation angehalten."
-    tcms_valid_public_key_list "$_oeffentlich" || die "${p}_ACTOR_PUBLIC_KEYS waere ungueltig; Rotation angehalten."
+    tcms_valid_public_key_list "$eintraege" || die "$name waere ungueltig; Rotation angehalten."
   fi
+  dienst_eintraege_setzen "$d" "$_ROT_KIND" "$_ROT_AUFRUFER" "$eintraege"
   "${d}_restart_api" || die "$d-api mit alt+neu nicht healthy; Rotation bleibt in Phase prepared (erneut ausfuehren)."
   dienst_rotation_schritt "$d" weiter dienst published "$(tcms_now)"
   info "$d-api akzeptiert alten und neuen Wert."
 }
 
-# Phase published: app/worker umstellen (idempotent), Zeitpunkt festhalten.
+# Phase published: die Dienste des Aufrufers umstellen (idempotent), Zeitpunkt
+# festhalten.
 dienst_rotation_switch() {
-  local d="$1" p="${1^^}"
-  local -n _token="${1^^}_SERVICE_TOKEN_NEXT" _privat="${1^^}_ACTOR_PRIVATE_KEY_NEXT" _kid="${1^^}_ACTOR_KEY_ID_NEXT"
+  local d="$1" p
+  p="$(dienst_praefix "$d" "$_ROT_AUFRUFER")"
+  local -n _token="${p}_SERVICE_TOKEN_NEXT" _privat="${p}_ACTOR_PRIVATE_KEY_NEXT" _kid="${p}_ACTOR_KEY_ID_NEXT"
   if [[ "$(dienst_rotation_current_id "$d")" != "$_ROT_NEW" ]]; then
     [[ "$(dienst_rotation_next_id "$d")" == "$_ROT_NEW" ]] || \
-      die "Neuer Wert fehlt in .env, app/worker sind nicht umgestellt; Rotation nicht fortsetzbar (manuell pruefen)."
+      die "Neuer Wert fehlt (${DIENST[$d.ablage]}), $_ROT_AUFRUFER ist nicht umgestellt; Rotation nicht fortsetzbar (manuell pruefen)."
     if [[ "$_ROT_KIND" == "token" ]]; then
       "${d}_set" "${p}_SERVICE_TOKEN" "$_token"
     else
@@ -708,7 +1024,7 @@ dienst_rotation_switch() {
     # Abbruch zwischen den beiden Schreibvorgaengen: Paar vervollstaendigen.
     "${d}_set" "${p}_ACTOR_PRIVATE_KEY" "$_privat"
   fi
-  dienst_restart_writers "$d"
+  dienst_restart_writers "$d" "$_ROT_AUFRUFER"
   dienst_rotation_schritt "$d" weiter dienst switched "$(tcms_now)"
   dienst_rotation_clear_next "$d"
 }
@@ -723,8 +1039,7 @@ dienst_rotation_assert_current() {
 # Phase switched: nach der Wartezeit alten Eintrag entfernen, API neu.
 # <dienst>_rotation_wait rc 1: Ein zweiter Aufruf hat sie abgeschlossen.
 dienst_rotation_retire() {
-  local d="$1" p="${1^^}"
-  local liste entry kept="" kid="${1^^}_ACTOR_KEY_ID" token="${1^^}_SERVICE_TOKEN"
+  local d="$1" p name entry id kept=""
   local -a entries
   dienst_rotation_clear_next "$d"
   dienst_rotation_assert_current "$d"
@@ -732,41 +1047,49 @@ dienst_rotation_retire() {
     info "${DIENST[$d.rotation]} ist bereits abgeschlossen: ${_ROT_NEW} aktiv."
     return 0
   fi
+  p="$(dienst_praefix "$d" "$_ROT_AUFRUFER")"
+  name="$(dienst_listenname "$d" "$_ROT_KIND")"
+  local -n _token="${p}_SERVICE_TOKEN" _kid="${p}_ACTOR_KEY_ID"
+  IFS=',' read -r -a entries <<<"$(dienst_eintraege "${!name:-}" "$_ROT_AUFRUFER")"
+  for entry in "${entries[@]}"; do
+    if [[ "$_ROT_KIND" == "token" ]]; then id="$(tcms_token_id "$entry")"; else id="${entry%%=*}"; fi
+    [[ "$id" == "$_ROT_OLD" ]] || kept+="${kept:+,}$entry"
+  done
   if [[ "$_ROT_KIND" == "token" ]]; then
-    liste="${p}_SERVICE_TOKENS"
-    IFS=',' read -r -a entries <<<"${!liste:-}"
-    for entry in "${entries[@]}"; do
-      [[ "$(tcms_token_id "$entry")" == "$_ROT_OLD" ]] || kept+="${kept:+,}$entry"
-    done
-    tcms_token_list_contains "$kept" "${!token}" || die "Aktuelles Token fehlt in der Liste; nichts entfernt."
+    tcms_token_list_contains "$kept" "$_token" || die "Aktuelles Token fehlt in der Liste; nichts entfernt."
   else
-    liste="${p}_ACTOR_PUBLIC_KEYS"
-    IFS=',' read -r -a entries <<<"${!liste:-}"
-    for entry in "${entries[@]}"; do
-      [[ "${entry%%=*}" == "$_ROT_OLD" ]] || kept+="${kept:+,}$entry"
-    done
-    [[ -n "$(tcms_public_key_of_kid "$kept" "${!kid}")" ]] || die "Aktueller Schluessel fehlt in der Liste; nichts entfernt."
+    [[ -n "$(tcms_public_key_of_kid "$kept" "$_kid")" ]] || die "Aktueller Schluessel fehlt in der Liste; nichts entfernt."
   fi
-  [[ "$kept" == "${!liste:-}" ]] || "${d}_set" "$liste" "$kept"
+  dienst_eintraege_setzen "$d" "$_ROT_KIND" "$_ROT_AUFRUFER" "$kept"
   "${d}_restart_api" || die "$d-api nach dem Entfernen nicht healthy; erneut ausfuehren (Zustand bleibt)."
   dienst_rotation_schritt "$d" beenden dienst
-  info "${DIENST[$d.rotation]} abgeschlossen: ${_ROT_OLD} entfernt, ${_ROT_NEW} aktiv."
+  info "${DIENST[$d.rotation]} abgeschlossen ($_ROT_AUFRUFER): ${_ROT_OLD} entfernt, ${_ROT_NEW} aktiv."
+}
+
+# [--aufrufer <name>] nach _ROTIERT_FUER, ohne Angabe die Kanzlei. Unbekannte
+# Argumente nie wiedergeben: Es koennte ein Token sein.
+dienst_aufrufer_option() {
+  _ROTIERT_FUER=kanzlei
+  (( $# > 0 )) || return 0
+  [[ $# == 2 && "$1" == "--aufrufer" && -n "$2" && " ${DIENST_AUFRUFER[*]} " == *" $2 "* ]] || \
+    die "Nur --aufrufer kanzlei oder --aufrufer portal erlaubt."
+  _ROTIERT_FUER="$2"
 }
 
 # Erwartet geladene Werte und die Sperre des Dienstes. $2: token oder key,
-# $3: Folge, wenn eine Wiederherstellung offen ist.
+# $3: Folge, wenn eine Wiederherstellung offen ist, $4: Aufrufer.
 dienst_rotieren() {
-  local d="$1" kind="$2" datei="${1^^}_ROTATION_STATE" rotation="${DIENST[$1.rotation]}"
+  local d="$1" kind="$2" aufrufer="$4" datei="${1^^}_ROTATION_STATE" rotation="${DIENST[$1.rotation]}"
   "${d}_managed" || \
     die "rotate-$kind gilt fuer ${d^^}_DEPLOYMENT=managed. Externes ${DIENST[$d.titel]}: docs/operations/secret-rotation.md (Abschnitt ${DIENST[$d.titel]})."
   "${DIENST[$d.startsperre]}" "$3"
   if [[ -e "${!datei}" ]]; then
     dienst_rotation_lesen "$d"
-    [[ "$_ROT_KIND" == "$kind" ]] || \
-      die "Eine $rotation ($_ROT_KIND) ist nicht abgeschlossen; zuerst ./taxtronik $d rotate-$_ROT_KIND erneut ausfuehren."
+    [[ "$_ROT_KIND $_ROT_AUFRUFER" == "$kind $aufrufer" ]] || \
+      die "Eine $rotation ($_ROT_KIND, $_ROT_AUFRUFER) ist nicht abgeschlossen; zuerst $(dienst_rotation_befehl "$d") erneut ausfuehren."
     info "Unterbrochene $rotation wird fortgesetzt (Phase $_ROT_PHASE)."
   else
-    dienst_rotation_begin "$d" "$kind"
+    dienst_rotation_begin "$d" "$kind" "$aufrufer"
   fi
   [[ "$_ROT_PHASE" != "prepared" ]] || dienst_rotation_publish "$d"
   [[ "$_ROT_PHASE" != "published" ]] || dienst_rotation_switch "$d"
@@ -777,8 +1100,8 @@ dienst_rotation_status() {
   local datei="${1^^}_ROTATION_STATE"
   [[ -e "${!datei}" ]] || return 0
   dienst_rotation_lesen "$1"
-  printf 'Rotation         : %s in Phase %s (%s -> %s); fortsetzen mit ./taxtronik %s rotate-%s\n' \
-    "$_ROT_KIND" "$_ROT_PHASE" "$_ROT_OLD" "$_ROT_NEW" "$1" "$_ROT_KIND"
+  printf 'Rotation         : %s von %s in Phase %s (%s -> %s); fortsetzen mit %s\n' \
+    "$_ROT_KIND" "$_ROT_AUFRUFER" "$_ROT_PHASE" "$_ROT_OLD" "$_ROT_NEW" "$(dienst_rotation_befehl "$1")"
 }
 
 # ---------------------------------------------------------------------------
@@ -1319,9 +1642,9 @@ dienst_setup() {
   case "$mode" in
     managed)
       if [[ "$current" == "external" ]]; then
-        # Das Token stammt vom externen Betreiber; der eigene Dienst bekommt
-        # ein neues statt eines fremden, mehrfach verwendeten Geheimnisses.
-        "${d}_set" "${d^^}_SERVICE_TOKEN" "" "${d^^}_URL" ""
+        # Die Tokens kennt der externe Betreiber; der eigene Dienst bekommt
+        # neue statt fremder, mehrfach verwendeter Geheimnisse.
+        "${d}_set" "${d^^}_SERVICE_TOKEN" "" "${d^^}_PORTAL_SERVICE_TOKEN" "" "${d^^}_URL" ""
       fi
       "${d}_configure_managed"
       if (( start == 1 )) && tcms_installed; then
@@ -1354,13 +1677,13 @@ dienst_abschalten() {
   shift
   dienst_assert_keine_rotation "$d" "oder den Zustand pruefen"
   "${d}_set" "${d^^}_DEPLOYMENT" disabled
-  for key in "${d^^}"_{URL,SERVICE_TOKEN,ACTOR_PRIVATE_KEY,ACTOR_KEY_ID,SERVICE_TOKENS,ACTOR_PUBLIC_KEYS} \
-    "${d^^}"_{SERVICE_TOKEN,ACTOR_PRIVATE_KEY,ACTOR_KEY_ID}_NEXT "$@"; do
+  for key in "${d^^}"_{URL,SERVICE_TOKENS,ACTOR_PUBLIC_KEYS} \
+    "${d^^}"{,_PORTAL}_{SERVICE_TOKEN,ACTOR_PRIVATE_KEY,ACTOR_KEY_ID}{,_NEXT} "$@"; do
     "${d}_leeren" "$key"
   done
 }
 
-# Erst app/worker ohne den Dienst neu starten, dann ihn und seinen Zeitplan
+# Erst die Konsole ohne den Dienst neu starten, dann ihn und seinen Zeitplan
 # entfernen (vorhandene Dumps bleiben).
 dienst_stilllegen() {
   if tcms_installed; then dienst_restart_writers "$1"; fi
@@ -1438,20 +1761,33 @@ dienst_container_netze() {
 }
 
 dienst_status_external() {
-  local url="${1^^}_URL" kid="${1^^}_ACTOR_KEY_ID" token="${1^^}_SERVICE_TOKEN"
+  local url="${1^^}_URL" token="${1^^}_SERVICE_TOKEN" aufrufer kid
   printf 'URL              : %s\n' "${!url:-<fehlt>}"
-  printf 'Akteurs-kid      : %s\n' "${!kid:-<fehlt>}"
+  for aufrufer in "${DIENST_AUFRUFER[@]}"; do
+    kid="$(dienst_praefix "$1" "$aufrufer")_ACTOR_KEY_ID"
+    printf 'Aufrufer %-8s: Arten %s; kid %s\n' "$aufrufer" "${DIENST[$1.arten_$aufrufer]}" "${!kid:-<fehlt>}"
+  done
   dienst_status_vertrag "$1" dienst_stand_extern "${!url:-}" "${!token:-}"
 }
 
 dienst_status_zugang() {
-  local -n _token="${1^^}_SERVICE_TOKEN" _tokens="${1^^}_SERVICE_TOKENS" _kid="${1^^}_ACTOR_KEY_ID" _oeffentlich="${1^^}_ACTOR_PUBLIC_KEYS"
+  local d="$1" aufrufer p tokens schluessel token kid
+  local -n _tokens="${1^^}_SERVICE_TOKENS" _oeffentlich="${1^^}_ACTOR_PUBLIC_KEYS"
   local -n _version="${1^^}_VERSION" _api="${1^^}_API_DIGEST_SUFFIX"
-  printf 'Images           : %s:%s%s\n' "${DIENST[$1.images]}" "${_version:-<fehlt>}" \
+  printf 'Images           : %s:%s%s\n' "${DIENST[$d.images]}" "${_version:-<fehlt>}" \
     "$([[ -n "${_api:-}" ]] && printf ' (per Digest)' || printf ' (lokal)')"
-  printf 'Dienst-Tokens    : %s Eintrag/Eintraege, aktuelles Token %s\n' "$(tcms_list_count "${_tokens:-}")" \
-    "$(tcms_token_list_contains "${_tokens:-}" "${_token:-}" && printf 'gelistet' || printf 'NICHT gelistet')"
-  printf 'Schluessel (kid) : %s; aktiv: %s\n' "$(tcms_kids_of_list "${_oeffentlich:-}")" "${_kid:-<fehlt>}"
+  for aufrufer in "${DIENST_AUFRUFER[@]}"; do
+    p="$(dienst_praefix "$d" "$aufrufer")"
+    token="${p}_SERVICE_TOKEN" kid="${p}_ACTOR_KEY_ID"
+    tokens="$(dienst_eintraege "${_tokens:-}" "$aufrufer")"
+    schluessel="$(dienst_eintraege "${_oeffentlich:-}" "$aufrufer")"
+    printf 'Aufrufer %-8s: Arten %s; %s Token, aktuelles %s; kid %s, aktiv %s\n' "$aufrufer" \
+      "${DIENST[$d.arten_$aufrufer]}" "$(tcms_list_count "$tokens")" \
+      "$(tcms_token_list_contains "$tokens" "${!token:-}" && printf 'gelistet' || printf 'NICHT gelistet')" \
+      "$(tcms_kids_of_list "$schluessel")" "${!kid:-<fehlt>}"
+  done
+  [[ "$(dienst_liste_form "$d" token "${_tokens:-}")" != "alt" ]] || \
+    printf 'Listen           : noch ohne Aufrufer; deploy/update stellen sie mit den neuen Images um\n'
 }
 
 # $1: Container, $2: Netze.
@@ -1461,7 +1797,8 @@ dienst_status_container() {
     cstate="$(docker inspect --format '{{.State.Status}} exit={{.State.ExitCode}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container" 2>/dev/null || printf 'fehlt')"
     printf '%-17s: %s\n' "${container#taxtronik-}" "$cstate"
   done
-  for container in taxtronik-app taxtronik-worker; do
+  for container in $(dienst_konsolendienste "${DIENST_AUFRUFER[@]}"); do
+    container="taxtronik-$container"
     networks="$(dienst_container_netze "$container")"
     printf '%-17s: Netze %s\n' "${container#taxtronik-}" "${networks:-<laeuft nicht>}"
   done
@@ -1499,7 +1836,7 @@ _doctor_dienst() {
   "_doctor_${d}_vorab" "$mode"
   case "$mode" in
     disabled)
-      for key in "$p"_{URL,SERVICE_TOKEN,ACTOR_PRIVATE_KEY,ACTOR_KEY_ID}; do
+      for key in "$p"_URL "$p"{,_PORTAL}_{SERVICE_TOKEN,ACTOR_PRIVATE_KEY,ACTOR_KEY_ID}; do
         [[ -n "${!key:-}" ]] || continue
         _doctor_zeile FEHLT "$key" "bei disabled muessen die ${DIENST[$d.name]}-Zugangswerte leer sein (./taxtronik $d disable)"
         return 0
@@ -1508,8 +1845,10 @@ _doctor_dienst() {
     external)
       if "${d}_valid_external_url" "${_url:-}"; then _doctor_zeile OK "${p}_URL" "extern: $_url"
       else _doctor_zeile FEHLT "${p}_URL" "externes $titel braucht ${DIENST[$d.url_regel]} (nicht $_intern)"; fi
-      if _doctor_dienst_token "$d"; then _doctor_zeile OK "${p}_SERVICE_TOKEN" "${#_token} Zeichen"; fi
-      _doctor_dienst_schluessel "$d" "${DIENST[$d.abhilfe_external]}"
+      if _doctor_dienst_token "$d" kanzlei; then _doctor_zeile OK "${p}_SERVICE_TOKEN" "${#_token} Zeichen"; fi
+      _doctor_dienst_schluessel "$d" kanzlei "${DIENST[$d.abhilfe_external]}"
+      if _doctor_dienst_token "$d" portal; then _doctor_zeile OK "${p}_PORTAL_SERVICE_TOKEN" "gueltig, Arten ${DIENST[$d.arten_portal]}"; fi
+      _doctor_dienst_schluessel "$d" portal "./taxtronik doctor --fix"
       _doctor_dienst_erreichbar "$d"
       ;;
     managed)
@@ -1522,67 +1861,118 @@ _doctor_dienst() {
   esac
 }
 
-# rc 1: Token fehlt, ist ungueltig oder gleicht dem eines anderen Dienstes.
+# Name eines anderen Zugangswerts derselben Endung ($2), dem $1 gleicht (leer:
+# keiner). $3: Dienste, deren Werte doctor schon kennt.
+_doctor_dienst_doppelt() {
+  local key="$1" endung="$2" dienst anderer
+  for dienst in $3; do
+    for anderer in "${dienst^^}"{,_PORTAL}"_$endung"; do
+      [[ "$anderer" == "$key" || "${!key}" != "${!anderer:-}" ]] || { printf '%s' "$anderer"; return 0; }
+    done
+  done
+}
+
+# rc 1: Token des Aufrufers ($2) fehlt, ist ungueltig oder gleicht einem anderen.
 _doctor_dienst_token() {
-  local d="$1" key="${1^^}_SERVICE_TOKEN" fremd="${DIENST[$1.verschieden_von]:-}"
-  fremd="${fremd^^}_SERVICE_TOKEN"
+  local d="$1" key abhilfe="./taxtronik $1 setup" fremd
+  key="$(dienst_praefix "$d" "$2")_SERVICE_TOKEN"
+  [[ "$2" == "kanzlei" ]] || abhilfe="./taxtronik doctor --fix"
   if ! tcms_valid_token "${!key:-}"; then
-    _doctor_zeile FEHLT "$key" "fehlt/ungueltig (32-512 Zeichen, kein Platzhalter) -> ./taxtronik $d setup"
-  elif [[ "${!key}" == "${!fremd:-}" ]]; then
-    _doctor_zeile FEHLT "$key" "gleicht $fremd; jeder Dienst braucht ein eigenes Token"
-  else
-    return 0
+    _doctor_zeile FEHLT "$key" "fehlt/ungueltig (32-512 Zeichen, kein Platzhalter) -> $abhilfe"
+    return 1
   fi
+  fremd="$(_doctor_dienst_doppelt "$key" SERVICE_TOKEN "$d ${DIENST[$d.verschieden_von]:-}")"
+  [[ -n "$fremd" ]] || return 0
+  _doctor_zeile FEHLT "$key" "gleicht $fremd; jeder Aufrufer braucht je Dienst ein eigenes Token"
   return 1
 }
 
-# $2: Abhilfe; deploy/update ersetzen das Paar nie.
+# $2: Aufrufer, $3: Abhilfe; deploy/update ersetzen das Paar der Kanzlei nie.
 _doctor_dienst_schluessel() {
-  local key="${1^^}_ACTOR_PRIVATE_KEY" kid="${1^^}_ACTOR_KEY_ID" fremd="${DIENST[$1.verschieden_von]:-}"
-  fremd="${fremd^^}_ACTOR_PRIVATE_KEY"
+  local d="$1" p key kid fremd
+  p="$(dienst_praefix "$d" "$2")"
+  key="${p}_ACTOR_PRIVATE_KEY" kid="${p}_ACTOR_KEY_ID"
   if ! tcms_valid_private_key "${!key:-}"; then
-    _doctor_zeile FEHLT "$key" "kein PKCS#8-Ed25519-Schluessel (base64); $2"
+    _doctor_zeile FEHLT "$key" "kein PKCS#8-Ed25519-Schluessel (base64); $3"
+    return 0
   elif ! tcms_valid_kid "${!kid:-}"; then
-    _doctor_zeile FEHLT "$kid" "fehlt/ungueltig (1-64 Zeichen A-Z a-z 0-9 . _ -); $2"
-  elif [[ "${!key}" == "${!fremd:-}" ]]; then
-    _doctor_zeile FEHLT "$key" "gleicht $fremd; jeder Dienst braucht ein eigenes Schluesselpaar"
+    _doctor_zeile FEHLT "$kid" "fehlt/ungueltig (1-64 Zeichen A-Z a-z 0-9 . _ -); $3"
+    return 0
+  fi
+  fremd="$(_doctor_dienst_doppelt "$key" ACTOR_PRIVATE_KEY "$d ${DIENST[$d.verschieden_von]:-}")"
+  if [[ -n "$fremd" ]]; then
+    _doctor_zeile FEHLT "$key" "gleicht $fremd; jeder Aufrufer braucht je Dienst ein eigenes Schluesselpaar"
   else
-    _doctor_zeile OK "${1^^}_ACTOR_KEY" "Ed25519, kid ${!kid}"
+    _doctor_zeile OK "${p}_ACTOR_KEY" "Ed25519, kid ${!kid}, Arten ${DIENST[$d.arten_$2]}"
   fi
 }
 
-# managed: Passwoerter, Token und Schluessel samt den Listen der API.
+# managed: Passwoerter, Zugaenge und die Listen der API.
 _doctor_dienst_zugang() {
-  local d="$1" p="${1^^}" rotation="${1^^}_ROTATION_STATE" public listed
-  local -n _token="${1^^}_SERVICE_TOKEN" _tokens="${1^^}_SERVICE_TOKENS"
-  local -n _privat="${1^^}_ACTOR_PRIVATE_KEY" _kid="${1^^}_ACTOR_KEY_ID" _oeffentlich="${1^^}_ACTOR_PUBLIC_KEYS"
+  local d="$1" p="${1^^}" art name form aufrufer
   _doctor_dienst_db_passwoerter "$d"
-  if ! _doctor_dienst_token "$d"; then :
-  elif ! tcms_valid_token_list "${_tokens:-}"; then
-    _doctor_zeile FEHLT "${p}_SERVICE_TOKENS" "Liste ungueltig (Format, Doppelte)"
-  elif ! tcms_token_list_contains "$_tokens" "$_token"; then
-    _doctor_zeile FEHLT "${p}_SERVICE_TOKENS" "aktuelles Token von app/worker ist nicht gelistet; $d-api wiese es ab"
-  elif [[ "$_tokens" != "$_token" && ! -e "${!rotation}" ]]; then
-    _doctor_zeile WARN "${p}_SERVICE_TOKENS" "enthaelt weitere Tokens ohne laufende Rotation; ./taxtronik $d rotate-token raeumt auf"
+  for art in token key; do
+    name="$(dienst_listenname "$d" "$art")"
+    if ! form="$(dienst_liste_form "$d" "$art" "${!name:-}")"; then
+      _doctor_zeile FEHLT "$name" "Liste ungueltig (Format, Aufrufer, Arten, Doppelte)"
+    elif [[ "$form" == "leer" ]]; then
+      _doctor_zeile FEHLT "$name" "fehlt -> ./taxtronik $d setup managed"
+      form=""
+    elif [[ "$form" == "alt" ]]; then
+      _doctor_zeile WARN "$name" "noch ohne Aufrufer; deploy/update stellen sie mit den neuen Images um"
+    fi
+    for aufrufer in "${DIENST_AUFRUFER[@]}"; do "_doctor_dienst_gelistet_$art" "$d" "$aufrufer" "$form"; done
+  done
+}
+
+# Der Zugang des Portals kommt erst mit dem naechsten Neustart der API in die
+# Listen; bis dahin laeuft die Kanzlei ohne Einschraenkung.
+_doctor_dienst_nicht_gelistet() {
+  local d="$1" aufrufer="$2" name="$3" was="$4"
+  if [[ "$aufrufer" == "kanzlei" ]]; then
+    _doctor_zeile FEHLT "$name" "$was von app/worker ist nicht gelistet; $d-api wiese es ab"
   else
-    _doctor_zeile OK "${p}_SERVICE_TOKEN" "gueltig und gelistet"
+    _doctor_zeile WARN "$name" "$was des Mandantenportals ist noch nicht gelistet -> ./taxtronik $d setup managed (oder deploy/update)"
   fi
-  _doctor_dienst_schluessel "$d" "${DIENST[$d.abhilfe_managed]}"
-  if ! tcms_valid_public_key_list "${_oeffentlich:-}"; then
-    _doctor_zeile FEHLT "${p}_ACTOR_PUBLIC_KEYS" "Liste ungueltig (kid=SPKI-base64, Ed25519, eindeutig)"
-    return 0
+}
+
+# $2: Aufrufer, $3: Form der Liste (leer: ungueltig, schon gemeldet).
+_doctor_dienst_gelistet_token() {
+  local d="$1" aufrufer="$2" form="$3" p name="${1^^}_SERVICE_TOKENS" rotation="${1^^}_ROTATION_STATE" eintraege
+  p="$(dienst_praefix "$d" "$aufrufer")"
+  local -n _token="${p}_SERVICE_TOKEN"
+  _doctor_dienst_token "$d" "$aufrufer" || return 0
+  [[ -n "$form" && "$form $aufrufer" != "alt portal" ]] || return 0
+  eintraege="$(dienst_eintraege "${!name}" "$aufrufer")"
+  if ! tcms_token_list_contains "$eintraege" "$_token"; then
+    _doctor_dienst_nicht_gelistet "$d" "$aufrufer" "$name" "aktuelles Token"
+  elif [[ "$eintraege" != "$_token" && ! -e "${!rotation}" ]]; then
+    _doctor_zeile WARN "$name" "enthaelt weitere Tokens von $aufrufer ohne laufende Rotation (docs/operations/secret-rotation.md)"
+  else
+    _doctor_zeile OK "${p}_SERVICE_TOKEN" "gueltig und gelistet ($aufrufer)"
   fi
-  listed="$(tcms_public_key_of_kid "$_oeffentlich" "${_kid:-}")"
+}
+
+_doctor_dienst_gelistet_key() {
+  local d="$1" aufrufer="$2" form="$3" p name="${1^^}_ACTOR_PUBLIC_KEYS" rotation="${1^^}_ROTATION_STATE"
+  local eintraege listed public abhilfe="${DIENST[$1.abhilfe_managed]}"
+  p="$(dienst_praefix "$d" "$aufrufer")"
+  local -n _privat="${p}_ACTOR_PRIVATE_KEY" _kid="${p}_ACTOR_KEY_ID"
+  [[ "$aufrufer" == "kanzlei" ]] || abhilfe="./taxtronik doctor --fix"
+  _doctor_dienst_schluessel "$d" "$aufrufer" "$abhilfe"
+  [[ -n "$form" && "$form $aufrufer" != "alt portal" ]] || return 0
+  eintraege="$(dienst_eintraege "${!name}" "$aufrufer")"
+  listed="$(tcms_public_key_of_kid "$eintraege" "${_kid:-}")"
   if [[ -z "$listed" ]]; then
-    _doctor_zeile FEHLT "${p}_ACTOR_PUBLIC_KEYS" "kid ${_kid:-?} von app/worker ist nicht gelistet"
+    _doctor_dienst_nicht_gelistet "$d" "$aufrufer" "$name" "kid ${_kid:-?}"
   elif ! command -v openssl >/dev/null 2>&1; then
-    _doctor_zeile WARN "${p}_ACTOR_PUBLIC_KEYS" "openssl fehlt; Zuordnung privat/oeffentlich nicht pruefbar"
+    _doctor_zeile WARN "$name" "openssl fehlt; Zuordnung privat/oeffentlich nicht pruefbar"
   elif ! public="$(tcms_public_key_for_private "${_privat:-}")" || [[ "$public" != "$listed" ]]; then
-    _doctor_zeile FEHLT "${p}_ACTOR_PUBLIC_KEYS" "gelisteter Schluessel zu kid $_kid passt nicht zum privaten Schluessel"
-  elif [[ "$_oeffentlich" != *,* || -e "${!rotation}" ]]; then
-    _doctor_zeile OK "${p}_ACTOR_PUBLIC_KEYS" "kid $(tcms_kids_of_list "$_oeffentlich"); passt zum privaten Schluessel"
+    _doctor_zeile FEHLT "$name" "gelisteter Schluessel zu kid $_kid passt nicht zum privaten Schluessel"
+  elif [[ "$eintraege" != *,* || -e "${!rotation}" ]]; then
+    _doctor_zeile OK "$name" "$aufrufer: kid $(tcms_kids_of_list "$eintraege"), Arten ${DIENST[$d.arten_$aufrufer]}; passt zum privaten Schluessel"
   else
-    _doctor_zeile WARN "${p}_ACTOR_PUBLIC_KEYS" "weitere Schluessel ohne laufende Rotation (kid $(tcms_kids_of_list "$_oeffentlich"))"
+    _doctor_zeile WARN "$name" "weitere Schluessel von $aufrufer ohne laufende Rotation (kid $(tcms_kids_of_list "$eintraege"))"
   fi
 }
 
@@ -1660,8 +2050,9 @@ _doctor_dienst_container() {
 }
 
 _doctor_dienst_netze() {
-  local d="$1" p="${1^^}" ausgang="${DIENST[$1.ausgangsnetz]:-}" netz soll intern netze container
-  local -n _db="${1^^}_DB_CONTAINER" _backend="${1^^}_BACKEND_NETWORK" _frontend="${1^^}_FRONTEND_NETWORK"
+  local d="$1" p="${1^^}" ausgang="${DIENST[$1.ausgangsnetz]:-}" netz soll intern netze container eigenes name
+  local -n _db="${1^^}_DB_CONTAINER" _backend="${1^^}_BACKEND_NETWORK" _frontend="${1^^}_FRONTEND_NETWORK" \
+    _portal="${1^^}_PORTAL_NETWORK"
   for netz in ${DIENST[$d.netze]}; do
     soll=true
     [[ "$netz" != "$ausgang" ]] || soll=false
@@ -1672,15 +2063,26 @@ _doctor_dienst_netze() {
   netze="$(dienst_container_netze "$_db")"
   [[ "$netze" == "$_backend " ]] || \
     _doctor_zeile FEHLT "${p}_NETZ_DB" "$d-db haengt nicht ausschliesslich im Backend-Netz (${netze:-?})"
-  for container in app worker; do
+  for container in app portal worker; do
     netze="$(dienst_container_netze "taxtronik-$container")"
     [[ -n "$netze" ]] || continue
     if [[ " $netze" == *" $_backend "* ]] || [[ -n "$ausgang" && " $netze" == *" $ausgang "* ]]; then
       _doctor_zeile FEHLT "${p}_NETZ_$container" "${DIENST[$d.netz_verboten]}"
-    elif [[ " $netze" != *" $_frontend "* ]]; then
-      _doctor_zeile WARN "${p}_NETZ_$container" "nicht im $d-frontend; Neustart noetig (./taxtronik $d setup managed)"
+      continue
+    fi
+    # Das Portal hat zum Dienst ein eigenes Netz, Kanzlei und Worker teilen das andere.
+    eigenes="$_frontend" name="Frontend"
+    if [[ "$container" == portal ]]; then
+      eigenes="$_portal" name="Portal"
+      if [[ " $netze" == *" $_frontend "* ]]; then
+        _doctor_zeile FEHLT "${p}_NETZ_$container" "haengt im $d-frontend der Kanzlei"
+        continue
+      fi
+    fi
+    if [[ " $netze" != *" $eigenes "* ]]; then
+      _doctor_zeile WARN "${p}_NETZ_$container" "nicht im ${eigenes#taxtronik-}; Neustart noetig (./taxtronik $d setup managed)"
     else
-      _doctor_zeile OK "${p}_NETZ_$container" "nur Frontend-Netz"
+      _doctor_zeile OK "${p}_NETZ_$container" "nur $name-Netz"
     fi
   done
 }

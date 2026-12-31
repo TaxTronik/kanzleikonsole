@@ -49,6 +49,7 @@ export {
   deleteSmtpConfigTx,
   getSmtpStatus,
   getSmtpStatusTx,
+  SMTP_SETTING_KEY,
   type SmtpConfig,
   type SmtpFormConfig,
   type SmtpPasswordState,

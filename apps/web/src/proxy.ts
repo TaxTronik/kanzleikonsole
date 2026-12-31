@@ -5,12 +5,14 @@
 // Verhalten ist identisch.
 //
 // Verantwortlichkeiten:
-//   1. Pfad-basiertes Auth-Surface-Routing (/staff/* vs /portal/*)
-//   2. Session-Validierung pro Surface (separate Cookies, separate Auth.js-Instanzen)
-//   3. Redirect zur richtigen Login-Seite, falls keine Session
-//   4. Tenant-Resolution (Subdomain → tenant_slug → tenant_id) und Weitergabe
+//   1. Prozessgrenze: Wege des anderen Prozesses und unbekannte Pfade enden mit
+//      404 (lib/prozess-routen.ts)
+//   2. Pfad-basiertes Auth-Surface-Routing (/staff/* vs /portal/*)
+//   3. Session-Validierung pro Surface (separate Cookies, separate Auth.js-Instanzen)
+//   4. Redirect zur richtigen Login-Seite, falls keine Session
+//   5. Tenant-Resolution (Subdomain → tenant_slug → tenant_id) und Weitergabe
 //      via Request-Header an Server Components / Route Handlers
-//   5. Request-ID-Vergabe für strukturiertes Logging (F-06: wohlgeformte
+//   6. Request-ID-Vergabe für strukturiertes Logging (F-06: wohlgeformte
 //      eingehende `x-request-id` wird übernommen, sonst neu vergeben; steht
 //      auf jeder Antwort des Proxys und in jeder Logzeile des Requests)
 // =============================================================================
@@ -30,16 +32,17 @@ import {
 // Ebenfalls abhängigkeitsfrei: Format und Vergabe der Request-ID.
 import { REQUEST_ID_HEADER, resolveRequestId } from '@/server/log-request-id';
 import { PORTAL_RETURN_TO_MAX } from '@/lib/return-to';
+import { bedient, prozessrolle } from '@/lib/prozess';
+import { prozessFuer } from '@/lib/prozess-routen';
+import { setztEigeneCsp } from '@/lib/datei-csp';
 
 const STAFF_PATH_PREFIX = '/staff';
 const PORTAL_PATH_PREFIX = '/portal';
 const STAFF_LOGIN_PATH = '/staff/login';
 const PORTAL_LOGIN_PATH = '/portal/login';
 
-// Host→Surface (Multi-Domain-Deploy). PORTAL_PUBLIC_URL = Mandanten-Domain,
-// NEXTAUTH_URL = Kanzlei/Staff-Domain. Wird einmal beim Worker-Start aus den
-// (Compose-injizierten) ENV gelesen. Wenn PORTAL_PUBLIC_URL leer ist
-// (Single-Host-Deploy), bleibt das Verhalten unverändert (kein Host-Routing).
+// PORTAL_PUBLIC_URL = Mandanten-Domain, NEXTAUTH_URL = Kanzlei-Domain. Wird einmal
+// beim Start aus den (Compose-injizierten) ENV gelesen.
 function hostOf(u: string | undefined): string | null {
   if (!u) return null;
   try {
@@ -51,6 +54,14 @@ function hostOf(u: string | undefined): string | null {
 const PORTAL_HOST = hostOf(process.env['PORTAL_PUBLIC_URL']);
 const STAFF_HOST = hostOf(process.env['NEXTAUTH_URL']);
 
+/** Einziger Weg der Kanzlei unter der Portaladresse: Prüfende erreichen die Kanzleiadresse oft nicht. */
+const PRUEFLINK_PREFIX = '/audit-verify/';
+/**
+ * Mehr braucht der Prüflink nicht. Eine Seite führt jede Server-Action ihres Prozesses aus;
+ * ohne diese Grenze liefen dort die Anmeldung und alle Actions der Kanzlei.
+ */
+const PRUEFLINK_METHODEN = new Set(['GET', 'HEAD']);
+
 // Pfade, die ohne Session erreichbar sein müssen.
 const PUBLIC_PATHS = new Set<string>([
   '/',
@@ -60,7 +71,6 @@ const PUBLIC_PATHS = new Set<string>([
   '/poa/sign', // Public PoA-Signatur-Seite (Auth via Token)
   '/gwg-onboarding', // Public GwG-Onboarding-Wizard (Auth via Token)
   '/api/health',
-  '/api/auth', // Auth.js-Routen (alles unter /api/auth/*)
 ]);
 
 // Default-off Legacy-Pfad; nur explizit migrierte Alt-Workflows erreichen
@@ -96,56 +106,47 @@ function createRequestSecurityContext(): RequestSecurityContext {
   return { nonce, contentSecurityPolicy };
 }
 
+/**
+ * Bedient dieser Prozess den Pfad? Unbekannte Pfade nicht: Eine neue Seite ohne Eintrag in
+ * der Routenliste soll fehlen und nicht in beiden Prozessen erscheinen.
+ */
+function gehoertHierher(request: NextRequest, pathname: string): boolean {
+  const prozess = prozessFuer(pathname);
+  if (prozess === null || (prozess !== 'beide' && !bedient(prozess))) return false;
+  if (pathname.startsWith(PRUEFLINK_PREFIX)) return PRUEFLINK_METHODEN.has(request.method);
+  if (prozessrolle() !== 'kanzlei' || PORTAL_HOST === null || PORTAL_HOST === STAFF_HOST) {
+    return true;
+  }
+  // `portal.example.de.` ist derselbe Host; Traefik leitet ihn unverändert weiter.
+  const host = (request.headers.get('host') ?? '').split(':')[0]!.replace(/\.+$/u, '');
+  return host.toLowerCase() !== PORTAL_HOST;
+}
+
+function nichtGefunden(security: RequestSecurityContext, requestId: string): NextResponse {
+  return secureResponse(
+    new NextResponse(null, { status: 404, headers: { 'cache-control': 'no-store' } }),
+    security,
+    requestId,
+  );
+}
+
 export function proxy(request: NextRequest): NextResponse {
   const { pathname } = request.nextUrl;
   const requestId = resolveRequestId(request.headers.get(REQUEST_ID_HEADER));
   const security = createRequestSecurityContext();
 
-  // 1. Globale Legacy-Callbacks sind default-off und werden bereits vor dem
+  // 1. Prozessgrenze. Kein Redirect zur Gegenseite: Die Kanzleiadresse kann intern sein.
+  if (!gehoertHierher(request, pathname)) return nichtGefunden(security, requestId);
+
+  // 2. Globale Legacy-Callbacks sind default-off und werden bereits vor dem
   // Route-Handler für jede HTTP-Methode als 404 verborgen. Der Handler-Gate
   // bleibt als Defense in Depth bestehen. Nur der exakte String "true" darf
   // den alten HMAC-Auth-Pfad erreichen.
   if (pathname === N8N_PATH_PREFIX || pathname.startsWith(`${N8N_PATH_PREFIX}/`)) {
     if (process.env['N8N_LEGACY_CALLBACKS_ENABLED'] !== 'true') {
-      return secureResponse(
-        new NextResponse(null, {
-          status: 404,
-          headers: { 'cache-control': 'no-store' },
-        }),
-        security,
-        requestId,
-      );
+      return nichtGefunden(security, requestId);
     }
     return forwardWithHeaders(request, { requestId }, security);
-  }
-
-  // 2. Statische Assets und _next-Pfade durchlassen.
-  if (
-    pathname.startsWith('/_next') ||
-    pathname.startsWith('/favicon') ||
-    pathname.startsWith('/static')
-  ) {
-    return forwardWithHeaders(request, { requestId }, security);
-  }
-
-  // 2b. Host-basiertes Surface-Routing (nur wenn getrennte Domains
-  // konfiguriert sind). Die Mandanten-Domain darf NICHT auf der
-  // Mitarbeiter-Ansicht landen und umgekehrt — root '/' und falsche
-  // Surface-Pfade werden auf die richtige Login-Seite umgeleitet.
-  if (PORTAL_HOST && STAFF_HOST && PORTAL_HOST !== STAFF_HOST) {
-    const reqHost = (request.headers.get('host') ?? '').split(':')[0]!.toLowerCase();
-    if (reqHost === PORTAL_HOST && (pathname === '/' || pathname.startsWith(STAFF_PATH_PREFIX))) {
-      const u = request.nextUrl.clone();
-      u.pathname = PORTAL_LOGIN_PATH;
-      u.search = '';
-      return secureResponse(NextResponse.redirect(u), security, requestId);
-    }
-    if (reqHost === STAFF_HOST && pathname.startsWith(PORTAL_PATH_PREFIX)) {
-      const u = request.nextUrl.clone();
-      u.pathname = STAFF_LOGIN_PATH;
-      u.search = '';
-      return secureResponse(NextResponse.redirect(u), security, requestId);
-    }
   }
 
   // 3. Public-Pfade durchlassen.
@@ -156,7 +157,7 @@ export function proxy(request: NextRequest): NextResponse {
   // 4. Surface bestimmen.
   const surface = detectSurface(pathname);
   if (!surface) {
-    // Unbekannter Pfad — durchlassen, Next.js liefert 404.
+    // Weder Kanzlei- noch Portalseite: eigene Anmeldung (API, Token) oder öffentlich.
     return forwardWithHeaders(request, { requestId }, security);
   }
 
@@ -259,10 +260,9 @@ function detectSurface(pathname: string): Surface | null {
 }
 
 function isPublicPath(pathname: string): boolean {
-  // Trailing-slash-Varianten und Auth.js-Routen durchlassen.
+  // Auch alles unter den Anmelde- und Linkseiten.
   return (
     PUBLIC_PATHS.has(pathname) ||
-    pathname.startsWith('/api/auth/') ||
     pathname.startsWith('/staff/login') ||
     pathname.startsWith('/portal/login') ||
     pathname.startsWith('/poa/sign') ||
@@ -357,25 +357,27 @@ function forwardWithHeaders(
   reqHeaders.set('Content-Security-Policy', security.contentSecurityPolicy);
 
   // Nur Request-ID auf die Response (secureResponse) — für Browser/Log-Korrelation.
-  return secureResponse(
+  const response = secureResponse(
     NextResponse.next({ request: { headers: reqHeaders } }),
     security,
     ctx.requestId,
   );
+  // Next ersetzt vorhandene Kopfzeilen nicht; dort setzt der Route Handler seine CSP selbst.
+  if (setztEigeneCsp(request.nextUrl.pathname)) response.headers.delete('Content-Security-Policy');
+  return response;
 }
 
 // -----------------------------------------------------------------------------
-// Matcher — gilt für alle Pfade außer statischen Assets.
+// Matcher — gilt für alle Pfade außer statischen Dateien, einzeln genannt: Eine Ausnahme
+// nach Endung ließe jeden Pfad am Proxy vorbei, dessen letzter Teil auf `.png` endet, auch
+// `/api/staff/documents/<id>.png`.
+//
+// Fehlt eine Datei, antwortet die 404-Seite, und auch sie führt Server-Actions aus. Unter
+// `_next/static/` und bei `icon.svg` kommt es nicht dazu, bei den Ausweisdateien schon.
 // -----------------------------------------------------------------------------
 export const config = {
   matcher: [
-    /*
-     * Match alle Pfade außer:
-     * - _next/static (statische Dateien)
-     * - _next/image (Bild-Optimierung)
-     * - favicon.ico, robots.txt
-     * - öffentliche Dateien mit Extension
-     */
-    '/((?!_next/static|_next/image|identity-assets/|favicon.ico|robots.txt|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+    '/((?!_next/static/|identity-assets/|icon\\.svg$).*)',
+    { source: '/identity-assets/:datei*', has: [{ type: 'header', key: 'next-action' }] },
   ],
 };

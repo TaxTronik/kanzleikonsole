@@ -11,7 +11,7 @@
 import Link from 'next/link';
 import { AlertTriangle } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 
 import { isRiskLayerConfigured } from '@taxtronik/risk-layer';
 import { readModules } from '@/server/settings/modules';
@@ -28,7 +28,7 @@ export default async function QuantenlosPage({
   searchParams: Promise<{ page?: ListParam }>;
 }) {
   const session = await requireStaffPage({ admin: true });
-  await requireModulePage('staff', 'risk');
+  await requireStaffModulePage('risk');
 
   const { page } = await searchParams;
   const { tenantId, staffId } = session.user;

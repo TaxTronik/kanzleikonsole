@@ -4,7 +4,7 @@ CREATE OR REPLACE FUNCTION app.mandate_artifact_sources_valid(aid uuid)
  STABLE SECURITY DEFINER
  SET search_path TO 'pg_catalog', 'pg_temp'
 AS $function$
- SELECT EXISTS(SELECT 1 FROM public.mandate_artifact a WHERE a.id=aid AND a.tenant_id=app.current_tenant_id() AND
+ SELECT EXISTS(SELECT 1 FROM public.mandate_artifact a WHERE a.id=aid AND a.tenant_id=app.current_tenant_id() AND app.mandate_artifact_allowed(a.id) AND
   (a.kind='STRUCTURE' OR (a.kind='OFFBOARDING' AND jsonb_typeof(a.manifest->'snapshot'->'documents')='array'
    AND jsonb_array_length(a.manifest->'snapshot'->'documents')=(SELECT count(*) FROM public.mandate_artifact_source s WHERE s.artifact_id=a.id)
    AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(a.manifest->'snapshot'->'documents') expected WHERE NOT EXISTS(

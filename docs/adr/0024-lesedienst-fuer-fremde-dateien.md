@@ -14,8 +14,8 @@ Heap, aber im selben Prozess und mit denselben Rechten.
 
 1. **Fremde Dateien öffnet nur der Dienst `lesedienst`** (`packages/lesedienst`), ein
    weiterer Einstieg im Worker-Image. Er hat keine Umgebungswerte aus `.env`, keine
-   Volumes, keine Capabilities, ein schreibgeschütztes Dateisystem und nur ein internes
-   Netz mit App und Worker.
+   Volumes, keine Capabilities, ein schreibgeschütztes Dateisystem und nur zwei interne
+   Netze, eines mit App und Worker, eines mit dem Portal.
 2. **Je Datei ein Prozess.** Der Dienst selbst liest keine Datei; er reicht sie an einen
    Prozess ohne Umgebungsvariablen weiter und beendet ihn bei Fristablauf oder zu viel
    Speicher mit SIGKILL. Danach ist alles weg, was die Datei angerichtet haben kann.
@@ -47,8 +47,9 @@ liegen.
 | `beleg`        | 52 MiB  | 30 s  | 768 MB   | Originalbeleg und Ergänzung; 200 Seiten    |
 | `nachricht`    | 26 MiB  | 30 s  | 512 MB   | Mail zerlegen; 50 Anhänge, 256.000 Zeichen |
 
-Zwei Dateien zugleich, acht warten bis zu zehn Sekunden, weitere weist der Dienst sofort
-ab. Der Container bekommt 2 GB, zwei Kerne und 128 Prozesse.
+Drei Dateien zugleich, aus dem Netz der Kanzlei und dem des Portals höchstens je zwei. Je Netz
+warten acht bis zu zehn Sekunden, weitere weist der Dienst sofort ab. Der Container bekommt
+2,5 GB, drei Kerne und 128 Prozesse.
 
 ## Messwerte
 
@@ -87,7 +88,7 @@ Zeit schafft damit rund 750 Mails; vorher bremste nur die Datenbank. Der Contain
 
 - App und Worker teilen das Netz mit dem Dienst. Ein übernommener Dienst könnte die App
   ohne Anmeldung ansprechen wie jeder Besucher, mehr nicht.
-- Der Dienst verlangt kein Token: Ihn erreichen nur App und Worker, und er gibt nur
+- Der Dienst verlangt kein Token: Ihn erreichen nur App, Worker und Portal, und er gibt nur
   zurück, was der Aufrufer geschickt hat. Ein Token wäre das einzige Geheimnis in seinem
   Container.
 - Leserprozess und Dienst laufen unter demselben Benutzer. Ein übernommener Leser könnte

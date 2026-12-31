@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { randomUUID } from 'node:crypto';
 import { requireStaffPage } from '@/server/auth/staff-page';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { withTenantContext } from '@taxtronik/db';
 import { ARTICLE_ATTACHMENTS, articleAttachment } from '@/server/knowledge/article-attachments';
@@ -12,7 +12,7 @@ import { updateArticleAction } from '../../actions';
 
 export default async function EditArticlePage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireStaffPage();
-  await requireModulePage('staff', 'knowledge');
+  await requireStaffModulePage('knowledge');
 
   const { id } = await params;
   notFoundUnlessUuid(id);

@@ -1,7 +1,7 @@
 'use client';
 
 // =============================================================================
-// Meldungen mit offenem Ausgang im Portal (kk-tcms-s10nach, TCMS s10): Die
+// Meldungen mit offenem Ausgang im Portal (TCMS s10): Die
 // Seite listet die eigenen Meldevorgänge der angemeldeten Person (aus der
 // kanzleikonsole, ohne Inhalt) und klärt sie beim Öffnen einmal automatisch
 // sowie über „Jetzt erneut übermitteln“ – mit demselben Idempotenzschlüssel,

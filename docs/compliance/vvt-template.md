@@ -47,7 +47,7 @@
 | Empfänger              | Intern: Mitarbeiter; extern: Finanzbehörden auf Anforderung                                                                     |
 | Drittlandsübermittlung | Keine                                                                                                                           |
 | Aufbewahrung           | je Dokumentart 6, 8 oder 10 Jahre (§ 147 AO); Rechnungen 8 Jahre (§ 14b UStG); mögliche Ablaufhemmungen/Verfahrensbezüge prüfen |
-| TOM                    | S3 Object-Lock COMPLIANCE, Hash-Chain auf Audit-Log, RFC-3161-TSA, ClamAV-Virenscan vor Commit                                  |
+| TOM                    | S3 Object-Lock COMPLIANCE, Hash-Chain auf Audit-Log, RFC-3161-TSA, ClamAV-Virenscan vor der ersten Nutzung                      |
 
 ### V3 — GwG-Identifizierung & Risikobewertung
 

@@ -47,6 +47,7 @@ code_refs:
   - packages/db/prisma/migrations/20260831280000_form_submission_revisions/migration.sql
   - packages/db/prisma/migrations/20260831300000_form_revision_source_guard/migration.sql
   - packages/db/prisma/migrations/20261228150300_vorgangswaechter_verborgene_zeilen/migration.sql
+  - packages/db/prisma/migrations/20261230234900_kontakt_nur_eigene_angaben/migration.sql
 test_refs:
   - apps/web/src/app/portal/(protected)/forms/[id]/__tests__/filler.test.tsx
   - apps/web/src/app/portal/(protected)/forms/__tests__/entwurf-veraltet-db.test.tsx
@@ -63,6 +64,9 @@ test_refs:
   - apps/web/src/server/workflows/__tests__/year-end-return.test.ts
   - packages/db/src/__tests__/workflow-expansion.test.ts
   - apps/web/src/app/portal/(protected)/forms/[id]/__tests__/actions.test.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-vorgaenge.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-spalten.test.ts
 feature_refs:
   - docs/development/module/workflow-expansion.md
 related_rules:
@@ -72,7 +76,6 @@ tags:
   - workflow
   - mandantenportal
   - ungeprueft
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # FORM-SCHEMA-SNAPSHOT-001 — Neue Formularvorgänge an einen unveränderlichen Vorlagenstand binden
@@ -154,6 +157,12 @@ Validierung wie die Abgabe auf dem Server. Der Komponententest prüft unter
 anderem, dass der Dialog erst nach dem Setzen einer Pflichtbestätigung öffnet.
 
 Personenbezogene Fachdaten gehören zum privaten Workflowbestand des bestehenden Löschkonzepts. Diese Regel begründet keine neue Aufbewahrungsdauer. Unveränderliche Evidenz enthält IDs und knappe Statusmerkmale, keine Nachrichtentexte. Vor einer produktiven Nutzung sind Datenbankmigration, negative Zugriffsprüfungen und organisatorische Zuständigkeiten abzunehmen.
+
+Ungeprüfter Entwurf (29. Dezember 2026): Nach der Abgabe ändert ein Kontakt das Formular auch in
+der Datenbank nicht mehr. Bis dahin hätte er mit eigenen Datenbankbefehlen Antworten eines
+gesichteten Formulars ersetzen, Vermerke der Kanzlei setzen oder es wieder öffnen können.
+Zurückgeben kann es nur die Kanzlei. Wer das Formular noch offen hat, während ein anderer Kontakt es
+abgibt, erfährt beim Speichern von der Abgabe.
 
 ## Bekannte Abweichungen und Grenzen
 

@@ -54,7 +54,7 @@ dbSuite('Ticket mit nicht mehr zuweisbarer Person', () => {
       .map((a) => a.staffId)
       .sort();
   const klone = async (id: string) => {
-    const result = await cloneReminderAction({ id, alsNachfrage: false, dueDate: '2027-02-01' });
+    const result = await cloneReminderAction({ id, dueDate: '2027-02-01' });
     expect(result).toMatchObject({ ok: true, id: expect.any(String) });
     return zustaendige((result as { id: string }).id);
   };
@@ -85,7 +85,7 @@ dbSuite('Ticket mit nicht mehr zuweisbarer Person', () => {
   });
 
   it('verlangt bei ausdrücklicher Auswahl weiter aktive Personen', async () => {
-    const auswahl = { alsNachfrage: false, dueDate: '2027-02-01', assigneeStaffIds: [f.kollegeId] };
+    const auswahl = { dueDate: '2027-02-01', assigneeStaffIds: [f.kollegeId] };
     expect(await cloneReminderAction({ id: quelle, ...auswahl })).toEqual({
       ok: false,
       error: 'Mindestens eine zuständige Person ist unbekannt oder inaktiv.',

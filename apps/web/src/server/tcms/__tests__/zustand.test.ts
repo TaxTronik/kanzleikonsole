@@ -3,7 +3,7 @@
 // Oberfläche noch das Log.
 // Fachkatalog: TCMS-DIENST-001, TCMS-AKTEUR-001
 import { generateKeyPairSync } from 'node:crypto';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ENDPUNKTE,
   KONFLIKT_GRUENDE,
@@ -24,6 +24,7 @@ import {
   TcmsNichtBerechtigt,
   TcmsNichtGefunden,
   TcmsNichtVerfuegbar,
+  TcmsNichtZugelassen,
   TcmsProtokollFehler,
   TcmsUngueltig,
 } from '@taxtronik/tcms-client';
@@ -72,6 +73,8 @@ describe('seitenZustandAus', () => {
       new TcmsNichtVerfuegbar('ZEITLIMIT', { requestId: 'req-2' }),
       new TcmsProtokollFehler('SCHEMA', { status: 200, requestId: 'req-2' }),
       new TcmsNichtAuthentifiziert({ status: 401, requestId: 'req-2' }),
+      // Zugang dieses Prozesses falsch eingerichtet: kein fehlendes Recht der Person.
+      new TcmsNichtZugelassen({ status: 403, requestId: 'req-2' }),
     ]) {
       expect(seitenZustandAus(fehler)).toEqual({ art: 'NICHT_ERREICHBAR', requestId: 'req-2' });
     }
@@ -373,6 +376,7 @@ describe('aktionsFehlerAus', () => {
       [new TcmsNichtVerfuegbar('STATUS', { status: 504 }), unklar, nicht],
       [new TcmsNichtVerfuegbar('INTERN', { status: 500 }), unklar, nicht],
       [new TcmsNichtAuthentifiziert({ status: 401 }), nicht, nicht],
+      [new TcmsNichtZugelassen({ status: 403 }), nicht, nicht],
       [new TcmsNichtVerfuegbar('ZEITLIMIT'), unklar, nicht],
       [new TcmsNichtVerfuegbar('TRANSPORT'), unklar, nicht],
       [new TcmsProtokollFehler('SCHEMA', { status: 200 }), unklar, nicht],
@@ -420,6 +424,8 @@ describe('aktionsFehlerAus', () => {
 });
 
 describe('Protokoll', () => {
+  beforeEach(() => vi.clearAllMocks());
+
   it('enthält Klassifikation und requestId, nie Meldung, Grundtext oder Feldwerte', () => {
     const fehler = new TcmsNichtBerechtigt({ ...details, grund: 'VIER_AUGEN' });
     expect(tcmsLogFelder(fehler)).toEqual({
@@ -472,5 +478,24 @@ describe('Protokoll', () => {
       fehler: 'TcmsAkteurVerweigert',
       grund: 'PERSON_INAKTIV',
     });
+  });
+
+  it('meldet einen nicht zugelassenen Zugang als Störung (TCMS-DIENST-001)', () => {
+    protokolliereTcmsFehler(
+      { komponente: 'tcms-seite', endpunkt: 'portalUebersichtLesen' },
+      new TcmsNichtZugelassen({ status: 403, code: 'ZUGANG_NICHT_ZUGELASSEN', requestId: 'req-4' }),
+    );
+    expect(log.info).not.toHaveBeenCalled();
+    expect(log.warn).toHaveBeenCalledExactlyOnceWith(
+      {
+        component: 'tcms-seite',
+        endpunkt: 'portalUebersichtLesen',
+        fehler: 'TcmsNichtZugelassen',
+        status: 403,
+        code: 'ZUGANG_NICHT_ZUGELASSEN',
+        tcmsRequestId: 'req-4',
+      },
+      'TCMS-Aufruf gestört',
+    );
   });
 });

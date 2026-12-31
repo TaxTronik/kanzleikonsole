@@ -31,6 +31,7 @@ import {
   FibuNichtBerechtigt,
   FibuNichtGefunden,
   FibuNichtVerfuegbar,
+  FibuNichtZugelassen,
   FibuProtokollFehler,
   FibuUngueltig,
 } from '@taxtronik/fibu-client';
@@ -129,7 +130,8 @@ export function seitenZustandAus(fehler: unknown): FibuSeitenZustand | 'NICHT_GE
   if (fehler instanceof FibuUngueltig || fehler instanceof FibuKonflikt) {
     return { art: 'ANFRAGE_UNGUELTIG', requestId: fibuRequestId(fehler) };
   }
-  // FibuNichtVerfuegbar, FibuProtokollFehler, FibuNichtAuthentifiziert und jede
+  // FibuNichtVerfuegbar, FibuProtokollFehler, FibuNichtAuthentifiziert,
+  // FibuNichtZugelassen (falsch eingerichteter Zugang dieses Prozesses) und jede
   // künftige Unterklasse: für Nutzer „nicht erreichbar“ (fail closed).
   return { art: 'NICHT_ERREICHBAR', requestId: fibuRequestId(fehler) };
 }
@@ -568,7 +570,8 @@ export function protokolliereFibuFehler(
   const stoerung =
     fehler instanceof FibuNichtVerfuegbar ||
     fehler instanceof FibuProtokollFehler ||
-    fehler instanceof FibuNichtAuthentifiziert;
+    fehler instanceof FibuNichtAuthentifiziert ||
+    fehler instanceof FibuNichtZugelassen;
   const zeile = { component: ort.komponente, endpunkt: ort.endpunkt, ...fibuLogFelder(fehler) };
   if (stoerung) log.warn(zeile, 'fibu-Aufruf gestört');
   else log.info(zeile, 'fibu-Aufruf abgewiesen');

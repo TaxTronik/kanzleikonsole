@@ -172,6 +172,8 @@ erforderlich, falls Bestandsdaten existieren).
 | n8n-Callback-Idempotenzbelege (nur Request-ID-Hash und technische IDs)                   | 180 Tage nach erfolgreichem Callback                                                                                       | Worker `n8n-retention` (täglich 03:45 UTC); der Beleg verhindert bis zur Löschung Doppelmutationen auch nach Redis-Neustarts.                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | Mail-Outbox-Versandaufträge im Endstatus (nur Metadaten, Empfänger und Inhalt entfernt)  | 1 Jahr nach dem letzten Statuswechsel (`FAILED`/`UNKNOWN`: Eskalation), wie die Steuertermin-Versandhistorie               | Worker `mail-outbox-retention` (täglich 04:15 UTC) je Kanzlei im Systemkontext über `app.mail_outbox_purge_terminal`. Metadaten: Anlass, Status, Zeitpunkte, Zähler, Vorgangs- und Mandantenbezug, Begründung eines Verwerfens; Empfänger und Inhalt entfernt der Zustell-Worker mit dem Endstatus (`FAILED`/`UNKNOWN` nach 30 Tagen). `QUEUED`, `RETRY_PENDING` und `SENDING` werden nie gelöscht.                                                                                                                                                        |
 | `magic_link` (verbrauchte oder abgelaufene)                                              | 30 Tage                                                                                                                    | direkt nach Verbrauch                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Auftrag für einen Anmeldelink (`login_link_request`: Adresse, auch unbekannte)           | offen aus dem Portal 15 Minuten, erledigt 1 Minute                                                                         | Worker `login-link-deliver` (je Anforderung, spätestens im Minutentakt)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Sitzung am Portal (`portal_session`: Hash des Geheimnisses, Kontakt, Zeitpunkte)         | höchstens 24 Stunden; früher bei Abmelden, Sperre, neuer Adresse oder Mandatsende                                          | Trigger an `client_contact` und `client`; abgelaufene löscht die nächste Anmeldung. Sicherungen enthalten sie nicht                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | GwG-Belege + GwG-Aufzeichnungen beendeter Mandate                                        | Mandatsende-Jahresende + 5 Jahre (§ 8 (4) GwG)                                                                             | Review-Queue `/staff/admin/gwg-retention` — Vernichtung wird vom Berufsträger bestätigt (kein Auto-Delete); Worker `gwg-expiry-check` schickt täglich eine idempotente `GWG_DELETION_DUE`-Notification an ADMIN/PARTNER, sobald Einträge löschreif sind. Details in [gwg.md](./gwg.md)                                                                                                                                                                                                                                                                     |
 | Mandanten-Stammdaten natürlicher Personen (`client`, `kind = NATPERS`) beendeter Mandate | Mandatsende-Jahresende + **10 Jahre** (§ 66 StBerG Handakte; daneben jeweils konkrete Steuer-/Handels-/GwG-Fristen prüfen) | Review-Queue `/staff/admin/dsgvo-retention` — Anonymisierung wird vom Berufsträger bestätigt (kein Auto-Anonymisieren). Name/Adresse/USt-ID/Notizen/DATEV-Addison-Nr. werden genullt, Custom-Feld-Werte gelöscht, verknüpfte `client_contact`s mit-anonymisiert. Skelett-Datensatz mit Vernichtungsvermerk (`client.anonymized_at`) bleibt. Vorbedingung: GwG-Belege/-Aufzeichnungen des Mandanten sind bereits vernichtet (GwG-Queue). Fristlogik: [`apps/web/src/server/dsgvo/client-retention.ts`](../../apps/web/src/server/dsgvo/client-retention.ts) |
 
@@ -195,10 +197,11 @@ erforderlich, falls Bestandsdaten existieren).
 > berücksichtigt ausschließlich abgeschlossene/abgebrochene Requests und
 > prüft neben deren Abschluss-/Abbruchdatum auch das Datum der jüngsten Antwort,
 > damit weder offene Vorgänge noch spätere Antworten vorzeitig gelöscht werden.
-> Beim Löschen werden die losen Rückverweise
-> `tax_deadline.request_id` und `form_submission.request_id` in derselben
-> Transaktion genullt; referenzierte Dokumente bleiben (eigene Object-Lock-
-> Retention).
+> Beim Löschen wird der Rückverweis `tax_deadline.request_id` in derselben
+> Transaktion geleert. `form_submission.request_id` behält dagegen die Kennung der
+> gelöschten Anforderung: Ein nicht abgegebenes Formular bliebe sonst ohne Anforderung
+> zurück und wäre im Portal wieder absendbar. Die Kennung allein nennt keine Person.
+> Referenzierte Dokumente bleiben (eigene Object-Lock-Retention).
 
 ---
 
@@ -308,7 +311,8 @@ erzeugt wird das Paket seit Welle 15 (Folgepunkt P-11) im Worker
     Anrufername = Kontaktname" — kann Namensgleiche treffen bzw.
     abweichende Schreibweisen verfehlen; der Sachbearbeiter prüft den
     Export vor Herausgabe
-  - Anmeldelinks (`magic_link`: Adresse und Zeitpunkte, ohne Token)
+  - Anmeldelinks (`magic_link`: Adresse und Zeitpunkte, ohne Token) und offene
+    Aufträge dafür (`login_link_request`: Adresse, Stand und Zeitpunkt)
   - **Audit-Einträge** mit dem Kontakt als Akteur oder als Gegenstand
     (`auditTrail`), einschließlich `before`/`after`, IP-Adresse und User-Agent.
     Darunter sind Einträge von Mitarbeitenden, die den Kontakt bearbeitet haben
@@ -346,7 +350,8 @@ erzeugt wird das Paket seit Welle 15 (Folgepunkt P-11) im Worker
   - `fullName` → „Anonymisiert"
   - `phone`, `role` → null
   - `active` → false
-- Zusätzlich werden offene Magic-Links der Person ungültig gemacht und
+- Zusätzlich werden offene Magic-Links der Person ungültig gemacht, Aufträge für
+  neue gelöscht und
   alle aktiven Portal-Sessions sofort revoked
 - **Teilschritt, keine vollständige Löschung:** Verknüpfte Daten bleiben
   unverändert, zum Beispiel Vollmachten mit Name und E-Mail-Adresse,
@@ -454,8 +459,9 @@ erzeugt wird das Paket seit Welle 15 (Folgepunkt P-11) im Worker
   - `notification`, `phone_note`, abgeschlossene `request`,
     `client_contact.lastLoginAt`: löscht der zeitbasierte
     **dsgvo-retention-Worker** (§ 2.2) nach seinen kürzeren Fristen — in der
-    Regel lange vor der Mandanten-Anonymisierung. `magic_link`, `mail_outbox` und
-    `tcms_portal_report` haben eigene Aufräumjobs
+    Regel lange vor der Mandanten-Anonymisierung. `magic_link`,
+    `login_link_request`, `mail_outbox` und `tcms_portal_report` haben eigene
+    Aufräumjobs
   - **Feste Nachweise ohne festgelegte Löschfrist:** Mandantenpost
     (`portal_inbox_*`), Bekanntgaben (`client_interaction`), Ausfüllhilfen
     (`client_assistance_*`), Lohnerfassung (`payroll_*`), Mandatsübergabe,
@@ -537,7 +543,7 @@ gepflegt.
 ### Integrität
 
 - Hash-verketteter Audit-Log mit RFC-3161-Stempel
-- ClamAV-Synchron-Scan auf jeden Upload
+- ClamAV-Scan jeder hochgeladenen Datei vor der ersten Nutzung
 - Auswertung fremder Dateien in einem eigenen Dienst ohne Zugangsdaten und Internet
   ([ADR 0024](../adr/0024-lesedienst-fuer-fremde-dateien.md))
 - DB-Trigger blocken UPDATE/DELETE auf `audit_log` und `audit_seal`

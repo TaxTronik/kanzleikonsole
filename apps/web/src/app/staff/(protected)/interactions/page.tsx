@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import type { Prisma } from '@prisma/client';
 import { withTenantContext, type TxClient } from '@taxtronik/db';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { clientAccessFilter } from '@/server/auth/client-access-filter';
 import { ActionForm } from '@/components/action-form';
@@ -27,7 +27,7 @@ export default async function InteractionsPage({
   const session = await requireStaffPage();
   const { tenantId, staffId } = session.user;
   const ctx = { tenantId, actorId: staffId, actorType: 'STAFF' as const };
-  const modules = await requireModulePage('staff', 'interactions');
+  const modules = await requireStaffModulePage('interactions');
   const requestedPage = (await searchParams).page;
   const trendNow = new Date();
   const trendWindow = feedbackMonthWindow(trendNow);

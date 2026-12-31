@@ -1,0 +1,1 @@
+CREATE TRIGGER _kontakt_spalten BEFORE UPDATE ON public.tcms_portal_report FOR EACH ROW EXECUTE FUNCTION app.guard_kontakt_spalten('payload_enc', 'sent_at', 'lease_token', 'lease_until', 'attempts', 'last_attempt_at');

@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { ArrowLeft, BarChart3, Trash2 } from 'lucide-react';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { computeBwaKpis } from '@/server/bwa/addison-parser';
 import { BWA_PERIOD_ORDER, istVollesJahr } from '@/server/bwa/period';
@@ -11,10 +11,12 @@ import { deleteBwaPeriodAction } from './actions';
 import { ActionForm } from '@/components/action-form';
 
 import { fmtDateShort, fmtEURRound, fmtPercent } from '@/lib/fmt';
+import { loadBwaPlansTx } from '@/server/bwa/plans';
+import { ListCapNote } from '@/components/list-cap-note';
 export default async function ClientBwaPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: clientId } = await params;
   const session = await requireClientPageAccess(clientId);
-  await requireModulePage('staff', 'bwa');
+  await requireStaffModulePage('bwa');
   const { tenantId, staffId } = session.user;
 
   const data = await withTenantContext(
@@ -22,31 +24,20 @@ export default async function ClientBwaPage({ params }: { params: Promise<{ id: 
     async (tx) => {
       const client = await tx.client.findUnique({ where: { id: clientId } });
       if (!client) return null;
-      const [periods, plans] = await Promise.all([
+      const [periods, planned] = await Promise.all([
         tx.bwaPeriod.findMany({
           where: { clientId },
           orderBy: BWA_PERIOD_ORDER,
           include: { positions: true },
         }),
-        tx.bwaPlan.findMany({
-          where: { clientId },
-          orderBy: [{ year: 'desc' }, { updatedAt: 'desc' }],
-          select: {
-            id: true,
-            name: true,
-            year: true,
-            status: true,
-            updatedAt: true,
-            createdByType: true,
-          },
-        }),
+        loadBwaPlansTx(tx, clientId),
       ]);
-      return { client, periods, plans };
+      return { client, periods, ...planned };
     },
   );
 
   if (!data) notFound();
-  const { client, periods, plans } = data;
+  const { client, periods, plans, planCount } = data;
 
   // `YEAR` kennzeichnet auch Teiljahre; sie dürfen volle Jahre nicht verdrängen.
   const yearPeriods = periods.filter((p) => p.periodType === 'YEAR' && istVollesJahr(p));
@@ -153,6 +144,11 @@ export default async function ClientBwaPage({ params }: { params: Promise<{ id: 
                     </li>
                   ))}
                 </ul>
+                <ListCapNote
+                  shown={plans.length}
+                  total={planCount}
+                  vorrang="Planungen der Kanzlei"
+                />
               </div>
             </section>
           )}

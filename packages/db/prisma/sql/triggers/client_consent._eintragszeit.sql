@@ -1,0 +1,1 @@
+CREATE TRIGGER _eintragszeit BEFORE INSERT ON public.client_consent FOR EACH ROW WHEN ((SESSION_USER = ANY (ARRAY['taxtronik_app'::name, 'taxtronik_portal'::name]))) EXECUTE FUNCTION app.set_client_consent_time();

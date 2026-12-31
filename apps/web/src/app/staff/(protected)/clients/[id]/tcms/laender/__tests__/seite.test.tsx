@@ -44,7 +44,7 @@ const SEITE = {
   session: { user: { tenantId: DEMO.tenant, staffId: DEMO.anna } },
   akteur: {},
   mandantId: DEMO.talwind,
-  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH', datevNo: null },
+  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH' },
   basis: BASIS,
 };
 
@@ -344,7 +344,7 @@ describe('Länder-Monitor', () => {
   });
 });
 
-// kk-tcms-qual (s9-Rest): Ländernamen, Bezüge, Fristen und Hinweise isoliert.
+// Ländernamen, Bezüge, Fristen und Hinweise isoliert.
 describe('Länder-Monitor – Richtungsisolation', () => {
   it.each<Record<string, string>>([{}, { land: 'CZ' }])('Monitor %o isoliert', async (sp) => {
     kontext = markiert(kontext, ENDPUNKTE.kontextLesen.antwortSchema);

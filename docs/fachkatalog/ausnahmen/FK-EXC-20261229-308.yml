@@ -1,0 +1,19 @@
+id: FK-EXC-20261229-308
+date: '2026-12-30'
+paths:
+  - apps/web/src/app/api/staff/search/route.ts
+  - packages/db/prisma/migrations/20261230233700_fristenzaehlung_aus_dem_index/migration.sql
+rule_ids:
+  - ACCESS-SEARCH-SCOPE-001
+  - REQ-LIFECYCLE-001
+  - TAX-CONTROL-STATUS-001
+reason: >-
+  Die globale Suche lädt die Mandantennamen der gezeigten Treffer mit einer Abfrage statt je
+  Kategorie. Zwei Teilindizes des Fristenkontrollbuchs enthalten zusätzlich die Mandanten-ID,
+  damit die Zählung offener Steuertermine und Anforderungen ohne Tabellenzugriff auskommt.
+  Treffer, Zugriffsregel, Fristen und Zählweise sind unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/api/staff/search/__tests__/route.test.ts
+  - apps/web/src/__tests__/zugriffsfaelle/uebergreifend-suche-db.test.ts
+  - apps/web/src/server/fristen/__tests__/kontrollbuch-zaehlung-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -8,9 +8,9 @@
 //   - Ohne Bearbeitungsrecht laut Kontext bzw. zum historischen Stichtag:
 //     Aktionen gesperrt mit sichtbarem Grund.
 //   - Anlagen nur über den Abruf mit Hash; Hinweise nur für bekannte Codes.
-//   - Ungeklärte Anlagen aus Portal-Meldungen (kk-tcms-s10nach) aus der
+//   - Ungeklärte Anlagen aus Portal-Meldungen aus der
 //     kanzleikonsole: sichtbar mit Hinweis, zuordnen nur Admins/Partner, nur zu
-//     einem Ereignis aus der Liste; freigeben (kk-tcms-s11) nur Admins/Partner,
+//     einem Ereignis aus der Liste; freigeben nur Admins/Partner,
 //     mit Pflichtbegründung über die gebundene Aktion.
 // Fachkatalog: TCMS-DIENST-001
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -80,7 +80,7 @@ const SEITE = {
   session: { user: { tenantId: DEMO.tenant, staffId: DEMO.leon } },
   akteur: {},
   mandantId: DEMO.talwind,
-  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH', datevNo: null },
+  mandant: { id: DEMO.talwind, name: 'Talwind Outdoor GmbH' },
   basis: BASIS,
 };
 const NAMEN: Record<string, string> = {
@@ -407,7 +407,7 @@ describe('Ereigniseingang', () => {
   });
 });
 
-// kk-tcms-qual (s9-Rest): Titel, Beschreibung, Anlagen, Vorschläge, Folgen und
+// Titel, Beschreibung, Anlagen, Vorschläge, Folgen und
 // Verlauf der Ereignisse mit Richtungsmarken bleiben isoliert.
 describe('Ereigniseingang – Richtungsisolation', () => {
   it.each([
@@ -447,7 +447,7 @@ describe('Ereigniseingang – Richtungsisolation', () => {
   });
 });
 
-describe('Ungeklärte Anlagen aus Portal-Meldungen (kk-tcms-s10nach)', () => {
+describe('Ungeklärte Anlagen aus Portal-Meldungen', () => {
   const ANLAGE = {
     verknuepfungId: '0b6f3c1e-2d4a-4f5b-9c8d-7e6f5a4b3c2d',
     mandantId: DEMO.talwind,
@@ -479,13 +479,13 @@ describe('Ungeklärte Anlagen aus Portal-Meldungen (kk-tcms-s10nach)', () => {
       name: 'Ereignis zuordnen',
     }) as HTMLButtonElement;
     expect(knopf.disabled).toBe(true);
-    // kk-tcms-s11: Freigeben ebenfalls nur für Admins/Partner (gesperrt mit Grund).
+    // Freigeben ebenfalls nur für Admins/Partner (gesperrt mit Grund).
     const frei = within(abschnitt).getByRole('button', { name: 'Freigeben' }) as HTMLButtonElement;
     expect(frei.disabled).toBe(true);
     expect(within(abschnitt).getAllByText(ZUORDNEN_NUR_ADMIN)).toHaveLength(2);
   });
 
-  it('Admin: Freigeben mit Hinweis auf die Prüfung im Tax-CMS und Pflichtbegründung (kk-tcms-s11)', async () => {
+  it('Admin: Freigeben mit Hinweis auf die Prüfung im Tax-CMS und Pflichtbegründung', async () => {
     h.ungeklaert.mockResolvedValue([ANLAGE]);
     h.seite.mockResolvedValue({
       ...SEITE,

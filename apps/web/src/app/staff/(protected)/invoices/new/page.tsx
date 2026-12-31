@@ -6,7 +6,7 @@ import { hasStaffPermission } from '@/server/auth/rbac';
 import { hasClientPickerOptionTx } from '@/server/clients/picker';
 import { ClientPrerequisiteEmptyState } from '@/components/client-prerequisite-empty-state';
 import { withTenantContext } from '@taxtronik/db';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { initialInvoiceDates } from '@/server/invoicing/date-defaults';
 import { NewInvoiceForm } from './form';
 import { ExternalInvoiceForm } from './external-form';
@@ -15,7 +15,7 @@ export default async function NewInvoicePage() {
   const session = await requireStaffPage();
 
   const { tenantId, staffId } = session.user;
-  const modules = await requireModulePage('staff', 'invoices');
+  const modules = await requireStaffModulePage('invoices');
 
   // iter87: EXTERNAL-Upload = Ausstellen+Zustellen (INVOICE_SEND), In-App-
   // Anlage = Entwurf (INVOICE_MANAGE). Die Actions prüfen dieselbe Regel.

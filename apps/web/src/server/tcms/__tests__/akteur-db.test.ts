@@ -10,6 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { alsPortalkontakt, portalClient } from '@taxtronik/db/testing/portalanmeldung';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TxClient } from '@taxtronik/db';
@@ -32,7 +33,7 @@ import {
   portalAkteurTx,
   type TcmsVerweigerungsGrund,
 } from '../akteur';
-import { erwarteAnwendungsfehler } from '@taxtronik/db/testing/db-fehler';
+import { dbAbgewiesen, erwarteAnwendungsfehler } from '@taxtronik/db/testing/db-fehler';
 
 const IN_EINER_STUNDE = () => new Date(Date.now() + 3_600_000).toISOString();
 
@@ -45,6 +46,7 @@ dbSuite('TCMS-Akteursabbildung (TCMS Stufe 2)', () => {
   const app = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_APP_URL)),
   });
+  const portalApp = portalClient();
   const tenants: string[] = [];
   let tenantId = '';
   let fremderTenant = '';
@@ -153,7 +155,7 @@ dbSuite('TCMS-Akteursabbildung (TCMS Stufe 2)', () => {
     try {
       for (const id of tenants) await owner.tenant.delete({ where: { id } });
     } finally {
-      await Promise.all([owner.$disconnect(), app.$disconnect()]);
+      await Promise.all([owner.$disconnect(), app.$disconnect(), portalApp.$disconnect()]);
     }
   }, 60_000);
 
@@ -187,31 +189,31 @@ dbSuite('TCMS-Akteursabbildung (TCMS Stufe 2)', () => {
 
   function portalSitzung(
     key: string,
-    aenderung: { tenantId?: string; clientId?: string; email?: string; expires?: string } = {},
+    aenderung: { clientId?: string; expires?: string } = {},
   ): PortalSession {
     const k = kontakt[key]!;
     return {
       user: {
         id: k.id,
-        email: aenderung.email ?? k.email,
+        email: k.email,
         name: key,
         fullName: key,
-        tenantId: aenderung.tenantId ?? (key === 'fremd' ? fremderTenant : tenantId),
+        tenantId: key === 'fremd' ? fremderTenant : tenantId,
         contactId: k.id,
         clientId: aenderung.clientId ?? k.clientId,
         sessionIssuedAt: 0,
-        sessionOriginContactId: k.id,
       },
       expires: aenderung.expires ?? IN_EINER_STUNDE(),
     } as PortalSession;
   }
 
-  /** Transaktion der App-Rolle im Tenant-Kontext, wie withTenantContext. */
+  /** Wie withTenantContext: Kanzlei als taxtronik_app, Kontakt als taxtronik_portal. */
   function imTenant<T>(
     tenant: string,
     actor: { id: string; type: 'STAFF' | 'CLIENT_CONTACT' },
     run: (tx: TxClient) => Promise<T>,
   ): Promise<T> {
+    if (actor.type === 'CLIENT_CONTACT') return alsPortalkontakt(portalApp, owner, actor.id, run);
     return app.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${tenant}, true),
         set_config('app.current_actor_id', ${actor.id}, true),
@@ -477,23 +479,20 @@ dbSuite('TCMS-Akteursabbildung (TCMS Stufe 2)', () => {
     });
 
     it('verweigert inaktive Kontakte, nicht zugelassene Mandanten und fremde Mandanten', async () => {
-      expect(await grund(portal(portalSitzung('inaktiv')))).toBe('KEIN_PORTALZUGANG');
-      expect(await grund(portal(portalSitzung('nichtZugelassen')))).toBe('KEIN_PORTALZUGANG');
+      for (const key of ['inaktiv', 'nichtZugelassen'])
+        await dbAbgewiesen(portal(portalSitzung(key)), {
+          sqlState: '42501',
+          meldung: 'Kein aktiver Portalkontakt im Kontext',
+        });
       // Kontakt des Mandanten „offen" mit einer Sitzung für einen anderen Mandanten.
       expect(await grund(portal(portalSitzung('aktiv', { clientId: mandant.zugeordnet })))).toBe(
         'KEIN_PORTALZUGANG',
       );
-      // Andere E-Mail als die des Kontakts: Identität nicht mehr bestätigt.
-      expect(await grund(portal(portalSitzung('aktiv', { email: 'anders@example.test' })))).toBe(
-        'KEIN_PORTALZUGANG',
-      );
     });
 
-    it('Tenant-Wechsel und Ablauf: keine Bestätigung', async () => {
-      expect(await grund(portal(portalSitzung('fremd', { tenantId })))).toBe('KEIN_PORTALZUGANG');
-      expect(await grund(portal(portalSitzung('aktiv', { tenantId: fremderTenant })))).toBe(
-        'KEIN_PORTALZUGANG',
-      );
+    // Kanzlei und Person der Sitzung gleicht schon withTenantContext mit der Datenbank ab
+    // (portal-anmeldung-db.test.ts).
+    it('bestätigt nach Ablauf niemanden, sonst jeden in seiner Kanzlei', async () => {
       expect(
         await grund(
           portal(portalSitzung('aktiv', { expires: new Date(Date.now() - 1).toISOString() })),

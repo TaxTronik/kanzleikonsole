@@ -31,7 +31,7 @@ vi.mock('@/server/auth/client-page-access', () => ({
   requireClientPageAccess: async () => h.session,
 }));
 vi.mock('@/server/settings/module-page', () => ({
-  requireModulePage: async () => ({ risk: true, subsumtionFloatingToolbarDefault: false }),
+  requireStaffModulePage: async () => ({ risk: true, subsumtionFloatingToolbarDefault: false }),
 }));
 vi.mock('@/server/settings/modules', async (original) => ({
   ...(await original<typeof import('@/server/settings/modules')>()),
@@ -243,12 +243,12 @@ dbSuite('RISK-CONFIDENTIAL-ANALYSIS-001: vertrauliche Subsumtion', () => {
       f.session,
     );
     expect((await ticket(reminderId)).notes).toMatch(GEHEIM);
-    const nachfrage = await withTenantContext(f.ctx, (tx) =>
+    const kopie = await withTenantContext(f.ctx, (tx) =>
       cloneReminderTx(
         tx,
         reminderId,
         { tenantId: f.tenantId, staffId: f.staffId },
-        { alsNachfrage: true, dueDate: new Date('2027-02-01') },
+        { dueDate: new Date('2027-02-01') },
         f.session,
       ),
     );
@@ -277,9 +277,10 @@ dbSuite('RISK-CONFIDENTIAL-ANALYSIS-001: vertrauliche Subsumtion', () => {
       subject: `Risiko-Recherche: ${NEUTRAL}`,
       notes: auftrag,
     });
-    const folge = await ticket(nachfrage.id);
-    expect(folge.subject).toMatch(new RegExp(`Risiko-Recherche: ${NEUTRAL}$`));
-    expect(folge.notes).toBe(auftrag);
+    expect(await ticket(kopie.id)).toEqual({
+      subject: `Risiko-Recherche: ${NEUTRAL}`,
+      notes: auftrag,
+    });
     expect(await ticket(review)).toEqual({
       subject: `Quantenlos-Review: ${NEUTRAL}`,
       notes: verweis,

@@ -1,12 +1,12 @@
 // Fachkatalog: CLIENT-ASSISTANCE-001, DOC-PORTAL-SHARING-001, ACCESS-TENANT-RLS-001
 //
-// Assistent im Portal gegen PostgreSQL mit der App-Rolle: Angaben speichern, einreichen und
-// als Dokument ablegen. Bis zum Ende der Ablage ist die Ausgabe nicht freigegeben; der
-// Kontakt führt sie trotzdem weiter, weil sie als seine eigene vermerkt ist. Die Probe
-// nimmt ihm alle Rechte, die kein Portalweg braucht. Ersetzt sind Session, Logger,
-// Ratenbegrenzung, Cache und Object Store.
+// Assistent im Portal gegen PostgreSQL mit der Portalrolle: Angaben speichern, einreichen und
+// als Dokument ablegen. Die Ausgabe ist ein ungeprüfter Upload wie jeder andere; den Abschluss
+// durch den Worker stellt `schliesseUploadsAb` nach. Ersetzt sind
+// Session, Logger, Ratenbegrenzung, Cache und Object Store.
+import { imKanzleiprozess } from '@taxtronik/db/testing/portalprozess';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
   createInboxDbFixture,
@@ -14,6 +14,7 @@ import {
   staffSessionOf,
   type InboxDbFixture,
 } from '@/server/inbox/__tests__/inbox-db-fixture';
+import { schliesseUploadsAb } from '@/server/documents/__tests__/upload-abschluss';
 import { memoryStorage } from '@/server/inbox/__tests__/inbox-memory-storage';
 
 const h = vi.hoisted(() => ({ staff: null as unknown, portal: null as unknown }));
@@ -30,10 +31,17 @@ vi.mock('@taxtronik/storage', async (importOriginal) => ({
   ...(await import('@/server/inbox/__tests__/inbox-memory-storage')),
 }));
 
-import { prisma, prismaOwner as owner, withTenantContext } from '@taxtronik/db';
-import { portalprobeAn, portalprobeAus } from '@taxtronik/db/testing/portalrechte';
-import { archiveAction, saveAction } from '@/app/portal/(protected)/client-assistance/actions';
+import { prisma, withTenantContext } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
+import {
+  archiveAction,
+  reimportAction,
+  saveAction,
+} from '@/app/portal/(protected)/client-assistance/actions';
+import { staffAccess } from '@/server/actions/staff-access';
+import { CASE_DEFINITIONS } from '../definitions';
 import { archiveAssistance } from '../outputs';
+import { DOCX_MIME } from '../snapshot';
 
 const EIGENBELEG = {
   date: '2026-10-01',
@@ -58,19 +66,21 @@ dbSuite('Ablage des Assistenten im Portal', () => {
 
   beforeAll(async () => {
     const [rolle] = await prisma.$queryRaw<Array<{ name: string }>>`SELECT current_user AS name`;
-    expect(rolle?.name).toBe('taxtronik_app');
+    expect(rolle?.name).toBe('taxtronik_portal');
     f = await createInboxDbFixture(owner);
     await owner.tenantSetting.create({
-      data: { tenantId: f.tenantId, key: 'modules', value: { expenseAssistance: true } },
+      data: {
+        tenantId: f.tenantId,
+        key: 'modules',
+        value: { expenseAssistance: true, clientProcedures: true },
+      },
     });
     h.portal = portalSessionOf(f);
     h.staff = staffSessionOf(f.tenantId, f.adminId, 'ADMIN');
-    await portalprobeAn();
   });
   beforeEach(() => {
     memoryStorage.failCommits = 0;
   });
-  afterAll(portalprobeAus);
 
   async function eingereicht(
     kind: 'EIGENBELEG' | 'BEWIRTUNG',
@@ -115,35 +125,122 @@ dbSuite('Ablage des Assistenten im Portal', () => {
       (tx) => tx.document.count({ where: { id: documentId } }),
     );
 
-  it('legt die eigene Ausgabe ab und gibt sie am Ende frei', async () => {
+  it('legt die eigene Ausgabe ab; fertig ist sie nach der Prüfung durch den Worker', async () => {
     const id = await eingereicht('EIGENBELEG', EIGENBELEG);
     expect(await ablegen(id, 'EIGENBELEG')).toMatchObject({ ok: true });
-    const { status, documentVersion } = await ausgabe(id);
-    expect(status).toBe('READY');
-    expect(documentVersion!.document).toMatchObject({
+    const offen = await ausgabe(id);
+    expect(offen.status).toBe('PENDING');
+    expect(offen.documentVersion!.document).toMatchObject({
       origin: 'PORTAL_ASSISTANCE',
       classification: 'GOBD_INVOICE',
       sharedWithClientAt: expect.any(Date),
+      retentionUntil: null,
     });
+    // Noch einmal aufgerufen entsteht kein zweites Dokument.
+    expect(await ablegen(id, 'EIGENBELEG')).toMatchObject({ ok: true });
+    expect(await schliesseUploadsAb(owner, f.tenantId, { speicher: memoryStorage })).toBe(1);
+    const { status, documentVersion } = await ausgabe(id);
+    expect(status).toBe('READY');
     expect(await sichtbar(documentVersion!.document.id)).toBe(1);
   });
 
-  it('führt eine unterbrochene Ablage mit demselben Dokument zu Ende', async () => {
+  it('verweist nach einem Fund auf eine neue Fassung', async () => {
+    const id = await eingereicht('EIGENBELEG', EIGENBELEG);
+    expect(await ablegen(id, 'EIGENBELEG')).toMatchObject({ ok: true });
+    await schliesseUploadsAb(owner, f.tenantId, { abweisen: true });
+    expect(await ablegen(id, 'EIGENBELEG')).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('Bitte eine neue Fassung anlegen.'),
+    });
+  });
+
+  it('ändert einen Entwurf, bis er eingereicht ist, und nur in der angezeigten Fassung', async () => {
+    const speichern = (id: string, revision: string, purpose: string) => {
+      const daten = new FormData();
+      const felder = { id, clientId: f.clientId, kind: 'EIGENBELEG', revision, intent: 'draft' };
+      for (const [name, wert] of Object.entries(felder)) daten.set(name, wert);
+      for (const [name, wert] of Object.entries({ ...EIGENBELEG, purpose }))
+        daten.set(`answer.${name}`, wert);
+      return saveAction(null, daten);
+    };
+    const neu = await speichern('', '0', 'Parkgebühr');
+    expect(neu).toEqual({ ok: true, id: expect.any(String) });
+    const { id } = neu as { id: string };
+    expect(await speichern(id, '1', 'Maut')).toEqual({ ok: true, id });
+    expect(await speichern(id, '1', 'Fähre')).toMatchObject({ ok: false });
+    expect(
+      await owner.clientAssistanceCase.findUniqueOrThrow({
+        where: { id },
+        select: { revision: true, status: true, answers: true },
+      }),
+    ).toMatchObject({ revision: 2, status: 'DRAFT', answers: { purpose: 'Maut' } });
+  });
+
+  it('übernimmt eine korrigierte Word-Datei als neue Fassung', async () => {
+    const { id } = await owner.clientAssistanceCase.create({
+      data: {
+        tenantId: f.tenantId,
+        clientId: f.clientId,
+        kind: 'PROCEDURE',
+        title: 'Verfahrensdokumentation Muster',
+        schemaSnapshot: JSON.parse(JSON.stringify(CASE_DEFINITIONS.PROCEDURE)),
+        answers: {},
+        revision: 1,
+        status: 'SUBMITTED',
+      },
+    });
+    const word = await owner.document.create({
+      data: {
+        tenantId: f.tenantId,
+        clientId: f.clientId,
+        title: 'Verfahrensdokumentation Muster',
+        classification: 'GOBD_TAX',
+        mimeType: DOCX_MIME,
+        sharedWithClientAt: new Date(),
+        versions: {
+          create: {
+            versionNo: 1,
+            storageKey: `tenants/${f.tenantId}/gobd/${randomUUID()}.bin`,
+            storageBucket: 'gobd',
+            sha256: Buffer.alloc(32, 4),
+            sizeBytes: 10n,
+            mimeType: DOCX_MIME,
+            createdById: f.adminId,
+            scanStatus: 'CLEAN',
+            scanCompletedAt: new Date(),
+          },
+        },
+      },
+      include: { versions: true },
+    });
+    const daten = new FormData();
+    for (const [name, wert] of Object.entries({
+      id,
+      clientId: f.clientId,
+      kind: 'PROCEDURE',
+      revision: '1',
+      documentVersionId: word.versions[0]!.id,
+      confirmed: 'on',
+    }))
+      daten.set(name, wert);
+    expect(await reimportAction(daten)).toEqual({ ok: true, id });
+    expect(await owner.clientAssistanceCase.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      revision: 2,
+      externalDocumentVersionId: word.versions[0]!.id,
+      submittedByContact: f.contactId,
+    });
+  });
+
+  it('trägt nichts ein, solange die Datei nicht abgelegt ist, und gelingt danach', async () => {
     const id = await eingereicht('EIGENBELEG', EIGENBELEG);
     memoryStorage.failCommits = 1;
     expect(await ablegen(id, 'EIGENBELEG')).toMatchObject({
       ok: false,
-      error: expect.stringContaining('Ausgabe noch nicht vollständig abgelegt.'),
+      error: expect.stringContaining('Die Ausgabe konnte nicht vorbereitet werden.'),
     });
-    const offen = await ausgabe(id);
-    expect(offen.status).toBe('PENDING');
-    expect(offen.documentVersion!.document.sharedWithClientAt).toBeNull();
-
+    expect(await ausgabe(id)).toEqual({ status: 'RESERVED', documentVersion: null });
     expect(await ablegen(id, 'EIGENBELEG')).toMatchObject({ ok: true });
-    const fertig = await ausgabe(id);
-    expect(fertig.status).toBe('READY');
-    expect(fertig.documentVersion!.document.id).toBe(offen.documentVersion!.document.id);
-    expect(fertig.documentVersion!.document.sharedWithClientAt).not.toBeNull();
+    expect((await ausgabe(id)).status).toBe('PENDING');
   });
 
   it('verbindet einen freigegebenen Originalbeleg nur, solange er freigegeben ist', async () => {
@@ -158,8 +255,8 @@ dbSuite('Ablage des Assistenten im Portal', () => {
         versions: {
           create: {
             versionNo: 1,
-            storageKey: `probe/${randomUUID()}`,
-            storageBucket: 'memory-gobd',
+            storageKey: `tenants/${f.tenantId}/gobd/${randomUUID()}.bin`,
+            storageBucket: 'gobd',
             sha256: Buffer.alloc(32, 3),
             sizeBytes: 10n,
             createdById: f.adminId,
@@ -182,13 +279,15 @@ dbSuite('Ablage des Assistenten im Portal', () => {
 
   it('zeigt eine Ausgabe der Kanzlei erst nach deren Freigabe', async () => {
     const id = await eingereicht('EIGENBELEG', EIGENBELEG);
-    await archiveAssistance('staff', {
-      id,
-      clientId: f.clientId,
-      kind: 'EIGENBELEG',
-      revision: 1,
-      format: 'pdf',
-    });
+    await imKanzleiprozess(() =>
+      archiveAssistance(staffAccess, {
+        id,
+        clientId: f.clientId,
+        kind: 'EIGENBELEG',
+        revision: 1,
+        format: 'pdf',
+      }),
+    );
     const { documentVersion } = await ausgabe(id);
     expect(documentVersion!.document.origin).not.toBe('PORTAL_ASSISTANCE');
     expect(await sichtbar(documentVersion!.document.id)).toBe(0);

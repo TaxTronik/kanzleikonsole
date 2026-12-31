@@ -5,11 +5,9 @@ import { BACKUP_STALE_RUNNING_MS } from '@taxtronik/db/backup-limits';
 import { staffAuth } from '@/server/auth/staff';
 import { isStaffAdmin } from '@/server/auth/rbac';
 import { evidenceService } from '@/server/container';
-import { prismaOwner } from '@/server/db/prisma-owner';
 import { log } from '@/server/logger';
 import { assertSameOrigin } from '@/server/http/assert-same-origin';
 import { getClientIp, checkStaffExportLimit } from '@/server/rate-limit';
-import { matchesSingleTenantBackupScope } from '@/server/backup/scope';
 import {
   enqueueManualBackup,
   getManualBackupJobState,
@@ -43,6 +41,15 @@ function latestBackupTx(tenantId: string, staffId: string) {
   );
 }
 
+/** Ob die Kanzlei der angemeldeten Leitung die einzige dieser Installation ist. */
+async function isOnlyTenant(tenantId: string, staffId: string): Promise<boolean> {
+  const rows = await withTenantContext(
+    { tenantId, actorId: staffId, actorType: 'STAFF' },
+    (tx) => tx.$queryRaw<Array<{ only: boolean }>>`SELECT app.is_only_tenant() AS only`,
+  );
+  return rows[0]?.only === true;
+}
+
 export async function POST(req: NextRequest) {
   const csrf = assertSameOrigin(req, env.NEXTAUTH_URL);
   if (csrf) return csrf;
@@ -60,13 +67,7 @@ export async function POST(req: NextRequest) {
     // Ein Browser-Admin ist tenantgebunden. Der vollständige pg_dump darf
     // deshalb nur in einer nachweislichen Single-Tenant-Installation starten;
     // globale Multi-Tenant-Backups bleiben reine Betreiber-/Worker-Aufgabe.
-    const tenants = await prismaOwner.tenant.findMany({ select: { id: true } });
-    if (
-      !matchesSingleTenantBackupScope(
-        tenants.map((tenant) => tenant.id),
-        tenantId,
-      )
-    ) {
+    if (!(await isOnlyTenant(tenantId, staffId))) {
       return NextResponse.json({ error: 'backup_scope_not_allowed' }, { status: 403 });
     }
 

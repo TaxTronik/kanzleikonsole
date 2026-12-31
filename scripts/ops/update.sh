@@ -45,6 +45,12 @@ refuse_source_channel_in_production() {
   [[ "${node_env:-${NODE_ENV:-production}}" == "production" ]] || return 0
   channel="$(deployment_channel)" || return 0
   [[ "$channel" == "source" ]] || return 0
+  # Ohne .env ist der Kanal nicht gewaehlt, sondern der Vorgabewert.
+  if [[ "$operation" == "Deploy" && ! -f "$ENVFILE" ]]; then
+    [[ ! -e "$STATE" ]] || \
+      die "Deploy verweigert: .env fehlt, aber eine Installation ist vorhanden. .env aus dem Backup wiederherstellen. Es wurde nichts veraendert."
+    die "Deploy verweigert: .env fehlt. Erstinstallation: zuerst ./taxtronik config in einem Terminal ausfuehren, danach ./taxtronik deploy (docs/operations/initial-deploy.md). Es wurde nichts veraendert."
+  fi
   die "$operation verweigert: TAXTRONIK_DEPLOY_CHANNEL=source ist in Produktion nicht zulaessig. $(production_release_channel_hint) Es wurde nichts veraendert."
 }
 
@@ -339,6 +345,9 @@ continue_update_after_checkout() {
   load_env
   prepare_source_version_for_checkout
   preflight_common; assert_production_env; require_release_version
+  # Vor start_infra: Das erzeugt Redis und den Object Store neu, waehrend die
+  # bisherige Kanzlei noch laeuft.
+  portal_ersten_start_pruefen
   # Ein Registry-Vertrag wird nach dem Prozess-Handoff erneut signiert
   # verifiziert. Seine nur im alten Prozess gesetzten Digest-/Commit-Variablen
   # duerfen niemals ungeprueft ueber Prozessgrenzen weitergereicht werden.
@@ -433,13 +442,15 @@ cmd_update() {
   prepare_source_version_for_checkout
   preflight_common; assert_production_env; require_release_version
   assert_no_database_restore_pending
-  # Vor dem neuen Vertrag festhalten: Das Pflichtbackup laeuft mit dem Image des
-  # installierten Stands.
-  local _TAXTRONIK_INTERNAL_WERKZEUG_IMAGE
-  _TAXTRONIK_INTERNAL_WERKZEUG_IMAGE="$(werkzeug_image)"
+  portal_ersten_start_pruefen
   # Beide Kanaele klaeren ihren Vertrauensanker vor dem Pflichtbackup: Release
   # das signierte Manifest, Source die gepinnten SSH-Signer (S-04).
   if images_from_registry; then resolve_release_contract; else assert_source_update_trust_ready; fi
+  # Das Pflichtbackup laeuft mit dem Image des installierten Stands. Nur wenn der
+  # Checkout nach einem abgebrochenen Update schon weiter ist, gilt das Image aus
+  # dem neuen Vertrag (werkzeug_digest_suffix).
+  local _TAXTRONIK_INTERNAL_WERKZEUG_IMAGE
+  _TAXTRONIK_INTERNAL_WERKZEUG_IMAGE="$(werkzeug_image)"
   start_infra
   wait_postgres_healthy
   sync_postgres_roles_from_env

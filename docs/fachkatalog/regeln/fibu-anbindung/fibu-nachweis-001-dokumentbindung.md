@@ -30,7 +30,8 @@ implementation:
     verarbeitet. Gebundene Dokumente lassen sich
     für keine Rolle löschen, neu versionieren, in einen ausgeschlossenen
     Rahmen umklassifizieren oder einem anderen Mandanten zuordnen; eine
-    Bindung wird nie gelöscht, nur mit Person und festem Grund freigegeben.
+    Bindung wird nie gelöscht, nur mit Person und festem Grund freigegeben;
+    einzige Ausnahme ist die GwG-Pflichtvernichtung ihres Dokuments.
     Stand F6 – Belege gehen über die Queue fibu-belege an fibu: Die Web-App
     reiht nur IDs, SHA-256, Zweck und Urheber ein; der Worker prüft Dokument,
     neueste Version, Scan, SHA-256, Größe und Mandanten, bindet das Dokument
@@ -131,6 +132,7 @@ sources:
     primary: false
 code_refs:
   - packages/db/prisma/migrations/20261216190000_fibu_document_reference/migration.sql
+  - packages/db/prisma/migrations/20261231350000_gwg_vernichtung_loest_verweise/migration.sql
   - packages/db/prisma/migrations/20261216190100_fibu_systemakteur_abholung/migration.sql
   - packages/db/prisma/migrations/20261218100000_document_origin/migration.sql
   - packages/db/prisma/migrations/20261222200000_fibu_beleg_uebergabe/migration.sql
@@ -207,8 +209,10 @@ code_refs:
   - packages/db/prisma/migrations/20261228170000_document_origin_portal_assistance/migration.sql
   - packages/db/prisma/migrations/20261228170200_portal_schutztrigger/migration.sql
   - packages/db/prisma/sql/functions/app.portal_lock_document(uuid).sql
+  - packages/db/prisma/migrations/20261230234900_kontakt_nur_eigene_angaben/migration.sql
 test_refs:
   - packages/db/src/__tests__/fibu-document-reference.test.ts
+  - packages/db/src/__tests__/gwg-vernichtung-verweise.test.ts
   - packages/db/src/__tests__/document-origin.test.ts
   - apps/worker/src/jobs/__tests__/fibu-abholung-db.test.ts
   - apps/worker/src/jobs/__tests__/fibu-rueckstand.test.ts
@@ -249,18 +253,20 @@ test_refs:
   - apps/e2e/tests/27-fibu-taxone.spec.ts
   - apps/web/src/app/staff/pruefer/__tests__/ansicht-db.test.tsx
   - apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-anlegen.test.ts
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
   - TCMS-NACHWEIS-001
   - DOC-RETENTION-CLASS-001
+  - GWG-RETENTION-DESTRUCTION-001
   - FIBU-AKTEUR-001
 tags:
   - fibu
   - abholung
   - dokumentbindung
   - gobd
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # FIBU-NACHWEIS-001 — Dateien aus fibu nur als geprüftes Dokument des Mandanten ablegen, an fibu gebundene Dokumente nicht still löschen
@@ -394,7 +400,8 @@ offenen und abgelehnten, die niemand erledigt hat. Er nutzt denselben Ablauf wie
   fibu fest (Migration `20261222200000_fibu_beleg_uebergabe`), dazu den Vermerk „erledigt“ und
   eine angeforderte Übergabe (Migration `20261222201000_fibu_beleg_ablehnung`).
 - **Kein Beleg ohne Bindung.** Ein Upload im Portal bindet seinen Beleg in derselben Transaktion
-  wie die Ablage; fällt danach die Queue aus, reicht der Job ihn nach. Scheitert die Übergabe an
+  wie die Ablage, noch vor dem Ergebnis der Virenprüfung; fällt danach die Queue aus, reicht der
+  Job ihn nach. Scheitert die Übergabe an
   der Konsole (Mandant ruht, Urheber nicht mehr erkennbar, Titel nicht übertragbar, Datei nicht
   lesbar), bindet der Worker den Beleg trotzdem und vermerkt den Grund. Ausgenommen sind Dokumente,
   die die Datenbank nicht bindet, und anonymisierte Mandanten.
@@ -532,6 +539,22 @@ ist entfernt; Altbestände werden nicht übernommen. Die allgemeinen Teile des U
 (`packages/db/src/journaled-upload.ts`). Der Guard des Systemakteurs verbietet wieder jeden Import
 des fibu-Vertrags außerhalb der bekannten Stellen des Workers, auch den Einstieg `/uebernahme`.
 
+### GwG-Pflichtvernichtung (Nachtrag 30. Dezember 2026, ungeprüfter Entwurf)
+
+Nach der Freigabe kann ein Dokument GwG-Beleg werden. Wird es nach Ablauf der Frist vernichtet
+(GWG-RETENTION-DESTRUCTION-001), geht seine freigegebene Bindung mit und bei einer abgeholten
+Datei auch die Zeile in `fibu_abholung`. Sonst hielten sie die Dokumentversion fest, deren Datei
+schon gelöscht ist. Eine offene Bindung lässt die Umklassifizierung nicht zu und kann deshalb nie
+betroffen sein.
+
+Ein solcher Beleg gilt wie nach einem Verweis des Tax-CMS als steuerliche Unterlage
+(`app.steuerliche_unterlage`, GWG-RETENTION-DESTRUCTION-001): Vernichtet wird erst, wenn auch die
+Steuerfrist abgelaufen ist. Bis dahin steht er nicht in der Löschliste, sein Object-Lock wird
+verlängert und nicht übersteuert, und das Anlagedatum eines gebundenen Dokuments ändert keine Rolle.
+Ob das für fibu gelten soll und ob acht oder zehn Jahre, hat die Kanzlei noch zu entscheiden. Über
+die Anwendung entsteht der Fall heute nicht: An fibu gebundene Dateien liegen in der Stufe GOBD, und
+ein solches Dokument wird dort kein GwG-Beleg.
+
 ### Belege, Sperren in der Web-App und Downloads (Nachtrag 17. Dezember 2026, F6)
 
 - **Belege an fibu.** `server/fibu/belege.ts` stellt je Version und Zweck einen Auftrag in die
@@ -554,9 +577,11 @@ des fibu-Vertrags außerhalb der bekannten Stellen des Workers, auch den Einstie
   keine Umsatzliste erkennt, als Liste mit unbekanntem Aufbau), legt jede übrige Datei
   über den Upload-Weg der Konsole als Dokument des Mandanten ab (Stufe GOBD, Klassifikation
   `GOBD_INVOICE`, im Portal sichtbar; wie im Quellstand `76ca3380`), bindet sie in derselben
-  Transaktion an fibu und beauftragt danach die Übergabe (Zweck `TAXONE_EINGANG`). Die Route
-  antwortet mit 202 „angekommen, Auswertung läuft“, ohne Auftrag mit 202 „Auswertung verzögert
-  sich“.
+  Transaktion an fibu (Zweck `TAXONE_EINGANG`). Die Route antwortet mit 202 „angekommen, Auswertung
+  läuft“. Die Übergabe beauftragt der Worker, sobald er die Datei erneut geprüft hat
+  (`DOC-UPLOAD-JOURNAL-001`, 30. Dezember 2026, ungeprüfter Entwurf); eine abgewiesene Datei
+  übergibt er nicht. Die Mandantin liest dann, dass die Datei gesperrt ist und sie ein sauberes
+  Exemplar hochladen soll.
 - **Sperren in der Web-App.** `server/fibu/sperre.ts` erkennt eine offene Bindung nach der Sperre
   der Dokumentzeile: Löschen (auch in der Auswahl, je Eintrag), Umklassifizieren in einen
   ausgeschlossenen Rahmen oder mit neuer Version und neue Versionen (Route: 409 `locked_by_fibu`,
@@ -603,6 +628,9 @@ Ungeprüfter Entwurf. Legt ein Kontakt einen Verweis an, sperrt `guard_fibu_docu
 Dokument über `app.portal_lock_document`, weil der Kontakt die Zeile nicht ändern und deshalb nicht
 selbst sperren darf; ein gleichzeitiges Löschen wartet wie bisher. Die Prüfungen danach laufen
 unverändert mit seinen eigenen Rechten. Für die Kanzlei ändert sich nichts.
+
+Der Verweis eines Kontakts entsteht offen: Erledigt vermerkt ihn nur die Kanzlei oder der
+Abgleich mit fibu (ungeprüfter Entwurf, 29. Dezember 2026).
 
 ## Bekannte Abweichungen und Grenzen
 

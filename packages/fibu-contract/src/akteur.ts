@@ -49,6 +49,22 @@ export const AKTEUR_ARTEN = ['KANZLEI', 'MANDANT', 'PRUEFER', 'SYSTEM'] as const
 export type AkteurArt = (typeof AKTEUR_ARTEN)[number];
 
 /**
+ * Akteursarten, die ein Schlüssel nur allein bestätigen darf (ADR 0001, Nachtrag
+ * vom 29. Dezember 2026): Der Schlüssel des Portals bestätigt Kontakte des
+ * Mandanten und sonst niemanden.
+ */
+export const ARTEN_NUR_ALLEIN = ['MANDANT'] as const satisfies readonly AkteurArt[];
+
+/**
+ * Endpunkte ohne Akteursbestätigung (`health`) stehen nur Aufrufern offen, deren
+ * Schlüssel eine dieser Arten bestätigen darf, also nicht dem Portal.
+ */
+export const ARTEN_OHNE_BESTAETIGUNG = [
+  'KANZLEI',
+  'SYSTEM',
+] as const satisfies readonly AkteurArt[];
+
+/**
  * fibu-Rechte einer Kanzleiperson, abgeleitet aus den Berechtigungen der
  * Konsole. Reihenfolge ist zugleich die kanonische Reihenfolge im Claim.
  */
@@ -156,11 +172,14 @@ export type AkteurClaims = z.infer<typeof AkteurClaimsSchema>;
 /**
  * Profil der fibu-Bestätigung für `signiereMitProfil` und `pruefeMitProfil`
  * (`basis/akteur-jws.ts`): `typ`, strenges Claims-Schema (mit Issuer,
- * Audience und Lebensdauer) und die Grenzen für Größe und Vorlauf.
+ * Audience und Lebensdauer), die Akteursarten für die Schlüsselliste und die
+ * Grenzen für Größe und Vorlauf.
  */
 export const AKTEUR_PROFIL = akteurProfil<AkteurClaims>({
   typ: AKTEUR_TYP,
   claimsSchema: AkteurClaimsSchema,
+  arten: AKTEUR_ARTEN,
+  artenNurAllein: ARTEN_NUR_ALLEIN,
   maxBytes: AKTEUR_MAX_BYTES,
   maxVorlaufS: AKTEUR_MAX_VORLAUF_S,
 });

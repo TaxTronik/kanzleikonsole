@@ -9,8 +9,8 @@ const m = vi.hoisted(() => ({
   admin: false,
 }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: m.staffAuth }));
+vi.mock('@/server/auth/staff-gate', () => ({ requireClientAccess: m.requireClientAccess }));
 vi.mock('@/server/auth/rbac', () => ({
-  requireClientAccess: m.requireClientAccess,
   ForbiddenError: class extends Error {},
   UnauthorizedError: class extends Error {},
   isStaffAdmin: () => m.admin,
@@ -28,6 +28,10 @@ beforeEach(() => {
   m.withTenant.mockImplementation(async (_ctx: unknown, fn: (tx: unknown) => Promise<unknown>) =>
     fn({
       clientReminder: { findMany: m.findMany },
+      clientReminderAssignee: {
+        findMany: async () => [{ reminderId: 'ticket-a', staffId: 'staff-a' }],
+      },
+      riskMarking: { findMany: async () => [] },
       staffUser: { findMany: async () => [{ id: 'staff-a', fullName: 'Anna' }] },
     }),
   );
@@ -46,26 +50,21 @@ describe('REMINDER-TICKET-001 – Mandantenblock aktualisieren', () => {
       doneAt: new Date('2026-09-07'),
       doneByStaff: 'staff-a',
       createdByStaff: 'staff-a',
-      assignees: [{ staffId: 'staff-a' }],
-      riskMarkings: [],
     };
-    m.findMany
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([
-        row,
-        { ...row, id: 'ticket-b', ticketNumber: 124, doneByStaff: null },
-      ]);
+    m.findMany.mockResolvedValueOnce([
+      row,
+      { ...row, id: 'ticket-b', ticketNumber: 124, doneByStaff: null },
+    ]);
     const response = await GET(
       new Request('https://fixture.test/api/staff/clients/client-a/reminders'),
       { params: Promise.resolve({ id: 'client-a' }) },
     );
     expect(response.status).toBe(200);
-    const [open, done] = m.findMany.mock.calls.map(([query]) => query);
-    expect(open).toMatchObject({ where: { clientId: 'client-a', archivedAt: null, doneAt: null } });
-    expect(open).not.toHaveProperty('take');
-    expect(done).toMatchObject({
-      where: { clientId: 'client-a', archivedAt: null, doneAt: { not: null } },
-      take: 50,
+    // Offene (NULL) zuerst; wie viele Zeilen fehlen dürfen, prüft data.test.ts der Akte.
+    expect(m.findMany).toHaveBeenCalledExactlyOnceWith({
+      where: { clientId: 'client-a', archivedAt: null },
+      orderBy: [{ doneAt: { sort: 'desc', nulls: 'first' } }, { dueDate: 'asc' }],
+      take: 150,
     });
     expect((await response.json()).items).toEqual([
       expect.objectContaining({ ticketNumber: 123, archivedAt: null, canArchive: true }),

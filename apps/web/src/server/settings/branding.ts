@@ -8,8 +8,7 @@
 
 import type { TxClient } from '@taxtronik/db';
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
-import { readTenantSettingValue, writeTenantSettingValue } from '@taxtronik/db/tenant-settings';
-import { prismaOwner } from '@/server/db/prisma-owner';
+import { writeTenantSettingValue } from '@taxtronik/db/tenant-settings';
 import {
   invalidateBrandingCache,
   readBrandingSourceTx,
@@ -80,26 +79,6 @@ export async function readStoredBrandingTx(tx: TxClient, tenantId: string): Prom
 
 export async function readStoredBranding(ctx: TenantContext): Promise<BrandingInfo> {
   return withTenantContext(ctx, (tx) => readStoredBrandingTx(tx, ctx.tenantId));
-}
-
-/**
- * Public-safe Reader: resolved den Tenant über den Slug. Wird auf Login-Seiten
- * verwendet, bevor eine Session existiert (Staff- und Portal-Login zeigen das
- * Kanzlei-Branding).
- *
- * Bewusst über prismaOwner (kein RLS) — Tenant-Settings sind pro-Tenant strikt
- * isoliert, weil wir explizit nach (tenantSlug, key='branding') filtern. Keine
- * sensiblen Daten — Anzeige-Name, Akzentfarbe und Logos, die ohnehin auf jeder
- * Seite des Tenants öffentlich sichtbar sind (Muster: readLegalForSlug).
- */
-export async function readBrandingForSlug(slug: string): Promise<BrandingInfo> {
-  const tenant = await prismaOwner.tenant.findUnique({
-    where: { slug },
-    select: { id: true, name: true },
-  });
-  if (!tenant) return DEFAULT_BRANDING;
-  const value = await readTenantSettingValue(prismaOwner, tenant.id, KEY_BRANDING);
-  return brandingFromSource({ stored: value, tenantName: tenant.name });
 }
 
 /**

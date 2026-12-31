@@ -90,7 +90,7 @@ Eindeutigkeitsgrenzen schützen Retries:
 - `(tenantId, clientId, authorType, authorId, clientMutationId)`
 
 Die zweite Grenze verhindert insbesondere, dass ein wiederholtes
-`createInboxThread` mit derselben autorbezogenen Mutation-ID einen zweiten
+`createPortalInboxThreadTx` mit derselben autorbezogenen Mutation-ID einen zweiten
 Thread erzeugt.
 
 Eine Antwort des Mandanten sperrt den Verlauf über
@@ -135,11 +135,12 @@ Staging-Identität:
 
 - Tenant, Mandant, Batch und optional gebundene Nachricht
 - Originalname und MIME-Typ
-- Bucket, Storage-Key und optionale Storage-Version (im nicht versionierten Bucket
-  `general` leer; Identität sind dort Schlüssel, Größe und SHA-256)
+- Bucket, Storage-Key und Storage-Version (leer bei Anlagen aus der Zeit, als `general` nicht
+  versioniert war; Identität sind dort Schlüssel, Größe und SHA-256)
 - SHA-256 als 32 Bytes und Größe als `BigInt`
 - 0-basierte Position
-- Scannerstatus und getrennte Entscheidung
+- Scannerstatus und getrennte Entscheidung; das Portal legt die Anlage `PENDING` an, das Ergebnis
+  trägt der Worker-Job `upload-abschluss` ein
 - während einer resumierbaren Annahme optional das noch ungeteilte
   PENDING-`acceptedDocumentId`; Entscheider und Zeitpunkt erst bei terminaler
   Annahme oder Ablehnung
@@ -193,13 +194,14 @@ Projektion bereit:
 - neutraler `rejection_reason`
 - Entscheidungszeitpunkt
 - abgeleitetes `download_allowed`
+- Stand der Virenprüfung
 
-Die Projektion gibt keine Bucket-, Key-, Versions-, Hash- oder Scannerfelder
-zurück. Sie enthält `REJECTED` mit `download_allowed = false`, blendet
-`BLOCKED` vollständig aus und bindet Tenant, Thread und aktiven Kontakt erneut.
-Das Portal-DTO übernimmt abgelehnte Quittungen aus dieser Projektion und
-verwirft alle anderen zusätzlichen Werte fail-closed; eine Relation auf der
-Basistabelle allein liefert `REJECTED` absichtlich nicht.
+Die Projektion gibt keine Bucket-, Key-, Versions- oder Hashfelder und keinen
+Virennamen zurück. Ungeprüfte, `REJECTED` und `BLOCKED` tragen
+`download_allowed = false`; Tenant, Thread und aktiven Kontakt bindet sie erneut.
+Die Seite liest zuerst die Basistabelle und dann die Projektion und ergänzt jede
+Anlage, die dort fehlte. Sonst verschwände eine Datei, deren Prüfung zwischen
+beiden Abfragen fertig wird. Unbekannte Entscheidungen verwirft das Portal-DTO.
 
 ## Suche
 
@@ -327,8 +329,8 @@ sieben Tage in Quarantäne und werden danach idempotent über das Storage-Orphan
 Journal zur Löschung vorgemerkt. Dieser Wert ist keine gesetzliche Frist.
 Fehlt einem Journal aus einem unterbrochenen Commit noch die konkrete
 Objektversion, muss der gemeinsame Orphan-Worker zuerst genau eine Hash- und
-Größen-identische Version recovern und deren ID am Journal binden; im nicht
-versionierten Bucket `general` ist das die Null-Version (ID `null`). Erst danach
+Größen-identische Version recovern und deren ID am Journal binden; bei Dateien aus der
+Zeit, als `general` nicht versioniert war, ist das die Null-Version (ID `null`). Erst danach
 darf er versionsgenau löschen und `DELETED` protokollieren; fehlende oder
 mehrdeutige Nachweise bleiben als Fehler offen.
 Für abgesendete Nachrichten ist ein Kanzleiwert konfigurierbar; seine

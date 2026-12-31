@@ -86,12 +86,17 @@ code_refs:
   - packages/db/prisma/sql/functions/app.protect_verified_gwg_representative().sql
   - packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql
   - packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql
+  - packages/db/prisma/migrations/20261230234500_gwg_vernichtung_nur_leitung/migration.sql
+  - packages/db/prisma/migrations/20261228150200_bindungswaechter_verborgene_zeilen/migration.sql
+  - packages/db/prisma/migrations/20261231350000_gwg_vernichtung_loest_verweise/migration.sql
+  - packages/db/prisma/sql/functions/app.destroy_gwg_document_versions(uuid).sql
 test_refs:
   - packages/db/src/__tests__/gwg-open-first-check-retention.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
   - apps/web/src/server/mandate-expansion/__tests__/service-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
   - packages/db/src/__tests__/gwg-destruction.test.ts
+  - packages/db/src/__tests__/gwg-vernichtung-verweise.test.ts
   - packages/db/src/__tests__/gwg-identity-assignment.test.ts
   - apps/web/src/app/staff/(protected)/documents/__tests__/folder-hidden-documents-db.test.ts
   - packages/db/src/__tests__/gwg-person-links.test.ts
@@ -120,6 +125,8 @@ test_refs:
   - apps/worker/src/jobs/__tests__/gwg-object-lock-extend.test.ts
   - apps/worker/src/jobs/__tests__/gwg-object-lock-extend-db.test.ts
   - apps/web/src/server/documents/__tests__/retag-db.test.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
+  - packages/db/src/__tests__/angriff-personal-funktionen.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -137,7 +144,6 @@ tags:
   - vernichtung
   - zehnjahresgrenze
   - object-lock
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # GWG-RETENTION-DESTRUCTION-001 — GwG-Aufzeichnungen fristgerecht aufbewahren und vollständig vernichten
@@ -183,22 +189,23 @@ im konkreten Fall die zulässige oder erforderliche Speicherdauer bestimmt.
 
 ## Entscheidungslogik
 
-| Wenn                                                                              | Dann                                                                                                                             | Begründung                                                                                      |
-| --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Geschäftsbeziehung wurde beendet                                                  | Fristbeginn ist der Schluss dieses Kalenderjahres                                                                                | § 8 Abs. 4 GwG                                                                                  |
-| Keine Geschäftsbeziehung kam zustande                                             | Fristbeginn ist der Schluss des Jahres der jeweiligen Feststellung                                                               | Übriger Fall nach § 8 Abs. 4 GwG                                                                |
-| Fünf Jahre sind noch nicht vollständig abgelaufen                                 | Vernichtung blockieren                                                                                                           | Mindestaufbewahrung                                                                             |
-| Andere gesetzliche Pflicht verlangt längere Aufbewahrung                          | Bis zu deren Ende aufbewahren, absolute Zehnjahresgrenze fachlich prüfen                                                         | Kollisionsprüfung erforderlich                                                                  |
-| Reguläre Frist ist abgelaufen                                                     | Eintrag in manuelle Review-Queue aufnehmen                                                                                       | Kontrollierte Vernichtungsentscheidung                                                          |
-| Zehnjahresgrenze ist erreicht                                                     | Späteste Vernichtung ist fällig                                                                                                  | § 8 Abs. 4 Satz 2 GwG                                                                           |
-| Datei-Beleg ist fällig, Object Lock abgelaufen und keine neue Referenz entstanden | Vernichtungsabsicht committen, exakte Objektversionen löschen und DB-Abschluss setzen                                            | Zweiphasige physische Vernichtung                                                               |
-| Datei-Beleg ist im Tax-CMS verknüpft (Altbestand)                                 | Vernichtung blockieren, keine Bytes löschen, bis die Verknüpfung frei ist                                                        | Nachweisbezug (TCMS-NACHWEIS-001)                                                               |
-| Datei-Beleg ist oder war als Nachweis im Tax-CMS verknüpft (Altbestand)           | Aufbewahrungsende auf die GoBD-Frist der Steuerunterlage anheben; fällig erst nach Ablauf beider Fristen, auch nach der Freigabe | Produktentscheidung (Rey Koxha, 21.10.2026): zugleich steuerliche Unterlage; fachlich ungeprüft |
-| Aufbewahrungsende (`retention_until`) des Belegs liegt in der Zukunft             | nicht löschreif: nicht in Queue, Kachel und Hinweis; Aktion und Claim weisen ab                                                  | eine längere Aufbewahrung geht vor (Maximum)                                                    |
-| Beleg mit Verweis des Tax-CMS, Mandat endet                                       | Aufbewahrungsende zusätzlich auf das Ende der GwG-Frist anheben; ein späteres Zurücknehmen oder Vordatieren verkürzt nicht       | Frist hängt nicht an später änderbaren Angaben (RT3D-K-01)                                      |
-| Verweis des Tax-CMS: Änderung senkt Anlagedatum, Ende, Mandant oder Klasse        | für jede Rolle abweisen; Aufbewahrungsende nur anheben                                                                           | Steuerfrist und GwG-Frist dürfen nicht unterlaufen werden (RT3D-K-01)                           |
-| Noch ein nicht vernichteter Datei-Beleg zum Check existiert                       | Vernichtung der strukturierten Check-Aufzeichnungen blockieren                                                                   | Reihenfolge und Nachweisbezug                                                                   |
-| Alle Datei-Belege sind vernichtet und DB-Fristprüfung besteht                     | Personen- und Inhaltsdaten des Checks vernichten; Abschluss protokollieren                                                       | Zweite Vernichtungsstufe                                                                        |
+| Wenn                                                                               | Dann                                                                                                                             | Begründung                                                                                      |
+| ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Geschäftsbeziehung wurde beendet                                                   | Fristbeginn ist der Schluss dieses Kalenderjahres                                                                                | § 8 Abs. 4 GwG                                                                                  |
+| Keine Geschäftsbeziehung kam zustande                                              | Fristbeginn ist der Schluss des Jahres der jeweiligen Feststellung                                                               | Übriger Fall nach § 8 Abs. 4 GwG                                                                |
+| Fünf Jahre sind noch nicht vollständig abgelaufen                                  | Vernichtung blockieren                                                                                                           | Mindestaufbewahrung                                                                             |
+| Andere gesetzliche Pflicht verlangt längere Aufbewahrung                           | Bis zu deren Ende aufbewahren, absolute Zehnjahresgrenze fachlich prüfen                                                         | Kollisionsprüfung erforderlich                                                                  |
+| Reguläre Frist ist abgelaufen                                                      | Eintrag in manuelle Review-Queue aufnehmen                                                                                       | Kontrollierte Vernichtungsentscheidung                                                          |
+| Zehnjahresgrenze ist erreicht                                                      | Späteste Vernichtung ist fällig                                                                                                  | § 8 Abs. 4 Satz 2 GwG                                                                           |
+| Datei-Beleg ist fällig, Object Lock abgelaufen und keine neue Referenz entstanden  | Vernichtungsabsicht committen, exakte Objektversionen löschen und DB-Abschluss setzen                                            | Zweiphasige physische Vernichtung                                                               |
+| Datei-Beleg ist im Tax-CMS verknüpft (Altbestand)                                  | Vernichtung blockieren, keine Bytes löschen, bis die Verknüpfung frei ist                                                        | Nachweisbezug (TCMS-NACHWEIS-001)                                                               |
+| Datei-Beleg ist oder war als Nachweis im Tax-CMS verknüpft (Altbestand)            | Aufbewahrungsende auf die GoBD-Frist der Steuerunterlage anheben; fällig erst nach Ablauf beider Fristen, auch nach der Freigabe | Produktentscheidung (Rey Koxha, 21.10.2026): zugleich steuerliche Unterlage; fachlich ungeprüft |
+| Datei-Beleg war an fibu gebunden (nur Altbestand)                                  | wie nach einem Verweis des Tax-CMS: anheben, fällig erst nach Ablauf beider Fristen                                              | ungeprüfter Entwurf, von der Kanzlei zu entscheiden                                             |
+| Aufbewahrungsende (`retention_until`) des Belegs liegt in der Zukunft              | nicht löschreif: nicht in Queue, Kachel und Hinweis; Aktion und Claim weisen ab                                                  | eine längere Aufbewahrung geht vor (Maximum)                                                    |
+| Beleg ist auch steuerliche Unterlage, Mandat endet                                 | Aufbewahrungsende zusätzlich auf das Ende der GwG-Frist anheben; ein späteres Zurücknehmen oder Vordatieren verkürzt nicht       | Frist hängt nicht an später änderbaren Angaben (RT3D-K-01)                                      |
+| Steuerliche Unterlage: Änderung an Anlagedatum, Mandant, Klasse oder früheres Ende | für jede Rolle abweisen; Aufbewahrungsende nur anheben                                                                           | Steuerfrist und GwG-Frist dürfen nicht unterlaufen werden (RT3D-K-01)                           |
+| Noch ein nicht vernichteter Datei-Beleg zum Check existiert                        | Vernichtung der strukturierten Check-Aufzeichnungen blockieren                                                                   | Reihenfolge und Nachweisbezug                                                                   |
+| Alle Datei-Belege sind vernichtet und DB-Fristprüfung besteht                      | Personen- und Inhaltsdaten des Checks vernichten; Abschluss protokollieren                                                       | Zweite Vernichtungsstufe                                                                        |
 
 ## Ausnahmen und Grenzfälle
 
@@ -224,6 +231,9 @@ im konkreten Fall die zulässige oder erforderliche Speicherdauer bestimmt.
   2019 → 1. Januar 2030). Vernichtet wird erst nach Ablauf beider Fristen, auch
   nach der Freigabe der Verknüpfung; die absolute Zehnjahresgrenze der GwG-Frist
   kann dadurch überschritten werden.
+- Ungeprüfter Entwurf (30. Dezember 2026): Für einen GwG-Beleg, der an fibu gebunden war
+  (FIBU-NACHWEIS-001), gilt bis zu einer Entscheidung der Kanzlei dieselbe Steuerfrist mit
+  demselben Schutz. Eine verfrühte Vernichtung ließe sich nicht zurücknehmen.
 
 ## Beispiele
 
@@ -297,6 +307,24 @@ Fassung ohne Storage-Version bleibt ein Fehler. Erst anschließend darf eine SEC
 strukturierten Checkdaten bereinigen. Datenbankprüfungen und Lifecycle-Locks
 sollen zu frühe oder konkurrierende Vernichtung verhindern.
 
+Vernichten dürfen auch in der Datenbank nur Leitung (ADMIN, PARTNER) und Systemprozesse
+(Migration `20261230234500_gwg_vernichtung_nur_leitung`, ungeprüfter Entwurf; die Oberfläche
+verlangt ADMIN). Bis dahin fragten `app.destroy_gwg_check` und der Claim nur nach Kanzlei und
+Akteursart: Mit eigenen Datenbankbefehlen hätten auch eine Person ohne Zugriff auf den
+Mandanten, ein Prüferkonto und bei vorgemerkten Belegen ein gesperrtes Konto fällige Unterlagen
+vernichten können. Allen anderen antworten beide jetzt wie zu einem unbekannten Vorgang.
+
+Ein Dokument kann Nachweis einer Vollmachtsmeldung, Quelle oder Ausgabe des Belegassistenten,
+Datei eines eingereichten Formulars oder Beleg für fibu gewesen sein, bevor es GwG-Beleg wurde.
+Der DB-Abschluss löst solche Verweise auf die Dokumentversion (Migration
+`20261231350000_gwg_vernichtung_loest_verweise`, ungeprüfter Entwurf). Vollmachtsmeldung,
+Vorgang und Fassungen des Assistenten behalten ihre Zeile samt Prüfsumme und verlieren nur den
+Verweis; die Zeile einer Ausgabe, einer Formulardatei oder einer freigegebenen Bindung an fibu
+samt dem Stand ihrer Abholung geht mit der Datei. Bis dahin hielten die Fremdschlüssel die Version fest: Die Dateien waren
+gelöscht, der Abschluss scheiterte, auch bei jeder Wiederholung. Ein so hängender Beleg lässt
+sich jetzt mit einer erneuten Bestätigung abschließen. Außerhalb der Vernichtung schützen die
+Fremdschlüssel und Trigger die Verweise unverändert.
+
 Den DB-Claim `app.assert_gwg_document_destruction_due` (Rückgabe `void`) liest
 die Action als Text (`::text`): Prisma 7 kann eine Spalte vom Typ `void` nicht
 lesen, und bis zur Behebung von RT3B-K-02 scheiterte daran jede
@@ -309,8 +337,8 @@ Verknüpfung vor der Vormerkung und vor jedem Object-Store-Löschen, der Claim
 weist es unter der Dokumentsperre mit SQLSTATE 23001 ab (Migration
 `20261020100000`), und damit auch `app.destroy_gwg_document_versions`. Ein
 gebundenes Dokument kann seit dieser Migration nicht mehr zum GwG-Beleg
-werden; betroffen ist nur Altbestand. Für ihn gilt seit kk-tcms-s11 (Migration
-`20261021150000`) die Steuerfrist: Die Migration hebt das Aufbewahrungsende
+werden; betroffen ist nur Altbestand. Für ihn gilt seit der Migration
+`20261021150000` die Steuerfrist: Die Migration hebt das Aufbewahrungsende
 jedes GwG-Belegs mit offenem oder freigegebenem Verweis auf
 `app.tcms_gwg_evidence_tax_retention_until(Anlage)` an (nie herab, nicht bei
 leerem Aufbewahrungsende, nicht bei vorgemerkten oder vernichteten Belegen),
@@ -323,7 +351,15 @@ ein Beleg für Kachel, Queue und Worker erst nach seinem Aufbewahrungsende
 (`gwgAufbewahrungAbgelaufen`, `dueGwgDeletionDocsWhere`) – dieselbe Grenze wie
 in Action und Claim; ein Beleg ohne Aufbewahrungsende bleibt sichtbar.
 
-Seit dem Angriffsdurchlauf 3d (RT3D-K-01, kk-tcms-fix5, Migration
+Ob ein Dokument auch steuerliche Unterlage ist, entscheidet allein
+`app.steuerliche_unterlage` (Migration `20261228150200`): Es ist oder war im Tax-CMS
+verknüpft oder an fibu gebunden. Anheben, Schutz der Fristangaben, Claim, Action und die
+Verlängerung des Object-Locks fragen diese Funktion; die folgenden Absätze gelten deshalb
+auch für früher an fibu gebundene Belege (ungeprüfter Entwurf). Ihre Enden hebt die Migration
+an. Wie das Tax-CMS sperrt fibu das Löschen seiner Bindungen
+(`fibu_document_reference_no_delete`).
+
+Seit dem Angriffsdurchlauf 3d (RT3D-K-01, Migration
 `20261021171000`) lässt sich die Frist eines solchen Belegs ab der ersten
 Bindung von keiner Rolle mehr senken; vorher waren `created_at` (Anker der
 Steuerfrist) und `retention_until` unter der App-Rolle bis zum Vormerken frei
@@ -353,7 +389,7 @@ nächsten Lauf wieder und alarmiert ab der Schwelle der Wartungsjobs
 (`SYSTEM_GWG_OBJECT_LOCK_BACKLOG`, Mail an `OPS_ALERT_EMAIL`,
 `maintenance` in `/api/health/detail`). Den Altbestand
 verlängert der erste Lauf nach dem Update. Die Vernichtungsaktion übersteuert den
-Lock eines Belegs mit Verweis nicht mehr (`bypassGovernanceRetention: false`);
+Lock eines solchen Belegs nicht mehr (`bypassGovernanceRetention: false`);
 nach Ablauf beider Fristen ist er abgelaufen, vorher weist der Speicher das
 Löschen ab und der Vorgang bleibt vorgemerkt.
 
@@ -425,6 +461,8 @@ Der Implementierungsstatus ist deshalb **teilweise**.
   zehn Jahren. Wie ist eine zugleich steuerlich benötigte Unterlage nach
   Ablauf dieser Höchstfrist rechtmäßig zu behandeln?
   Sind zehn Jahre (Steuerunterlage) ab der Dokumentanlage das richtige Maß?
+- Gilt ein GwG-Beleg, der an fibu gebunden war, ebenfalls als steuerliche Unterlage, auch wenn
+  fibu ihn nicht angenommen hat? Wenn ja, acht Jahre wie ein Buchungsbeleg oder zehn?
 
 ## Technische Nachweise
 
@@ -434,6 +472,14 @@ am 31.12.2020 um 23:00 UTC. Der frühere Testwert lag eine Stunde später.
 
 `page-render.test.tsx`: Gerenderte Regressionen decken vernichtete VERIFIED-, DRAFT- und IN_REVIEW-Skelette sowie verbliebene Vertreter-/WB-/Dokumentdaten ab: keine Bearbeitungs- oder Freigabebereiche und keine erneut sichtbaren Personen-/Dokumentdetails.
 
+`gwg-vernichtung-verweise.test.ts` vernichtet als App-Rolle je Fremdschlüssel auf
+`document_version` einen fälligen Beleg und prüft, was aus der verweisenden Zeile wird. Ein neuer
+Fremdschlüssel ohne Eintrag macht den Test rot, auch einer auf die Zeilen, die dabei entfallen.
+Er belegt außerdem die Steuerfrist eines Belegs, der im Tax-CMS verknüpft oder an fibu gebunden war.
+Für beide Herkünfte belegen `actions-db.test.ts` Löschliste, Zurückdatieren und den nicht
+übersteuerten Object-Lock, `tcms-gwg-aufbewahrung.test.ts` den Schutz der Fristangaben, das
+Mandatsende und den Datenschritt der Migration, `gwg-object-lock-extend-db.test.ts` die Verlängerung.
+
 Retention-Helfer und Tests belegen die Datumsberechnung, laufende Beziehungen,
 nie etablierte Onboardings und die Queue. `actions-db.test.ts` führt die
 Datei-Vernichtung gegen PostgreSQL aus (nicht gemockt): vollständige
@@ -441,7 +487,7 @@ Vernichtung eines fälligen Belegs in der Reihenfolge Claim → Commit → Bytes
 DB-Abschluss, Rücknahme der Vormerkung bei abgelehntem Claim und Abweisung
 eines im Tax-CMS verknüpften Dokuments ohne Vormerkung, Audit und Bytes;
 `tcms-document-reference-guards.test.ts` den Claim und die DB-Vernichtung bei
-gebundenem Altbestand. Die Steuerfrist (kk-tcms-s11) belegen
+gebundenem Altbestand. Die Steuerfrist belegen
 `tcms-document-reference-guards.test.ts` (Anheben, Migration, Trigger, Claim
 auch ohne angehobenes Aufbewahrungsende, DB-Vernichtung samt freigegebener
 Verweise), `actions-db.test.ts` (Abweisung nach der Freigabe, vollständige

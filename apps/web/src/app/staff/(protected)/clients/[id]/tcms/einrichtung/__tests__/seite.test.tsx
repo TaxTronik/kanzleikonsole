@@ -75,7 +75,7 @@ const seiteMit = (roles: string[] = ['EMPLOYEE']) => ({
   session: { user: { tenantId: DEMO.tenant, staffId: DEMO.anna, roles } },
   akteur: {},
   mandantId: DEMO.bergkamm,
-  mandant: { id: DEMO.bergkamm, name: 'Bergkamm Sport GmbH', datevNo: null },
+  mandant: { id: DEMO.bergkamm, name: 'Bergkamm Sport GmbH' },
   basis: BASIS,
 });
 const NAMEN: Record<string, string> = {
@@ -270,7 +270,7 @@ describe('Einrichtungsassistent', () => {
     ]);
   });
 
-  it('kk-tcms-s11: gesetzliche Vertretung ohne Portalzugang nicht wählbar, mit Hinweis', async () => {
+  it('gesetzliche Vertretung ohne Portalzugang nicht wählbar, mit Hinweis', async () => {
     const e = antwort();
     e.entwurf!.freigabe = { anfordern: true, empfaengerId: null };
     h.portal.mockResolvedValue(new Set());
@@ -288,7 +288,7 @@ describe('Einrichtungsassistent', () => {
     expect(screen.getByText(new RegExp(KEIN_EMPFAENGER_MIT_PORTALZUGANG))).toBeTruthy();
   });
 
-  it('kk-tcms-s11: ohne Portalzugang lässt sich die Freigabe nicht neu anfordern (Kästchen gesperrt)', async () => {
+  it('ohne Portalzugang lässt sich die Freigabe nicht neu anfordern (Kästchen gesperrt)', async () => {
     const e = antwort();
     e.entwurf!.freigabe = { anfordern: false, empfaengerId: null };
     h.portal.mockResolvedValue(new Set());
@@ -466,7 +466,7 @@ describe('Einrichtungsassistent – Meldung nach dem Speichern', () => {
   });
 });
 
-// kk-tcms-qual (s9-Rest): Texte des Einrichtungsentwurfs isoliert, je Schritt.
+// Texte des Einrichtungsentwurfs isoliert, je Schritt.
 describe('Einrichtungsassistent – Richtungsisolation', () => {
   it.each(['1', '2', '3', '4', '5'])('Schritt %s', async (schritt) => {
     antwort(markiert(tcmsFixtures.einrichtungBergkamm(), ENDPUNKTE.einrichtungLesen.antwortSchema));

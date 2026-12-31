@@ -8,7 +8,7 @@ import { withTenantContext } from '@taxtronik/db';
 import { loadOpenFirstPage, type ListParam } from '@/lib/list-page';
 import { PORTAL_LIST_PAGE_SIZE } from '@/server/portal/list-query';
 import { ListPageNav } from '@/components/offset-pagination';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requirePortalModulePage } from '@/server/settings/portal-module-page';
 import { ActionForm } from '@/components/action-form';
 import { respondInteractionAction } from './actions';
 import { noticeDecisionSnapshot } from '@/server/workflows/interactions';
@@ -25,7 +25,7 @@ async function PortalInteractionsPage({
   const { tenantId, contactId, clientId } = session.user;
   const ctx = { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' as const };
   const [modules, instanzName] = await Promise.all([
-    requireModulePage('portal', 'interactions'),
+    requirePortalModulePage('interactions'),
     readInstanzName(ctx),
   ]);
   const { page } = await searchParams;
@@ -58,6 +58,15 @@ async function PortalInteractionsPage({
               ...range,
               where,
               orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+              select: {
+                id: true,
+                kind: true,
+                status: true,
+                response: true,
+                message: true,
+                snapshot: true,
+                expiresAt: true,
+              },
             }),
         },
       ),

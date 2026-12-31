@@ -18,8 +18,10 @@ vi.mock('@/server/rate-limit', () => ({
   getClientIp: () => null,
 }));
 vi.mock('@taxtronik/db', () => ({
+  withSystemContext: async () => [{ hidden: 0 }],
   withTenantContext: async (_ctx: unknown, run: (tx: unknown) => unknown) =>
     run({
+      $queryRaw: async () => [{ bytes: 0 }],
       auditLog: { findMany: async () => [] },
       client: {
         findMany: async () => [],

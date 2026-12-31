@@ -29,9 +29,10 @@ import Link from 'next/link';
 import { CalendarDays, ChevronLeft, ChevronRight, Inbox, AlertTriangle } from 'lucide-react';
 import { loadTeamAbsencesTx } from '@/server/absences/team';
 import { requireStaffPage } from '@/server/auth/staff-page';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
+import type { Prisma } from '@prisma/client';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
-import { clientAccessFilter, optionalClientAccessFilter } from '@/server/auth/client-access-filter';
+import { optionalClientAccessFilter, withClientAccess } from '@/server/auth/client-access-filter';
 import { loadTaxDeadlineDayGroupsTx } from '@/server/tax-deadlines/day-groups';
 import { loadMailDeliveryTx } from '@/server/mail/delivery-status';
 import { loadAppointmentMailOptionsTx } from '@/server/appointments/client-mail';
@@ -45,6 +46,9 @@ import { AppointmentMails } from './appointment-mails';
 import { fmtDateShort, fmtMonthYear, berlinYmd, berlinTodayUtcMidnight } from '@/lib/fmt';
 import { CalendarModeSwitch } from '@/components/calendar-mode-switch';
 import { MoreEntries } from '@/components/calendar-more-entries';
+import { ListCapNote } from '@/components/list-cap-note';
+import { cappedTotal } from '@/lib/list-cap';
+import { wunschtermine } from '@/lib/wunschtermine';
 import { CalendarMonthGrid, TaxDeadlinePills } from '@/components/calendar-month-grid';
 
 interface Search {
@@ -54,6 +58,8 @@ interface Search {
 const NO_TAX_DEADLINES: Awaited<ReturnType<typeof loadTaxDeadlineDayGroupsTx>> = new Map();
 /** C4: Entschiedene Terminanfragen bleiben so lange mit dem Zustellstatus ihrer Mail sichtbar. */
 const DECIDED_REQUEST_DAYS = 14;
+/** Offene Terminanfragen auf einmal; entschiedene machen Platz für die nächsten. */
+const PENDING_REQUESTS_CAP = 100;
 /** Welle 15: Anlässe der Mandanten-Mails aus dem Bearbeiten- und Absagen-Dialog. */
 const APPOINTMENT_MAIL_PURPOSES = ['appointment-changed', 'appointment-cancelled'];
 
@@ -68,7 +74,7 @@ function calendarDescription(showTax: boolean, showAppointments: boolean): strin
 
 export default async function CalendarPage({ searchParams }: { searchParams: Promise<Search> }) {
   const session = await requireStaffPage();
-  const modules = await requireModulePage('staff', 'officeCalendar');
+  const modules = await requireStaffModulePage('officeCalendar');
   const showTax = modules.taxNotices;
   const showAppointments = modules.appointments;
 
@@ -92,9 +98,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     { tenantId, actorId: staffId, actorType: 'STAFF' },
     async (tx) => {
       // Zugriffsmodell (vertraulich-Flag / RESTRICTED): EINE Sichtbarkeitsregel
-      // pro Render, als Relationsfilter an alle mandantengebundenen Queries.
+      // pro Render für alle mandantengebundenen Queries.
       const clientAccess = await accessibleClientsWhereFor(tx, session);
-      const viaVisibleClient = clientAccessFilter(clientAccess);
+      const pending = withClientAccess({ status: 'PENDING' as const }, clientAccess);
       const [
         deadlines,
         appointments,
@@ -106,10 +112,10 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       ] = await Promise.all([
         // P-20: dieselbe DB-Aggregation wie /staff/tax-deadlines (Monatsansicht).
         showTax
-          ? loadTaxDeadlineDayGroupsTx(tx, {
-              dueDate: { gte: dateStart, lte: dateEnd },
-              ...viaVisibleClient,
-            })
+          ? loadTaxDeadlineDayGroupsTx(
+              tx,
+              withClientAccess({ dueDate: { gte: dateStart, lte: dateEnd } }, clientAccess),
+            )
           : Promise.resolve(NO_TAX_DEADLINES),
         showAppointments
           ? tx.appointment.findMany({
@@ -130,8 +136,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           : Promise.resolve([]),
         showAppointments
           ? tx.appointmentRequest.findMany({
-              where: { status: 'PENDING', ...viaVisibleClient },
+              where: pending,
               orderBy: { createdAt: 'desc' },
+              take: PENDING_REQUESTS_CAP,
               include: {
                 client: { select: { id: true, name: true } },
                 createdByContactRel: { select: { fullName: true } },
@@ -142,11 +149,13 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         // Liste; der Zustellstatus der Bestätigungs-/Absagemail bleibt hier.
         showAppointments
           ? tx.appointmentRequest.findMany({
-              where: {
-                status: { in: ['ACCEPTED', 'REJECTED'] },
-                decidedAt: { gte: decidedSince },
-                ...viaVisibleClient,
-              },
+              where: withClientAccess<Prisma.AppointmentRequestWhereInput>(
+                {
+                  status: { in: ['ACCEPTED', 'REJECTED'] },
+                  decidedAt: { gte: decidedSince },
+                },
+                clientAccess,
+              ),
               orderBy: [{ decidedAt: 'desc' }, { id: 'asc' }],
               select: {
                 id: true,
@@ -241,6 +250,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           ];
         }),
         pendingRequests,
+        pendingRequestCount: await cappedTotal(pendingRequests, PENDING_REQUESTS_CAP, () =>
+          tx.appointmentRequest.count({ where: pending }),
+        ),
         decidedRequests: decidedRequests.map((request) => ({
           id: request.id,
           subject: request.subject,
@@ -320,7 +332,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     clientName: r.client.name,
     contactName: r.createdByContactRel?.fullName ?? null,
     preferredStaffId: r.preferredStaffId,
-    slots: (r.proposedSlots as Array<{ startsAt: string; endsAt: string }>) ?? [],
+    slots: wunschtermine(r.proposedSlots),
   }));
 
   return (
@@ -346,7 +358,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           <div className="px-5 py-3 border-b border-default flex items-center gap-2">
             <Inbox className="h-4 w-4 text-amber-600" />
             <h2 className="text-sm font-medium text-primary">
-              Offene Terminanfragen ({requestRows.length})
+              Offene Terminanfragen ({data.pendingRequestCount})
             </h2>
           </div>
           <ul className="divide-y divide-border-subtle">
@@ -359,6 +371,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
               />
             ))}
           </ul>
+          <ListCapNote shown={requestRows.length} total={data.pendingRequestCount} />
         </div>
       )}
 

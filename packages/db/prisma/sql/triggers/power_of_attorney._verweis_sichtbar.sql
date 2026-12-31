@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF document_id, signer_contact_id ON public.power_of_attorney FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('document_id', 'document', 'signer_contact_id', 'client_contact');

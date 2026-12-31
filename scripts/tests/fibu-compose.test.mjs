@@ -3,7 +3,7 @@
 //
 // Sicherheitsregeln, die hier maschinell gelten:
 // - Netztrennung: fibu-backend nur fibu-db/fibu-migrate/fibu-api/fibu-worker,
-//   fibu-frontend nur fibu-api/app/worker, fibu-egress nur fibu-worker; backend
+//   fibu-frontend nur fibu-api/app/worker, fibu-portal nur fibu-api/portal, fibu-egress nur fibu-worker; backend
 //   und frontend internal, keine Host-Ports; fibu erreicht weder die
 //   Konsole-Datenbank noch Redis, den Object-Store, n8n oder die App.
 // - Haertung wie die uebrigen Dienste, Nicht-root fuer alle fibu-Dienste.
@@ -14,7 +14,7 @@
 //   BillBee- und Shop-Material sowie Token und privater Schluessel
 //   der Konsole erreichen die Container als Compose-Secrets mit Quelle `file`
 //   (Laufzeitdateien unter .taxtronik/fibu-laufzeit/, je Dienst eigene Dateien
-//   <dienst>.<inhalt>, Konsole konsole.*). Secrets mit Quelle `environment`
+//   <dienst>.<inhalt>, Konsole konsole.*, Mandantenportal portal.*). Secrets mit Quelle `environment`
 //   kopiert Compose in den Container und verweigert das bei read_only; darum
 //   gibt es keine, und read_only bleibt an allen Diensten. Kein Wert steht in
 //   einer Container-Umgebung oder im gerenderten Modell, auch nicht, wenn er
@@ -49,8 +49,17 @@ const FIBU_SERVICES = ['fibu-api', 'fibu-db', 'fibu-migrate', 'fibu-worker'];
 const FIBU_PROFILE = ['fibu', 'fibu-migrate'];
 const BACKEND = ['fibu-api', 'fibu-db', 'fibu-migrate', 'fibu-worker'];
 const FRONTEND = ['app', 'fibu-api', 'worker'];
+const PORTAL = ['fibu-api', 'portal'];
 const EGRESS = ['fibu-worker'];
-const KONSOLE_DIENSTE = ['postgres', 'redis', 'seaweedfs', 'clamav', 'n8n', 'migrate'];
+const KONSOLE_DIENSTE = [
+  'postgres',
+  'redis',
+  'redis-portal',
+  'seaweedfs',
+  'clamav',
+  'n8n',
+  'migrate',
+];
 
 const load = (file) => yaml.load(readFileSync(file, 'utf8'));
 
@@ -61,19 +70,26 @@ const BASE_ENV = {
   TAXTRONIK_OWNER_PASSWORD: 'wegwerf-kk-owner',
   TAXTRONIK_DRILL_PASSWORD: 'wegwerf-kk-drill',
   AUTH_SECRET: 'wegwerf-auth-secret',
+  SECRET_BOX_KEY: 'wegwerf-box-key',
   NEXTAUTH_TRUST_HOST: 'true',
   TRUST_PROXY_REQUIRED: 'false',
   SMTP_HOST: 'smtp.example.test',
   SMTP_PORT: '587',
   SMTP_FROM: 'noreply@example.test',
+  PORTAL_PUBLIC_URL: 'https://portal.example.test',
+  PORTAL_AUTH_SECRET: 'wegwerf-portal-auth-secret',
+  TAXTRONIK_PORTAL_PASSWORD: 'wegwerf-kk-portal',
   S3_ACCESS_KEY: 'wegwerfak',
   S3_SECRET_KEY: 'wegwerfsk',
   S3_SECRET_KEY_WEB: 'wegwerfsk-web',
+  S3_SECRET_KEY_PORTAL: 'wegwerfsk-portal',
   S3_SECRET_KEY_WORKER: 'wegwerfsk-worker',
   S3_SECRET_KEY_INIT: 'wegwerfsk-init',
   REDIS_PASSWORD: 'wegwerf-redis-betrieb',
   REDIS_PASSWORD_WEB: 'wegwerf-redis-web',
+  REDIS_PASSWORD_PORTAL: 'wegwerf-redis-portal',
   REDIS_PASSWORD_WORKER: 'wegwerf-redis-worker',
+  REDIS_PASSWORD_PORTAL_WORKER: 'wegwerf-redis-portal-worker',
   N8N_ENCRYPTION_KEY: 'wegwerf-n8n-key',
   N8N_RUNNERS_AUTH_TOKEN: 'wegwerf-n8n-runner-token',
   N8N_DB_PASSWORD: 'wegwerf-n8n-db',
@@ -82,11 +98,17 @@ const SECRET = {
   super: 'wegwerf-fibu-superuser-pw',
   owner: 'wegwerf-fibu-owner-pw',
   app: 'wegwerf-fibu-app-pw',
-  tokens: 'wegwerfFibuTokenAlt0123456789abcdefgh,wegwerfFibuTokenNeu0123456789abcdefgh',
+  tokens:
+    'kanzlei:wegwerfFibuTokenNeu0123456789abcdefgh,portal:wegwerfFibuTokenPortal0123456789abcde',
   token: 'wegwerfFibuTokenNeu0123456789abcdefgh',
-  publicKeys: 'kk-fibu-neu=MCowBQYDK2VwAyEAwegwerfOeffentlichFibu0123456789abcdefA=',
+  portalToken: 'wegwerfFibuTokenPortal0123456789abcde',
+  publicKeys:
+    'kanzlei:kk-fibu-neu:KANZLEI+PRUEFER+SYSTEM=MCowBQYDK2VwAyEAwegwerfOeffentlichFibu0123456789abcdefA=',
   // Form-Attrappe, zur Laufzeit zusammengesetzt (kein Schluesselliteral fuer den Secret-Scan).
   privateKey: ['MC4CAQAwBQYDK2VwBCIEI', 'wegwerfPrivatFibuSchluessel0123456789abcdef'].join(''),
+  portalPrivateKey: ['MC4CAQAwBQYDK2VwBCIEI', 'wegwerfPortalFibuSchluessel0123456789abcde'].join(
+    '',
+  ),
 };
 // Was der Wrapper fuer den einen Aufruf setzt: nur die Merker fuer
 // optionales Material (keine Werte).
@@ -102,6 +124,8 @@ const MERKER = {
 const LEAK_ENV = {
   FIBU_SERVICE_TOKEN: SECRET.token,
   FIBU_ACTOR_PRIVATE_KEY: SECRET.privateKey,
+  FIBU_PORTAL_SERVICE_TOKEN: SECRET.portalToken,
+  FIBU_PORTAL_ACTOR_PRIVATE_KEY: SECRET.portalPrivateKey,
   FIBU_SERVICE_TOKENS: SECRET.tokens,
   FIBU_ACTOR_PUBLIC_KEYS: SECRET.publicKeys,
   FIBU_DB_SUPERUSER_PASSWORD: SECRET.super,
@@ -118,6 +142,7 @@ const FIBU_ENV = {
   FIBU_DEPLOYMENT: 'managed',
   FIBU_URL: 'http://fibu-api:3300',
   FIBU_ACTOR_KEY_ID: 'kk-fibu-neu',
+  FIBU_PORTAL_ACTOR_KEY_ID: 'kk-portal-neu',
   FIBU_VERSION: '1.2.3',
   FIBU_API_DIGEST_SUFFIX: `@sha256:${'1'.repeat(64)}`,
   FIBU_WORKER_DIGEST_SUFFIX: `@sha256:${'3'.repeat(64)}`,
@@ -125,8 +150,9 @@ const FIBU_ENV = {
   FIBU_BEDROCK_MODELL: 'anthropic.claude-opus-5-5',
 };
 const TCMS_ENV = {
-  TCMS_SERVICE_TOKENS: 'wegwerfTcmsToken0123456789abcdefghijkl',
-  TCMS_ACTOR_PUBLIC_KEYS: 'kk-tcms=MCowBQYDK2VwAyEAwegwerfOeffentlichTcms0123456789abcdefA=',
+  TCMS_SERVICE_TOKENS: 'kanzlei:wegwerfTcmsToken0123456789abcdefghijkl',
+  TCMS_ACTOR_PUBLIC_KEYS:
+    'kanzlei:kk-tcms:KANZLEI+SYSTEM=MCowBQYDK2VwAyEAwegwerfOeffentlichTcms0123456789abcdefA=',
   TCMS_CODE_SCHLUESSEL: 'wegwerfTcmsCodeSchluessel0123456789abcdef',
   TCMS_DB_SUPERUSER_PASSWORD: 'wegwerf-tcms-su',
   TCMS_DB_OWNER_PASSWORD: 'wegwerf-tcms-owner',
@@ -139,7 +165,8 @@ const ALLE_GEHEIMNISSE = [
   SECRET.app,
   SECRET.token,
   SECRET.privateKey,
-  'wegwerfFibuTokenAlt0123456789abcdefgh',
+  SECRET.portalToken,
+  SECRET.portalPrivateKey,
   'wegwerfOeffentlichFibu',
   'wegwerf-ring',
   'wegwerfBillbee',
@@ -150,7 +177,7 @@ const ALLE_GEHEIMNISSE = [
 // Dienste aus den fibu-Images und ihre Nutzer (fibu-Dockerfile).
 const IMAGE_UID = { 'fibu-migrate': '70', 'fibu-api': '10003', 'fibu-worker': '10002' };
 // Dienste, die fibu-Secrets lesen; alle bleiben read_only.
-const LESER = ['fibu-db', 'fibu-migrate', 'fibu-api', 'fibu-worker', 'app', 'worker'];
+const LESER = ['fibu-db', 'fibu-migrate', 'fibu-api', 'fibu-worker', 'app', 'portal', 'worker'];
 const LAUFZEIT = '../../.taxtronik/fibu-laufzeit/';
 // Praefix der Laufzeitdatei je Dienst (eine Datei je lesendem Dienst).
 const PRAEFIX = {
@@ -159,6 +186,7 @@ const PRAEFIX = {
   'fibu-api': 'fibu-api.',
   'fibu-worker': 'fibu-worker.',
   app: 'konsole.',
+  portal: 'portal.',
   worker: 'konsole.',
 };
 // Wertvariablen, bei denen die Images den Start abbrechen (auch leer).
@@ -183,7 +211,7 @@ test('fibu-Dienste, -Netze, -Secrets und -Pflichtwerte stehen nie in den immer g
     const doc = load(file);
     for (const name of FIBU_SERVICES)
       assert.equal(doc.services[name], undefined, `${file}: ${name}`);
-    for (const net of ['fibu-backend', 'fibu-frontend', 'fibu-egress']) {
+    for (const net of ['fibu-backend', 'fibu-frontend', 'fibu-portal', 'fibu-egress']) {
       assert.equal(doc.networks?.[net], undefined, `${file}: ${net}`);
     }
     const text = readFileSync(file, 'utf8');
@@ -196,10 +224,12 @@ test('Rohdatei: Netze, Mitgliedschaften und Ausgangsnetz getrennt, keine Ports',
   const doc = load(FIBU);
   assert.equal(doc.networks['fibu-backend'].internal, true);
   assert.equal(doc.networks['fibu-frontend'].internal, true);
+  assert.equal(doc.networks['fibu-portal'].internal, true);
   // Ausgang (BillBee, Shop, Bedrock) braucht ein nicht-internes Netz; nur der Worker haengt darin.
   assert.notEqual(doc.networks['fibu-egress'].internal, true);
   assert.deepEqual(listMembers(doc, 'fibu-backend'), BACKEND);
   assert.deepEqual(listMembers(doc, 'fibu-frontend'), FRONTEND);
+  assert.deepEqual(listMembers(doc, 'fibu-portal'), PORTAL);
   assert.deepEqual(listMembers(doc, 'fibu-egress'), EGRESS);
   for (const name of ['app', 'worker']) {
     assert.ok(Object.hasOwn(doc.services[name].networks, 'daten'), `${name} behaelt daten`);
@@ -211,7 +241,7 @@ test('Rohdatei: Netze, Mitgliedschaften und Ausgangsnetz getrennt, keine Ports',
     assert.equal(doc.services[name].env_file, undefined, `${name} ohne env_file`);
   }
   const anbindung = load(ANBINDUNG);
-  assert.deepEqual(Object.keys(anbindung.services).sort(), ['app', 'worker']);
+  assert.deepEqual(Object.keys(anbindung.services).sort(), ['app', 'portal', 'worker']);
   assert.equal(anbindung.networks, undefined, 'Anbindung definiert keine Netze');
 });
 
@@ -242,11 +272,13 @@ test('Rohdatei: Secrets nur mit Quelle file unter .taxtronik/fibu-laufzeit/, nie
       }
     }
   }
-  // fibu-Dienste schreibgeschuetzt (app/worker: docker-compose.app.yml).
+  // fibu-Dienste schreibgeschuetzt (app/portal/worker: docker-compose.app.yml).
   const fibu = load(FIBU);
   for (const name of FIBU_SERVICES) assert.equal(fibu.services[name].read_only, true, name);
   const app = load(APP);
-  for (const name of ['app', 'worker']) assert.equal(app.services[name].read_only, true, name);
+  for (const name of ['app', 'portal', 'worker']) {
+    assert.equal(app.services[name].read_only, true, name);
+  }
   const text = readFileSync(FIBU, 'utf8');
   const zeilen = text.split('\n').filter((z) => !z.trim().startsWith('#'));
   // Merker fuer optionales Material nur im :+-Test, nie als Wert.
@@ -312,11 +344,14 @@ function managedModel(values = { ...BASE_ENV, ...FIBU_ENV }, optionen = undefine
 }
 
 const networksOf = (service) => Object.keys(service.networks ?? { default: null }).sort();
-// Netze von app und worker ohne angebundene Dienste (netztrennung-compose.test.mjs).
+// Netze der Konsole ohne angebundene Dienste (netztrennung-compose.test.mjs).
 const KONSOLE_NETZE = {
-  app: ['daten', 'dienste', 'lesedienst', 'n8n', 'proxy'],
-  worker: ['daten', 'dienste', 'lesedienst', 'n8n', 'worker-ausgang'],
+  app: ['daten', 'intern-dienste', 'intern-n8n', 'lesedienst', 'proxy'],
+  portal: ['portal-daten', 'portal-lesedienst', 'portal-proxy', 'portal-redis'],
+  worker: ['daten', 'intern-dienste', 'intern-n8n', 'lesedienst', 'portal-redis', 'worker-ausgang'],
 };
+// Das Portal erreicht den Dienst in einem eigenen Netz, in dem app und worker fehlen.
+const anbindung = (dienst, name) => (name === 'portal' ? `${dienst}-portal` : `${dienst}-frontend`);
 const membersOf = (model, network) =>
   Object.entries(model.services)
     .filter(([, service]) => networksOf(service).includes(network))
@@ -328,7 +363,7 @@ test('ohne fibu-Dateien: keine fibu-Dienste, keine fibu-Werte, keine Pflichtwert
   assert.equal(result.status, 0, result.stderr);
   const model = JSON.parse(result.stdout);
   for (const name of FIBU_SERVICES) assert.equal(model.services[name], undefined, name);
-  for (const name of ['app', 'worker']) {
+  for (const name of Object.keys(KONSOLE_NETZE)) {
     assert.deepEqual(networksOf(model.services[name]), KONSOLE_NETZE[name], name);
     assert.ok(
       !Object.keys(model.services[name].environment ?? {}).some((key) => key.startsWith('FIBU_')),
@@ -346,12 +381,13 @@ test('extern: nur der Zugang der Konsole, keine fibu-Dienste und -Netze', dynami
     FIBU_SERVICE_TOKEN: SECRET.token,
     FIBU_ACTOR_PRIVATE_KEY: SECRET.privateKey,
     FIBU_ACTOR_KEY_ID: 'kk-fibu-neu',
+    FIBU_PORTAL_ACTOR_KEY_ID: 'kk-portal-neu',
   };
   const result = composeConfig([BASE, APP, ANBINDUNG], values, { profiles: [], material: {} });
   assert.equal(result.status, 0, result.stderr);
   const model = JSON.parse(result.stdout);
   for (const name of FIBU_SERVICES) assert.equal(model.services[name], undefined, name);
-  for (const name of ['app', 'worker']) {
+  for (const name of Object.keys(KONSOLE_NETZE)) {
     assert.deepEqual(networksOf(model.services[name]), KONSOLE_NETZE[name], name);
     assert.equal(model.services[name].environment.FIBU_URL, 'https://fibu.example.test');
   }
@@ -366,10 +402,15 @@ test(
     const { model } = managedModel();
     assert.deepEqual(membersOf(model, 'fibu-backend'), BACKEND);
     assert.deepEqual(membersOf(model, 'fibu-frontend'), FRONTEND);
+    assert.deepEqual(membersOf(model, 'fibu-portal'), PORTAL);
     assert.deepEqual(membersOf(model, 'fibu-egress'), EGRESS);
     assert.deepEqual(networksOf(model.services['fibu-db']), ['fibu-backend']);
     assert.deepEqual(networksOf(model.services['fibu-migrate']), ['fibu-backend']);
-    assert.deepEqual(networksOf(model.services['fibu-api']), ['fibu-backend', 'fibu-frontend']);
+    assert.deepEqual(networksOf(model.services['fibu-api']), [
+      'fibu-backend',
+      'fibu-frontend',
+      'fibu-portal',
+    ]);
     assert.deepEqual(networksOf(model.services['fibu-worker']), ['fibu-backend', 'fibu-egress']);
     for (const name of FIBU_SERVICES) {
       assert.ok(
@@ -378,10 +419,10 @@ test(
       );
       assert.equal(model.services[name].ports, undefined, `${name} ohne Host-Port`);
     }
-    for (const name of ['app', 'worker']) {
+    for (const name of Object.keys(KONSOLE_NETZE)) {
       assert.deepEqual(
         networksOf(model.services[name]),
-        [...KONSOLE_NETZE[name], 'fibu-frontend'].sort(),
+        [...KONSOLE_NETZE[name], anbindung('fibu', name)].sort(),
         name,
       );
     }
@@ -390,6 +431,7 @@ test(
     }
     assert.equal(model.networks['fibu-backend'].internal, true);
     assert.equal(model.networks['fibu-frontend'].internal, true);
+    assert.equal(model.networks['fibu-portal'].internal, true);
     assert.notEqual(model.networks['fibu-egress'].internal, true);
     assert.equal(model.networks['fibu-backend'].name, 'taxtronik-fibu-backend');
     assert.equal(model.networks['fibu-frontend'].name, 'taxtronik-fibu-frontend');
@@ -404,13 +446,17 @@ test('verwaltet zusammen mit dem Tax-CMS: Netze bleiben je Dienst getrennt', dyn
   });
   assert.equal(result.status, 0, result.stderr);
   const model = JSON.parse(result.stdout);
-  for (const name of ['app', 'worker']) {
+  for (const name of Object.keys(KONSOLE_NETZE)) {
     assert.deepEqual(
       networksOf(model.services[name]),
-      [...KONSOLE_NETZE[name], 'fibu-frontend', 'tcms-frontend'].sort(),
+      [...KONSOLE_NETZE[name], anbindung('fibu', name), anbindung('tcms', name)].sort(),
     );
   }
-  assert.deepEqual(networksOf(model.services['tcms-api']), ['tcms-backend', 'tcms-frontend']);
+  assert.deepEqual(networksOf(model.services['tcms-api']), [
+    'tcms-backend',
+    'tcms-frontend',
+    'tcms-portal',
+  ]);
   for (const name of FIBU_SERVICES) {
     assert.ok(!networksOf(model.services[name]).some((n) => n.startsWith('tcms-')), name);
   }
@@ -702,19 +748,25 @@ test('verwaltet: Geheimnisse nur als Dateien, je Dienst nur die eigenen', dynami
   );
 
   // Konsole: genau ein Token und der eigene private Schluessel als Datei (node = 1000).
-  for (const name of ['app', 'worker']) {
+  // Kanzlei (app, worker) und Mandantenportal haben verschiedene Zugaenge.
+  for (const [name, zugang, kid] of [
+    ['app', 'konsole', 'kk-fibu-neu'],
+    ['worker', 'konsole', 'kk-fibu-neu'],
+    ['portal', 'portal', 'kk-portal-neu'],
+  ]) {
+    assert.equal(env(name).FIBU_ACTOR_KEY_ID, kid, name);
     assert.equal(env(name).FIBU_URL, 'http://fibu-api:3300', name);
-    assert.equal(env(name).FIBU_SERVICE_TOKEN_FILE, '/run/secrets/fibu_konsole_dienst_token');
+    assert.equal(env(name).FIBU_SERVICE_TOKEN_FILE, `/run/secrets/fibu_${zugang}_dienst_token`);
     assert.equal(
       env(name).FIBU_ACTOR_PRIVATE_KEY_FILE,
-      '/run/secrets/fibu_konsole_akteur_schluessel',
+      `/run/secrets/fibu_${zugang}_akteur_schluessel`,
     );
     assert.equal(env(name).FIBU_SERVICE_TOKEN, undefined, `${name} ohne Token als Wert`);
     assert.equal(env(name).FIBU_ACTOR_PRIVATE_KEY, undefined, `${name} ohne Schluessel als Wert`);
     const own = secretsOf(name);
     assert.deepEqual(Object.keys(own).sort(), [
-      'fibu_konsole_akteur_schluessel',
-      'fibu_konsole_dienst_token',
+      `fibu_${zugang}_akteur_schluessel`,
+      `fibu_${zugang}_dienst_token`,
     ]);
     for (const secret of [SECRET.super, SECRET.owner, SECRET.app]) {
       assert.ok(!values(name).includes(secret), `${name} ohne fibu-Datenbankzugang`);
@@ -724,6 +776,8 @@ test('verwaltet: Geheimnisse nur als Dateien, je Dienst nur die eigenen', dynami
   assert.equal(datei('fibu_dienst_tokens'), 'fibu-laufzeit/fibu-api.dienst-tokens');
   assert.equal(datei('fibu_konsole_dienst_token'), 'fibu-laufzeit/konsole.dienst-token');
   assert.equal(datei('fibu_konsole_akteur_schluessel'), 'fibu-laufzeit/konsole.akteur-schluessel');
+  assert.equal(datei('fibu_portal_dienst_token'), 'fibu-laufzeit/portal.dienst-token');
+  assert.equal(datei('fibu_portal_akteur_schluessel'), 'fibu-laufzeit/portal.akteur-schluessel');
   for (const name of KONSOLE_DIENSTE) {
     assert.equal(model.services[name].secrets, undefined, `${name} ohne fibu-Secrets`);
   }

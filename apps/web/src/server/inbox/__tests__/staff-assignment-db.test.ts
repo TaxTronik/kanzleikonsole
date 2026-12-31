@@ -2,10 +2,11 @@
 // Fachkatalog: ACCESS-STAFF-PERMISSION-001
 // Fachkatalog: ACCESS-TENANT-RLS-001
 // Zugewiesene Mandantenpost nach dem Verlust von Konto, Recht oder
-// Mandantenzugriff, gegen echtes PostgreSQL als taxtronik_app:
+// Mandantenzugriff, gegen echtes PostgreSQL als taxtronik_app und taxtronik_portal:
 //  - Antworten, Erledigen und Wiederöffnen bleiben für alle anderen möglich,
 //  - Deaktivieren und Rechteentzug geben offene Verläufe in den Teamkorb,
 //  - neue Zuordnungen an Personen ohne Zugriff bleiben verboten.
+import { imPortalprozess } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
 import { beforeAll, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
@@ -26,7 +27,8 @@ vi.mock('@/server/auth/revocation', () => ({ revokeAllSessions: vi.fn() }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
-import { prisma, prismaOwner as owner, withTenantContext, type TxClient } from '@taxtronik/db';
+import { prisma, withTenantContext, type TxClient } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import {
   setActiveAction,
   setPermissionsAction,
@@ -60,19 +62,21 @@ dbSuite('Mandantenpost: Zuweisung ohne Zugriff', () => {
 
   /** Neuer Verlauf des Kontakts, der Person zugewiesen (Anlage über die App-Rolle). */
   async function assignedThread(staffId: string, target = f): Promise<string> {
-    const { threadId } = await withTenantContext(
-      { tenantId: f.tenantId, actorId: target.contactId, actorType: 'CLIENT_CONTACT' },
-      (tx) =>
-        createPortalInboxThreadTx(
-          tx,
-          { tenantId: f.tenantId, clientId: target.clientId, contactId: target.contactId },
-          {
-            subject: 'Rückfrage zum Bescheid',
-            topic: 'GENERAL',
-            body: 'Guten Tag',
-            clientMutationId: randomUUID(),
-          },
-        ),
+    const { threadId } = await imPortalprozess(() =>
+      withTenantContext(
+        { tenantId: f.tenantId, actorId: target.contactId, actorType: 'CLIENT_CONTACT' },
+        (tx) =>
+          createPortalInboxThreadTx(
+            tx,
+            { tenantId: f.tenantId, clientId: target.clientId, contactId: target.contactId },
+            {
+              subject: 'Rückfrage zum Bescheid',
+              topic: 'GENERAL',
+              body: 'Guten Tag',
+              clientMutationId: randomUUID(),
+            },
+          ),
+      ),
     );
     await asAdmin((tx) =>
       tx.portalInboxThread.update({
@@ -312,15 +316,17 @@ dbSuite('Mandantenpost: Zuweisung ohne Zugriff', () => {
       await dbAbgewiesen(release(id, type), { sqlState: '42501' }, type);
     }
     const other = await createInboxDbFixture(owner);
-    const foreign = await withTenantContext(
-      { tenantId: other.tenantId, actorId: other.contactId, actorType: 'CLIENT_CONTACT' },
-      (tx) =>
-        createPortalInboxThreadTx(tx, other, {
-          subject: 'Fremder Tenant',
-          topic: 'GENERAL',
-          body: 'Guten Tag',
-          clientMutationId: randomUUID(),
-        }),
+    const foreign = await imPortalprozess(() =>
+      withTenantContext(
+        { tenantId: other.tenantId, actorId: other.contactId, actorType: 'CLIENT_CONTACT' },
+        (tx) =>
+          createPortalInboxThreadTx(tx, other, {
+            subject: 'Fremder Tenant',
+            topic: 'GENERAL',
+            body: 'Guten Tag',
+            clientMutationId: randomUUID(),
+          }),
+      ),
     );
     await withTenantContext(
       { tenantId: other.tenantId, actorId: other.adminId, actorType: 'STAFF' },

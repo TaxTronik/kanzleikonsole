@@ -8,9 +8,9 @@ vi.mock('@taxtronik/storage', async () => {
   const { storageJournal } = await import('./storage-journal-fake');
   return { commitPreparedBytes: storageJournal.commit };
 });
-vi.mock('@/server/db/prisma-owner', async () => {
+vi.mock('@taxtronik/db/tenant-context', async () => {
   const { storageJournal } = await import('./storage-journal-fake');
-  return { prismaOwner: storageJournal.owner };
+  return storageJournal.tenantContext;
 });
 vi.mock('@/server/db/prisma-bytes', () => ({ prismaBytes: (value: Uint8Array) => value }));
 vi.mock('@/server/logger', () => ({ log: h.log }));
@@ -36,8 +36,8 @@ beforeEach(() => {
 });
 
 describe('storage intent journal', () => {
-  it('journalisiert mehrere Absichten in einer Owner-Transaktion mit eigener Herkunft', async () => {
-    const transaction = vi.spyOn(storageJournal.owner, '$transaction');
+  it('journalisiert mehrere Absichten in einer Transaktion der Kanzlei mit eigener Herkunft', async () => {
+    const transaction = vi.spyOn(storageJournal.tenantContext, 'withSystemContext');
     const intents = await journalStorageIntents({
       tenantId: 'tenant-1',
       intents: [
@@ -46,7 +46,7 @@ describe('storage intent journal', () => {
       ],
     });
 
-    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(transaction).toHaveBeenCalledExactlyOnceWith('tenant-1', expect.any(Function));
     expect(intents.map((intent) => intent.source)).toEqual([
       'invoice.archive.zugferd_pdf',
       'invoice.archive.xrechnung_xml',
@@ -142,8 +142,8 @@ describe('storage intent journal', () => {
       intents: [{ source: 'test', prepared: await prepared('bytes') }],
     });
     const commit = await storeStorageIntent(intent!, Buffer.from('bytes'));
-    vi.spyOn(storageJournal.owner.storageOrphan, 'updateMany').mockRejectedValueOnce(
-      new Error('owner pool exhausted'),
+    vi.spyOn(storageJournal.tx.storageOrphan, 'updateMany').mockRejectedValueOnce(
+      new Error('pool exhausted'),
     );
 
     await expect(
@@ -154,7 +154,7 @@ describe('storage intent journal', () => {
         intentId: intent!.id,
         storageKey: commit.targetKey,
         sha256: commit.sha256.toString('hex'),
-        journalError: 'owner pool exhausted',
+        journalError: 'pool exhausted',
       }),
       expect.any(String),
     );

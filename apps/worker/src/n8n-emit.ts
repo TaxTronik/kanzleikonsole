@@ -6,29 +6,24 @@
 // n8n-deliver-Queue, deshalb ohne die withTimeout-Deckelung der Web-Server-
 // Actions: Jobs laufen hier nicht in einem interaktiven Request.
 //
-// S-01: Der Enqueue-Kern schreibt auch tenantlose Ereignisse und prüft global
-// eindeutige Dedupe-Schlüssel; beides geht unter der Tenant-RLS nicht, daher
-// Owner-Client.
+// Geschrieben wird im Systemkontext der Kanzlei (App-Rolle, RLS).
 // =============================================================================
 
 import type { N8nEventName } from '@taxtronik/n8n-shared';
-import {
-  enqueueN8nEventCore,
-  n8nDeliveryJob,
-  type N8nEnqueueResult,
-} from '@taxtronik/n8n-shared/outbox-enqueue';
-import { prismaOwner } from './prisma-owner';
+import { enqueueN8nEventCore, type N8nEnqueueResult } from '@taxtronik/n8n-shared/outbox-enqueue';
+import { n8nDeliveryJob } from '@taxtronik/n8n-shared/delivery-job';
+import { withSystemContext } from '@taxtronik/db/tenant-context';
 import { queues } from './queues';
 import { log } from './logger';
 
 export async function emitN8nEventFromWorker(
   event: N8nEventName,
   payload: Record<string, unknown>,
-  opts: { tenantId?: string; dedupeKey?: string } = {},
+  opts: { tenantId: string; dedupeKey?: string },
 ): Promise<N8nEnqueueResult> {
   return enqueueN8nEventCore(
     {
-      db: prismaOwner,
+      transaction: withSystemContext,
       log,
       enqueueDelivery: (deliveryId) => {
         const job = n8nDeliveryJob(deliveryId);

@@ -6,6 +6,7 @@ import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import type { TxClient } from '../tenant-context';
 import { upsertNotificationTx } from '../notification';
 import { dbAbgewiesen } from '../testing/db-fehler';
+import { createVerifiedLegalEntityGwgFixture } from '../testing/gwg-fixture';
 
 const hasDatabase = Boolean(process.env['DATABASE_URL'] && process.env['DATABASE_APP_URL']);
 if (process.env['CI'] === 'true' && !hasDatabase) {
@@ -107,9 +108,12 @@ beforeAll(async () => {
   staffBId = staffB.id;
   clientId = (
     await owner.client.create({
-      data: { tenantId, kind: 'NATPERS', name: 'Notification-Mandant' },
+      data: { tenantId, kind: 'JURPERS', name: 'Notification-Mandant' },
     })
   ).id;
+  // Ein Kontakt meldet nur, solange sein Mandant offen ist.
+  await createVerifiedLegalEntityGwgFixture(owner, { tenantId, clientId, verifiedBy: staffAId });
+  await owner.client.update({ where: { id: clientId }, data: { allowActive: true } });
   contactId = (
     await owner.clientContact.create({
       data: {

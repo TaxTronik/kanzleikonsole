@@ -166,7 +166,12 @@ export function pruefeEmpfangen(
   jetzt = new Date(),
 ): PruefErgebnis {
   return pruefeAkteur(String(anfrage.headers['x-tcms-akteur'] ?? ''), {
-    schluessel: new Map([[s.kid, s.oeffentlich]]),
+    // Ein Schlüssel für alle Arten: Hier zählt nur, was der Client signiert. Welche
+    // Arten ein Aufrufer bestätigen darf, prüft die Vertragssuite am echten Dienst.
+    schluessel: new Map([
+      [s.kid, { aufrufer: 'probe', arten: AKTEUR_ARTEN, schluessel: s.oeffentlich }],
+    ]),
+    aufrufer: 'probe',
     jetzt,
     anfrage: {
       methode: anfrage.methode,

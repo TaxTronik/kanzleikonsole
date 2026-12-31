@@ -135,7 +135,7 @@ dbSuite('document-version-mime-backfill gegen PostgreSQL', () => {
           data: {
             documentId: document.id,
             versionNo: index + 1,
-            storageBucket: 'gwg-test',
+            storageBucket: 'gwg',
             storageKey: key,
             storageVersionId: clean && !spec.unversioned ? `object-${index + 1}` : null,
             sha256: Buffer.alloc(32, index + 1),

@@ -153,8 +153,11 @@ export default async function DocumentDetailPage({ params }: { params: Promise<{
                       {v.scanStatus === 'INFECTED' && (
                         <span className="ml-2 badge-red text-[10px]">infiziert</span>
                       )}
+                      {v.scanStatus === 'SCAN_ERROR' && (
+                        <span className="ml-2 badge-red text-[10px]">nicht geprüft</span>
+                      )}
                       {v.scanStatus === 'PENDING' && (
-                        <span className="ml-2 badge-yellow text-[10px]">scannt…</span>
+                        <span className="ml-2 badge-yellow text-[10px]">Virenprüfung läuft</span>
                       )}
                     </p>
                     <p className="text-xs text-muted">

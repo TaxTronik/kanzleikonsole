@@ -113,7 +113,10 @@ describe('Gebührenrechner: Angaben eines früheren Tatbestands', () => {
       expect(screen.queryByLabelText(/^Anzahl/)).toBeNull();
       tippe(feld(name), text);
       const [position] = (await gespeichert()).lines;
-      expect(screen.getByRole('status').textContent).toMatch(/^Kalkulation unveränderlich/);
+      // Die Meldung folgt erst auf die Antwort der Aktion, nicht schon auf ihren Aufruf.
+      await waitFor(() =>
+        expect(screen.getByRole('status').textContent).toMatch(/^Kalkulation unveränderlich/),
+      );
       expect(position).toMatchObject({ feeId: ziel, ...wert });
       expect(position.quantity ?? 1).toBe(1);
     },

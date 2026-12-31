@@ -5,7 +5,7 @@
 // =============================================================================
 
 import type { z } from 'zod';
-import type { FibuLeseErgebnis } from '@/server/fibu/seite';
+import type { FibuLeseErgebnis } from '@/server/fibu/portal-seite';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 
 export type Suchparameter = Record<string, string | string[] | undefined>;

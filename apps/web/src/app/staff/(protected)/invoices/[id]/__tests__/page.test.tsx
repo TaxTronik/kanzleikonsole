@@ -23,7 +23,9 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: vi.fn() }),
 }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: fixture.requireStaffPage }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn(async () => ({})) }));
+vi.mock('@/server/settings/module-page', () => ({
+  requireStaffModulePage: vi.fn(async () => ({})),
+}));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: fixture.withTenantContext }));
 vi.mock('@/server/settings/tenant-settings', () => ({
   readSellerInfoTx: async () => fixture.seller,

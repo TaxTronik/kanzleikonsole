@@ -1,5 +1,5 @@
 // =============================================================================
-// Red Team kk-tcms-redteam3b: jede Mutation an Dokumenten gegen ein als
+// Jede Mutation an Dokumenten gegen ein als
 // Nachweis (Durchführung, bestätigt) bzw. als Anlage einer Ereignismeldung
 // gebundenes Dokument – ausgeführt über die ECHTEN Server-Aktionen der
 // Dokumentablage und der GwG-Vernichtung gegen PostgreSQL (App-Rolle, RLS,
@@ -180,7 +180,8 @@ dbSuite('Red Team: Dokument-Mutationen gegen gebundene Nachweise', () => {
   }
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({
         data: { slug: `tcms-rt3b-dok-${randomUUID()}`, name: 'RT3B Dokumente' },
@@ -267,7 +268,7 @@ dbSuite('Red Team: Dokument-Mutationen gegen gebundene Nachweise', () => {
 
   it('RT3B-D2: hartes Löschen von Dokument, Version und Mandant sowie Soft-Delete der Owner-Rolle – abgewiesen', async () => {
     const d = await alsNachweis();
-    // Geprüft wird die Angabe der Datenbank (kk-tcms-qual), nicht die Meldung
+    // Geprüft wird die Angabe der Datenbank, nicht die Meldung
     // von Prisma: Version und Dokument hält der Fremdschlüssel der Bindung …
     await dbAbgewiesen(
       owner.documentVersion.delete({ where: { id: d.versionId } }),
@@ -458,7 +459,7 @@ dbSuite('Red Team: Dokument-Mutationen gegen gebundene Nachweise', () => {
         // Fehler der Anwendung ist keine Abweisung der Datenbank (dbAbgewiesen).
         throw new Error('RT3B: Rücknahme');
       });
-    // Sperre der Bindung (SQLSTATE und Meldung der Datenbank, kk-tcms-qual).
+    // Sperre der Bindung (SQLSTATE und Meldung der Datenbank).
     const gesperrt = {
       sqlState: '23001',
       meldung: 'document: als Nachweis im Tax-CMS verknüpft, GwG-Vernichtung gesperrt',

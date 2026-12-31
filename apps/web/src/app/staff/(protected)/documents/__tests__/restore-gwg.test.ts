@@ -13,7 +13,6 @@ const h = vi.hoisted(() => {
         update: vi.fn(),
         updateMany: vi.fn(),
       },
-      riskResearchResult: { updateMany: vi.fn() },
     },
     evidenceRecord: vi.fn(),
     assertClientAccessTx: vi.fn(),
@@ -87,7 +86,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.tx.document.update.mockResolvedValue({});
   h.tx.document.updateMany.mockResolvedValue({ count: 1 });
-  h.tx.riskResearchResult.updateMany.mockResolvedValue({ count: 0 });
   h.evidenceRecord.mockResolvedValue({});
 });
 
@@ -190,10 +188,11 @@ describe('Dokument-Sichtbarkeit – GwG-Schutz', () => {
     expect(h.tx.$queryRaw.mock.invocationCallOrder[link]).toBeLessThan(
       h.tx.document.update.mock.invocationCallOrder[0]!,
     );
-    expect(h.tx.riskResearchResult.updateMany).toHaveBeenCalledWith({
-      where: { shelfDocumentId: DOCUMENT_ID },
-      data: { shelfDocumentId: null },
-    });
+    // Verweise aus dem Regal löst die Datenbank erst nach dem Löschen.
+    const release = all.findIndex((sql) => sql.includes('app.release_research_shelf_link('));
+    expect(h.tx.$queryRaw.mock.invocationCallOrder[release]).toBeGreaterThan(
+      h.tx.document.update.mock.invocationCallOrder[0]!,
+    );
   });
 
   it('erlaubt den Restore eines verknüpften Legacy-Zustands zur Selbstheilung', async () => {

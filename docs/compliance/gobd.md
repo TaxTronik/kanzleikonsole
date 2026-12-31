@@ -141,9 +141,11 @@ Hash ein (R-3 / H-2).
 - **DATEV-Belege-Export** ([`apps/web/.../datev-belege-export/route.ts`](../../apps/web/src/app/api/staff/clients/[id]/datev-belege-export/route.ts)):
   ZIP mit Original-Dateien + `index.csv` (DATEV-kompatible Begleitliste)
   - `manifest.txt`. SHA-256 jedes Belegs in `index.csv` für nachträgliche
-    Integritätsprüfung. Hard-Cap 1 GB (T-4); größere Mandanten-Exporte
-    benötigen Datums-Eingrenzung. Belege im Papierkorb und ohne bestandene
+    Integritätsprüfung. Hard-Cap 1 GB (T-4), 40.000 Belege und 24 MiB Titel und
+    Dateiangaben; größere Mandanten-Exporte benötigen Datums-Eingrenzung. Belege im Papierkorb und ohne bestandene
     Virenprüfung sind nicht enthalten; `manifest.txt` nennt Anzahl und Titel.
+    Belege, die die exportierende Person nicht sehen darf, nennt es mit ihrer Anzahl,
+    ohne die im Papierkorb.
 - **Verify-CLI** für Wirtschaftsprüfer: `./taxtronik werkzeug verify-chain` (s. o.).
 
 Diese beiden Funktionen sind **kein vollständiger Z1-/Z2-/Z3-Nachweis**.
@@ -164,7 +166,9 @@ Dritten für den konkreten Prüfungsumfang organisieren.
 - Backups: täglicher Postgres-Dump in den S3-Backup-Bucket durch den Worker
   sowie eine zusätzliche lokale Operator-Kopie bei `./taxtronik backup` via
   [`backup/runner.ts`](../../apps/web/src/server/backup/runner.ts)
-  (auditiert als `backup.run`). SHA-256 jedes Dumps in
+  (auditiert als `backup.run`; stehen Migrationen aus und kennt die Datenbank
+  das Protokoll dieses Stands noch nicht, entsteht die Sicherung mit einer
+  Warnung ohne diesen Eintrag). SHA-256 jedes Dumps in
   `BackupRecord.sha256`; Restore
   verifiziert diesen Hash vor pg_restore (P-6). Der SeaweedFS-Inhalt
   selbst wird von der App NICHT mitgesichert (siehe nächster Punkt).

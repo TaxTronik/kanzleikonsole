@@ -4,19 +4,23 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { withTenantContext, type TxClient } from '@taxtronik/db';
 import type { Prisma } from '@prisma/client';
-import { deleteObject, deleteObjectVersion } from '@taxtronik/storage';
 import { evidenceService } from '@/server/container';
-import { prismaBytes } from '@/server/db/prisma-bytes';
-import { emitN8nEvent } from '@/server/n8n/emit';
+import { meldePortalEreignis } from '@/server/n8n/portal-events';
 import { checkRateLimit, checkPortalWriteLimit } from '@/server/rate-limit';
 import { assertPortalFeature } from '@/server/settings/portal-features';
-import { toActionError } from '@/server/auth/rbac';
+import { TOO_LARGE_MESSAGE, toActionError } from '@/server/actions/to-action-error';
 import { portalAction, ActionError, type ActionResult } from '@/server/actions/portal-action';
-import { runJournaledUpload, uploadFailureCause } from '@/server/documents/journaled-upload';
+import { uploadFailureCause } from '@/server/documents/journaled-upload';
+import {
+  createUncheckedVersionTx,
+  PORTAL_MAX_FASSUNGEN,
+  runPortalUpload,
+} from '@/server/documents/portal-upload';
 import { readUploadFile } from '@/server/documents/upload-file';
 import { validateFormAnswers } from '@/server/forms/validate-answers';
+import { formFileStatesTx } from '@/server/forms/file-states';
 import { frozenFormSchema } from '@/server/forms/schema-snapshot';
-import { answerProgressColumns } from '@/server/forms/answer-progress';
+import { ANSWER_PROGRESS_SELECT, answerProgressColumns } from '@/server/forms/answer-progress';
 import { answersRevision, assertAnswersUnchanged } from '@/server/forms/answers-revision';
 import {
   BETREUENDE_ROLLEN,
@@ -25,23 +29,42 @@ import {
 import { notifyMany } from '@/server/notifications/service';
 import { notifyClientResponseTx } from '@/server/requests/client-response';
 import { audit } from '@/server/actions/audit';
-import { log } from '@/server/logger';
+
+/**
+ * Die Datenbank nimmt aus dem Portal höchstens 1 MiB je Zeile (ACCESS-TENANT-RLS-001). Darin steht
+ * auch der Vorlagenstand, und Anführungszeichen zählen dort doppelt.
+ */
+const MAX_ANSWERS_BYTES = 400_000;
 
 const Schema = z.object({
   submissionId: z.string().uuid(),
   answers: z
     .record(z.string().min(1).max(60), z.unknown())
     .refine((answers) => Object.keys(answers).length <= 200, 'Zu viele Formularfelder.')
-    .refine((answers) => {
-      try {
-        return JSON.stringify(answers).length <= 1_000_000;
-      } catch {
-        return false;
-      }
-    }, 'Formularantworten sind zu groß.'),
+    .refine(
+      (answers) => Buffer.byteLength(JSON.stringify(answers)) <= MAX_ANSWERS_BYTES,
+      TOO_LARGE_MESSAGE,
+    ),
   /** Stand der Antworten (`answersRevision`), aus dem die Eingaben stammen; ohne Angabe kein Vergleich. */
   expectedRevision: z.string().optional(),
 });
+
+const isTooLarge = (error: z.ZodError): boolean =>
+  error.issues.some(({ message }) => message === TOO_LARGE_MESSAGE);
+
+/** Vermerke der Kanzlei zur Einreichung sind für das Portal gesperrt. */
+const SUBMISSION_SELECT = {
+  id: true,
+  tenantId: true,
+  clientId: true,
+  requestId: true,
+  status: true,
+  name: true,
+  answers: true,
+  schemaSnapshot: true,
+  createdByStaff: true,
+  ...ANSWER_PROGRESS_SELECT,
+} satisfies Prisma.FormSubmissionSelect;
 
 async function loadSubmissionAndCheckTx(tx: TxClient, submissionId: string, clientId: string) {
   // Die Submission selbst ist die gemeinsame Serialisierungsgrenze für
@@ -49,17 +72,24 @@ async function loadSubmissionAndCheckTx(tx: TxClient, submissionId: string, clie
   // Request; ein reiner Request-Lock ließ deshalb Upload/Submit-Rennen offen.
   const locked = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT id
-      FROM "form_submission"
+      FROM public.form_submission
      WHERE id = ${submissionId}::uuid
        AND client_id = ${clientId}::uuid
      FOR UPDATE
   `;
-  if (locked.length === 0) throw new ActionError('Formular nicht gefunden.');
 
-  const sub = await tx.formSubmission.findUnique({ where: { id: submissionId } });
+  const sub = await tx.formSubmission.findUnique({
+    where: { id: submissionId },
+    select: SUBMISSION_SELECT,
+  });
   if (!sub || sub.clientId !== clientId) throw new ActionError('Formular nicht gefunden.');
   if (sub.status === 'SUBMITTED' || sub.status === 'REVIEWED') {
     throw new ActionError('Formular wurde bereits übermittelt.');
+  }
+  // FOR UPDATE findet nur, was der Kontakt noch ändern darf. Ohne Sperre geht es nicht weiter,
+  // auch wenn die Kanzlei das Formular eben zurückgegeben hat.
+  if (locked.length === 0) {
+    throw new ActionError('Das Formular wurde gerade geändert. Bitte laden Sie die Seite neu.');
   }
   const template = frozenFormSchema(sub.schemaSnapshot);
   if (!template) {
@@ -86,7 +116,7 @@ async function loadSubmissionAndCheckTx(tx: TxClient, submissionId: string, clie
     // zeigen. Alle in stabiler Reihenfolge sperren und fail-closed prüfen;
     // ein beliebiges findFirst würde bei OPEN+CLOSED nondeterministisch
     // Schreibzugriff erlauben.
-    await tx.$queryRaw`SELECT id FROM "request" WHERE id = ${candidate.id}::uuid FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM public.request WHERE id = ${candidate.id}::uuid FOR UPDATE`;
     const fresh = await tx.request.findFirst({
       where: { id: candidate.id, tenantId: sub.tenantId, clientId },
       select: { id: true, status: true },
@@ -142,6 +172,7 @@ async function validateAnswersTx(
       'Formulardateien wurden zwischenzeitlich geändert. Bitte laden Sie das Formular neu.',
     );
   }
+  const fileStates = requireRequired ? await formFileStatesTx(tx, sub.id) : {};
   const referencesByField = new Map(
     validated.fileReferences.map((reference) => [reference.fieldKey, reference]),
   );
@@ -156,6 +187,12 @@ async function validateAnswersTx(
     ) {
       throw new ActionError(
         'Formulardateien wurden zwischenzeitlich geändert. Bitte laden Sie das Formular neu.',
+      );
+    }
+    // Während der Virenprüfung geht das Formular ab; eine abgewiesene Datei muss vorher weg.
+    if (requireRequired && fileStates[document.id] === 'scan_rejected') {
+      throw new ActionError(
+        `„${document.title}“ hat die Virenprüfung nicht bestanden. Bitte entfernen Sie die Datei.`,
       );
     }
   }
@@ -179,7 +216,12 @@ export async function saveSubmissionDraftAction(
         };
       }
       const parsed = Schema.safeParse(input);
-      if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: isTooLarge(parsed.error) ? TOO_LARGE_MESSAGE : 'Validierungsfehler.',
+        };
+      }
 
       const revision = await withTenantContext(ctx, async (tx) => {
         const sub = await loadSubmissionAndCheckTx(tx, parsed.data.submissionId, clientId);
@@ -249,7 +291,12 @@ export async function submitSubmissionAction(input: z.infer<typeof Schema>): Pro
       const { tenantId, contactId, clientId, ctx } = g;
 
       const parsed = Schema.safeParse(input);
-      if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error: isTooLarge(parsed.error) ? TOO_LARGE_MESSAGE : 'Validierungsfehler.',
+        };
+      }
 
       const linkedRequestIds = await withTenantContext(ctx, async (tx) => {
         const sub = await loadSubmissionAndCheckTx(tx, parsed.data.submissionId, clientId);
@@ -322,16 +369,11 @@ export async function submitSubmissionAction(input: z.infer<typeof Schema>): Pro
       const eventRequestIds: Array<string | null> =
         linkedRequestIds.length > 0 ? linkedRequestIds : [null];
       for (const requestId of eventRequestIds) {
-        await emitN8nEvent(
-          'request.responded',
-          {
-            tenantId,
-            formSubmissionId: parsed.data.submissionId,
-            clientId,
-            requestId,
-          },
-          { tenantId },
-        );
+        await meldePortalEreignis(ctx, {
+          art: 'formular-abgegeben',
+          submissionId: parsed.data.submissionId,
+          requestId,
+        });
       }
 
       revalidatePath(`/portal/forms/${parsed.data.submissionId}`);
@@ -361,8 +403,8 @@ interface FormFileCheck {
 /**
  * Gemeinsame Vor- und Nachprüfung eines Formular-Uploads (K-06 /
  * DOC-UPLOAD-JOURNAL-001): offene Submission/Anforderung, FILE-Feld und ein
- * nicht belegtes Feld werden vor Scan, Journal und Object-Write und erneut in
- * der Commit-Transaktion unter dem Submission-Lock geprüft.
+ * nicht belegtes Feld werden vor der Ablage und erneut in
+ * der Transaktion unter dem Submission-Lock geprüft.
  */
 async function checkFormFileTx(
   tx: TxClient,
@@ -380,7 +422,10 @@ async function checkFormFileTx(
       formFieldKey: field.key,
       deletedAt: null,
     },
-    select: { id: true },
+    select: {
+      id: true,
+      versions: { orderBy: { versionNo: 'desc' }, take: 1, select: { versionNo: true } },
+    },
   });
   if (existingFieldUpload) {
     const currentValue = answerRecord(sub.answers)[field.key];
@@ -394,6 +439,8 @@ async function checkFormFileTx(
       throw new ActionError(
         'Für dieses Feld wurde bereits eine Datei hochgeladen. Bitte entfernen Sie diese zuerst.',
       );
+    if ((existingFieldUpload.versions[0]?.versionNo ?? 0) >= PORTAL_MAX_FASSUNGEN)
+      throw new ActionError('Für dieses Feld sind keine weiteren Dateien möglich.');
   }
   return { sub, field, existingDocumentId: existingFieldUpload?.id ?? null };
 }
@@ -424,8 +471,8 @@ export async function uploadFormFileAction(
       // der Portal-Upload-Pfad. Gleicher documentUpload-Flag.
       await assertPortalFeature(ctx, 'documentUpload');
 
-      // NEW2: Rate-Limit pro Contact + pro Submission. Schließt Storage-/ClamAV-
-      // Sättigung durch authentifizierte Portal-User analog zur GwG-Onboarding-
+      // NEW2: Rate-Limit pro Contact + pro Submission. Schließt die
+      // Sättigung von Storage und Virenprüfung durch authentifizierte Portal-User analog zur GwG-Onboarding-
       // Lücke (H2).
       const contactRl = await checkRateLimit(`forms-upload-contact:${contactId}`, {
         max: 20,
@@ -449,12 +496,11 @@ export async function uploadFormFileAction(
       if (!file.ok) return { ok: false, error: file.error };
       const fileData = file.bytes;
 
-      const { result: documentId } = await runJournaledUpload({
-        context: ctx,
-        source: 'portal.form.file',
+      const documentId = await runPortalUpload({
+        tenantId,
+        runTx: (fn) => withTenantContext(ctx, fn),
         // Storage liegt bewusst außerhalb der DB-Transaktion. Deshalb Status und
-        // Feld nach dem Upload noch einmal prüfen; bei zwischenzeitigem Close
-        // bleibt die Speicherabsicht für den Cleanup-Worker offen.
+        // Feld nach dem Upload noch einmal prüfen.
         check: (tx) =>
           checkFormFileTx(tx, {
             tenantId,
@@ -463,18 +509,30 @@ export async function uploadFormFileAction(
             fieldKey: parsed.data.fieldKey,
           }),
         readBytes: async () => fileData,
-        storage: () => ({ tier: 'NONE', classification: 'GENERAL' }),
-        commitTx: async (tx, { commit: committed, checked }) => {
+        storage: { tier: 'NONE', classification: 'GENERAL' },
+        eintragen: async (tx, { prepared, checked }) => {
           const { sub: currentSub, field: currentField } = checked;
+          // P-3: Magic-Bytes statt Client-Header — siehe M-2.
+          const mimeType = prepared.detectedMime ?? parsed.data.mimeType;
           let nextVersionNo = 1;
           let doc: { id: string };
           if (checked.existingDocumentId) {
             // The unique field binding remains. Replacement after an explicit
             // detach appends bytes; every earlier captured version stays intact.
-            await tx.$queryRaw`SELECT id FROM document WHERE id=${checked.existingDocumentId}::uuid FOR UPDATE`;
+            await tx.$queryRaw`SELECT id FROM public.document WHERE id=${checked.existingDocumentId}::uuid FOR UPDATE`;
             const existing = await tx.document.findUnique({
               where: { id: checked.existingDocumentId },
-              include: { versions: { orderBy: { versionNo: 'desc' }, take: 1 } },
+              select: {
+                id: true,
+                tenantId: true,
+                clientId: true,
+                classification: true,
+                deletedAt: true,
+                formSubmissionId: true,
+                formFieldKey: true,
+                sharedWithClientAt: true,
+                versions: { orderBy: { versionNo: 'desc' }, take: 1, select: { versionNo: true } },
+              },
             });
             if (
               !existing ||
@@ -503,8 +561,7 @@ export async function uploadFormFileAction(
                 clientId,
                 title: parsed.data.fileName,
                 classification: 'GENERAL',
-                // P-3: Magic-Bytes statt Client-Header — siehe M-2.
-                mimeType: committed.detectedMime ?? parsed.data.mimeType,
+                mimeType,
                 // Mandant-originierter Formular-Upload: wie beim allgemeinen
                 // Portal-Upload automatisch für denselben Mandanten freigeben,
                 // damit der unmittelbar gerenderte Download-Link nicht 404 liefert.
@@ -515,22 +572,14 @@ export async function uploadFormFileAction(
                 // E3 (K-T02): Eingangsweg Portal.
                 origin: 'PORTAL_UPLOAD',
               },
+              select: { id: true },
             });
-          await tx.documentVersion.create({
-            data: {
-              documentId: doc.id,
-              versionNo: nextVersionNo,
-              storageBucket: committed.targetBucket,
-              storageKey: committed.targetKey,
-              storageVersionId: committed.storageVersionId,
-              sha256: prismaBytes(committed.sha256),
-              sizeBytes: committed.sizeBytes,
-              immutable: committed.immutable,
-              scanStatus: 'CLEAN',
-              scanCompletedAt: new Date(),
-              mimeType: committed.detectedMime ?? parsed.data.mimeType,
-              createdById: contactId,
-            },
+          await createUncheckedVersionTx(tx, {
+            documentId: doc.id,
+            versionNo: nextVersionNo,
+            prepared,
+            mimeType,
+            createdById: contactId,
           });
           // Die Referenz gehört bereits mit dem erfolgreichen Upload zum Draft.
           // Ohne dieses atomare Mitspeichern wäre die Datei nach einem Reload zwar
@@ -568,7 +617,7 @@ export async function uploadFormFileAction(
       });
       return { documentId };
     },
-    // Fehler des Journal-Uploads tragen ihre Ursache (Prüfung, Storage, Commit).
+    // Fehler des Uploads tragen ihre Ursache (Prüfung, Storage, Commit).
     onError: (e) => toActionError(uploadFailureCause(e)),
   });
 }
@@ -582,17 +631,6 @@ const DiscardUploadSchema = z.object({
   fieldKey: z.string().min(1).max(60),
   documentId: z.string().uuid(),
 });
-
-interface DiscardableStorageObject {
-  bucket: string;
-  key: string;
-  versionId: string | null;
-}
-
-interface DiscardUploadResult {
-  outcome: 'DISCARDED' | 'ALREADY_DISCARDED';
-  storage: DiscardableStorageObject | null;
-}
 
 function answerRecord(value: Prisma.JsonValue): Record<string, Prisma.JsonValue> {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -622,7 +660,7 @@ async function discardOpenFormUploadTx(
     fieldKey: string;
     documentId: string;
   },
-): Promise<DiscardUploadResult> {
+): Promise<void> {
   const sub = await loadSubmissionAndCheckTx(tx, input.submissionId, input.clientId);
   const field = sub.template.fields.find((candidate) => candidate.key === input.fieldKey);
   if (field?.type !== 'FILE') throw new ActionError('Feld erwartet keinen Datei-Upload.');
@@ -637,11 +675,11 @@ async function discardOpenFormUploadTx(
       classification: 'GENERAL',
       deletedAt: null,
     },
-    include: { versions: { orderBy: { versionNo: 'asc' } } },
+    select: { id: true, title: true, versions: { orderBy: { versionNo: 'asc' } } },
   });
   // Idempotent und ohne Existenz-Leak: Ein bereits vollständig verworfener
   // oder fremder Beleg wird nicht unterschieden und keinesfalls angefasst.
-  if (!document) return { outcome: 'ALREADY_DISCARDED', storage: null };
+  if (!document) return;
   // YEAR-END-CAMPAIGN-001: a submitted historical source may be detached from
   // the current draft, but its exact DB/storage version must remain available.
   const archivedSource = await tx.formSubmissionRevisionFile.findFirst({
@@ -676,13 +714,12 @@ async function discardOpenFormUploadTx(
         },
       });
     }
-    return { outcome: 'DISCARDED', storage: null };
+    return;
   }
   if (document.versions.length !== 1) {
     throw new ActionError('Datei besitzt keinen eindeutig löschbaren Speicherstand.');
   }
-  const version = document.versions[0]!;
-  if (version.immutable || version.scanStatus !== 'CLEAN') {
+  if (document.versions[0]!.immutable) {
     throw new ActionError('Datei ist nicht als verwerfbarer Formular-Upload gespeichert.');
   }
 
@@ -715,46 +752,16 @@ async function discardOpenFormUploadTx(
     after: { discarded: true, storageCleanup: 'JOURNALED' },
   });
 
-  // DB-Zustand und Cleanup-Absicht werden atomar festgeschrieben, BEVOR der
-  // externe Object-Delete startet. Stirbt der Prozess danach, sieht der
-  // Mandant bereits den konsistent gelöschten Draft und der vorhandene
-  // Storage-Orphan-Worker entfernt die nun unreferenzierten Bytes verzögert.
-  // Damit gibt es weder ein sichtbares Dokument ohne Objekt noch ein nur bei
-  // manuellem Nutzer-Retry heilbares Crash-Fenster.
-  // storage_orphan ist fuer CLIENT_CONTACT absichtlich per RLS gesperrt. Die
-  // eng begrenzte DB-Funktion liest alle Storage-Metadaten aus genau diesem
-  // autorisierten Dokument und journalisiert sie unter SECURITY DEFINER; frei
-  // uebermittelte Bucket-/Key-/Hash-Werte gibt es in diesem Pfad nicht.
-  const journaled = await tx.$queryRaw<Array<{ orphanId: string }>>`
-    SELECT app.journal_open_form_upload_discard(
+  // Löschung und Vermerk für den Worker entstehen zusammen; er entfernt die Datei nach seiner
+  // Sicherheitsfrist. Die Funktion liest alle Speicherangaben aus genau diesem Dokument;
+  // storage_orphan und das Löschrecht an document sind dem Portal verschlossen.
+  await tx.$queryRaw`
+    SELECT app.discard_open_form_upload(
       ${sub.id}::uuid,
       ${field.key}::text,
       ${document.id}::uuid
-    ) AS "orphanId"
+    )
   `;
-  if (journaled.length !== 1 || !journaled[0]?.orphanId) {
-    throw new ActionError('Storage-Bereinigung konnte nicht vorgemerkt werden.');
-  }
-  const removed = await tx.document.deleteMany({
-    where: {
-      id: document.id,
-      tenantId: input.tenantId,
-      clientId: input.clientId,
-      formSubmissionId: sub.id,
-      formFieldKey: field.key,
-      classification: 'GENERAL',
-      deletedAt: null,
-    },
-  });
-  if (removed.count !== 1) throw new ActionError('Datei konnte nicht verworfen werden.');
-  return {
-    outcome: 'DISCARDED',
-    storage: {
-      bucket: version.storageBucket,
-      key: version.storageKey,
-      versionId: version.storageVersionId,
-    },
-  };
 }
 
 export async function discardFormFileAction(input: {
@@ -787,50 +794,12 @@ export async function discardFormFileAction(input: {
           }),
         );
 
-      let discarded: DiscardUploadResult;
       try {
-        discarded = await discard();
-      } catch (error) {
-        // Ein verlorenes COMMIT-ACK ist mehrdeutig. Der idempotente zweite Lauf
-        // erkennt entweder den bereits committeden Delete oder führt ihn aus;
-        // Storage wurde zu diesem Zeitpunkt noch nicht angefasst.
-        try {
-          discarded = await discard();
-        } catch (recoveryError) {
-          throw recoveryError ?? error;
-        }
-      }
-
-      if (discarded.storage) {
-        const storageVersionId = discarded.storage.versionId?.trim() ?? '';
-        try {
-          if (storageVersionId) {
-            await deleteObjectVersion(
-              discarded.storage.bucket,
-              discarded.storage.key,
-              storageVersionId,
-            );
-          } else {
-            await deleteObject(discarded.storage.bucket, discarded.storage.key);
-          }
-        } catch (error) {
-          // Absichtlich Erfolg: Der sichtbare/DB-seitige Delete ist committed und
-          // das durable Journal lässt den Worker die Storage-Bereinigung erneut
-          // versuchen. Ein technischer Fehler darf den Nutzer nicht zum Upload
-          // einer bereits gelöschten Datei zurücknavigieren lassen. F-05: Log.
-          log.warn(
-            {
-              component: 'portal-form-upload-discard',
-              err: error instanceof Error ? error.message : String(error),
-            },
-            'portal-form: Speicherobjekt nicht sofort gelöscht, Worker räumt nach',
-          );
-        }
-        // Auch bei sofort erfolgreichem Delete bleibt der Journal-Eintrag offen.
-        // Der SYSTEM-Worker bestaetigt nach seiner Sicherheitsfrist den fehlenden
-        // DB-Verweis und markiert den Eintrag nach einem idempotenten Delete als
-        // DELETED. So wird die STAFF/SYSTEM-RLS des Journals nicht fuer das Portal
-        // aufgeweicht.
+        await discard();
+      } catch {
+        // Ein verlorenes COMMIT-ACK ist mehrdeutig. Der idempotente zweite Lauf erkennt den
+        // bereits geschriebenen Stand oder holt ihn nach.
+        await discard();
       }
 
       revalidatePath(`/portal/forms/${parsed.data.submissionId}`);

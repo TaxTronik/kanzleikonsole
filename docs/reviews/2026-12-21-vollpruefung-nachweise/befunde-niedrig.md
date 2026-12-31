@@ -967,7 +967,7 @@ begrenzt (3 in 15 Minuten, 10 je Link).
 den Fall ok:false testen.
 
 **Stellen.**
-[sign-actions.ts:237](<../../../apps/web/src/app/staff/(protected)/poa/sign-actions.ts>) ·
+[sign-actions.ts:237](../../../apps/web/src/app/poa/sign/actions.ts) ·
 [POA-SIGNING-CONFIRMATION-001](../../fachkatalog/regeln/vollmachten-und-signaturen/poa-signing-confirmation-001-token-und-email-code.md)
 
 ### N34
@@ -3372,7 +3372,7 @@ gemeinsamen Abbildung genügt.
 [research.ts:549](../../../apps/web/src/server/risk/research.ts) ·
 [run-analysis.ts:74](../../../apps/web/src/server/risk/run-analysis.ts) ·
 [raw-store.ts:70](../../../apps/web/src/server/risk/raw-store.ts) ·
-[sign-actions.ts:13](<../../../apps/web/src/app/staff/(protected)/poa/sign-actions.ts>) ·
+[sign-actions.ts:13](../../../apps/web/src/app/poa/sign/actions.ts) ·
 [document/route.ts:35](../../../apps/web/src/app/poa/sign/document/route.ts)
 
 ### N120

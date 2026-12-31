@@ -50,10 +50,8 @@ const MESSAGES: Readonly<Record<string, string>> = {
   REFERENCE_CHANGED: CHANGED,
   version_conflict: 'Gleichzeitig wurde eine andere Version hochgeladen. Bitte erneut versuchen.',
   upload_commit_failed: 'Die Datei konnte nicht zugeordnet werden. Bitte erneut versuchen.',
-  // Mandantenpost: Einzelheiten zu Schadcode, Verschlüsselung und Format bleiben offen.
+  // Mandantenpost: Einzelheiten zu Verschlüsselung und Format bleiben offen.
   file_blocked: 'Aus Sicherheitsgründen nicht angenommen. Bitte eine andere Datei auswählen.',
-  scan_unavailable:
-    'Die Sicherheitsprüfung ist vorübergehend nicht verfügbar. Bitte später erneut senden.',
   batch_unavailable:
     'Der Upload ist abgelaufen oder wurde ersetzt. Beim erneuten Senden werden die Dateien neu übertragen.',
   upload_limit: 'Die Uploadgrenzen sind überschritten.',

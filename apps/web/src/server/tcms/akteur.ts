@@ -15,7 +15,7 @@
 //   gemeinsame Policy für Web und Worker, mit frischen Rollen und
 //   Existenzprüfung des Mandanten), Listen `accessibleClientsWhereFor`,
 //   zuständige Berufsträgerin `canStaffReviewGwgTx` (Zuordnung BERUFSTRAEGER
-//   und aktuell qualifiziert), Portalzugang `findPortalProfilesForContactTx`.
+//   und aktuell qualifiziert), Portalzugang `findPortalProfilesTx`.
 // - Personen werden je Bestätigung frisch geladen: deaktivierte oder
 //   tenantfremde Personen, abgelaufene Sitzungen und Sitzungen mit veraltetem
 //   Rollenstand erhalten keine Bestätigung; es kommt dann auch zu keinem Aufruf.
@@ -40,8 +40,9 @@ import { MAX_MANDANTEN_JE_ANFRAGE, type MandantenListe } from '@taxtronik/tcms-c
 import { ForbiddenError } from '@/server/actions/action-error';
 import { accessibleClientsWhereFor, isStaffAdmin } from '@/server/auth/rbac';
 import type { PortalSession } from '@/server/auth/portal';
-import { findPortalProfilesForContactTx } from '@/server/auth/portal-profiles';
+import { findPortalProfilesTx } from '@/server/auth/portal-profiles';
 import type { StaffSession } from '@/server/auth/staff';
+import { gleicheMenge, istUuid, sitzungAbgelaufen } from '@/server/dienstanbindung/akteur';
 import { canStaffReviewGwgTx } from '@/server/gwg/professional-review';
 import { tcmsTextBereinigen } from './zeichen';
 
@@ -70,7 +71,6 @@ export interface AbbildungsOptionen {
   jetzt?: Date;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const QUALIFIZIERTE_ZUSTAENDIGKEIT = ['BERUFSTRAEGER', 'HAUPTBEARBEITER'] as const;
 /** Grenze von `nam` im Vertrag (UTF-16-Codeeinheiten wie zod `max`). */
 const MAX_NAME = 200;
@@ -79,13 +79,8 @@ function verweigert(grund: TcmsVerweigerungsGrund): TcmsAkteurVerweigert {
   return new TcmsAkteurVerweigert(grund);
 }
 
-function istUuid(wert: unknown): wert is string {
-  return typeof wert === 'string' && UUID.test(wert);
-}
-
 function pruefeAblauf(expires: unknown, jetzt: Date): void {
-  const ende = typeof expires === 'string' ? Date.parse(expires) : Number.NaN;
-  if (!Number.isFinite(ende) || ende <= jetzt.getTime()) throw verweigert('SITZUNG_ABGELAUFEN');
+  if (sitzungAbgelaufen(expires, jetzt)) throw verweigert('SITZUNG_ABGELAUFEN');
 }
 
 /**
@@ -99,12 +94,6 @@ export function anzeigename(roh: string): string {
   const name = tcmsTextBereinigen(roh, 'EINZEILIG', MAX_NAME);
   if (name === '') throw verweigert('NAME_UNGUELTIG');
   return name;
-}
-
-function gleicheMenge(a: readonly string[], b: readonly string[]): boolean {
-  const x = new Set(a);
-  const y = new Set(b);
-  return x.size === y.size && [...x].every((wert) => y.has(wert));
 }
 
 interface Person {
@@ -273,7 +262,7 @@ export async function kanzleiMandantenListeTx(
 /**
  * Akteur eines Mandantenkontakts aus der Portal-Sitzung: nur aktive Kontakte
  * mit Portalzugang (aktiver Kontakt, Mandant zugelassen, nicht anonymisiert,
- * Mandat nicht beendet, E-Mail der Sitzung) und nur für den Mandanten der
+ * Mandat nicht beendet) und nur für den Mandanten der
  * Sitzung.
  */
 export async function portalAkteurTx(
@@ -281,17 +270,12 @@ export async function portalAkteurTx(
   session: PortalSession,
   opts: AbbildungsOptionen = {},
 ): Promise<TcmsAkteurAngaben> {
-  const { tenantId, contactId, clientId, email } = session.user ?? ({} as PortalSession['user']);
-  if (
-    !istUuid(tenantId) ||
-    !istUuid(contactId) ||
-    !istUuid(clientId) ||
-    typeof email !== 'string'
-  ) {
+  const { tenantId, contactId, clientId } = session.user ?? ({} as PortalSession['user']);
+  if (!istUuid(tenantId) || !istUuid(contactId) || !istUuid(clientId)) {
     throw verweigert('SITZUNG_UNGUELTIG');
   }
   pruefeAblauf(session.expires, opts.jetzt ?? new Date());
-  const profile = await findPortalProfilesForContactTx(tx, { tenantId, contactId, email });
+  const profile = await findPortalProfilesTx(tx);
   const eigenes = profile.find((p) => p.contactId === contactId && p.clientId === clientId);
   if (!eigenes) throw verweigert('KEIN_PORTALZUGANG');
   return {

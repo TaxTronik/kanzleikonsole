@@ -212,7 +212,7 @@ pruefeZugriff('Formulare, Rückmeldungen und erneuter Versand', [
       [k.offen.id]: (await bescheid(k, k.offen.id)).id,
     }),
     fremderMandant: true,
-    abweisung: /Kein Zugriff auf diesen Mandanten|Aktiver Kontakt dieses Mandanten erforderlich/,
+    abweisung: /Bescheid nicht gefunden|Aktiver Kontakt dieses Mandanten erforderlich/,
     angaben: (k, bescheide, clientId) => [einladung(bescheide[clientId]!, k.vertraulich.kontaktId)],
   }),
   fall(loadInteractionSourcesAction)({
@@ -238,7 +238,7 @@ pruefeZugriff('Formulare, Rückmeldungen und erneuter Versand', [
       [k.offen.id]: (await workflow(k, { clientId: k.offen.id, name: 'Jahresabschluss' })).id,
     }),
     fremderMandant: true,
-    abweisung: /Kein Zugriff auf diesen Mandanten|Kontakt gehört nicht zum Mandanten/,
+    abweisung: /Workflow nicht gefunden|Kontakt gehört nicht zum Mandanten/,
     angaben: (k, workflows, clientId) => [
       formular({ instanceId: workflows[clientId]!, contactId: k.vertraulich.kontaktId }),
     ],

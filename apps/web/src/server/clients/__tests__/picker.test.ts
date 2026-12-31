@@ -56,8 +56,9 @@ function matches(row: Record<string, unknown>, where: Where): boolean {
       return value.some((item) => matches(item as Record<string, unknown>, some));
     }
     if (cond === null || typeof cond !== 'object') return value === cond;
-    const c = cond as { in?: unknown[]; contains?: string; mode?: string };
+    const c = cond as { in?: unknown[]; notIn?: unknown[]; contains?: string; mode?: string };
     if (c.in) return c.in.includes(value);
+    if (c.notIn) return !c.notIn.includes(value);
     if (c.contains !== undefined) return likeContains(value as string | null, c.contains);
     throw new Error('Nicht unterstützte Bedingung: ' + key);
   });
@@ -104,7 +105,19 @@ function fakeTx(rows: Row[]) {
     const row = rows.find((r) => matches(r as unknown as Record<string, unknown>, args.where));
     return row ? pick(row, args.select) : null;
   });
-  return { tx: { client: { findMany, findFirst } } as unknown as TxClient, findMany, findFirst };
+  // Eigene Zuordnungen und gesperrte Mandanten von Person staff-a (accessibleClientsWhereFor).
+  const own = (row: Row, roles: string[]) =>
+    row.responsibilities.some((r) => r.staffId === 'staff-a' && roles.includes(r.role));
+  const clientResponsibility = {
+    groupBy: async ({ where }: { where: { role: { in: string[] } } }) =>
+      rows.filter((row) => own(row, where.role.in)).map((row) => ({ clientId: row.id })),
+  };
+  const locked = rows.filter(
+    (row) => row.vertraulich && !own(row, ['BERUFSTRAEGER', 'HAUPTBEARBEITER']),
+  );
+  const $queryRaw = async () => [{ scope: 'EXCEPT', ids: locked.map((row) => row.id) }];
+  const tx = { client: { findMany, findFirst }, clientResponsibility, $queryRaw };
+  return { tx: tx as unknown as TxClient, findMany, findFirst };
 }
 
 let seq = 0;

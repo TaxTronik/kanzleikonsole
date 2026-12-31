@@ -13,6 +13,7 @@ import { domainLabel, NOTICE_KIND_LABELS } from '@/lib/domain-labels';
 import { berlinWallClockToUtc, fmtDateShort, isCalendarDay } from '@/lib/fmt';
 import { audit } from '@/server/actions/audit';
 import { kickMailOutboxDelivery } from '@/server/mail/outbox';
+import { isDocumentVersionReady } from '@/server/documents/delivery-readiness';
 import { closeRequestsTx } from '@/server/requests/close';
 import { enqueueRequestOpenedMailTx } from '@/server/requests/opened-mail';
 import { readInstanzNameTx } from '@/server/settings/instanz-name';
@@ -40,7 +41,12 @@ type NoticeDocumentForInvitation = {
   id: string;
   deletedAt: Date | null;
   sharedWithClientAt: Date | null;
-  versions: Array<{ id: string; scanStatus: string; sha256: Uint8Array<ArrayBufferLike> }>;
+  versions: Array<{
+    id: string;
+    scanStatus: string;
+    scanCompletedAt: Date | null;
+    sha256: Uint8Array<ArrayBufferLike>;
+  }>;
 };
 
 function portalReadyNoticeDocument(document: NoticeDocumentForInvitation | null): {
@@ -52,7 +58,8 @@ function portalReadyNoticeDocument(document: NoticeDocumentForInvitation | null)
     !document ||
     document.deletedAt ||
     !document.sharedWithClientAt ||
-    version?.scanStatus !== 'CLEAN'
+    !version ||
+    !isDocumentVersionReady(version)
   )
     throw new ActionError('Bescheiddokument zuerst ausdrücklich für das Portal freigeben.');
   return { document, version };

@@ -20,7 +20,6 @@ import { QuickRequestDialog } from '@/components/quick-request-dialog';
 import { FilterForm } from '@/components/filter-form';
 import { countsBy, idsOf } from '@/server/db/counts-by';
 import { createQuickRequestAction } from '@/app/staff/(protected)/clients/[id]/requests/actions';
-import { readRequestCreationOptionsTx } from '@/server/request-creation-options';
 import { REQUEST_STATUS_LABELS, PRIORITY_LABELS } from '@/lib/domain-labels';
 
 const PAGE_SIZE = 50;
@@ -42,51 +41,47 @@ export default async function RequestsOverviewPage({
 
   const { tenantId, staffId } = session.user;
 
-  const { requests, responseCount, page, totalCount, requestCreationOptions } =
-    await withTenantContext(
-      { tenantId, actorId: staffId, actorType: 'STAFF' },
-      async (tx) => {
-        // Zugriffsmodell (vertraulich-Flag / RESTRICTED): Anforderungen
-        // gesperrter Mandanten ausblenden (konsistent zum CSV-Export); Regel und
-        // Seitenfilter in EINEM `client`-Filter.
-        const where = requestListWhere(
-          filters,
-          staffId,
-          await accessibleClientsWhereFor(tx, session),
-        );
-        const totalCount = await tx.request.count({ where });
-        const page = clampListPage(requestedPage, totalCount, PAGE_SIZE);
-        const requests = await tx.request.findMany({
-          where,
-          orderBy: requestListOrder(filters),
-          skip: (page - 1) * PAGE_SIZE,
-          take: PAGE_SIZE,
-          select: {
-            id: true,
-            title: true,
-            status: true,
-            priority: true,
-            dueAt: true,
-            client: { select: { id: true, name: true, datevNo: true, addisonNo: true } },
-          },
-        });
-        const responses = await tx.requestResponse.groupBy({
-          by: ['requestId'],
-          where: { requestId: { in: idsOf(requests) } },
-          _count: { _all: true },
-        });
-        return {
-          requests,
-          responseCount: countsBy(responses, 'requestId'),
-          page,
-          totalCount,
-          requestCreationOptions: await readRequestCreationOptionsTx(tx),
-        };
-      },
-      { isolationLevel: 'RepeatableRead' },
-    );
-  const { requestTemplates, requestFormTemplates, templatesLimited, formTemplatesLimited } =
-    requestCreationOptions;
+  const { requests, responseCount, page, totalCount } = await withTenantContext(
+    { tenantId, actorId: staffId, actorType: 'STAFF' },
+    async (tx) => {
+      // Zugriffsmodell (vertraulich-Flag / RESTRICTED): Anforderungen
+      // gesperrter Mandanten ausblenden (konsistent zum CSV-Export); Regel und
+      // Seitenfilter in EINEM `client`-Filter.
+      const where = requestListWhere(
+        filters,
+        staffId,
+        await accessibleClientsWhereFor(tx, session),
+      );
+      const totalCount = await tx.request.count({ where });
+      const page = clampListPage(requestedPage, totalCount, PAGE_SIZE);
+      const requests = await tx.request.findMany({
+        where,
+        orderBy: requestListOrder(filters),
+        skip: (page - 1) * PAGE_SIZE,
+        take: PAGE_SIZE,
+        select: {
+          id: true,
+          title: true,
+          status: true,
+          priority: true,
+          dueAt: true,
+          client: { select: { id: true, name: true, datevNo: true, addisonNo: true } },
+        },
+      });
+      const responses = await tx.requestResponse.groupBy({
+        by: ['requestId'],
+        where: { requestId: { in: idsOf(requests) } },
+        _count: { _all: true },
+      });
+      return {
+        requests,
+        responseCount: countsBy(responses, 'requestId'),
+        page,
+        totalCount,
+      };
+    },
+    { isolationLevel: 'RepeatableRead' },
+  );
 
   const baseQs = new URLSearchParams();
   if (filterStatus) baseQs.set('status', filterStatus);
@@ -133,14 +128,7 @@ export default async function RequestsOverviewPage({
             <FileDown className="h-4 w-4" />
             CSV
           </a>
-          <QuickRequestDialog
-            createAction={createQuickRequestAction}
-            requestId={randomUUID()}
-            templates={requestTemplates}
-            formTemplates={requestFormTemplates}
-            templatesLimited={templatesLimited}
-            formTemplatesLimited={formTemplatesLimited}
-          />
+          <QuickRequestDialog createAction={createQuickRequestAction} requestId={randomUUID()} />
         </div>
       </div>
 

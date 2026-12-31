@@ -11,7 +11,6 @@ export {
   NUR_SYSTEMAKTEUR,
   OBERGRENZE_ANTWORT_BYTES,
   STANDARD_ZEITLIMIT_MS,
-  type DienstQuery as FibuQuery,
 } from '@taxtronik/http-utils/dienst-client';
 export {
   FibuClient,

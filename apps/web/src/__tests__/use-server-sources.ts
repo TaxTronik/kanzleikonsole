@@ -37,7 +37,7 @@ export function parseSource(file: string, text = readFileSync(file, 'utf8')): ts
     text,
     ts.ScriptTarget.Latest,
     true,
-    file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+    /\.(?:[jt]sx|[cm]?js)$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
 }
 

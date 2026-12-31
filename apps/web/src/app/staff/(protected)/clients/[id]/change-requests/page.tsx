@@ -21,9 +21,14 @@ import { fmtDateTimeShort } from '@/lib/fmt';
 import { summarizeTaxMasterData } from '@/lib/tax-registration';
 import { loadTaxMasterDataTx } from '@/server/tax-master-data/service';
 import { TaxChangeRequestSchema } from '@/server/tax-master-data/schema';
+import {
+  MASTER_DATA_FIELDS,
+  requestedMasterData,
+  type MasterDataField,
+} from '@/server/clients/master-change-request';
 import { assertClientAccessTx } from '@/server/auth/rbac';
 
-const FIELD_LABELS: Record<string, string> = {
+const FIELD_LABELS: Record<MasterDataField, string> = {
   name: 'Name',
   street: 'Straße',
   postalCode: 'PLZ',
@@ -112,24 +117,26 @@ export default async function ClientChangeRequestsPage({
         <>
           <ul className="space-y-3">
             {list.rows.map((r) => {
-              const fields = (r.fields ?? {}) as Record<string, unknown>;
+              const fields = requestedMasterData(r.fields);
               const taxRequest = TaxChangeRequestSchema.safeParse(fields.taxData);
-              const current = client as unknown as Record<string, string | null>;
-              const rows = taxRequest.success
-                ? [
-                    {
-                      key: 'taxData',
-                      label: 'Steuerliche Stammdaten',
-                      before: summarizeTaxMasterData(taxData.draft),
-                      after: summarizeTaxMasterData(taxRequest.data.draft),
-                    },
-                  ]
-                : Object.entries(fields).map(([k, newVal]) => ({
-                    key: k,
-                    label: FIELD_LABELS[k] ?? k,
-                    before: current[k] ?? '',
-                    after: typeof newVal === 'string' ? newVal : 'Ungültiger Vorschlag',
-                  }));
+              const rows =
+                fields.taxData === undefined
+                  ? MASTER_DATA_FIELDS.filter((key) => key in fields).map((key) => ({
+                      key,
+                      label: FIELD_LABELS[key],
+                      before: client[key] ?? '',
+                      after: fields[key] ?? 'Ungültiger Vorschlag',
+                    }))
+                  : [
+                      {
+                        key: 'taxData',
+                        label: 'Steuerliche Stammdaten',
+                        before: summarizeTaxMasterData(taxData.draft),
+                        after: taxRequest.success
+                          ? summarizeTaxMasterData(taxRequest.data.draft)
+                          : 'Ungültiger Vorschlag',
+                      },
+                    ];
               return (
                 <li key={r.id} className="card p-4">
                   <div className="flex items-start justify-between gap-3 mb-3">

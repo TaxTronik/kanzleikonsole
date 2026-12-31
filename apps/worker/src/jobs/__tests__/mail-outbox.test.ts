@@ -20,8 +20,10 @@ import {
   type MailOutboxResourceType,
   type MailOutboxTarget,
 } from '@taxtronik/mail/outbox';
+import { enqueueSecretMailTx } from '@taxtronik/mail/outbox-secrets';
 import { istTcmsMailAnlass, type TcmsMailAnlass } from '@taxtronik/mail/tcms-vorlagen';
 import {
+  AnhangNichtFreigegeben,
   MAIL_OUTBOX_MAX_ATTEMPTS,
   MAIL_OUTBOX_RESEND_WINDOW_DAYS,
   processMailOutbox,
@@ -55,8 +57,8 @@ async function enqueued(
       },
     },
   });
-  // Status und Versuchszähler setzt die Datenbank per Default.
-  return { ...data!, status: 'QUEUED', attemptCount: 0, ...overrides };
+  // Status, Versuchszähler und Anlagezeit setzt die Datenbank per Default.
+  return { ...data!, status: 'QUEUED', attemptCount: 0, scanWaitMinutes: 0, ...overrides };
 }
 
 const inviteTarget: MailOutboxTarget = {
@@ -70,7 +72,7 @@ const inviteTarget: MailOutboxTarget = {
 function inviteRow(overrides: Partial<Row> = {}) {
   return enqueued(
     (tx) =>
-      enqueueDirectMailTx(tx as unknown as Prisma.TransactionClient, inviteTarget, {
+      enqueueSecretMailTx(tx as unknown as Prisma.TransactionClient, inviteTarget, {
         slug: 'gwg-onboarding',
         to: 'max@example.test',
         vars: { inviteName: 'Max', inviteEmail: 'max@example.test', clientId: CLIENT },
@@ -269,6 +271,7 @@ describe('Mail-Outbox: Versand mit unveränderten Optionen', () => {
     const stats = await processMailOutbox(h.deps, { now: NOW });
 
     expect(h.findMany.mock.calls[1]![0].where).toEqual({
+      kind: { not: 'CLIENT_STAFF' },
       status: { in: ['QUEUED', 'RETRY_PENDING'] },
       nextAttemptAt: { lte: NOW },
     });
@@ -329,6 +332,7 @@ describe('Mail-Outbox: Versand mit unveränderten Optionen', () => {
 
     expect(h.loadAttachment).toHaveBeenCalledWith({
       tenantId: TENANT,
+      clientId: row.clientId,
       ref: { documentVersionId: VERSION, filename: 'R.pdf', contentType: 'application/pdf' },
     });
     expect(h.sendTemplateMail).toHaveBeenCalledWith(
@@ -448,6 +452,47 @@ describe('Mail-Outbox: Retry, Terminalstatus und Kanzlei-Hinweis', () => {
       resourceId: CLIENT,
     });
     expect(stats.escalated).toBe(1);
+  });
+
+  it('wartet auf die Virenprüfung des Anhangs, ohne einen Versuch zu verbrauchen', async () => {
+    const h = harness([
+      await handoverRow({
+        status: 'RETRY_PENDING',
+        attemptCount: MAIL_OUTBOX_MAX_ATTEMPTS - 1,
+        scanWaitMinutes: 24 * 60 - 1,
+      }),
+    ]);
+    h.loadAttachment.mockRejectedValue(new AnhangNichtFreigegeben('scan_pending'));
+
+    const stats = await processMailOutbox(h.deps, { now: NOW });
+
+    expect(h.sendTemplateMail).not.toHaveBeenCalled();
+    expect(h.updateMany.mock.calls[1]![0].data).toMatchObject({
+      status: 'RETRY_PENDING',
+      attemptCount: MAIL_OUTBOX_MAX_ATTEMPTS - 1,
+      nextAttemptAt: new Date(NOW.getTime() + 15 * 60_000),
+      scanWaitMinutes: { increment: 15 },
+    });
+    expect(h.notifyStaff).not.toHaveBeenCalled();
+    expect(stats.retryPending).toBe(1);
+  });
+
+  it('gibt nach 24 Stunden ohne Ergebnis der Virenprüfung auf und nennt den Grund', async () => {
+    const h = harness([await handoverRow({ scanWaitMinutes: 24 * 60 })]);
+    h.loadAttachment.mockRejectedValue(new AnhangNichtFreigegeben('scan_pending'));
+
+    await processMailOutbox(h.deps, { now: NOW });
+
+    expect(h.sendTemplateMail).not.toHaveBeenCalled();
+    expect(h.updateMany.mock.calls[1]![0].data).toMatchObject({ status: 'FAILED' });
+    expect(h.notifyStaff).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        body: expect.stringContaining(
+          'Die Virenprüfung des Anhangs war nach 24 Stunden nicht abgeschlossen; die Mail ist nicht versendet.',
+        ),
+      }),
+    );
   });
 
   it('wiederholt einen unklaren SMTP-Ausgang nie, sondern eskaliert am Vorgang', async () => {
@@ -805,19 +850,22 @@ function purposeRow(purpose: VorgangsAnlass, overrides: Partial<Row> = {}) {
     vars: { label: 'Vorgang' },
     fallback: { subject: 'S', bodyMd: 'B' },
   };
-  return enqueued(
-    (tx) =>
-      resource.direct
-        ? enqueueDirectMailTx(tx as unknown as Prisma.TransactionClient, target, {
-            ...mail,
-            to: 'max@example.test',
-            secretVars: purpose === 'gwg-invite' ? { link: 'https://p/x?token=geheim' } : undefined,
-            // taxone (F6): ohne Empfänger in der Kanzlei verwirft die Prüfung (fail-closed).
-            relevance: purpose === 'taxone-rueckfrage' ? { staffId: BETREUUNG } : undefined,
-          })
-        : enqueueClientContactsMailTx(tx as unknown as Prisma.TransactionClient, target, mail),
-    overrides,
-  );
+  const direct = {
+    ...mail,
+    to: 'max@example.test',
+    // taxone (F6): ohne Empfänger in der Kanzlei verwirft die Prüfung (fail-closed).
+    ...(purpose === 'taxone-rueckfrage' ? { relevance: { staffId: BETREUUNG } } : {}),
+  };
+  return enqueued((writer) => {
+    const tx = writer as unknown as Prisma.TransactionClient;
+    if (!resource.direct) return enqueueClientContactsMailTx(tx, target, mail);
+    return purpose === 'gwg-invite'
+      ? enqueueSecretMailTx(tx, target, {
+          ...direct,
+          secretVars: { link: 'https://p/x?token=geheim' },
+        })
+      : enqueueDirectMailTx(tx, target, direct);
+  }, overrides);
 }
 
 describe('Mail-Outbox: Zustand des Vorgangs vor jedem Versand', () => {
@@ -1012,7 +1060,7 @@ const CODE = '482913';
 function tcmsCodeRow(overrides: Partial<Row> = {}) {
   return enqueued(
     (tx) =>
-      enqueueDirectMailTx(
+      enqueueSecretMailTx(
         tx as unknown as Prisma.TransactionClient,
         {
           tenantId: TENANT,

@@ -18,6 +18,7 @@ TCMS_MIGRATE_CONTAINER="taxtronik-tcms-migrate"
 TCMS_API_CONTAINER="taxtronik-tcms-api"
 TCMS_BACKEND_NETWORK="taxtronik-tcms-backend"
 TCMS_FRONTEND_NETWORK="taxtronik-tcms-frontend"
+TCMS_PORTAL_NETWORK="taxtronik-tcms-portal"
 # Formate wie im TCMS-Vertrag (packages/contract/src/signatur.ts, ADR §3):
 # privater Schluessel = PKCS#8-DER (Ed25519, 48 Byte) als kanonisches base64,
 # oeffentlicher = SPKI-DER (44 Byte) als kanonisches base64 mit Padding; das
@@ -48,7 +49,7 @@ DIENST+=(
   [tcms.rueckfall_ungesund]="Auch der vorherige tcms-api konnte nicht wiederhergestellt werden."
   [tcms.startsperre]="tcms_assert_start_erlaubt"
   [tcms.container]="$TCMS_API_CONTAINER $TCMS_MIGRATE_CONTAINER $TCMS_DB_CONTAINER"
-  [tcms.netze]="$TCMS_FRONTEND_NETWORK $TCMS_BACKEND_NETWORK" [tcms.stoppzeit]=30
+  [tcms.netze]="$TCMS_FRONTEND_NETWORK $TCMS_PORTAL_NETWORK $TCMS_BACKEND_NETWORK" [tcms.stoppzeit]=30
   [tcms.url_form]="https://..." [tcms.url_regel]="eine HTTPS-URL ohne Zugangsdaten"
   [tcms.rotation]="Rotation" [tcms.zeitplan]="30 1 * * *"
   [tcms.rotation_schreibfehler]="Rotationszustand konnte nicht geschrieben werden; der bisherige Stand bleibt."
@@ -57,6 +58,8 @@ DIENST+=(
   [tcms.ohne_daten]="leer"
   [tcms.abhilfe_managed]="aus der Sicherung der .env zuruecklegen; verloren: Schluesselwerte leeren, dann ./taxtronik tcms setup managed"
   [tcms.abhilfe_external]="aus der Sicherung der .env zuruecklegen oder neues Paar (beim externen Tax-CMS hinterlegen): ./taxtronik tcms setup external"
+  [tcms.arten_kanzlei]="KANZLEI+SYSTEM" [tcms.arten_portal]="MANDANT" [tcms.ablage]=".env"
+  [tcms.staende_ohne_aufrufer]="f21b4e28e3a7105d442020d5b7cbd0263ebfe130ec0fe9f93fc9798458b2e2fe"
   [tcms.netz_verboten]="haengt im TCMS-Backend-Netz und erreicht die TCMS-Datenbank"
 )
 
@@ -120,7 +123,8 @@ tcms_valid_kid() { [[ "${1:-}" =~ $TCMS_KID_PATTERN ]]; }
 tcms_valid_private_key() { [[ "${1:-}" =~ $TCMS_PKCS8_PATTERN ]]; }
 tcms_valid_public_key() { [[ "${1:-}" =~ $TCMS_SPKI_PATTERN ]]; }
 
-# kid=SPKI, kommagetrennt; kid und Schluesselmaterial jeweils eindeutig.
+# kid=SPKI, kommagetrennt; kid und Schluesselmaterial jeweils eindeutig (Eintraege
+# eines Aufrufers, dienst_eintraege).
 tcms_valid_public_key_list() {
   local list="${1:-}" entry kid key kids="," keys=","
   [[ -n "$list" && "$list" != *,, && "$list" != ,* && "$list" != *, && "$list" != *[[:space:]]* ]] || return 1
@@ -204,16 +208,18 @@ tcms_list_count() {
 # Code-Hashes nachrechnen); die Passwoerter kommen hinzu, damit jedes
 # Geheimnis genau einen Zweck hat. Ausgabe nur des Namens, nie des Werts.
 tcms_code_key_collision() {
-  local list="${1:-}" entry key
+  local list="${1:-}" entry key aufrufer
   local -a entries
   IFS=',' read -r -a entries <<<"$list"
   for entry in "${entries[@]}"; do
     [[ -n "$entry" ]] || continue
-    if tcms_token_list_contains "${TCMS_SERVICE_TOKENS:-}" "$entry"; then
-      printf 'TCMS_SERVICE_TOKENS'
-      return 0
-    fi
-    for key in TCMS_SERVICE_TOKEN TCMS_SERVICE_TOKEN_NEXT TCMS_DB_SUPERUSER_PASSWORD \
+    for aufrufer in "${DIENST_AUFRUFER[@]}"; do
+      if tcms_token_list_contains "$(dienst_eintraege "${TCMS_SERVICE_TOKENS:-}" "$aufrufer")" "$entry"; then
+        printf 'TCMS_SERVICE_TOKENS'
+        return 0
+      fi
+    done
+    for key in TCMS{,_PORTAL}_SERVICE_TOKEN{,_NEXT} TCMS_DB_SUPERUSER_PASSWORD \
       TCMS_DB_OWNER_PASSWORD TCMS_DB_APP_PASSWORD POSTGRES_PASSWORD; do
       [[ "$entry" != "${!key:-}" ]] || { printf '%s' "$key"; return 0; }
     done
@@ -318,22 +324,22 @@ tcms_ensure_db_passwords() { dienst_ensure_db_passwords tcms; }
 
 TCMS_MANAGED_KEY_HINWEIS="Der Wert wird nicht ersetzt: aus der Sicherung der .env zuruecklegen. Ist er verloren, TCMS_ACTOR_PRIVATE_KEY, TCMS_ACTOR_KEY_ID und TCMS_ACTOR_PUBLIC_KEYS in .env leeren und ./taxtronik tcms setup managed ausfuehren (neues Paar)."
 
-# Dienst-Token und Schluesselpaar fuer managed: erzeugen, wenn sie fehlen;
-# vorhandene muessen zueinander passen (keine stille Reparatur).
+# Dienst-Token und Schluesselpaar der Kanzlei fuer managed: erzeugen, wenn sie
+# fehlen; vorhandene muessen zueinander passen (keine stille Reparatur).
 tcms_ensure_managed_credentials() {
   local private="${TCMS_ACTOR_PRIVATE_KEY:-}" kid="${TCMS_ACTOR_KEY_ID:-}" keys="${TCMS_ACTOR_PUBLIC_KEYS:-}" public
   dienst_ensure_token tcms
   if [[ -z "$private" ]]; then
     [[ -z "$keys" && -z "$kid" ]] || die "TCMS_ACTOR_PRIVATE_KEY fehlt, kid/oeffentliche Schluessel sind gesetzt. $TCMS_MANAGED_KEY_HINWEIS"
     dienst_keypair_anlegen tcms
-    tcms_set TCMS_ACTOR_PUBLIC_KEYS "${_TCMS_GEN_KID}=${_TCMS_GEN_PUBLIC}"
+    dienst_eintraege_setzen tcms key kanzlei "${_TCMS_GEN_KID}=${_TCMS_GEN_PUBLIC}"
     return 0
   fi
   tcms_valid_private_key "$private" || die "TCMS_ACTOR_PRIVATE_KEY ist kein PKCS#8-Ed25519-Schluessel. $TCMS_MANAGED_KEY_HINWEIS"
   tcms_valid_kid "$kid" || die "TCMS_ACTOR_KEY_ID fehlt oder ist ungueltig. $TCMS_MANAGED_KEY_HINWEIS"
   [[ -z "$keys" ]] || return 0
   public="$(tcms_public_key_for_private "$private")" || die "Oeffentlicher Schluessel konnte nicht abgeleitet werden (openssl pruefen)."
-  tcms_set TCMS_ACTOR_PUBLIC_KEYS "${kid}=${public}"
+  dienst_eintraege_setzen tcms key kanzlei "${kid}=${public}"
 }
 
 # Code-Schluessel fuer managed (TCMS s8, Hinweis H5): einmalig erzeugen, wenn
@@ -375,6 +381,8 @@ tcms_ensure_geheimnisse() {
   local existing_installation="${TCMS_SERVICE_TOKENS:+1}"
   tcms_ensure_db_passwords
   tcms_ensure_managed_credentials
+  dienst_portal_sichern tcms
+  dienst_listen_angleichen tcms
   # TCMS s8 (H5): deploy/update erzeugen einen fehlenden Code-Schluessel, bevor
   # irgendein Dienst angefasst wird; ein ungueltiger bricht hier ab.
   tcms_ensure_code_key
@@ -613,9 +621,12 @@ tcms_rotation_wait() {
 }
 
 cmd_tcms_rotate() {
+  local kind="$1" _ROTIERT_FUER
+  shift
+  dienst_aufrufer_option "$@"
   dienstlauf_sperren
   load_env
-  dienst_rotieren tcms "$1" "rotate-$1 verweigert."
+  dienst_rotieren tcms "$kind" "rotate-$kind verweigert." "$_ROTIERT_FUER"
   dienstlauf_freigeben
 }
 
@@ -864,7 +875,7 @@ cmd_tcms_status() {
       dienst_status_zugang tcms
       tcms_status_code_key
       dienst_status_container "$TCMS_DB_CONTAINER $TCMS_MIGRATE_CONTAINER $TCMS_API_CONTAINER" \
-        "$TCMS_BACKEND_NETWORK $TCMS_FRONTEND_NETWORK"
+        "$TCMS_BACKEND_NETWORK $TCMS_FRONTEND_NETWORK $TCMS_PORTAL_NETWORK"
       dienst_status_vertrag tcms dienst_stand_verwaltet "$TCMS_API_CONTAINER"
       ;;
   esac
@@ -918,8 +929,8 @@ cmd_tcms() {
   case "$sub" in
     setup) cmd_tcms_setup "$@" ;;
     status) cmd_tcms_status ;;
-    rotate-token) cmd_tcms_rotate token ;;
-    rotate-key) cmd_tcms_rotate key ;;
+    rotate-token) cmd_tcms_rotate token "$@" ;;
+    rotate-key) cmd_tcms_rotate key "$@" ;;
     rotate-code-key) cmd_tcms_rotate_code_key "$@" ;;
     disable) cmd_tcms_disable ;;
     backup) cmd_tcms_backup "$@" ;;
@@ -931,6 +942,7 @@ cmd_tcms() {
 ./taxtronik tcms status
 ./taxtronik tcms rotate-token     Dienst-Token mit Ueberlappung tauschen (managed)
 ./taxtronik tcms rotate-key       Akteursschluessel mit Ueberlappung tauschen (managed, >= 5 min)
+                                  beide: --aufrufer kanzlei (Standard) oder --aufrufer portal
 ./taxtronik tcms rotate-code-key [--start]   Code-Schluessel: NEU,ALT setzen, tcms-api neu starten
 ./taxtronik tcms rotate-code-key --finish    ALT entfernen, fruehestens 7 Tage nach dem Start
 ./taxtronik tcms rotate-code-key --finish --force --confirm-expiry OFFENE_CODES_LAUFEN_AB

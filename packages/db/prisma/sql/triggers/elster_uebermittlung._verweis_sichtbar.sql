@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF requested_by, tax_registration_id ON public.elster_uebermittlung FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('requested_by', 'staff_user', 'tax_registration_id', 'client_tax_registration');

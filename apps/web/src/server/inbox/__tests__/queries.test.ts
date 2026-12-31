@@ -7,7 +7,12 @@ vi.mock('../access', () => ({
   assertStaffInboxClientTx: vi.fn(async () => undefined),
 }));
 
-import { listPortalInboxThreadsTx, listStaffInboxThreadsTx } from '../queries';
+import { INBOX_STAFF_PAGE_SIZE } from '../constants';
+import {
+  INBOX_OWN_THREADS_LIMIT,
+  listPortalInboxThreadsTx,
+  listStaffInboxThreadsTx,
+} from '../queries';
 import {
   encodeInboxCursor,
   inboxMetadataSearch,
@@ -67,11 +72,14 @@ describe('Staff-Posteingangssuche mit Kandidaten', () => {
         count: vi.fn(async () => 0),
         findMany: vi.fn(async () => sichtbar),
       },
-      portalInboxAttachment: { findMany: vi.fn(async () => []) },
     };
   }
   const whereOf = (mock: ReturnType<typeof makeTx>['portalInboxThread']['count' | 'findMany']) =>
     (mock.mock.calls[0] as unknown as [{ where: Record<string, unknown> }])[0].where;
+
+  const AKTIVE_MANDANTEN = {
+    client: { tenantId: 'tenant-1', allowActive: true, anonymizedAt: null, mandateEndedAt: null },
+  };
 
   beforeEach(() => vi.clearAllMocks());
 
@@ -106,20 +114,115 @@ describe('Staff-Posteingangssuche mit Kandidaten', () => {
     // Genau eine Abfrage unter RLS: keine Zählung über den ganzen Tenant.
     expect(tx.portalInboxThread.count).not.toHaveBeenCalled();
     expect(tx.portalInboxThread.findMany).toHaveBeenCalledTimes(1);
-    expect(whereOf(tx.portalInboxThread.findMany)).toMatchObject({
-      tenantId: 'tenant-1',
+    expect(whereOf(tx.portalInboxThread.findMany)).toEqual({
       id: { in: [thread(1).id, thread(2).id] },
-      topic: 'DOCUMENTS',
-      status: 'OPEN',
-      attention: 'STAFF',
-      assignedStaffId: null,
-      OR: inboxMetadataSearch('Belege 2025', 'staff'),
+      AND: [
+        {
+          tenantId: 'tenant-1',
+          topic: 'DOCUMENTS',
+          status: 'OPEN',
+          attention: 'STAFF',
+          assignedStaffId: null,
+          OR: inboxMetadataSearch('Belege 2025', 'staff'),
+        },
+        AKTIVE_MANDANTEN,
+      ],
     });
     expect(result).toMatchObject({
       total: 2,
       search: { truncated: false, cursor: null, nextCursor: null },
     });
     expect(result.items.map((item) => item.id)).toEqual([thread(2).id, thread(1).id]);
+    // Offene Anlagen nur der angezeigten Vorgänge, gezählt über deren Mandanten.
+    const [, ...anlagen] = tx.$queryRaw.mock.calls[1] as unknown as unknown[];
+    expect(anlagen).toEqual(['tenant-1', ['client-1'], [thread(2).id, thread(1).id]]);
+  });
+
+  it.each([
+    // Seite, geladene Zeilen, gezählt, Zählungen, gezeigte Seite, Gesamtzahl
+    [undefined, 0, 0, 0, 1, 0],
+    [1, INBOX_STAFF_PAGE_SIZE - 1, 0, 0, 1, INBOX_STAFF_PAGE_SIZE - 1],
+    [-3, INBOX_STAFF_PAGE_SIZE - 1, 0, 0, 1, INBOX_STAFF_PAGE_SIZE - 1],
+    [1, INBOX_STAFF_PAGE_SIZE, 120, 1, 1, 120],
+    [2, INBOX_STAFF_PAGE_SIZE, 120, 1, 2, 120],
+    [9, 20, 120, 1, 3, 120],
+  ])(
+    'zählt ohne Suche nur, wenn die erste Seite nicht alles zeigt: Seite %s mit %i Zeilen',
+    async (page, zeilen, gezaehlt, zaehlungen, gezeigt, total) => {
+      const tx = makeTx(
+        [],
+        Array.from({ length: zeilen }, (_, index) => thread(index)),
+      );
+      tx.portalInboxThread.count.mockResolvedValue(gezaehlt);
+
+      const result = await listStaffInboxThreadsTx(tx as never, session, { scope: 'all', page });
+
+      expect(tx.portalInboxThread.count).toHaveBeenCalledTimes(zaehlungen);
+      expect(tx.portalInboxThread.findMany).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          skip: (gezeigt - 1) * INBOX_STAFF_PAGE_SIZE,
+          take: INBOX_STAFF_PAGE_SIZE,
+        }),
+      );
+      expect(result).toMatchObject({
+        page: gezeigt,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / INBOX_STAFF_PAGE_SIZE)),
+      });
+      expect(result.items).toHaveLength(zeilen);
+    },
+  );
+
+  it.each([
+    // Eigene Vorgänge, angefragte Seite, gezeigte Seite, erster Index der Seite
+    [120, undefined, 1, 0],
+    [120, 2, 2, 50],
+    [120, 9, 3, 100],
+    [50, 1, 1, 0],
+    [INBOX_OWN_THREADS_LIMIT, 1, 1, 0],
+  ])(
+    'filtert %i eigene Vorgänge einmal und lädt die Seite %s über deren IDs',
+    async (anzahl, page, gezeigt, ab) => {
+      const alle = Array.from({ length: anzahl }, (_, index) => thread(index));
+      const ids = alle.slice(ab, ab + INBOX_STAFF_PAGE_SIZE).map((row) => row.id);
+      const tx = makeTx([]);
+      tx.portalInboxThread.findMany
+        .mockResolvedValueOnce(alle)
+        .mockResolvedValueOnce(alle.filter((row) => ids.includes(row.id)));
+
+      const result = await listStaffInboxThreadsTx(tx as never, session, { status: 'OPEN', page });
+
+      expect(tx.portalInboxThread.count).not.toHaveBeenCalled();
+      expect(whereOf(tx.portalInboxThread.findMany)).toEqual({
+        AND: [
+          { tenantId: 'tenant-1', status: 'OPEN', assignedStaffId: 'staff-1' },
+          AKTIVE_MANDANTEN,
+        ],
+      });
+      expect(tx.portalInboxThread.findMany).toHaveBeenCalledTimes(2);
+      expect(tx.portalInboxThread.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ where: { tenantId: 'tenant-1', id: { in: ids } } }),
+      );
+      expect(result.items.map((item) => item.id)).toEqual(ids);
+      expect(result).toMatchObject({ page: gezeigt, total: anzahl });
+    },
+  );
+
+  it('zählt sehr viele eigene Vorgänge in der Datenbank', async () => {
+    const tx = makeTx([]);
+    tx.portalInboxThread.findMany
+      .mockResolvedValueOnce(
+        Array.from({ length: INBOX_OWN_THREADS_LIMIT + 1 }, (_, index) => thread(index)),
+      )
+      .mockResolvedValueOnce(
+        Array.from({ length: INBOX_STAFF_PAGE_SIZE }, (_, index) => thread(index)),
+      );
+    tx.portalInboxThread.count.mockResolvedValue(5_000);
+
+    const result = await listStaffInboxThreadsTx(tx as never, session, {});
+
+    expect(result).toMatchObject({ page: 1, total: 5_000, totalPages: 100 });
+    expect(result.items).toHaveLength(INBOX_STAFF_PAGE_SIZE);
   });
 
   it('übergibt ohne Filter NULL und „Meine Arbeit“ als Standardbereich', async () => {
@@ -143,9 +246,9 @@ describe('Staff-Posteingangssuche mit Kandidaten', () => {
       scope: 'all',
     });
 
-    expect(whereOf(tx.portalInboxThread.findMany)).toMatchObject({
+    expect(whereOf(tx.portalInboxThread.findMany)).toEqual({
       id: { in: [thread(1).id] },
-      OR: inboxMetadataSearch('e', 'staff'),
+      AND: [{ tenantId: 'tenant-1', OR: inboxMetadataSearch('e', 'staff') }, AKTIVE_MANDANTEN],
     });
     expect(result.search).toMatchObject({
       truncated: true,
@@ -221,7 +324,7 @@ describe('Staff-Posteingangssuche mit Kandidaten', () => {
     const ohneBegriff = makeTx([]);
     await listStaffInboxThreadsTx(ohneBegriff as never, session, { query: '   ', scope: 'all' });
     expect(ohneBegriff.$queryRaw).not.toHaveBeenCalled();
-    expect(whereOf(ohneBegriff.portalInboxThread.count)).not.toHaveProperty('id');
+    expect(whereOf(ohneBegriff.portalInboxThread.findMany)).not.toHaveProperty('id');
   });
 });
 

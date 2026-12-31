@@ -7,7 +7,8 @@
 // Policy nur die Treffer prüft, dieselben Treffer wie die bisherige Abfrage,
 // den Hinweis bei mehr als 500 Treffern und dass ein Portalnutzer nie
 // Nachrichten anderer Mandanten oder Tenants erhält. Echtes PostgreSQL über die
-// App-Rolle (RLS).
+// App- und Portalrolle (RLS).
+import { imKanzleiprozess, imPortalprozess } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
@@ -136,17 +137,20 @@ dbSuite('P-10: Suche im Mandantenportal-Posteingang', () => {
     (tx: TxClient) =>
       mitZugriffen(tx, 'public.client_contact', () => work(tx));
 
-  /** Führt `work` als Kontakt über die App-Rolle aus. */
+  /** Führt `work` als Kontakt im Portalprozess aus. */
   function alsKontakt<T>(
     contactId: string,
     tenant: string,
     work: (tx: TxClient) => Promise<T>,
+    prozess: typeof imPortalprozess = imPortalprozess,
   ): Promise<T> {
-    return withTenantContext(
-      { tenantId: tenant, actorId: contactId, actorType: 'CLIENT_CONTACT' },
-      work,
-      // Großzügig, damit der alte Pfad an der Zählung statt am Abbruch scheitert.
-      { timeout: 300_000, maxWait: 10_000 },
+    return prozess(() =>
+      withTenantContext(
+        { tenantId: tenant, actorId: contactId, actorType: 'CLIENT_CONTACT' },
+        work,
+        // Großzügig, damit der alte Pfad an der Zählung statt am Abbruch scheitert.
+        { timeout: 300_000, maxWait: 10_000 },
+      ),
     );
   }
 
@@ -184,6 +188,8 @@ dbSuite('P-10: Suche im Mandantenportal-Posteingang', () => {
           SELECT count(*)::int AS n FROM public.portal_inbox_thread
            WHERE app.portal_inbox_contact_access(tenant_id, client_id)`,
       ),
+      // Die Funktion je Zeile ruft kein Portalweg mehr auf; sie bleibt dem Portal zu.
+      imKanzleiprozess,
     );
     expect(jeZeile.result[0].n).toBe(LARGE);
     expect(jeZeile.zugriffe).toBeGreaterThanOrEqual(LARGE);

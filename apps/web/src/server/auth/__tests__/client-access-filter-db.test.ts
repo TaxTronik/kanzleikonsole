@@ -1,10 +1,11 @@
 // Fachkatalog: ACCESS-CLIENT-MODE-001, ACCESS-TENANT-RLS-001, WORKFLOW-DEPENDENCY-001
-// Gleichwertigkeit der Relationsfilter (accessibleClientsWhereFor +
-// client-access-filter.ts) mit der früheren NOT-IN-Liste gesperrter Mandanten
+// Gleichwertigkeit der Mandantenfilter (accessibleClientsWhereFor +
+// client-access-filter.ts) mit der früheren Liste aller gesperrten Mandanten
 // (inaccessibleClientIdsFor, entfernt mit Review-Finding P-09): dieselben
 // Zeilen bleiben sichtbar, für OPEN und RESTRICTED, vertrauliche und
 // zugeordnete Mandanten, Pflicht- und nullable Mandantenbezug. Echtes
 // PostgreSQL über die App-Rolle (RLS); nur die Request-Authentisierung fehlt.
+// Dass der Filter auch ohne die Policies sperrt, zeigen Abfragen über den Owner.
 // P-02: die Abhängigkeitsübersicht der Mandatsorganisation filtert sichtbare
 // Mandanten ebenso als Relationsfilter statt über die ersten 1.000 IDs.
 import { randomUUID } from 'node:crypto';
@@ -22,7 +23,11 @@ vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn() } }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: vi.fn() } }));
 
 import { accessibleClientsWhereFor, isStaffAdmin } from '@/server/auth/rbac';
-import { clientAccessFilter, optionalClientAccessFilter } from '@/server/auth/client-access-filter';
+import {
+  clientAccessFilter,
+  optionalClientAccessFilter,
+  withClientAccess,
+} from '@/server/auth/client-access-filter';
 import { decideClientAccess, readAccessPolicyTx } from '@/server/settings/access-policy';
 import { loadDependenciesTx } from '@/server/mandate-expansion/service';
 
@@ -46,7 +51,7 @@ const CLIENTS: ReadonlyArray<{
 ];
 const INTERNAL_NOTE = 'note:internal';
 
-dbSuite('P-09 Relationsfilter = frühere NOT-IN-Liste', () => {
+dbSuite('P-09 Mandantenfilter = frühere NOT-IN-Liste', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
   });
@@ -239,18 +244,62 @@ dbSuite('P-09 Relationsfilter = frühere NOT-IN-Liste', () => {
       denied.length ? { OR: [{ clientId: null }, { clientId: { notIn: denied } }] } : {},
       { tenantId },
     );
-    const relation = await asStaff(staffId, async (tx) => {
+    const [relation, direkt] = await asStaff(staffId, async (tx) => {
       const access = await accessibleClientsWhereFor(tx, s);
-      return visible(tx, access, clientAccessFilter(access), optionalClientAccessFilter(access));
+      const optional = optionalClientAccessFilter(access);
+      return [
+        await visible(tx, access, clientAccessFilter(access), optional),
+        await visible(tx, access, withClientAccess({}, access), optional),
+      ];
     });
 
     expect(relation).toEqual(legacy);
+    expect(direkt).toEqual(legacy);
     expect(relation).toEqual(expectedFor(mode, role === 'ADMIN'));
     // Plausibilität der Fixture: RESTRICTED sperrt mehr als OPEN, Admins nichts.
     expect(denied.length).toBe(
       role === 'ADMIN' ? 0 : CLIENTS.length - expectedFor(mode, false).clients.length,
     );
     expect(relation.phoneNotes).not.toContain('note:foreign');
+  });
+
+  // Der Filter ist die zweite Schicht neben RLS. Ermittelt wird er einmal wie im Betrieb
+  // (RLS verbirgt gesperrte Mandanten, die Liste kommt aus app.client_scope_list) und
+  // einmal, als hielte die Datenbank die Person für die Leitung (allein die Regel der
+  // Anwendung sperrt). Beide Male muss er ohne die Policies dieselben Zeilen sperren.
+  it.each([
+    ['OPEN', 'wie im Betrieb'],
+    ['OPEN', 'Datenbank sperrt nichts'],
+    ['RESTRICTED', 'wie im Betrieb'],
+    ['RESTRICTED', 'Datenbank sperrt nichts'],
+  ] as const)('%s, %s: der Filter sperrt auch ohne RLS', async (mode, umfang) => {
+    await owner.tenantSetting.upsert({
+      where: { tenantId_key: { tenantId, key: 'access' } },
+      create: { tenantId, key: 'access', value: { clientAccessMode: mode } },
+      update: { value: { clientAccessMode: mode } },
+    });
+    const access = await asStaff(umfang === 'wie im Betrieb' ? employeeId : adminId, (tx) =>
+      accessibleClientsWhereFor(tx, session(employeeId, 'EMPLOYEE')),
+    );
+    expect(access).toEqual({
+      id: mode === 'OPEN' ? { notIn: expect.any(Array) } : { in: expect.any(Array) },
+    });
+    const zuordnung = {
+      responsibilities: { some: { staffId: employeeId, role: { in: [...QUALIFYING] } } },
+    };
+    // Dieselbe Regel, wie sie ab CLIENT_ACCESS_LIST_LIMIT an die Datenbank geht.
+    const relation = mode === 'OPEN' ? { OR: [{ vertraulich: false }, zuordnung] } : zuordnung;
+    for (const regel of [access, relation]) {
+      await expect(
+        visible(
+          owner as unknown as TxClient,
+          regel,
+          withClientAccess({}, regel),
+          optionalClientAccessFilter(regel),
+          { tenantId },
+        ),
+      ).resolves.toEqual(expectedFor(mode, false));
+    }
   });
 
   it('kombiniert Seitenfilter und Regel im selben client-Schlüssel (kein Überschreiben)', async () => {

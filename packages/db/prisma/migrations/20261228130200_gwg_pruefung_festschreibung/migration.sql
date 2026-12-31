@@ -4,8 +4,10 @@
 -- Freigabevermerk, Gültigkeit, Notizen und Status blieben änderbar. Jetzt bleibt nur
 -- der Wechsel auf EXPIRED. Die Vernichtung hob den Vergleich bisher ganz auf; sie darf
 -- jetzt nur noch genau die Angaben leeren, die sie leeren soll.
-BEGIN;
 
+-- Die Prüfung steht vor BEGIN: Scheitert sie in einer offenen Transaktion, zeigt `prisma
+-- migrate deploy` nur „current transaction is aborted“ statt dieser Meldung.
+--
 -- Offene Prüfungen mit Freigabevermerk wären danach weder zu bearbeiten noch zu
 -- beenden: 00_gwg_check_identity_verification_guard lehnt ihren Wechsel auf EXPIRED ab.
 -- Die Anwendung setzt eine freigegebene Prüfung nie auf offen zurück. Abgelehnte
@@ -17,11 +19,13 @@ BEGIN
     FROM public.gwg_check
    WHERE status IN ('DRAFT', 'IN_REVIEW') AND verified_at IS NOT NULL AND destroyed_at IS NULL;
   IF anzahl > 0 THEN
-    RAISE EXCEPTION '% offene GwG-Prüfungen tragen einen Freigabevermerk.', anzahl
-      USING HINT = 'Vor der Migration klären; danach sind sie unveränderlich.';
+    RAISE EXCEPTION 'Offene GwG-Prüfungen tragen einen Freigabevermerk: gwg_check.verified_at=%.', anzahl
+      USING HINT = 'Nach fachlicher Klärung den Vermerk entfernen (UPDATE public.gwg_check SET verified_at = NULL, verified_by = NULL WHERE id = ...) und die Prüfung in der Anwendung freigeben.';
   END IF;
 END
 $$;
+
+BEGIN;
 
 CREATE OR REPLACE FUNCTION app.protect_verified_gwg_legal_snapshot()
  RETURNS trigger

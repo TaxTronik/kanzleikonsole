@@ -12,7 +12,6 @@ const h = vi.hoisted(() => ({
   isStaffAdmin: vi.fn(),
   withTenantContext: vi.fn(),
   evidenceRecord: vi.fn(),
-  revokeAllSessions: vi.fn(),
   anonymizeContactInTx: vi.fn(),
   redirect: vi.fn((url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);
@@ -25,7 +24,6 @@ vi.mock('next/navigation', () => ({ redirect: h.redirect }));
 vi.mock('next/cache', () => ({ revalidatePath: h.revalidatePath }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: h.withTenantContext }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: h.evidenceRecord } }));
-vi.mock('@/server/auth/revocation', () => ({ revokeAllSessions: h.revokeAllSessions }));
 vi.mock('@/server/dsgvo/anonymize-contact', () => ({
   anonymizeContactInTx: h.anonymizeContactInTx,
 }));
@@ -271,7 +269,6 @@ describe('DSGVO-Actions — Rückkanal statt Wurf', () => {
       fieldErrors: { contactId: ['Ungültige Auswahl.'] },
     });
     expect(h.withTenantContext).not.toHaveBeenCalled();
-    expect(h.revokeAllSessions).not.toHaveBeenCalled();
   });
 
   it('meldet einen unbekannten Kontakt beim Anonymisieren ohne Seiteneffekte', async () => {
@@ -282,7 +279,6 @@ describe('DSGVO-Actions — Rückkanal statt Wurf', () => {
       ok: false,
       error: 'Ansprechpartner nicht gefunden.',
     });
-    expect(h.revokeAllSessions).not.toHaveBeenCalled();
     expect(h.anonymizeContactInTx).not.toHaveBeenCalled();
   });
 });

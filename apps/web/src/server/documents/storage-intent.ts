@@ -6,9 +6,10 @@
 // Die Logik (Tenant-Praefix, Journal vor dem PUT, Fehlervermerk, Abschluss,
 // Freigabe mit gebundener Objektversion, Kompensation als Rueckfallebene)
 // liegt gemeinsam fuer Web und Worker in @taxtronik/db/storage-intent. Hier
-// wird sie an die Owner-Verbindung, den Web-Logger, den bedingten PUT aus
-// @taxtronik/storage und die Web-Kompensation gebunden – erst beim Aufruf,
-// damit Tests diese Module wie bisher einzeln ersetzen koennen.
+// wird sie an den Systemkontext der Kanzlei, den Web-Logger, den bedingten PUT
+// aus @taxtronik/storage und die Web-Kompensation gebunden – erst beim Aufruf,
+// damit Tests diese Module wie bisher einzeln ersetzen koennen. Uploads aus dem
+// Portal gehen nicht ueber das Journal (server/documents/portal-upload.ts).
 // =============================================================================
 
 import {
@@ -23,7 +24,7 @@ import {
   type StorageIntentJournal,
   type StorageIntentRelease,
 } from '@taxtronik/db/storage-intent';
-import { prismaOwner } from '@/server/db/prisma-owner';
+import { withSystemContext } from '@taxtronik/db/tenant-context';
 import { log } from '@/server/logger';
 import { compensateStorageCommit } from '@/server/documents/storage-compensation';
 
@@ -33,7 +34,7 @@ export type { StorageIntentRelease };
 
 function sharedJournal(): StorageIntentJournal<PreparedBytesCommit, CommitDocumentResult> {
   return createStorageIntentJournal<PreparedBytesCommit, CommitDocumentResult>({
-    owner: prismaOwner,
+    transaction: withSystemContext,
     log,
     put: (input) => commitPreparedBytes(input),
     compensate: (input) => compensateStorageCommit(input),
@@ -41,7 +42,7 @@ function sharedJournal(): StorageIntentJournal<PreparedBytesCommit, CommitDocume
 }
 
 /**
- * Journal der Web-App (Owner-Verbindung, Web-Logger, bedingter PUT,
+ * Journal der Web-App (Systemkontext der Kanzlei, Web-Logger, bedingter PUT,
  * Web-Kompensation); jede Methode bindet ihre Abhaengigkeiten beim Aufruf.
  */
 export const storageIntentJournal: StorageIntentJournal<PreparedBytesCommit, CommitDocumentResult> =
@@ -53,7 +54,7 @@ export const storageIntentJournal: StorageIntentJournal<PreparedBytesCommit, Com
   };
 
 /**
- * Journalisiert die vorbereiteten Absichten atomar (eine Owner-Transaktion),
+ * Journalisiert die vorbereiteten Absichten atomar (eine Transaktion),
  * z. B. PDF und XML eines Rechnungsarchivs gemeinsam. Scheitert das Journal,
  * darf der Aufrufer nichts in den Object Store schreiben.
  */

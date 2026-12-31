@@ -20,8 +20,8 @@ import 'server-only';
 //      etwas angenommen hat. Der gespeicherte Teil ist sonst nicht zu sehen und
 //      das nächste Absenden trüge ein altes Merkmal.
 //
-// Eine Aktion antwortet erst am Ende. Damit ihre Meldung vor dem Zeitlimit von nginx
-// (60 s) ankommt, teilen sich alle langen Aufrufe einer Aktion AKTION_WARTEZEIT_MS;
+// Eine Aktion antwortet erst am Ende. Damit ihre Meldung auch vor dem Standard-
+// Zeitlimit von nginx (60 s) ankommt, teilen sich alle langen Aufrufe einer Aktion AKTION_WARTEZEIT_MS;
 // sonst sähe die Person „fehlgeschlagen, bitte erneut versuchen“, obwohl der Ausgang
 // offen ist (FP-A4-02).
 //

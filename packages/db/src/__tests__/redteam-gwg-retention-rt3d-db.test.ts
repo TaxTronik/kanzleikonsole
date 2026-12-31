@@ -1,5 +1,5 @@
 // =============================================================================
-// Angriffsdurchlauf RT3D (kk-tcms-s11 Punkt 1): Aufbewahrung gebundener
+// Angriffsdurchlauf RT3D: Aufbewahrung gebundener
 // GwG-Belege gegen echtes PostgreSQL (Owner + App-Rolle, RLS, Trigger).
 //
 // Gegenstand: app.tcms_gwg_evidence_tax_retention_until,
@@ -11,7 +11,7 @@
 // auf den ein Verweis des Tax-CMS zeigt oder zeigte, gilt zugleich als
 // steuerliche Unterlage und wird erst nach Ablauf BEIDER Fristen vernichtet –
 // „auch nach der Freigabe der Verknüpfung“. Der Object-Lock im GwG-Bucket bleibt
-// kurz (5 Jahre + 1 Tag, s11 offener Punkt 2); die steuerliche Frist hält allein
+// kurz (5 Jahre + 1 Tag); die steuerliche Frist hält allein
 // die Datenbank (retention_until und der Claim).
 //
 // Schutzziele in diesem File (alle grün):
@@ -20,7 +20,7 @@
 //   - raise hebt retention_until auf die Steuerfrist und senkt nie.
 //   - Ein gebundener (auch freigegebener) Beleg wird vor der Steuerfrist nicht
 //     vernichtet.
-//   - BEFUND RT3D-K-01 (behoben in kk-tcms-fix5): Für einen gebundenen, noch
+//   - BEFUND RT3D-K-01 (behoben): Für einen gebundenen, noch
 //     nicht vorgemerkten GwG-Beleg waren created_at und retention_until unter
 //     der App-Rolle frei änderbar; damit ließ sich der Vernichtungs-Claim vor
 //     Ablauf der Steuerfrist passieren. Heute weist die Datenbank das
@@ -86,7 +86,7 @@ async function gebundenerBeleg(opts: {
               ${opts.createdAt}::timestamp, ${opts.retentionUntil}::timestamp, now())`;
     await tx.$executeRaw`
       INSERT INTO document_version(id,document_id,version_no,storage_bucket,storage_key,sha256,size_bytes,immutable,scan_status,created_by_id,created_at)
-      VALUES (${versionId}::uuid,${docId}::uuid,1,'gwg',${`gwg/${docId}`},decode(repeat('ab',32),'hex'),10,false,'CLEAN',${staffId}::uuid,now())`;
+      VALUES (${versionId}::uuid,${docId}::uuid,1,'gwg',${`tenants/${tenantId}/gwg/${docId}`},decode(repeat('ab',32),'hex'),10,false,'CLEAN',${staffId}::uuid,now())`;
     // Trigger aus (nur für die GwG-Bindung, wie ein Altbestand vor dem Guard).
     await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = 'replica'`);
     await tx.$executeRaw`
@@ -216,7 +216,7 @@ d('RT3D: Aufbewahrung gebundener GwG-Belege', () => {
   });
 
   // --------------------------------------------------------------------------
-  // BEFUND RT3D-K-01 (behoben in kk-tcms-fix5, Migration 20261021171000): Die
+  // BEFUND RT3D-K-01 (behoben in Migration 20261021171000): Die
   // Steuerfrist hing an den unter der App-Rolle frei änderbaren Spalten
   // created_at/retention_until. Solange der Beleg nicht vorgemerkt war (erst
   // dann fror der Guard beide Spalten ein), konnte der Aufrufer sie vor dem

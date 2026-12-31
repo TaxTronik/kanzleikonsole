@@ -15,7 +15,6 @@ import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import { portalBaseUrl } from '@taxtronik/config';
 import { ActionError } from '@/server/actions/action-error';
 import { assertClientAccessTx } from '@/server/auth/rbac';
-import { revokeAllSessions } from '@/server/auth/revocation';
 import { evidenceService } from '@/server/container';
 import { organizeGwgDocumentsTx } from './document-folders';
 import { cancelOpenGwgInvitesTx } from './open-invites';
@@ -355,6 +354,9 @@ export async function verifyCheckTx(
     },
   });
   if (!check) throw new ActionError('GwG-Check nicht gefunden.');
+  if (check.client.anonymizedAt) {
+    throw new ActionError('Der Mandant ist anonymisiert und kann nicht freigegeben werden.');
+  }
   await assertLatestCheckForDecision(tx, input);
   const currentReviewSnapshotHash = assertVerifiableSnapshot(check, input);
   if (check.riskLevel === null) throw new ActionError('Risikobewertung fehlt.');
@@ -376,8 +378,7 @@ export async function verifyCheckTx(
   });
   // CLIENT-MANDATE-LIFECYCLE-001: Nach dem Mandatsende ist das Portal gesperrt,
   // eine Begrüßung mit Portal-Link wäre falsch.
-  const sendActivationWelcome =
-    previousVerificationCount === 0 && !check.client.mandateEndedAt && !check.client.anonymizedAt;
+  const sendActivationWelcome = previousVerificationCount === 0 && !check.client.mandateEndedAt;
 
   await organizeGwgDocumentsTx(tx, {
     tenantId,
@@ -462,8 +463,8 @@ export interface GwgRejectionInput extends GwgCheckDecisionInput {
 }
 
 /**
- * Ablehnung durch den zugeordneten Berufsträger: beendet die Portal-Sitzungen
- * aller aktiven Kontakte und deaktiviert den Mandanten fail-closed.
+ * Ablehnung durch den zugeordneten Berufsträger: deaktiviert den Mandanten. Damit enden die
+ * Portalsitzungen seiner Kontakte (app.end_portal_sessions).
  */
 export async function rejectCheckTx(
   tx: TxClient,
@@ -489,17 +490,6 @@ export async function rejectCheckTx(
   });
   if (claim.count === 0) {
     throw new ActionError('GwG-Check ist nicht mehr zur Entscheidung eingereicht.', 'CONFLICT');
-  }
-  // Erst nach dem Claim: Der Widerruf liegt in Redis und wird von einer
-  // abgewiesenen Entscheidung nicht zurückgerollt.
-  const contactIds = (
-    await tx.clientContact.findMany({
-      where: { clientId, active: true },
-      select: { id: true },
-    })
-  ).map((c) => c.id);
-  for (const contactId of contactIds) {
-    await revokeAllSessions('portal', contactId);
   }
   await resolveGwgCheckNotificationsTx(tx, {
     tenantId,

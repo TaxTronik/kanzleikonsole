@@ -1,0 +1,13 @@
+id: FK-EXC-20261231-902
+date: '2026-12-31'
+paths:
+  - apps/web/src/server/tcms/portal/anlagen.ts
+rule_ids:
+  - TCMS-NACHWEIS-001
+reason: >-
+  Ein Dateifeld ohne Auswahl gilt im Portal wieder als leer, auch unter dem Namen, den Next.js
+  ihm gibt. Welche Dateien angenommen, geprüft und abgelegt werden, ist gleich geblieben. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/server/tcms/__tests__/portal-anlagen.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

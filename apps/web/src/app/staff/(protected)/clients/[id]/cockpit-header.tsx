@@ -39,8 +39,7 @@ export function canOpenSubsumtion(
 }
 
 export function ClientCockpitHeader({ header }: { header: ClientCockpitHeaderData }) {
-  const { client, requestTemplates, requestFormTemplates, templatesLimited, formTemplatesLimited } =
-    header;
+  const { client } = header;
   return (
     <div className="mb-6 grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-4 xl:grid-cols-[auto_minmax(0,1fr)_auto]">
       <Link
@@ -77,10 +76,6 @@ export function ClientCockpitHeader({ header }: { header: ClientCockpitHeaderDat
             addisonNo: client.addisonNo,
             allowActive: client.allowActive,
           }}
-          templates={requestTemplates}
-          formTemplates={requestFormTemplates}
-          templatesLimited={templatesLimited}
-          formTemplatesLimited={formTemplatesLimited}
           buttonClassName="btn-primary text-xs py-1.5"
         />
         <Link href={`/staff/clients/${client.id}/edit`} className="btn-secondary text-xs py-1.5">
@@ -131,15 +126,23 @@ function ClientResponsibilities({ responsibilities }: { responsibilities: Respon
   );
 }
 
-export function ClientOnboardingBanner({ client }: { client: ClientCockpitClient }) {
+export function ClientOnboardingBanner({
+  client,
+  counts,
+}: {
+  client: ClientCockpitClient;
+  /** null: Onboarding abgeschlossen. */
+  counts: ClientCockpitHeaderData['onboardingCounts'];
+}) {
+  if (!counts) return null;
   const onboardingInput = {
     allowActive: client.allowActive,
     onboardingCompletedAt: client.onboardingCompletedAt,
     contactsActive: client.contacts.length,
-    gwgChecks: client._count.gwgChecks,
-    gwgInvites: client._count.gwgInvites,
+    // Gefragt ist nur, ob es eine Prüfung gibt; geladen ist die neueste.
+    gwgChecks: client.gwgChecks.length,
     poas: client._count.poas,
-    requests: client._count.requests,
+    ...counts,
   };
   const ob = computeOnboardingStatus(onboardingInput);
   if (ob === 'COMPLETE') return null;

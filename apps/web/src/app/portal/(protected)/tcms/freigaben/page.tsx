@@ -19,7 +19,7 @@ import { ErledigtZeile, erledigtText, FreigabeKarte } from '@/components/tcms/po
 import { bausteinPersonIds } from '@/components/tcms/programm/beschreibung';
 import { TcmsZustand } from '@/components/tcms/zustand';
 import { personIdsAus } from '@/server/tcms/namen';
-import { tcmsLesen, tcmsNamenLesen, tcmsPortalSeite } from '@/server/tcms/seite';
+import { tcmsLesen, tcmsNamenLesen, tcmsPortalSeite } from '@/server/tcms/portal-seite';
 import { readPortalInstanzName } from '@/server/settings/portal-instanz-name';
 import { portalPage } from '@/components/portal-page';
 import {

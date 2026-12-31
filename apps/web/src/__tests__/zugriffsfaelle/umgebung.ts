@@ -32,7 +32,7 @@ vi.mock('@/server/auth/staff', () => ({
   staffAuth: async () => welt.sitzung,
   fibuAuditorAuth: async () => welt.pruefersitzung,
 }));
-vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
+vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => welt.portalsitzung }));
 vi.mock('@/server/logger', () => {
   const merke = (...angaben: unknown[]) => {
     welt.fehler.push(inspect(angaben, { depth: 4 }));
@@ -52,8 +52,8 @@ vi.mock('next/headers', () => ({
 vi.mock('@/server/redis', () => ({ getRedis: () => null, REDIS_OPTIONS: {} }));
 vi.mock('@/server/auth/revocation', async (original) => ({
   ...(await original<object>()),
-  revokeAllSessions: async (bereich: string) => {
-    welt.wirkungen.push({ art: 'sitzungswiderruf', ziel: bereich });
+  revokeAllSessions: async (person: string) => {
+    welt.wirkungen.push({ art: 'sitzungswiderruf', ziel: person });
   },
 }));
 vi.mock('@/server/rate-limit', async (original) => {

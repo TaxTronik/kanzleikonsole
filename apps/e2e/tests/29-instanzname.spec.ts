@@ -3,6 +3,7 @@
 // Namen der Instanz (tenant.name) statt mit dem Gattungswort „Kanzlei“. Der
 // erwartete Name kommt aus der Datenbank der Fixture, nicht aus dem Test.
 import { expect, test, type APIRequestContext } from '@playwright/test';
+import { portalUrl } from './helpers/adressen';
 import { loginAsAdmin } from './helpers/auth';
 import { gotoReady } from './helpers/page-ready';
 import { loginAsMandant, PORTAL_EMAIL } from './helpers/portal-auth';
@@ -96,13 +97,13 @@ test.describe('Name der Instanz statt „Kanzlei“ (E21)', () => {
     await expect(main).not.toContainText(GATTUNGSWORT);
 
     // Anforderungen und Mandantenpost.
-    await gotoReady(page, '/portal/requests');
+    await gotoReady(page, portalUrl('/portal/requests'));
     await expect(
       main.getByText(`Anfragen von ${name}, die Sie beantworten oder zu denen Sie Belege`),
     ).toBeVisible();
     await expect(main).not.toContainText(GATTUNGSWORT);
 
-    await gotoReady(page, '/portal/inbox/new');
+    await gotoReady(page, portalUrl('/portal/inbox/new'));
     await expect(main.getByRole('heading', { name: `Nachricht an ${name}` })).toBeVisible();
   });
 

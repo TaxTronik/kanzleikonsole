@@ -14,7 +14,6 @@
 import {
   DienstClient,
   type DienstClientOptionen,
-  type DienstEingabe,
   type DienstErgebnis,
   type DienstProfil,
 } from '@taxtronik/http-utils/dienst-client';
@@ -52,8 +51,6 @@ export type TcmsErgebnis<T> = DienstErgebnis<T>;
 
 /** Kanzleipersonen und Mandantenkontakte, kein Systemakteur. */
 export const PERSONEN_AKTEURE: readonly AkteurArt[] = Object.freeze(['KANZLEI', 'MANDANT']);
-
-export type TcmsEingabe<E extends Endpunkt = Endpunkt> = DienstEingabe<E, TcmsAkteurAngaben>;
 
 export const TCMS_PROFIL: DienstProfil<Endpunkt, TcmsAkteurAngaben> = {
   client: 'TcmsClient',

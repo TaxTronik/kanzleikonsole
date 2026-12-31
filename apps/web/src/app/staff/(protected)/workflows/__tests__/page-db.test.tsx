@@ -11,7 +11,7 @@ import type { WorkflowDbFixture } from '@/server/workflows/__tests__/workflow-db
 const m = vi.hoisted(() => ({ session: null as unknown }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => m.session }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: async () => m.session }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn() }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: vi.fn() }));
 vi.mock('@/components/ui/client-combobox', () => ({ ClientCombobox: () => null }));
 
 import ActiveWorkflowsPage from '../page';

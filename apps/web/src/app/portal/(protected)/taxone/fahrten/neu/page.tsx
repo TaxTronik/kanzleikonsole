@@ -2,7 +2,7 @@
 import type { Metadata } from 'next';
 import { TripFormView } from '@taxone/ui';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite } from '@/server/fibu/seite';
+import { fibuPortalSeite } from '@/server/fibu/portal-seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { deleteTrip, savePlace, saveTrip } from '../../_aktionen/fahrten';
 import { einzeln, type Suchparameter } from '../../_components/seite';

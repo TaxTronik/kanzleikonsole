@@ -95,7 +95,7 @@ export function ConsentOptionsEditor({
   }
 
   return (
-    <form {...formProps} className="card p-6 space-y-5 mt-8" autoComplete="off">
+    <form {...formProps} className="card p-6 space-y-5 mt-8">
       <input type="hidden" name="catalogJson" value={JSON.stringify({ version: 2, options })} />
       <FormRevision revision={revision} result={state} ownState />
 

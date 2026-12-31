@@ -1,0 +1,13 @@
+id: FK-EXC-20261231-903
+date: '2026-12-31'
+paths:
+  - apps/web/src/server/tcms/portal/anlagen.ts
+rule_ids:
+  - TCMS-NACHWEIS-001
+reason: >-
+  Berichtigt FK-EXC-20261231-902: Ein Dateifeld ohne Auswahl kommt an der Server-Action als leere
+  Datei namens `undefined` an, nicht als `blob`. Welche Dateien angenommen, geprüft und abgelegt
+  werden, ist gleich geblieben. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/tcms/__tests__/portal-anlagen.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

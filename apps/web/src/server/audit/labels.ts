@@ -16,6 +16,8 @@ export const ACTION_LABELS: Record<string, string> = {
   'payroll.invite_issued': 'Arbeitnehmerlink ausgestellt',
   'payroll.reviewed': 'Personalvorgang geprüft',
   'payroll.upload_discarded': 'Begonnenen Lohnupload verworfen',
+  'payroll.upload.complete': 'Lohnunterlage geprüft',
+  'payroll.upload.rejected': 'Lohnunterlage von der Prüfung abgewiesen',
   'client_assistance.saved': 'Assistentenvorgang gespeichert',
   'client_assistance.submitted': 'Assistentenvorgang eingereicht',
   'client_assistance.reviewed': 'Assistentenvorgang geprüft',
@@ -67,6 +69,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'client.anonymize': 'Mandant anonymisiert (DSGVO Art. 17)',
   'client.anonymize.followup': 'Reste eines anonymisierten Mandats entfernt (DSGVO Art. 17)',
   'client.belege.export': 'DATEV-Belege exportiert',
+  'client.belege.export.aborted': 'DATEV-Belegexport abgebrochen',
   'subsumtion.report.export': 'Subsumtions-Report exportiert',
   'client.onboarding.complete': 'Onboarding abgeschlossen',
   'tenant.setup.dismiss': 'Einführung übersprungen',
@@ -76,6 +79,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'document.upload': 'Dokument hochgeladen',
   'document.upload.pending': 'Dokument-Upload vorgemerkt',
   'document.upload.complete': 'Dokument-Upload abgeschlossen',
+  'document.upload.rejected': 'Dokument-Upload von der Prüfung abgewiesen',
   'document.download': 'Dokument heruntergeladen',
   'document.download.bulk': 'Dokumente gesammelt als ZIP heruntergeladen',
   'document.preview': 'Dokument angesehen',
@@ -112,6 +116,8 @@ export const ACTION_LABELS: Record<string, string> = {
   // Mandantenpost
   'portal_inbox.upload_batch_created': 'Uploadentwurf für Mandantenpost angelegt',
   'portal_inbox.upload_batch_discarded': 'Uploadentwurf für Mandantenpost verworfen',
+  'portal_inbox.upload.complete': 'Mandantenpost-Anlage geprüft',
+  'portal_inbox.upload.rejected': 'Mandantenpost-Anlage von der Prüfung abgewiesen',
   'portal_inbox.thread_created': 'Mandantenpost-Verlauf eröffnet',
   'portal_inbox.message_created': 'Mandantennachricht eingegangen',
   'portal_inbox.submission_bound': 'Mandantenpost-Abgabe technisch gebunden',
@@ -518,7 +524,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'risk.embedding.refresh.cancel.requested':
     'Abbruch der Signal-Embedding-Aktualisierung angefordert',
   'risk.embedding.schedule.updated': 'Signal-Embedding-Zeitplan geändert',
-  // Tax-CMS: ungeklärte Anlage einer Portal-Meldung ohne Ereignis freigegeben (kk-tcms-s11)
+  // Tax-CMS: ungeklärte Anlage einer Portal-Meldung ohne Ereignis freigegeben
   'tcms.anlage.freigegeben': 'Ungeklärte Tax-CMS-Anlage freigegeben',
   // fibu-Anbindung (F5, FIBU-NACHWEIS-001, FIBU-ELSTER-USTVA-001)
   'fibu.abholung.ablegen': 'Datei aus fibu abgelegt',

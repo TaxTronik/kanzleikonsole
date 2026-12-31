@@ -87,7 +87,8 @@ dbSuite('Formular zuweisen gegen PostgreSQL', () => {
   beforeAll(async () => {
     const { createVerifiedLegalEntityGwgFixture } =
       await import('@taxtronik/db/testing/gwg-fixture');
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     const suffix = randomUUID();
     tenantId = (
       await owner.tenant.create({

@@ -1,5 +1,5 @@
 // =============================================================================
-// Red Team kk-tcms-redteam3b (TCMS Stufe 3): ausgeführte Angriffe eines
+// Ausgeführte Angriffe eines
 // BÖSARTIGEN Dienstes auf die Web-Seite der kanzleikonsole. Ein lokaler
 // HTTP-Server steht auf TCMS_URL und liefert schemanahe, aber feindliche
 // Antworten; geprüft werden die echten Route-Handler der Dokumentabrufe
@@ -7,7 +7,7 @@
 // offener Nachweis-Verknüpfungen und die Anzeige von Dateinamen des Dienstes.
 //
 // Echt: Routen, Seiten-Helfer, Akteursabbildung, Dokumentauslieferung samt
-// Abrufnachweis, PostgreSQL (App-Rolle, RLS), signierter Transport des
+// Abrufnachweis, PostgreSQL (App- und Portalrolle, RLS), signierter Transport des
 // Clients. Ersetzt: Request-Authentisierung, next/cache, next/navigation, das
 // Log und nur das Lesen der Bytes aus dem Object Store
 // (`streamVerifiedObject`, protokolliert) – Header und Typ baut die echte
@@ -17,6 +17,7 @@
 //     src/server/tcms/__tests__/redteam-boeser-dienst-db.test.tsx
 // Fachkatalog: TCMS-NACHWEIS-001, TCMS-DIENST-001
 // =============================================================================
+import { portalmodul } from '@taxtronik/db/testing/zwei-prozesse';
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -30,6 +31,9 @@ const m = vi.hoisted(() => ({
   gelesen: [] as string[],
 }));
 
+vi.mock('@/app/api/portal/tcms/aufgaben/[id]/anlagen/[nachweisId]/route', (laden) =>
+  portalmodul(laden),
+);
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -112,7 +116,6 @@ dbSuite('Red Team: bösartiger Dienst gegen Abrufe, Abgleich und Anzeige', () =>
         contactId: jana,
         clientId: mandantA,
         sessionIssuedAt: 0,
-        sessionOriginContactId: jana,
       },
       expires: inEinerStunde(),
     };
@@ -196,7 +199,7 @@ dbSuite('Red Team: bösartiger Dienst gegen Abrufe, Abgleich und Anzeige', () =>
     });
 
   beforeAll(async () => {
-    ({ prismaOwner: owner } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     server = createServer((req, res) => {
       anfragen.push(`${req.method} ${req.url}`);
       req.resume();
@@ -493,6 +496,7 @@ dbSuite('Red Team: bösartiger Dienst gegen Abrufe, Abgleich und Anzeige', () =>
         ausgeblendet={0}
         namen={{ name: () => 'Anna Muster' }}
         abrufHref={(id) => `/api/x/${id}`}
+        abgleich={new Map()}
         aenderbarBis="Einreichen"
         entfernen={() => null}
         fuss={null}

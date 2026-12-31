@@ -31,31 +31,23 @@ import {
   type Owner,
 } from '../../__tests__/app-role-db';
 
-const redis = vi.hoisted(() => ({ revoked: [] as string[] }));
-
 vi.mock('bullmq', () => import('./mocks/bullmq'));
-vi.mock('../../queues', () => ({
-  connection: {
-    eval: async (_script: string, _keys: number, key: string) => {
-      redis.revoked.push(key);
-      return 'OK';
-    },
-  },
-}));
+vi.mock('../../queues', () => ({ connection: {} }));
 vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
-vi.mock('@taxtronik/db', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@taxtronik/db')>();
+vi.mock('@taxtronik/db/owner-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@taxtronik/db/owner-client')>();
   const { guardOwnerClient } = await import('../../__tests__/app-role-db');
   return {
     ...actual,
-    prismaOwner: guardOwnerClient(actual.prismaOwner, ['client.findMany', 'document.count']),
+    prismaOwner: guardOwnerClient(actual.prismaOwner, ['document.count']),
   };
 });
 
 import { prisma, withSystemContext } from '@taxtronik/db';
 import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
+import { probesitzungenAnlegen } from '@taxtronik/db/testing/portalanmeldung';
 import { processors } from './mocks/bullmq';
 import '../gwg-expiry-check';
 
@@ -74,7 +66,11 @@ dbSuite('S-01 gwg-expiry-check via the app role', () => {
   }
 
   beforeAll(async () => {
-    owner = (await vi.importActual<typeof import('@taxtronik/db')>('@taxtronik/db')).prismaOwner;
+    owner = (
+      await vi.importActual<typeof import('@taxtronik/db/owner-client')>(
+        '@taxtronik/db/owner-client',
+      )
+    ).prismaOwner;
     expect(await assertAppRoleConnection(prisma)).toBe('taxtronik_app');
     const now = Date.now();
     a.tenant = await createTenantFixture(owner, 'gwg-expiry-a');
@@ -139,6 +135,7 @@ dbSuite('S-01 gwg-expiry-check via the app role', () => {
   });
 
   it('eskaliert, deaktiviert und erinnert wie bisher, ohne Owner-Zugriff auf Mandantendaten', async () => {
+    await owner.$executeRawUnsafe(probesitzungenAnlegen('$1::uuid'), a.contact);
     resetOwnerAccess();
     const result = await processors.get('gwg-expiry-check')!({ data: { tenantId: a.tenant } });
 
@@ -150,7 +147,7 @@ dbSuite('S-01 gwg-expiry-check via the app role', () => {
       idDocRequests: 1,
       deletionDueNotices: 0,
     });
-    // Stufe 3: Prüfung EXPIRED, Mandant deaktiviert, Marker nach Widerruf gelöscht.
+    // Stufe 3: Prüfung EXPIRED, Mandant deaktiviert, Portalsitzungen seiner Kontakte beendet.
     expect(
       await owner.gwgCheck.findUniqueOrThrow({
         where: { id: checks.stage3 },
@@ -160,10 +157,10 @@ dbSuite('S-01 gwg-expiry-check via the app role', () => {
     expect(
       await owner.client.findUniqueOrThrow({
         where: { id: a.stage3 },
-        select: { allowActive: true, portalSessionRevocationPendingAt: true },
+        select: { allowActive: true },
       }),
-    ).toEqual({ allowActive: false, portalSessionRevocationPendingAt: null });
-    expect(redis.revoked).toEqual([`revoke:portal:${a.contact}`]);
+    ).toEqual({ allowActive: false });
+    expect(await owner.portalSession.count({ where: { contactId: a.contact } })).toBe(0);
     const audit = await owner.auditLog.findMany({
       where: { tenantId: a.tenant, actorType: 'SYSTEM' },
       select: { action: true, resourceId: true },
@@ -200,7 +197,7 @@ dbSuite('S-01 gwg-expiry-check via the app role', () => {
       }),
     ).toEqual([{ clientId: a.stage1, createdByStaff: a.admin, linkedGwgIdDocumentId: a.idDoc }]);
     expect(ownerAccess.denied).toEqual([]);
-    expect([...new Set(ownerAccess.allowed)].sort()).toEqual(['client.findMany', 'document.count']);
+    expect([...new Set(ownerAccess.allowed)].sort()).toEqual(['document.count']);
   });
 
   it('lässt die ablaufende Prüfung eines fremden Tenants unsichtbar und unverändert', async () => {

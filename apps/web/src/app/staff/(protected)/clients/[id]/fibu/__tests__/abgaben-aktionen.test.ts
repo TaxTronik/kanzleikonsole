@@ -54,7 +54,6 @@ vi.mock('@/server/actions/staff-action', async () => {
     })),
   };
 });
-vi.mock('@/server/actions/portal-action', () => ({ portalAction: vi.fn() }));
 vi.mock('@taxtronik/db/tenant-context', () => ({
   withTenantContext: async (ctx: unknown, fn: (tx: unknown) => unknown) => {
     m.reihenfolge.push(`tx:start:${(ctx as { actorType: string }).actorType}`);
@@ -85,6 +84,8 @@ vi.mock('@/server/fibu/akteur', async (original) => ({
     m.reihenfolge.push('kanzleiAkteurTx');
     return m.kanzleiAkteurTx(...args);
   },
+}));
+vi.mock('@/server/fibu/erneute-anmeldung', () => ({
   erneuteAnmeldungTx: async (...args: unknown[]) => {
     m.reihenfolge.push(`erneuteAnmeldungTx:${String(args[3])}`);
     return m.erneuteAnmeldungTx(...args);

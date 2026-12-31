@@ -33,7 +33,7 @@ import type { TxClient } from '@taxtronik/db';
 import { hasStaffPermission } from '@/server/auth/rbac';
 import { readPortalFeaturesTx } from '@/server/settings/portal-features';
 import type { TaxoneSichten } from './sichten';
-import { fibuTenantLesen, type FibuMandantSeite, type FibuPortalSeite } from '../seite';
+import { fibuTenantLesen, type FibuMandantSeite, type FibuPortalSeite } from '../seitenabruf';
 
 type Fragenliste = TaxoneSichten['portalFragenLesen'];
 type Frage = Fragenliste['items'][number];
@@ -132,20 +132,24 @@ export async function fragenMitTexten(
     .filter((id) => /^[0-9a-f-]{36}$/i.test(id));
   if (ids.length === 0) return { liste, ohneVerlauf: null };
   const tenantId = seite.session.user.tenantId;
-  const { threads, texte } = await fibuTenantLesen(seite, async (tx) => ({
-    threads: await tx.portalInboxThread.findMany({
-      where: { tenantId, clientId: seite.mandantId, id: { in: ids } },
-      select: {
-        id: true,
-        messages: {
-          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-          select: { authorType: true, body: true, createdAt: true },
-        },
-      },
-    }),
+  const { zeilen, texte } = await fibuTenantLesen(seite, async (tx) => ({
+    // Je Vorgang nur, was mitVerlauf braucht: die erste Nachricht der Mandantin und die letzte der
+    // Kanzlei. Ein Kontakt schreibt Nachrichten ohne Mengengrenze (docs/adr/0027).
+    zeilen: await tx.$queryRaw<Array<Nachricht & { threadId: string }>>`
+      SELECT DISTINCT ON (thread_id, author_type)
+             thread_id AS "threadId", author_type::text AS "authorType", body,
+             created_at AS "createdAt"
+        FROM portal_inbox_message
+       WHERE tenant_id = ${tenantId}::uuid AND client_id = ${seite.mandantId}::uuid
+         AND thread_id = ANY (${ids}::uuid[])
+       ORDER BY thread_id, author_type,
+             CASE WHEN author_type = 'STAFF' THEN created_at END DESC, created_at, id`,
     texte: await texteOhneVerlauf(tx, seite),
   }));
-  const je = new Map<string, Nachricht[]>(threads.map((t) => [t.id, t.messages]));
+  const je = new Map<string, Nachricht[]>();
+  for (const { threadId, ...nachricht } of zeilen) {
+    je.set(threadId, [...(je.get(threadId) ?? []), nachricht]);
+  }
   const items: Frage[] = [];
   const fragen: Frage[] = [];
   for (const frage of liste.items) {

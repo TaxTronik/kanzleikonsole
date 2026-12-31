@@ -1,21 +1,10 @@
 // =============================================================================
-// Composition-Root — Service-Verdrahtung
+// Eintragen in die Prüfkette, für Kanzlei und Portal derselbe Dienst.
 //
-// Alle Singleton-Services werden hier einmalig instanziiert und exportiert.
-// Server Components, Route Handlers und Server Actions importieren von hier.
+// Ohne Zeitstempeldienst: Anker und Siegel setzt der Worker, die Nachrechnung
+// der Prüfseite hat ihren eigenen Dienst (audit-access/chain-service.ts).
 // =============================================================================
 
-import { env } from '@taxtronik/config';
-import { EvidenceService, createRfc3161Adapter, selectTsa } from '@taxtronik/evidence';
+import { AuditRecorder } from '@taxtronik/evidence/recorder';
 
-// C2: Der echte HTTP-Adapter ist produktionsreif (siehe evidence-seal.ts).
-// Auswahl wie im Worker: ENV, danach GlobalSign-Default. Die Factory verdrahtet
-// die aufgeloesten Trust-Roots (Default + optionale Operator-Roots via
-// TSA_TRUSTED_ROOTS_FILE).
-const timestampPort = createRfc3161Adapter(selectTsa(undefined, env.TIMESTAMP_AUTHORITY_URL).url);
-
-export const evidenceService = new EvidenceService(timestampPort);
-
-// Storage-Service (kein Singleton nötig — der S3-Client ist bereits Singleton
-// in packages/storage/src/client.ts). Funktionen direkt importieren:
-// import { commitPreparedBytes, fetchVerifiedObjectBytes } from '@taxtronik/storage';
+export const evidenceService = new AuditRecorder();

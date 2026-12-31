@@ -151,8 +151,8 @@ export async function confirmGwgDeletionAction(input: {
             error: 'Löschfrist noch nicht abgelaufen – Vernichtung nicht zulässig.',
           };
         }
-        // kk-tcms-s11 (TCMS-NACHWEIS-001, Produktentscheidung 21.10.2026): War
-        // der Beleg als Nachweis im Tax-CMS gebunden (auch freigegeben), gilt er
+        // TCMS-NACHWEIS-001, FIBU-NACHWEIS-001: War der Beleg im
+        // Tax-CMS verknüpft oder an fibu gebunden (auch freigegeben), gilt er
         // zugleich als steuerliche Unterlage – fällig erst nach Ablauf beider
         // Fristen. retention_until trägt die Frist in der Regel schon; der feste
         // Text nennt den Grund. Der Claim prüft dasselbe in der Datenbank.
@@ -205,7 +205,13 @@ export async function confirmGwgDeletionAction(input: {
           Prisma.sql`SELECT app.assert_gwg_document_destruction_due(${documentId}::uuid)::text AS "claim"`,
         );
 
-        return { ok: true as const, document, retentionStart, clientId: document.clientId };
+        return {
+          ok: true as const,
+          document,
+          retentionStart,
+          clientId: document.clientId,
+          steuerlicheUnterlage: steuerfrist !== null,
+        };
       }).catch((error: unknown) => ({
         ok: false as const,
         // RT3B-K-01: Ablehnung des Claims wegen der Tax-CMS-Bindung (SQLSTATE
@@ -238,8 +244,6 @@ export async function confirmGwgDeletionAction(input: {
                 immutable: true,
               },
             },
-            // RT3D-K-01: (auch freigegebener) Verweis des Tax-CMS = steuerliche Unterlage.
-            tcmsReferences: { select: { id: true }, take: 1 },
           },
         }),
       );
@@ -251,14 +255,13 @@ export async function confirmGwgDeletionAction(input: {
         };
       }
 
-      // RT3D-K-01 (kk-tcms-fix5, TCMS-NACHWEIS-001): Für einen Beleg mit Verweis
-      // des Tax-CMS (steuerliche Unterlage) ist der bis zum Aufbewahrungsende
-      // verlängerte Object-Lock die zweite Linie neben der Datenbank
+      // RT3D-K-01 (TCMS-NACHWEIS-001, FIBU-NACHWEIS-001): Für eine steuerliche
+      // Unterlage ist der bis zum Aufbewahrungsende verlängerte Object-Lock die
+      // zweite Linie neben der Datenbank
       // (gwg-object-lock-extend). Die Aktion übersteuert ihn deshalb nicht: Nach
       // Ablauf beider Fristen ist auch der Lock abgelaufen; ließe eine
       // manipulierte Datenbank die Vernichtung vorher zu, weist der Speicher
       // das Löschen ab, und der Vorgang bleibt mit Fehler vorgemerkt.
-      const steuerlicheUnterlage = claimed.tcmsReferences.length > 0;
       try {
         for (const version of claimed.versions) {
           // RT3B-K-01 (Schicht c): nie Bytes löschen, solange eine Bindung besteht –
@@ -280,7 +283,7 @@ export async function confirmGwgDeletionAction(input: {
             // Fachpfad darf den GOVERNANCE-Lock am tatsächlichen gesetzlichen
             // Fristende übersteuern – nicht bei einer steuerlichen Unterlage
             // (RT3D-K-01, oben). Alle übrigen Löschpfade bleiben ohne Bypass.
-            { bypassGovernanceRetention: version.immutable && !steuerlicheUnterlage },
+            { bypassGovernanceRetention: version.immutable && !prepared.steuerlicheUnterlage },
           );
         }
       } catch (error) {

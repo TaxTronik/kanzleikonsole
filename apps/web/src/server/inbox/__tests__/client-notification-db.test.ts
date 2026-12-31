@@ -2,10 +2,11 @@
 // Fachkatalog: PORTAL-INBOX-SUBMISSION-001
 // Hinweismail zu einer Kanzleiantwort, durchgehend gegen echtes PostgreSQL: der
 // echte Dispatcher, das echte Journal und die echten Trigger laufen als
-// taxtronik_app. Ersetzt wird nur die Übergabe an den Mailserver (send.ts).
+// taxtronik_app und taxtronik_portal. Ersetzt wird nur die Übergabe an den Mailserver (send.ts).
 //
 // Zuvor nannte der Fehlerhinweis einen Ressourcentyp, den der Trigger ablehnt:
 // Hinweis und Journaleintrag gingen verloren, „Erneut senden“ erschien nie.
+import { imPortalprozess } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
@@ -30,7 +31,8 @@ vi.mock('../../../../../../packages/mail/src/send', async (importOriginal) => ({
 }));
 
 import { portalBaseUrl } from '@taxtronik/config';
-import { prisma, prismaOwner as owner, withTenantContext } from '@taxtronik/db';
+import { prisma, withTenantContext } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { retryableInboxClientMailsTx, sendInboxClientActivityMail } from '../client-notification';
 import { createPortalInboxThreadTx } from '../portal-mutations';
 import { replyInboxThreadTx } from '../staff-mutations';
@@ -61,19 +63,21 @@ dbSuite('Mandantenpost: E-Mail-Hinweis an den Mandanten', () => {
   });
 
   async function answeredThread(): Promise<{ threadId: string; messageId: string }> {
-    const { threadId } = await withTenantContext(
-      { tenantId: f.tenantId, actorId: f.contactId, actorType: 'CLIENT_CONTACT' },
-      (tx) =>
-        createPortalInboxThreadTx(
-          tx,
-          { tenantId: f.tenantId, clientId: f.clientId, contactId: f.contactId },
-          {
-            subject: 'Rückfrage',
-            topic: 'GENERAL',
-            body: 'Guten Tag',
-            clientMutationId: randomUUID(),
-          },
-        ),
+    const { threadId } = await imPortalprozess(() =>
+      withTenantContext(
+        { tenantId: f.tenantId, actorId: f.contactId, actorType: 'CLIENT_CONTACT' },
+        (tx) =>
+          createPortalInboxThreadTx(
+            tx,
+            { tenantId: f.tenantId, clientId: f.clientId, contactId: f.contactId },
+            {
+              subject: 'Rückfrage',
+              topic: 'GENERAL',
+              body: 'Guten Tag',
+              clientMutationId: randomUUID(),
+            },
+          ),
+      ),
     );
     const { messageId } = await withTenantContext(staffCtx(), (tx) =>
       replyInboxThreadTx(tx, staffSessionOf(f.tenantId, f.adminId, 'ADMIN'), {
@@ -130,7 +134,9 @@ dbSuite('Mandantenpost: E-Mail-Hinweis an den Mandanten', () => {
     ]);
     // Grundlage des Knopfs „Erneut senden“ im Verlauf.
     const retryable = await withTenantContext(staffCtx(), (tx) =>
-      retryableInboxClientMailsTx(tx, f.tenantId, [ids.messageId]),
+      retryableInboxClientMailsTx(tx, { tenantId: f.tenantId, clientId: f.clientId }, [
+        ids.messageId,
+      ]),
     );
     expect([...retryable]).toEqual([ids.messageId]);
 

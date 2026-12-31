@@ -30,7 +30,7 @@ import type { Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
 import type { StaffSession } from '@/server/auth/staff';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
-import { clientAccessFilter } from '@/server/auth/client-access-filter';
+import { withClientAccess } from '@/server/auth/client-access-filter';
 import { berlinTodayUtcMidnight } from '@/lib/fmt';
 import { clampListPage } from '@/lib/list-page';
 import { type FristEintrag, sortEintraege } from './eintrag';
@@ -62,7 +62,7 @@ interface Quelllauf {
 
 interface Kandidat {
   quelle: AnyKontrollbuchQuelle;
-  row: unknown;
+  row: { id: string };
 }
 
 interface Geordnet {
@@ -90,7 +90,7 @@ async function vorbereiten(
     nurStaffId: opts.nurStaffId ?? null,
     clientAccess,
     responsibleClient,
-    visibleClient: clientAccessFilter(clientAccess, responsibleClient),
+    sichtbar: (where) => withClientAccess(where, clientAccess, responsibleClient),
   };
   const aktiv = KONTROLLBUCH_QUELLEN.filter((quelle) => quelle.aktiv(quellen));
   // Vorabfragen (z. B. verspätete Einlegungen) laufen vor allen Hauptabfragen
@@ -175,6 +175,28 @@ function ordnen(liste: readonly Geordnet[]): Geordnet[] {
   return sortEintraege(vorsortiert.map((g) => g.eintrag)).map((e) => element.get(e)!);
 }
 
+/**
+ * Zeilen je Block. Zu jeder Zeile lädt Prisma den Mandanten nach und übergibt dessen Schlüssel
+ * als Parameter; PostgreSQL nimmt je Anweisung höchstens 65.535.
+ */
+const BLOCK = 5_000;
+
+/** Alle Zeilen eines Fensters, blockweise aus dem Snapshot der Transaktion. */
+async function ladeFenster(
+  tx: TxClient,
+  quelle: AnyKontrollbuchQuelle,
+  where: unknown,
+): Promise<Kandidat['row'][]> {
+  const zeilen: Kandidat['row'][] = [];
+  let nach: string | null = null;
+  for (;;) {
+    const block = await quelle.query(tx, where, { take: BLOCK, nach });
+    for (const zeile of block) zeilen.push(zeile);
+    if (block.length < BLOCK) return zeilen;
+    nach = block.at(-1)!.id;
+  }
+}
+
 /** Vollständige Kontrollsicht (CSV-Export, Tagesabschluss). */
 export async function loadKontrollbuch(
   tx: TxClient,
@@ -185,7 +207,7 @@ export async function loadKontrollbuch(
   // Offen ohne untere Grenze ODER erledigt im Fenster — je Quelle als OR
   // ausgedrückt, da „erledigt" quellspezifisch ist.
   const zeilen = await Promise.all(
-    laeufe.map(({ quelle, filter }) => quelle.query(tx, filter.fenster)),
+    laeufe.map(({ quelle, filter }) => ladeFenster(tx, quelle, filter.fenster)),
   );
   const kandidaten = laeufe.flatMap(({ quelle }, i) => zeilen[i]!.map((row) => ({ quelle, row })));
   const personen = await ladePersonen(tx, kandidaten, kontext.nurStaffId);
@@ -212,7 +234,7 @@ export async function ladeOffeneBescheidfristen(
     nurStaffId: null,
     clientAccess: {},
     responsibleClient: undefined,
-    visibleClient: { client: { id: clientId } },
+    sichtbar: (where) => withClientAccess(where, { id: { in: [clientId] } }),
   };
   const kandidaten = await Promise.all(
     BESCHEIDQUELLEN.map(async (quelle) => {
@@ -297,7 +319,7 @@ async function ladeTeile(
     filter.offenVorbehalt ? quelle.query(tx, filter.offenVorbehalt) : [],
     filter.erledigtVorbehalt ? quelle.query(tx, filter.erledigtVorbehalt) : [],
   ]);
-  const vorlauf = (rows: unknown[], istVorbehalt: boolean) =>
+  const vorlauf = (rows: readonly Kandidat['row'][], istVorbehalt: boolean) =>
     abbilden(
       rows.map((row) => ({ quelle, row })),
       OHNE_PERSONEN,
@@ -398,7 +420,7 @@ export async function loadKontrollbuchSeite(
       ),
     ),
   ]);
-  const vorlaeufig = (zeilen: readonly unknown[][]) =>
+  const vorlaeufig = (zeilen: readonly Kandidat['row'][][]) =>
     laeufe.flatMap(({ quelle }, i) =>
       abbilden(
         zeilen[i]!.map((row) => ({ quelle, row })),

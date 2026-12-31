@@ -5,7 +5,6 @@
 // Fehlerantworten wie bei JSON.
 // =============================================================================
 
-import { createHash } from 'node:crypto';
 import {
   antwortDetails,
   leseKoerper,
@@ -81,7 +80,9 @@ export async function verarbeiteDateiAntwort(
     throw error;
   }
   const bytes = await leseKoerper(res, opts, d);
-  const hash = createHash('sha256').update(bytes).digest('hex');
+  // Außerhalb der Ereignisschleife: `createHash` hielte den Prozess je 25 MB rund 80 ms an.
+  const digest = await crypto.subtle.digest('SHA-256', bytes as Uint8Array<ArrayBuffer>);
+  const hash = Buffer.from(digest).toString('hex');
   if (bytes.byteLength !== kopf.bytes || hash !== kopf.sha256) throw fehler('DATEI_INHALT', d);
   return { daten: { kopf, bytes }, status: res.status, requestId: d.requestId ?? null };
 }

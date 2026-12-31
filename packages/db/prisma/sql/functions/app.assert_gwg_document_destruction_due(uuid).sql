@@ -23,6 +23,12 @@ DECLARE
   now_utc TIMESTAMP := timezone('UTC', CURRENT_TIMESTAMP);
   has_verified_reference BOOLEAN;
 BEGIN
+  -- Die Löschliste führt die Leitung (requireAdmin) oder das System. Allen anderen und zu
+  -- Dokumenten anderer Kanzleien antwortet die Funktion wie zu einem unbekannten Dokument.
+  IF app.client_scope() IS DISTINCT FROM 'ALL' THEN
+    RAISE EXCEPTION 'GwG-Dokument nicht gefunden.' USING ERRCODE = 'no_data_found';
+  END IF;
+
   SELECT d."tenant_id", d."client_id", d."classification", d."created_at", d."retention_until",
          d."deleted_at", d."gwg_destroyed_at", c."mandate_ended_at" AT TIME ZONE 'UTC',
          c."allow_active", c."onboarding_completed_at",
@@ -40,16 +46,11 @@ BEGIN
      AND inv."tenant_id" = d."tenant_id"
      AND inv."client_id" = d."client_id"
    WHERE d."id" = p_document_id
+     AND d."tenant_id" = app.current_tenant_id()
    FOR UPDATE OF d;
 
   IF document_tenant IS NULL THEN
     RAISE EXCEPTION 'GwG-Dokument nicht gefunden.' USING ERRCODE = 'no_data_found';
-  END IF;
-  IF app.current_tenant_id() IS NULL OR document_tenant <> app.current_tenant_id() THEN
-    RAISE EXCEPTION 'GwG-Dokument gehört nicht zum aktuellen Tenant.' USING ERRCODE = 'insufficient_privilege';
-  END IF;
-  IF app.current_actor_type() IS NULL OR app.current_actor_type() NOT IN ('STAFF', 'SYSTEM') THEN
-    RAISE EXCEPTION 'GwG-Vernichtung ist nur im Staff-/System-Kontext zulässig.' USING ERRCODE = 'insufficient_privilege';
   END IF;
   IF app.current_actor_type() = 'STAFF' AND requested_by IS NULL THEN
     RAISE EXCEPTION 'GwG-Vernichtungsabsicht wurde keinem Staff zugeordnet.' USING ERRCODE = 'insufficient_privilege';
@@ -123,22 +124,14 @@ BEGIN
   IF document_retention_until IS NULL OR document_retention_until > now_utc THEN
     RAISE EXCEPTION 'Object-Lock-Aufbewahrung ist nicht nachweisbar abgelaufen.' USING ERRCODE = 'check_violation';
   END IF;
-  -- TCMS-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001 (kk-tcms-s11,
-  -- Produktentscheidung Rey Koxha, 21.10.2026): Ein GwG-Beleg, auf den ein
-  -- Verweis des Tax-CMS zeigt oder zeigte (auch freigegeben), gilt zugleich als
-  -- steuerliche Unterlage; vernichtet wird erst, wenn auch deren GoBD-Frist
-  -- abgelaufen ist (Maximum beider Fristen). retention_until trägt sie in der
-  -- Regel schon (app.raise_tcms_gwg_evidence_retention); diese Prüfung hält sie
-  -- auch, wo das Aufbewahrungsende nicht angehoben werden konnte (vorgemerkter
-  -- Beleg) oder später verändert wurde.
+  -- TCMS-NACHWEIS-001, FIBU-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001: Ein GwG-Beleg, der auch
+  -- steuerliche Unterlage ist, wird erst vernichtet, wenn beide Fristen abgelaufen sind.
+  -- retention_until trägt die Steuerfrist in der Regel schon
+  -- (app.raise_tcms_gwg_evidence_retention); diese Prüfung hält sie auch, wo das
+  -- Aufbewahrungsende nicht angehoben werden konnte (vorgemerkter Beleg).
   IF now_utc < app.tcms_gwg_evidence_tax_retention_until(document_created)
-     AND EXISTS (
-       SELECT 1
-         FROM public."tcms_document_reference" r
-        WHERE r."document_id" = p_document_id
-          AND r."tenant_id" = document_tenant
-     ) THEN
-    RAISE EXCEPTION 'GwG-Beleg ist als Nachweis des Tax-CMS zugleich steuerliche Unterlage; deren Aufbewahrungsfrist ist nicht abgelaufen.'
+     AND app.steuerliche_unterlage(p_document_id) THEN
+    RAISE EXCEPTION 'GwG-Beleg ist zugleich steuerliche Unterlage; deren Aufbewahrungsfrist ist nicht abgelaufen.'
       USING ERRCODE = 'check_violation';
   END IF;
 

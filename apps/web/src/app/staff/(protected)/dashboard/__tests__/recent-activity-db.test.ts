@@ -20,6 +20,7 @@ const OFFEN = 'Otto Beispiel';
 
 dbSuite('Widget „Letzte Aktivitäten“ gegen PostgreSQL', () => {
   let db: typeof import('@taxtronik/db');
+  let owner: typeof import('@taxtronik/db/owner-client').prismaOwner;
   let evidenceService: (typeof import('@/server/container'))['evidenceService'];
   let tenantId = '';
   let adminId = '';
@@ -29,7 +30,7 @@ dbSuite('Widget „Letzte Aktivitäten“ gegen PostgreSQL', () => {
 
   const person = async (role: 'ADMIN' | 'EMPLOYEE', fullName: string) =>
     (
-      await db.prismaOwner.staffUser.create({
+      await owner.staffUser.create({
         data: {
           tenantId,
           email: `${randomUUID()}@example.test`,
@@ -48,9 +49,10 @@ dbSuite('Widget „Letzte Aktivitäten“ gegen PostgreSQL', () => {
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     ({ evidenceService } = await import('@/server/container'));
     tenantId = (
-      await db.prismaOwner.tenant.create({
+      await owner.tenant.create({
         data: { slug: `aktivitaet-${randomUUID()}`, name: 'Aktivitäten' },
       })
     ).id;
@@ -59,7 +61,7 @@ dbSuite('Widget „Letzte Aktivitäten“ gegen PostgreSQL', () => {
     zugeordnetId = await person('EMPLOYEE', 'Erika Muster');
 
     const mandant = async (vertraulich: boolean, kontakt: string) => {
-      const client = await db.prismaOwner.client.create({
+      const client = await owner.client.create({
         data: {
           tenantId,
           kind: 'JURPERS',
@@ -81,7 +83,7 @@ dbSuite('Widget „Letzte Aktivitäten“ gegen PostgreSQL', () => {
       offen: offen.clientId,
       kontaktOffen: offen.contactId,
     });
-    await db.prismaOwner.clientResponsibility.create({
+    await owner.clientResponsibility.create({
       data: {
         tenantId,
         clientId: id.vertraulich,
@@ -91,7 +93,7 @@ dbSuite('Widget „Letzte Aktivitäten“ gegen PostgreSQL', () => {
     });
     const notiz = async (clientId: string | null) =>
       (
-        await db.prismaOwner.phoneNote.create({
+        await owner.phoneNote.create({
           data: {
             tenantId,
             clientId,

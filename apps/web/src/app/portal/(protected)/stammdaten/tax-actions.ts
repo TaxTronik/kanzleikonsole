@@ -33,6 +33,7 @@ export async function submitTaxChangeAction(input: TaxMasterSaveInput): Promise<
         if (
           await tx.clientMasterChangeRequest.findFirst({
             where: { clientId: g.clientId, status: 'PENDING' },
+            select: { id: true },
           })
         )
           throw new ActionError('Es gibt bereits eine offene Änderungsanfrage.');
@@ -59,6 +60,7 @@ export async function submitTaxChangeAction(input: TaxMasterSaveInput): Promise<
             note: parsed.data.note?.trim() || null,
             status: 'PENDING',
           },
+          select: { id: true },
         });
         await audit(tx, g, {
           action: 'client_master_change.submit',

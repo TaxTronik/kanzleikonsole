@@ -1,0 +1,13 @@
+id: FK-EXC-20261231-904
+date: '2026-12-31'
+paths:
+  - scripts/ci/check-prozesstrennung.mjs
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+reason: >-
+  Die Prüfung der Prozesstrennung sendet eine Trennzeile mit mindestens 30 Zeichen wie die Browser,
+  weil die Anwendung kürzere ablehnt. Geprüfte Wege, Erwartungen und die Trennung der Prozesse
+  bleiben unverändert. Keine fachliche Freigabe.
+tests:
+  - scripts/release/tests/check-release-gates.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

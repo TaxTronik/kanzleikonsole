@@ -317,7 +317,8 @@ Mandanten.
 - Portal-Lesepfade (Liste, Vorschau, Download) filtern hart auf
   „freigegeben" — kein Abruf nicht-geteilter Dokumente per ID.
 - geteilt/privat-Badge + Einzel- und Sammel-Toggle in Browser und
-  Mandantenansicht; jede Freigabe/Rücknahme auditiert.
+  Mandantenansicht; jede Freigabe/Rücknahme auditiert. Eine bestehende Freigabe
+  behält Zeit und Person, auch in einer Sammelfreigabe.
 
 ### Speicher, Versionierung, Nachweis
 
@@ -784,7 +785,8 @@ User-Agent bei Signatur.
   verknüpften `ClientReminder` an (Datum + Empfänger wählbar, Betreff/Body
   wird übernommen); ein Telefonzettel kann bewusst mehrere Wiedervorlagen für
   verschiedene Sachverhalte erhalten und bleibt bis zum manuellen Erledigen
-  offen. Verknüpfte Wiedervorlagen erscheinen am Zettel mit Status,
+  offen. Dieselbe Übernahme (Frist und Person) zählt nur einmal, solange die
+  Wiedervorlage offen ist. Verknüpfte Wiedervorlagen erscheinen am Zettel mit Status,
   Fälligkeit und Detail-Link; die Aktion ist nur bei Mandantenbezug sichtbar
 - Gesamtansicht unter `/staff/phone-notes` mit denselben Inline-Aktionen +
   Mandanten-Link; aus Akte und Ticket heraus nur die Zettel dieses Mandanten
@@ -915,7 +917,8 @@ Pro Mitarbeiter abonnierte RSS-Feeds — aus dem ursprünglichen
 - Worker `tax-news-fetch` (alle 2 h, 06:30–20:30 Europe/Berlin) zieht **distinct URLs** aus
   allen aktiven Abos — BMF wird nicht 20× geholt, auch wenn 20 User es
   abonnieren
-- `tax_news_item` bleibt globaler Item-Cache mit `source = feedUrl`
+- `tax_news_item` bleibt globaler Item-Cache mit `source = feedUrl`; über die App-Rolle
+  legt nur an, wer den Feed selbst aktiv abonniert hat
 - **Inline-Verwaltungs-Klappe im Widget** (Zahnrad-Icon):
   - Liste eigener Feeds mit Checkbox (aktivieren/deaktivieren)
   - Trash-Icon zum Entfernen
@@ -1348,8 +1351,10 @@ Technik: [Anbindung](docs/development/tcms-anbindung.md),
 ## Mandanten-Portal
 
 - Magic-Link-Login (E-Mail), separate Auth-Surface mit eigenem Cookie
-  - Im Dev wird der Link zusätzlich ins Server-Log geschrieben — kein
-    Mailserver erforderlich zum Einloggen
+  - Token und E-Mail erzeugt der Worker; das Portal erfährt nicht, ob es zu
+    einer Adresse einen Zugang gibt
+  - Entwicklung ohne Mailserver: `pnpm tsx scripts/dev-magic-link.ts <E-Mail>`
+    gibt einen Link aus; ins Protokoll kommt er nie
 - Anforderungen: Antworten + Dokumente hochladen, verknüpfte Formulare
   prominent verlinkt
 - Formulare ausfüllen mit echtem Datei-Upload für FILE-Felder
@@ -1526,7 +1531,7 @@ Technik: [Anbindung](docs/development/tcms-anbindung.md),
   Postgres-Dump direkt nach S3 (ohne lokale Air-Gap-Kopie und ohne
   Dokument-Buckets); Fehlschläge fließen in Backup-Status und Health-Alarm ein
 - Kanzleidateien-Export: `./taxtronik backup-files` schreibt die SeaweedFS-
-  Dokument-Buckets (`gobd`, `gwg`, `general`, `staff-private`) nach
+  Dokument-Buckets (`gobd`, `gwg`, `general`, `staff-private`, `eingang`) nach
   `backups/object-store/<timestamp>/` (sichtbare Bytes, keine Versions-/Lock-
   Garantie)
 - Versiegeltes Full-Backup: globaler Lock + Kapazitätsprüfung; App/Worker/n8n
@@ -1548,7 +1553,7 @@ Technik: [Anbindung](docs/development/tcms-anbindung.md),
   beziehungsweise Backup-Storage vorbehalten
 - **Restore-Mechanismus**: `./taxtronik restore --list`,
   `./taxtronik restore --latest --target-url <postgres-url>` oder
-  `./taxtronik restore --file <dump>`; automatischer Smoke-Test, Schutz vor
+  `./taxtronik restore --file <dump> --target-url <postgres-url>`; automatischer Smoke-Test, Schutz vor
   Überschreiben durch `--confirm-overwrite`-Flag
 - **Retention-/Object-Lock-Demodaten**: `pnpm demo:retention` erzeugt lokale
   GwG-Testfälle für löschreif/nicht löschreif sowie aktiven/abgelaufenen
@@ -1580,9 +1585,10 @@ Technik: [Anbindung](docs/development/tcms-anbindung.md),
   - Admin-Card mit Status-Banner (gültig/abgelaufen/fehlend)
   - CLI `scripts/license-keygen.ts` zum Erzeugen
   - Operations-Dokumentation in `docs/operations/lizenz.md`
-- **Subdomain-Trennung Staff/Portal** vorbereitet (Cookie-Domain pro
-  Surface über `STAFF_COOKIE_DOMAIN`/`PORTAL_COOKIE_DOMAIN`,
-  Caddy-Beispiel in `docs/operations/subdomain-trennung.md`)
+- **Kanzlei und Mandantenportal als zwei Prozesse** unter getrennten Domains, mit
+  eigenen Zugängen zu Datenbank, Redis und Object-Store (`NEXTAUTH_URL`,
+  `PORTAL_PUBLIC_URL`; nginx-, Traefik- und Caddy-Beispiel in
+  `docs/operations/subdomain-trennung.md`)
 - Operator-CLI räumt bei lokalen Docker-Builds ungenutzten BuildKit-Cache
   periodisch auf (`TAXTRONIK_BUILD_CACHE_PRUNE_UNTIL`, Default 168h)
 - Die Ein-Klick-Installation provisioniert neben TaxTronik und n8n auch das
@@ -1725,14 +1731,16 @@ bleibt das Modul inaktiv (gleiches Muster wie der Risk-Layer).
   Datenschutzerklärung-URL; werden im Footer der Login-Seiten (Staff +
   Portal) verlinkt (insbesondere § 5 DDG und Art. 12/13 DSGVO); in
   angemeldeten Sitzungen bewusst nicht prominent angezeigt
-- Serverseitig durchgesetzte Modul-Aktivierung pro Tenant — 15 Boolean-Module:
+- Serverseitig durchgesetzte Modul-Aktivierung pro Tenant — 31 Module:
   deaktivierte Module verschwinden aus der Navigation und ihre direkten
   Seiten, Server-Actions und zugehörigen API-Pfade lehnen Aufrufe ab. Module:
   BWA, Wissensdatenbank,
   Zeiterfassung, Telefonzettel, Steuertermine + Bescheide (`taxNotices`),
   Workflows, Formulare, Wiedervorlagen, Pendelordner, Anlieferungen,
   Termine (`appointments`), RSS-Reader sowie als Opt-in Inbound-Mail
-  (n8n-Mailstrecke), Subsumtion/TCMS (`risk`) und Signal-Engine
+  (n8n-Mailstrecke), Subsumtion/TCMS (`risk`) und Signal-Engine; dazu 14
+  Erweiterungen, Tax-CMS und Finanzbuchführung (`packages/db/src/tenant-modules.ts`),
+  alle als Opt-in
 - **Portal-Feature-Flags** (granular, unabhängig von den Modul-Toggles):
   Terminanfragen, BWA-Ansicht, BWA-Planung, Dokument-Upload,
   Stammdaten-Self-Service, Anlieferungs-Status
@@ -1755,10 +1763,11 @@ bleibt das Modul inaktiv (gleiches Muster wie der Risk-Layer).
   (Befund M-1) wird das Objekt-Gate auch in allen MUTIERENDEN Server-Actions
   unter `/staff/clients/[id]/**` durchgesetzt: `assertClientAccessTx` läuft
   als erste Anweisung in der Tenant-Tx (Muster `edit/actions.ts`), weil
-  Server-Actions als direkte POSTs am Layout-Guard vorbeilaufen und RLS nur
-  den Tenant scoped, nicht die Vertraulichkeit. Die frühere „bekannte
-  Grenze" (Schreiboperationen per bekannter ID trotz Vertraulich-Flag) ist
-  damit geschlossen.
+  Server-Actions als direkte POSTs am Layout-Guard vorbeilaufen. Die frühere
+  „bekannte Grenze" (Schreiboperationen per bekannter ID trotz
+  Vertraulich-Flag) ist damit geschlossen. Seit Dezember 2026 setzt auch die
+  Datenbank Modus und Vertraulich-Flag durch: Mandantendaten gesperrter
+  Mandanten liefert sie nicht und nimmt keine Änderung daran an.
 - Vollmachten-Modus (`MARKDOWN_OTP` / `PDF_TEMPLATE` / `OFF`)
 - Rechnungs-Modus (`IN_APP` / `EXTERNAL` / `OFF`)
 - Mailtexte zu Vollmachten und Rechnungen über die E-Mail-Vorlagen
@@ -1835,13 +1844,15 @@ bleibt das Modul inaktiv (gleiches Muster wie der Risk-Layer).
   persistierten Benachrichtigungsfluss; höchstens drei Versuche nur bei
   eindeutigem Totalfehler, sonst fail-closed interne Eskalation),
   `audit-rotate`, `tax-news-fetch`
-  (06:30 Berlin, holt alle aktiven RSS-Feeds aus `rss_feed`),
+  (alle zwei Stunden von 06:30 bis 20:30 Berlin, holt alle aktiven RSS-Feeds aus `rss_feed`),
   `reminders-daily` (07:45 Berlin, schickt Notifications für
   Einspruchsfristen, fällige Wiedervorlagen, überfällige Pendelordner),
   `n8n-deliver` + `n8n-outbox-reconcile` (HMAC-signierter,
   workflow-spezifischer Outbox-Versand mit stabiler Event-/Delivery-ID,
   Fan-out und Retry), `n8n-retention` (03:45 UTC),
+  `login-link-deliver` (Anmeldelinks, sofort und im Minutentakt),
   `magic-link-cleanup`, `dsgvo-retention`, `poa-expiry-check`,
+  `poa-signing-code` (Bestätigungscode zur Vollmacht, auf Anforderung),
   `risk-analyse-llm` (on-demand LLM-Vertiefung der Subsumtion),
   `reminder-done-notify` (erledigte Delegationen/Wiedervorlagen),
   `backup-run` (täglicher Postgres-Dump direkt nach S3),
@@ -1868,9 +1879,12 @@ bleibt das Modul inaktiv (gleiches Muster wie der Risk-Layer).
   `workflow-auto-resume` (setzt pausierte Workflows am Pausentermin fort),
   `portal-inbox-cleanup` (sechsstündlich), `dsgvo-export` (Auskunftspakete auf
   Anforderung) und die Jobs des fibu-Moduls (`fibu-abholung`,
-  `fibu-stammdaten`, `fibu-zeitstempel`, `fibu-belege`).
-  Ein asynchroner Virus-Scan-Job existiert bewusst nicht — Scans laufen
-  ausschließlich synchron beim Upload-Commit in `@taxtronik/storage`.
+  `fibu-stammdaten`, `fibu-zeitstempel`, `fibu-belege`), `upload-abschluss`
+  (Uploads aus dem Portal: Virenprüfung, Ablage mit Frist; sofort und
+  im Minutentakt) und `interne-ablage-umzug` (beim Start und sechsstündlich, zieht interne
+  Dateien aus älteren Versionen in den Bucket `staff-private`).
+  Uploads der Kanzlei prüft `@taxtronik/storage` allein synchron beim
+  Upload-Commit.
   Die Worker-Jobs haben eigene Unit-Tests
   (`apps/worker/src/jobs/__tests__/`)
 - n8n als Workflow-Engine für Mail-Versand und Eskalationen: App → n8n ist
@@ -1958,7 +1972,7 @@ bleibt das Modul inaktiv (gleiches Muster wie der Risk-Layer).
   nach § 147 AO bzw. § 14b UStG, Object-Lock COMPLIANCE), `gwg` (grundsätzlich
   5 J. nach § 8 Abs. 4 GwG; andere Gesetze können länger verpflichten,
   spätestens nach 10 J. ist zu vernichten; deshalb GOVERNANCE-Lock plus
-  fachliche Löschprüfung), `general` / `staff-private` (kein Object-Lock);
+  fachliche Löschprüfung), `general` / `staff-private` (versioniert, kein Object-Lock);
   Retain-Until-Logik nach Kalenderjahres-Schluss (Jahresende + N + 1 Tag)
 - **Staff-Authentisierung** standardmäßig mit Passwort und TOTP, lokal
   generiertem QR-Code (kein Drittanbieter-Roundtrip), 8 Backup-Codes als

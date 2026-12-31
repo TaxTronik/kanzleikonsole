@@ -37,6 +37,7 @@ test_refs:
   - apps/web/src/server/gwg/__tests__/control-list.test.ts
   - apps/web/src/server/gwg/__tests__/control-xlsx.test.ts
   - apps/web/src/server/gwg/__tests__/control-list-db.test.ts
+  - apps/web/src/app/staff/(protected)/fristen/__tests__/tagesabschluss-ueberholt-db.test.ts
 feature_refs:
   - FEATURES.md
 related_rules:
@@ -112,6 +113,10 @@ Alle Zellen werden ausdrücklich als Text geschrieben: führende Nullen bleiben
 erhalten und eingegebene Formeln werden nicht ausgeführt. Rate-Limit,
 No-Store-Header und ein Auditereignis mit Umfang und Filterart ergänzen den
 Leseschutz. Der Audittext enthält keine vollständige Ausweisdatenliste.
+
+Ungeprüfter Entwurf (29. Dezember 2026): Haben andere Vorgänge den Export dreimal überholt, antwortet
+er mit 409 und der Bitte um einen neuen Versuch (`AUDIT-HASH-CHAIN-001`), nicht mit einem Serverfehler.
+
 Die Abfrage lädt je Prüfung nur die Felder, die Liste und Export anzeigen;
 Risikoantworten und Strukturnotizen gehören nicht dazu. Freigabe und
 Ausweisprüfung nennen den Berliner Kalendertag.

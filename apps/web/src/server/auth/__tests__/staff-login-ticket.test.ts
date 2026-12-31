@@ -117,9 +117,6 @@ vi.mock('@/server/redis', () => ({
 function matches(where: Record<string, unknown>): boolean {
   return Object.entries(where).every(([key, value]) => {
     if (key === 'OR' || value === undefined) return true;
-    if (value && typeof value === 'object' && 'startsWith' in value) {
-      return String(h.account[key]).startsWith(String(value.startsWith));
-    }
     if (value && typeof value === 'object' && !(value instanceof Date)) return true;
     const current = h.account[key];
     if (value instanceof Date) return (current as Date | null)?.getTime() === value.getTime();
@@ -134,25 +131,25 @@ function update({ data }: { data: Record<string, unknown> }) {
   return { count: 1 };
 }
 
-vi.mock('@/server/db/prisma-owner', () => ({
-  prismaOwner: {
-    tenant: { findFirst: async () => ({ id: 'tenant-1' }) },
-    staffUser: {
-      findFirst: async ({ where }: { where: Record<string, unknown> }) =>
-        matches(where) ? structuredClone(h.account) : null,
-      update: async (args: { data: Record<string, unknown> }) => update(args),
-      updateMany: async (args: {
-        where: Record<string, unknown>;
-        data: Record<string, unknown>;
-      }) => (matches(args.where) ? update(args) : { count: 0 }),
+vi.mock('@taxtronik/db/tenant-context', async () => {
+  const { anmeldeKontext } = await import('./anmelde-kontext');
+  const findFirst = async ({ where }: { where: Record<string, unknown> }) =>
+    matches(where) ? structuredClone(h.account) : null;
+  return anmeldeKontext({
+    tx: {
+      staffUser: {
+        findFirst,
+        update: async (args: { data: Record<string, unknown> }) => update(args),
+        updateMany: async (args: {
+          where: Record<string, unknown>;
+          data: Record<string, unknown>;
+        }) => (matches(args.where) ? update(args) : { count: 0 }),
+      },
+      $queryRaw: async () => [{ totp_backup_codes: h.account['totpBackupCodes'] }],
     },
-    $transaction: async (fn: (tx: unknown) => unknown) =>
-      fn({
-        staffUser: { update, updateMany: update },
-        $queryRaw: async () => [{ totp_backup_codes: h.account['totpBackupCodes'] }],
-      }),
-  },
-}));
+    konto: (_slug, email) => findFirst({ where: { email } }),
+  });
+});
 
 import { probeHash } from '@/__tests__/probe-hash';
 import { checkPasswordAction } from '@/app/staff/(auth)/login/actions';

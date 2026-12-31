@@ -1,12 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-// Fachkatalog: ACCESS-TENANT-RLS-001.
+// Fachkatalog: ACCESS-TENANT-RLS-001. Welche Wechsel gelten und dass die Sitzung danach dem anderen
+// Profil gehört, belegt portal-profiles-db.test.ts.
 
 const m = vi.hoisted(() => ({
   portalAuth: vi.fn(),
-  withTenantContext: vi.fn(),
-  resolveSwitch: vi.fn(),
-  writeSession: vi.fn(),
-  evidenceRecord: vi.fn(),
+  wechseln: vi.fn(),
   revalidatePath: vi.fn(),
   redirect: vi.fn((path: string) => {
     throw new Error(`REDIRECT:${path}`);
@@ -15,13 +13,9 @@ const m = vi.hoisted(() => ({
 
 vi.mock('next/navigation', () => ({ redirect: m.redirect }));
 vi.mock('next/cache', () => ({ revalidatePath: m.revalidatePath }));
-vi.mock('@taxtronik/db', () => ({ withTenantContext: m.withTenantContext }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: m.portalAuth }));
-vi.mock('@/server/auth/portal-profiles', () => ({
-  switchPortalProfileTx: m.resolveSwitch,
-}));
-vi.mock('@/server/auth/portal-session', () => ({ writePortalSession: m.writeSession }));
-vi.mock('@/server/container', () => ({ evidenceService: { record: m.evidenceRecord } }));
+vi.mock('@/server/auth/login-path', () => ({ loginPath: async () => '/portal/login' }));
+vi.mock('@/server/auth/portal-profiles', () => ({ switchPortalProfile: m.wechseln }));
 
 import { switchPortalProfileAction } from './profile-actions';
 
@@ -29,84 +23,49 @@ const CURRENT_ID = '11111111-1111-4111-8111-111111111111';
 const TARGET_ID = '22222222-2222-4222-8222-222222222222';
 
 describe('Portal-Profilwechsel', () => {
-  const tx = {};
-
   beforeEach(() => {
     vi.clearAllMocks();
-    m.portalAuth.mockResolvedValue({
-      user: {
-        tenantId: 'tenant-1',
-        contactId: CURRENT_ID,
-        email: 'max.beispiel@example.test',
-        sessionIssuedAt: 1_783_333_333,
-        sessionOriginContactId: CURRENT_ID,
-      },
-    });
-    m.withTenantContext.mockImplementation(
-      async (_ctx: unknown, run: (client: typeof tx) => Promise<unknown>) => run(tx),
-    );
-    m.resolveSwitch.mockResolvedValue({
-      contactId: TARGET_ID,
-      clientId: '33333333-3333-4333-8333-333333333333',
-      clientName: 'Max Beispiel GmbH',
-      contactName: 'Max Beispiel',
-      email: 'max.beispiel@example.test',
-    });
+    m.portalAuth.mockResolvedValue({ user: { tenantId: 'tenant-1', contactId: CURRENT_ID } });
+    m.wechseln.mockResolvedValue(true);
   });
-
-  it('schreibt Session und Audit nur fuer ein serverseitig aufgeloestes Schwesterprofil', async () => {
+  const waehle = (contactId: string, returnTo?: string) => {
     const data = new FormData();
-    data.set('contactId', TARGET_ID);
+    data.set('contactId', contactId);
+    if (returnTo) data.set('returnTo', returnTo);
+    return switchPortalProfileAction(data);
+  };
 
-    await expect(switchPortalProfileAction(data)).rejects.toThrow('REDIRECT:/portal/dashboard');
-
-    expect(m.resolveSwitch).toHaveBeenCalledWith(tx, {
-      tenantId: 'tenant-1',
-      currentContactId: CURRENT_ID,
-      email: 'max.beispiel@example.test',
-      targetContactId: TARGET_ID,
-    });
-    expect(m.evidenceRecord).toHaveBeenCalledWith(
-      tx,
-      expect.objectContaining({
-        action: 'auth.portal.profile.switch',
-        actorId: CURRENT_ID,
-        resourceId: TARGET_ID,
-      }),
+  it('wechselt für den angemeldeten Kontakt und kehrt zur Seite zurück', async () => {
+    await expect(waehle(TARGET_ID, '/portal/requests')).rejects.toThrow(
+      'REDIRECT:/portal/requests',
     );
-    expect(m.writeSession).toHaveBeenCalledWith(
-      {
-        id: TARGET_ID,
-        tenantId: 'tenant-1',
-        clientId: '33333333-3333-4333-8333-333333333333',
-        email: 'max.beispiel@example.test',
-        fullName: 'Max Beispiel',
-      },
-      { sessionIssuedAt: 1_783_333_333, sessionOriginContactId: CURRENT_ID },
+    expect(m.wechseln).toHaveBeenCalledExactlyOnceWith(
+      { tenantId: 'tenant-1', contactId: CURRENT_ID },
+      TARGET_ID,
     );
+    expect(m.revalidatePath).toHaveBeenCalledWith('/portal', 'layout');
   });
 
   // Tab 2 hat schon gewechselt, Tab 1 zeigt noch das frühere Profil und wählt dasselbe Ziel.
   it('laedt bei schon aktivem Zielprofil Name und Navigation neu', async () => {
-    const data = new FormData();
-    data.set('contactId', CURRENT_ID);
-    data.set('returnTo', '/portal/requests');
-
-    await expect(switchPortalProfileAction(data)).rejects.toThrow('REDIRECT:/portal/requests');
-
+    await expect(waehle(CURRENT_ID, '/portal/requests')).rejects.toThrow(
+      'REDIRECT:/portal/requests',
+    );
     expect(m.revalidatePath).toHaveBeenCalledWith('/portal', 'layout');
-    expect(m.writeSession).not.toHaveBeenCalled();
-    expect(m.evidenceRecord).not.toHaveBeenCalled();
+    expect(m.wechseln).not.toHaveBeenCalled();
   });
 
-  it('veraendert bei einem unzulaessigen Ziel weder Session noch Audit', async () => {
-    m.resolveSwitch.mockResolvedValue(null);
-    const data = new FormData();
-    data.set('contactId', TARGET_ID);
+  it('führt ohne Wechsel auf die Übersicht statt auf die Seite des anderen Profils', async () => {
+    m.wechseln.mockResolvedValue(false);
+    await expect(waehle(TARGET_ID, '/portal/requests')).rejects.toThrow(
+      'REDIRECT:/portal/dashboard',
+    );
+    expect(m.revalidatePath).not.toHaveBeenCalled();
+  });
 
-    await expect(switchPortalProfileAction(data)).rejects.toThrow('REDIRECT:/portal/dashboard');
-
-    expect(m.writeSession).not.toHaveBeenCalled();
-    expect(m.evidenceRecord).not.toHaveBeenCalled();
+  it('verlangt eine Anmeldung', async () => {
+    m.portalAuth.mockResolvedValue(null);
+    await expect(waehle(TARGET_ID)).rejects.toThrow('REDIRECT:/portal/login');
+    expect(m.wechseln).not.toHaveBeenCalled();
   });
 });

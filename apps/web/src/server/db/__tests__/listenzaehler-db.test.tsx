@@ -1,9 +1,10 @@
 // Fachkatalog: ACCESS-CLIENT-MODE-001, ACCESS-SEARCH-SCOPE-001
 //
 // Zähler der Mandanten-, Anforderungs- und Wiedervorlagenliste sowie der
-// Portalliste gegen PostgreSQL (App-Rolle): Sie zählen nur für die geladenen
+// Portalliste gegen PostgreSQL (App- und Portalrolle): Sie zählen nur für die geladenen
 // Zeilen (server/db/counts-by.ts) und lassen Papierkorb, ehemalige Kontakte und
 // nicht zugängliche Folgetickets aus. Läuft nur mit DB_TESTS=1.
+import { portalmodul } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -13,10 +14,11 @@ import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import type { StaffSession } from '@/server/auth/staff';
 
 const h = vi.hoisted(() => ({ staff: vi.fn(), portal: vi.fn() }));
+vi.mock('@/app/portal/(protected)/requests/page', (laden) => portalmodul(laden));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: h.staff }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: h.staff }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: h.portal }));
-vi.mock('@/server/settings/module-page', () => ({ requireModulePage: async () => ({}) }));
+vi.mock('@/server/settings/module-page', () => ({ requireStaffModulePage: async () => ({}) }));
 vi.mock('@/components/quick-request-dialog', () => ({ QuickRequestDialog: () => null }));
 vi.mock('@/components/saved-views', () => ({ SavedViews: () => null }));
 vi.mock('@/components/recent-clients', () => ({ RecentClients: () => null }));
@@ -48,12 +50,13 @@ function zelle(document: Document, name: string, index: number): string | undefi
 
 dbSuite('Listenzähler gegen PostgreSQL', () => {
   let db: typeof import('@taxtronik/db');
+  let owner: typeof import('@taxtronik/db/owner-client').prismaOwner;
   let tenantId = '';
   let staffId = '';
 
   beforeAll(async () => {
     db = await import('@taxtronik/db');
-    const owner = db.prismaOwner;
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({ data: { slug: `zaehler-${randomUUID()}`, name: 'Zähler' } })
     ).id;
@@ -160,9 +163,9 @@ dbSuite('Listenzähler gegen PostgreSQL', () => {
       await ohneSchutztrigger(async (tx) => {
         await tx.document.deleteMany({ where: { tenantId } });
       });
-      await db.prismaOwner.tenant.delete({ where: { id: tenantId } });
+      await owner.tenant.delete({ where: { id: tenantId } });
     }
-    await Promise.all([db.prismaOwner.$disconnect(), db.prisma.$disconnect()]);
+    await Promise.all([owner.$disconnect(), db.prisma.$disconnect()]);
   });
 
   it('Mandantenliste: Dokumente ohne Papierkorb', async () => {

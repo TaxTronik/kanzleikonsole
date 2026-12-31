@@ -16,7 +16,7 @@ import { ActionError } from '@/server/actions/action-error';
 import type { ActionFailure } from '@/server/actions/action-runner';
 import { toActionError } from '@/server/actions/to-action-error';
 import type { TcmsDienst } from '@/server/tcms/aktion';
-import { nachweisAnhaengenUndBinden } from '@/server/tcms/durchfuehrung/nachweis-aktion';
+import { nachweisAnhaengenUndBinden } from '@/server/tcms/durchfuehrung/nachweis-binden';
 import {
   aktionsFehlerAus,
   eindeutigAbgelehnt,
@@ -43,12 +43,11 @@ function dateifehler(name: string, fehler: unknown): Dateifehler {
 }
 
 /**
- * true, wenn nur diese Datei abgewiesen ist (Typ, Größe, Virenfund, Angaben).
+ * true, wenn nur diese Datei abgewiesen ist (Typ, Größe, Angaben).
  * Alles andere (Störung, Recht, Status der Aufgabe) träfe auch die übrigen.
  */
 function betrifftNurDieseDatei(fehler: unknown): boolean {
-  if (fehler instanceof UploadRejectedError) return fehler.reason !== 'SCAN_ERROR';
-  return fehler instanceof ActionError || fehler instanceof TcmsUngueltig;
+  return [UploadRejectedError, ActionError, TcmsUngueltig].some((art) => fehler instanceof art);
 }
 
 const liste = (titel: string, eintraege: readonly string[], trenner: string): string[] =>

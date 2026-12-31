@@ -1,0 +1,1 @@
+CREATE TRIGGER _kontakt_angaben BEFORE INSERT OR UPDATE ON public.client_assistance_case FOR EACH ROW EXECUTE FUNCTION app.guard_kontakt_angaben('{created_at,confirmed_at}', '{submitted_by_contact}');

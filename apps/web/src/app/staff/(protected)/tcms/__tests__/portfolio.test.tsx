@@ -141,7 +141,7 @@ describe('Tax-CMS-Portfolio', () => {
   });
 });
 
-// kk-tcms-qual (s9-Rest): Texte des Portfolios (Anker, Phasen, Hinweise) isoliert.
+// Texte des Portfolios (Anker, Phasen, Hinweise) isoliert.
 describe('Portfolio – Richtungsisolation', () => {
   it('Portfolio isoliert', async () => {
     h.lesen.mockResolvedValue({

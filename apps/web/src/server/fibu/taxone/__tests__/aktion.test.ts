@@ -11,7 +11,6 @@ vi.mock('@/server/auth/staff', () => ({
   fibuAuditorAuth: async () => null,
 }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
-vi.mock('@/server/actions/audit', () => ({ audit: vi.fn() }));
 
 import {
   FibuKonflikt,

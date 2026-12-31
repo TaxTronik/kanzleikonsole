@@ -157,6 +157,12 @@ function transporterFor(cfg: SmtpConfig): Transporter {
   });
 }
 
+/** Wie transporterFor verschlüsselt, für die Test-Mail. */
+function verschluesselung(cfg: SmtpConfig): string {
+  if (cfg.secure || cfg.port === 465) return 'SSL/TLS';
+  return cfg.port === 25 ? 'STARTTLS, wenn der Server es anbietet' : 'STARTTLS';
+}
+
 function transporterSignature(cfg: SmtpConfig): string {
   // A rotation must invalidate the transporter even when password length is unchanged.
   // Hash a structured tuple: keep credentials out of cache keys and avoid delimiter collisions.
@@ -295,7 +301,7 @@ export async function sendTestMail(cfg: SmtpConfig, to: string): Promise<void> {
       text:
         `Diese Test-Mail bestätigt, dass die SMTP-Einstellungen funktionieren.\n\n` +
         `Host: ${cfg.host}:${cfg.port}\n` +
-        `Verschlüsselung: ${cfg.secure ? 'SSL/TLS' : 'STARTTLS opportunistisch'}\n` +
+        `Verschlüsselung: ${verschluesselung(cfg)}\n` +
         `Absender: ${cfg.from}\n\n` +
         `Wenn diese Mail in einer echten Inbox angekommen ist, können Sie die ` +
         `Einstellungen speichern.\n`,

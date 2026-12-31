@@ -7,15 +7,7 @@
 //   - Empfänger pro Stufe inkl. ADMIN/PARTNER-Fallback
 //   - RF-8: STAGE3-Statuswechsel (Check EXPIRED + Mandant deaktiviert) und
 //     die zugehörigen Audit-Records laufen in EINER Tenant-Context-Tx
-//   - GwG-Schranke: bei STAGE3-Deaktivierung werden Portal-Sessions aller
-//     aktiven Kontakte revoziert (revoke:portal:<contactId> via Redis) — R-02:
-//     derselbe monotone, fail-closed Kern wie die Web-App (@taxtronik/crypto)
 //   - Idempotenz: bereits umgestellte Checks erzeugen keinen Audit-Eintrag
-//     und keine erneute Session-Revocation
-//   - B7: Die Deaktivierung setzt in ihrer Transaktion einen Widerrufsmarker;
-//     erst ein bestätigter Widerruf löscht ihn. Nach einem Fehlschlag holt die
-//     Wiederholung den Widerruf vor allen anderen Schritten nach (SQL der
-//     Marker: packages/db/src/__tests__/portal-session-revocation-pending.test.ts)
 //   - U-5: Auto-Anforderung für ablaufende Ausweise idempotent per FK
 //     (linkedGwgIdDocumentId), HIGH/7-Tage-Frist wenn bereits abgelaufen
 //   - GwG-Lösch-Queue (§ 8 Abs. 4 S. 4): GWG_DELETION_DUE an ADMIN/PARTNER,
@@ -42,10 +34,10 @@ const h = vi.hoisted(() => {
   const adminPartners = vi.fn();
   const recipientStaff = vi.fn();
   const tx = {
+    $executeRaw: vi.fn(),
     gwgCheck: { findMany: vi.fn(), count: vi.fn(), updateMany: vi.fn(), findFirst: vi.fn() },
     gwgIdDocument: { findMany: vi.fn() },
     request: { findMany: vi.fn(), createMany: vi.fn() },
-    clientContact: { findMany: vi.fn() },
     client: { findUnique: vi.fn(), updateMany: vi.fn() },
     // Welle 15: für ADMIN/PARTNER und SYSTEM sichtbare löschreife Belege (RLS).
     document: { count: vi.fn() },
@@ -66,14 +58,6 @@ const h = vi.hoisted(() => {
   const record = vi.fn();
   const notify = vi.fn();
   const resolveNotificationsTx = vi.fn();
-  // Portal-Session-Revocation: der Worker schreibt `revoke:portal:<contactId>`
-  // über die BullMQ-Redis-Verbindung mit dem gemeinsamen Lua-Skript
-  // (advanceSessionRevocation aus @taxtronik/crypto, R-02).
-  const redisEval = vi.fn();
-  // B7: Widerrufsmarker am Mandanten (@taxtronik/db/portal-session-revocation).
-  const markPending = vi.fn();
-  const listPending = vi.fn();
-  const clearPending = vi.fn();
   return {
     prismaOwner,
     tx,
@@ -85,15 +69,11 @@ const h = vi.hoisted(() => {
     record,
     notify,
     resolveNotificationsTx,
-    redisEval,
-    markPending,
-    listPending,
-    clearPending,
   };
 });
 
 vi.mock('bullmq', () => import('./mocks/bullmq'));
-vi.mock('../../queues', () => ({ connection: { eval: h.redisEval, get: vi.fn() } }));
+vi.mock('../../queues', () => ({ connection: {} }));
 vi.mock('../../prisma-owner', () => ({ prismaOwner: h.prismaOwner }));
 vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -102,11 +82,6 @@ vi.mock('@taxtronik/db', () => ({ withSystemContext: h.withSystemContext }));
 vi.mock('../../notify', () => ({ notify: h.notify }));
 vi.mock('@taxtronik/db/notification', () => ({
   resolveNotificationsTx: h.resolveNotificationsTx,
-}));
-vi.mock('@taxtronik/db/portal-session-revocation', () => ({
-  markPortalSessionRevocationPendingTx: h.markPending,
-  listPendingPortalSessionRevocations: h.listPending,
-  clearPortalSessionRevocationPendingTx: h.clearPending,
 }));
 vi.mock('@taxtronik/db/staff-client-access', () => ({
   filterStaffAccessClientTx: h.filterStaffAccessClientTx,
@@ -137,38 +112,6 @@ interface GwgResult {
 
 function run(data: { tenantId?: string } = { tenantId: TENANT }): Promise<GwgResult> {
   return processors.get('gwg-expiry-check')!({ data }) as Promise<GwgResult>;
-}
-
-interface PendingRevocation {
-  tenantId: string;
-  clientId: string;
-  pendingAt: Date;
-}
-
-/**
- * B7: Marker wie in PostgreSQL — Setzen überschreibt, Löschen nur bei
- * unverändertem Wert (Compare-and-Set). Das SQL selbst prüft
- * portal-session-revocation-pending.test.ts gegen die Datenbank.
- */
-function useMarkerStore(): Map<string, PendingRevocation> {
-  const markers = new Map<string, PendingRevocation>();
-  h.markPending.mockImplementation(
-    async (_tx: unknown, input: { tenantId: string; clientId: string }) => {
-      const pending = { ...input, pendingAt: new Date() };
-      markers.set(input.clientId, pending);
-      return pending;
-    },
-  );
-  h.listPending.mockImplementation(async (_db: unknown, tenantId?: string) =>
-    [...markers.values()].filter((pending) => !tenantId || pending.tenantId === tenantId),
-  );
-  h.clearPending.mockImplementation(async (_tx: unknown, pending: PendingRevocation) => {
-    const current = markers.get(pending.clientId);
-    if (current?.pendingAt.getTime() !== pending.pendingAt.getTime()) return false;
-    markers.delete(pending.clientId);
-    return true;
-  });
-  return markers;
 }
 
 /**
@@ -246,7 +189,6 @@ beforeEach(() => {
   h.tx.document.count.mockResolvedValue(0);
   h.tx.request.findMany.mockResolvedValue([]);
   h.tx.request.createMany.mockResolvedValue({ count: 1 });
-  h.tx.clientContact.findMany.mockResolvedValue([{ id: 'contact-1' }]);
   h.tx.gwgCheck.updateMany.mockResolvedValue({ count: 1 });
   // Default: kein neuerer gültiger Check → Alt-Verhalten (Mandant wird deaktiviert).
   h.tx.gwgCheck.findFirst.mockResolvedValue(null);
@@ -261,15 +203,6 @@ beforeEach(() => {
     created: [input].flat().length,
     updated: 0,
   }));
-  h.redisEval.mockResolvedValue('OK');
-  h.listPending.mockResolvedValue([]);
-  h.markPending.mockImplementation(
-    async (_tx: unknown, input: { tenantId: string; clientId: string }) => ({
-      ...input,
-      pendingAt: FIXED_NOW,
-    }),
-  );
-  h.clearPending.mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -445,15 +378,12 @@ describe('STAGE3 — Ablauf (RF-8: Statuswechsel + Audit in EINER Tx)', () => {
     const result = await run();
 
     // S-01: Die erste Tenant-Transaktion liest Admin/Partner und Kandidaten.
-    // Ablauf, Widerrufsmarker (B7), Notification-Auflösung und der Hinweis an die
-    // aktuellen Empfänger (F-10) laufen gemeinsam in der zweiten; die dritte liest
-    // die Kontakte, die vierte löscht den Marker nach dem bestätigten Widerruf,
-    // die fünfte liest die Ausweise, die sechste räumt einen eventuell alten
-    // Löschhinweis auf.
-    expect(h.withSystemContext).toHaveBeenCalledTimes(6);
+    // Ablauf, Notification-Auflösung und der Hinweis an die aktuellen Empfänger
+    // (F-10) laufen gemeinsam in der zweiten; die dritte liest die Ausweise, die
+    // vierte räumt einen eventuell alten Löschhinweis auf. Die Portalsitzungen
+    // beendet die Datenbank mit der Deaktivierung (gwg-expiry-check-db.test.ts).
+    expect(h.withSystemContext).toHaveBeenCalledTimes(4);
     expect(h.withSystemContext.mock.calls[0]![0]).toBe(TENANT);
-    expect(h.markPending).toHaveBeenCalledTimes(1);
-    expect(h.markPending).toHaveBeenCalledWith(h.tx, { tenantId: TENANT, clientId: 'client-1' });
 
     // Statuswechsel guarded (nur aus VERIFIED) — Race-sicher
     expect(h.tx.gwgCheck.updateMany).toHaveBeenCalledWith({
@@ -491,52 +421,6 @@ describe('STAGE3 — Ablauf (RF-8: Statuswechsel + Audit in EINER Tx)', () => {
       expect((call[2] as { kind: string }).kind).toBe('GWG_EXPIRED');
     }
     expect(result.stage3).toBe(3);
-
-    // GwG-Schranke (§ 11 GwG): Portal-Sessions ALLER aktiven Kontakte des
-    // deaktivierten Mandanten werden sofort revoziert — Key-Schema und
-    // monotones Lua-Skript wie in der Web-App (revoke:portal:<contactId>).
-    expect(h.tx.clientContact.findMany).toHaveBeenCalledWith({
-      where: { tenantId: TENANT, clientId: 'client-1', active: true },
-      select: { id: true },
-    });
-    expect(h.redisEval).toHaveBeenCalledWith(
-      expect.stringContaining('if current > incoming then'),
-      1,
-      'revoke:portal:contact-1',
-      30 * 24 * 60 * 60,
-    );
-    // B7: erst nach dem bestätigten Widerruf wird der Marker gelöscht, und
-    // zwar genau der in der Deaktivierungs-Transaktion gesetzte Wert.
-    expect(h.clearPending).toHaveBeenCalledWith(h.tx, {
-      tenantId: TENANT,
-      clientId: 'client-1',
-      pendingAt: FIXED_NOW,
-    });
-    expect(h.withSystemContext.mock.calls[1]![0]).toBe(TENANT);
-    expect(h.redisEval.mock.invocationCallOrder[0]).toBeLessThan(
-      h.clearPending.mock.invocationCallOrder[0]!,
-    );
-  });
-
-  it('fail-closed: ein nicht bestätigter Widerruf lässt den Lauf nach allen Tenants scheitern', async () => {
-    h.tx.gwgCheck.findMany.mockResolvedValue([gwgCheck(new Date(FIXED_NOW.getTime() - 5 * DAY))]);
-    h.redisEval.mockRejectedValue(
-      new Error("READONLY You can't write against a read only replica."),
-    );
-
-    await expect(run()).rejects.toThrow('1 Portal-Session-Widerruf(e) nicht bestätigt');
-
-    // Die Deaktivierung bleibt committed und die Eskalation geht trotzdem raus;
-    // der Fehler wird erst nach der vollständigen Bearbeitung gemeldet.
-    expect(h.tx.client.updateMany).toHaveBeenCalled();
-    // B7: Der Marker aus der Deaktivierungs-Transaktion bleibt stehen.
-    expect(h.markPending).toHaveBeenCalledWith(h.tx, { tenantId: TENANT, clientId: 'client-1' });
-    expect(h.clearPending).not.toHaveBeenCalled();
-    expect(
-      upsertCalls()
-        .map((c) => c[1])
-        .sort(),
-    ).toEqual(['admin-1', 'bt-1', 'hb-1']);
   });
 
   it('idempotent: Check/Mandant bereits umgestellt (count=0) → KEIN Audit-Eintrag', async () => {
@@ -547,10 +431,6 @@ describe('STAGE3 — Ablauf (RF-8: Statuswechsel + Audit in EINER Tx)', () => {
     await run();
 
     expect(h.record).not.toHaveBeenCalled();
-    // keine erneute Session-Revocation — der Mandant war schon deaktiviert
-    // (Revocation lief beim tatsächlichen Übergang bzw. in rejectCheckAction)
-    expect(h.redisEval).not.toHaveBeenCalled();
-    expect(h.markPending).not.toHaveBeenCalled();
     // Der Hinweis gehört zur Transaktion des Statuswechsels und ist dort bereits
     // geschrieben; ein zweiter Lauf mahnt nicht noch einmal.
     expect(upsertCalls()).toEqual([]);
@@ -573,10 +453,7 @@ describe('STAGE3 — Ablauf (RF-8: Statuswechsel + Audit in EINER Tx)', () => {
     expect(h.tx.client.updateMany).not.toHaveBeenCalled();
     expect(h.record).toHaveBeenCalledTimes(1);
     expect(h.record.mock.calls[0]![1]).toMatchObject({ action: 'gwg.check.expire' });
-    // Keine STAGE3-Eskalations-Notification, keine Session-Revocation.
     expect(upsertCalls()).toEqual([]);
-    expect(h.redisEval).not.toHaveBeenCalled();
-    expect(h.markPending).not.toHaveBeenCalled();
     expect(result.stage3).toBe(0);
   });
 });
@@ -617,124 +494,6 @@ describe('Fehler einer Prüfung oder eines Tenants', () => {
     );
     // Die Lösch-Queue lief trotz der Fehler für beide lesbaren Tenants.
     expect(h.prismaOwner.document.count).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe('B7: ausstehender Portal-Session-Widerruf (Marker, Nachholen zuerst)', () => {
-  const redisDown = () =>
-    h.redisEval.mockRejectedValue(
-      new Error("READONLY You can't write against a read only replica."),
-    );
-
-  it('Fehlschlag, dann BullMQ-Wiederholung: der Widerruf wird vor allem anderen nachgeholt', async () => {
-    const markers = useMarkerStore();
-    h.tx.gwgCheck.findMany.mockResolvedValue([gwgCheck(new Date(FIXED_NOW.getTime() - 5 * DAY))]);
-    redisDown();
-
-    await expect(run()).rejects.toThrow('1 Portal-Session-Widerruf(e) nicht bestätigt');
-    // Die Deaktivierung ist committed, ihr Marker steht noch.
-    expect([...markers.values()]).toEqual([
-      { tenantId: TENANT, clientId: 'client-1', pendingAt: FIXED_NOW },
-    ]);
-    expect(h.clearPending).not.toHaveBeenCalled();
-
-    // Wiederholung: Der Check ist jetzt EXPIRED und kein Kandidat mehr; ohne
-    // Marker würde kein Lauf mehr widerrufen.
-    h.tx.gwgCheck.findMany.mockResolvedValue([]);
-    h.redisEval.mockReset().mockResolvedValue('OK');
-    const tenantQueries = h.adminPartners.mock.calls.length;
-
-    await expect(run()).resolves.toMatchObject({ stage3: 0 });
-
-    expect(h.listPending).toHaveBeenLastCalledWith(h.prismaOwner, TENANT);
-    expect(h.redisEval).toHaveBeenCalledTimes(1);
-    expect(h.redisEval).toHaveBeenCalledWith(
-      expect.stringContaining('if current > incoming then'),
-      1,
-      'revoke:portal:contact-1',
-      30 * 24 * 60 * 60,
-    );
-    // Zuerst: vor der ersten Tenant-Abfrage des Wiederholungslaufs.
-    expect(h.redisEval.mock.invocationCallOrder[0]).toBeLessThan(
-      h.adminPartners.mock.invocationCallOrder[tenantQueries]!,
-    );
-    expect(markers.size).toBe(0);
-
-    // Danach ist nichts mehr offen.
-    h.redisEval.mockClear();
-    await run();
-    expect(h.redisEval).not.toHaveBeenCalled();
-  });
-
-  it('scheitert auch das Nachholen, bleibt der Marker und die Tenants werden trotzdem bearbeitet', async () => {
-    const markers = useMarkerStore();
-    markers.set('client-9', {
-      tenantId: TENANT,
-      clientId: 'client-9',
-      pendingAt: new Date(FIXED_NOW.getTime() - DAY),
-    });
-    h.tx.gwgCheck.findMany.mockResolvedValue([gwgCheck(new Date(FIXED_NOW.getTime() + 30 * DAY))]);
-    redisDown();
-
-    await expect(run()).rejects.toThrow('1 Portal-Session-Widerruf(e) nicht bestätigt');
-
-    expect(h.tx.clientContact.findMany).toHaveBeenCalledWith({
-      where: { tenantId: TENANT, clientId: 'client-9', active: true },
-      select: { id: true },
-    });
-    expect(markers.has('client-9')).toBe(true);
-    expect(h.clearPending).not.toHaveBeenCalled();
-    // Die Eskalation des Tenants läuft unabhängig davon.
-    expect(
-      upsertCalls()
-        .map((c) => c[1])
-        .sort(),
-    ).toEqual(['bt-1', 'hb-1']);
-  });
-
-  it('holt Marker auch für Tenants ohne ADMIN/PARTNER und tenantübergreifend nach', async () => {
-    const markers = useMarkerStore();
-    markers.set('client-9', {
-      tenantId: 'tenant-2',
-      clientId: 'client-9',
-      pendingAt: new Date(FIXED_NOW.getTime() - DAY),
-    });
-    h.prismaOwner.tenant.findMany.mockResolvedValue([{ id: TENANT }, { id: 'tenant-2' }]);
-    h.adminPartners.mockResolvedValue([]);
-
-    await run({});
-
-    expect(h.listPending).toHaveBeenCalledWith(h.prismaOwner, undefined);
-    expect(h.redisEval).toHaveBeenCalledWith(
-      expect.any(String),
-      1,
-      'revoke:portal:contact-1',
-      30 * 24 * 60 * 60,
-    );
-    expect(h.withSystemContext).toHaveBeenCalledWith('tenant-2', expect.any(Function));
-    expect(markers.size).toBe(0);
-    // Beide Tenants wurden mangels ADMIN/PARTNER übersprungen.
-    expect(h.tx.gwgCheck.findMany).not.toHaveBeenCalled();
-  });
-
-  it('ein Fehler beim Löschen des Markers zählt als offen und hält die übrigen Marker nicht auf', async () => {
-    const markers = useMarkerStore();
-    for (const clientId of ['client-8', 'client-9']) {
-      markers.set(clientId, {
-        tenantId: TENANT,
-        clientId,
-        pendingAt: new Date(FIXED_NOW.getTime() - DAY),
-      });
-    }
-    const clear = h.clearPending.getMockImplementation()!;
-    h.clearPending.mockImplementation(async (tx: unknown, pending: PendingRevocation) => {
-      if (pending.clientId === 'client-8') throw new Error('connection terminated');
-      return clear(tx, pending);
-    });
-
-    await expect(run()).rejects.toThrow('1 Portal-Session-Widerruf(e) nicht bestätigt');
-
-    expect([...markers.keys()]).toEqual(['client-8']);
   });
 });
 

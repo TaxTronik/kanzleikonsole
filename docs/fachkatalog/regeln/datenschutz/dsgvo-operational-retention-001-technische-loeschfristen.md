@@ -43,11 +43,14 @@ code_refs:
   - apps/worker/src/jobs/dsgvo-retention.ts
   - apps/worker/src/jobs/n8n-retention.ts
   - apps/worker/src/jobs/magic-link-cleanup.ts
+  - apps/worker/src/jobs/login-link.ts
+  - packages/db/prisma/migrations/20261231220100_vollmacht_code_im_worker/migration.sql
   - apps/worker/src/jobs/portal-inbox-cleanup.ts
   - packages/db/prisma/migrations/20261222103000_portal_inbox_guard_draft_lifecycle/migration.sql
   - apps/web/src/server/inbox/retention-settings.ts
   - apps/worker/src/jobs/mail-outbox-retention.ts
   - packages/db/prisma/migrations/20261012110000_mail_outbox_retention/migration.sql
+  - packages/db/prisma/migrations/20261231310100_verweisspalten_fremdschluessel/migration.sql
 test_refs:
   - apps/worker/src/jobs/__tests__/storage-orphan-cleanup.test.ts
   - apps/worker/src/jobs/__tests__/storage-orphan-cleanup-db.test.ts
@@ -58,9 +61,13 @@ test_refs:
   - apps/worker/src/jobs/__tests__/dsgvo-retention.test.ts
   - apps/worker/src/jobs/__tests__/n8n-retention.test.ts
   - apps/worker/src/jobs/__tests__/portal-inbox-cleanup.test.ts
+  - apps/worker/src/jobs/__tests__/login-link-db.test.ts
   - apps/worker/src/jobs/__tests__/portal-inbox-cleanup-db.test.ts
+  - apps/worker/src/jobs/__tests__/poa-signing-code-db.test.ts
   - apps/worker/src/jobs/__tests__/mail-outbox-retention.test.ts
   - apps/worker/src/jobs/__tests__/mail-outbox-retention-db.test.ts
+  - apps/worker/src/jobs/__tests__/dsgvo-retention-formularsperre-db.test.ts
+  - apps/web/src/app/portal/(protected)/forms/__tests__/formularsperre-db.test.tsx
 feature_refs:
   - docs/compliance/dsgvo-konzept.md
 related_rules:
@@ -89,7 +96,8 @@ Sperrbedarf je Datenklasse prüfen.
 Die Regel gilt für Notifications, pseudonyme Steuertermin-Versandhistorie,
 Telefonnotizen, alte Login-Zeitpunkte, terminale Anforderungen samt Antworten,
 n8n-Outbox-/Ausnahmehistorie, Callback-Idempotenzbelege, Versandaufträge der
-Mail-Outbox im Endstatus und bereinigungsfähige Magic Links. Sie gilt nicht als allgemeine Löschlogik für sämtliche Tabellen,
+Mail-Outbox im Endstatus, Aufträge für Anmeldelinks, bereinigungsfähige Magic Links und Anforderungen von
+Bestätigungscodes zu Vollmachten. Sie gilt nicht als allgemeine Löschlogik für sämtliche Tabellen,
 Dokumente, Auditdaten oder externe Systeme.
 
 ## Benötigte Angaben
@@ -114,6 +122,9 @@ Dokumente, Auditdaten oder externe Systeme.
 | n8n-Routinehistorie                               | nach 90 Tagen löschen                                    | Betriebs-Default                      |
 | n8n-Ausnahmehistorie und Callback-Belege          | nach 180 Tagen löschen                                   | Betriebs-/Diagnose-Default            |
 | aktive n8n-Zustellung                             | nicht löschen                                            | laufende Verarbeitung schützen        |
+| Auftrag für einen Anmeldelink (Portal, offen)     | nach 15 Minuten löschen                                  | Produktdefault, zu bestätigen         |
+| Auftrag für einen Anmeldelink (erledigt)          | nach einer Minute löschen, auch bei unbekannter Adresse  | Produktdefault, zu bestätigen         |
+| Anforderung eines Bestätigungscodes zur Vollmacht | sieben Tage nach der Anforderung löschen                 | Betriebs-Default, ungeprüfter Entwurf |
 | offener Inbox-Uploadentwurf                       | nach 24 Stunden als abgelaufen behandeln                 | Produktdefault, keine Rechtsfrist     |
 | abgelehnte oder blockierte Inbox-Bytes            | nach sieben Tagen über das Orphan-Journal löschen        | Quarantäne-Default, keine Rechtsfrist |
 
@@ -121,7 +132,8 @@ Dokumente, Auditdaten oder externe Systeme.
 
 Bei Anforderungen werden nur terminale Vorgänge erfasst; neuere Antworten
 blockieren den Treffer. Lose Verweise werden vor dem Löschen neutralisiert und
-unter Row-Lock erneut geprüft. Die Worker kennen aber keinen allgemeinen
+unter Row-Lock erneut geprüft. Ausgenommen ist die Kennung an einem nicht abgegebenen
+Formular: Sie bleibt stehen und hält es gesperrt (REQ-LIFECYCLE-001). Die Worker kennen aber keinen allgemeinen
 Legal Hold, keine fallbezogene Interessenabwägung und keine dynamische
 Rechtsgrundlagenakte. In Freitexten können andere Aufbewahrungspflichten oder
 Beweisinteressen verborgen sein.
@@ -213,7 +225,10 @@ Datenbank ihren Ablauf ab, und der Aufräumjob brach für alle folgenden Kanzlei
 ab. Ein Fehler in einer Kanzlei hält die übrigen nicht mehr auf; der Lauf endet
 danach als fehlgeschlagen. Abgelehnte oder blockierte Bytes verbleiben sieben
 Tage in technischer Quarantäne und werden danach ausschließlich über das
-idempotente Storage-Orphan-Journal zur Löschung vorgemerkt. Angenommene
+idempotente Storage-Orphan-Journal zur Löschung vorgemerkt. Eine Anlage, die
+der Worker nach dem Upload als befallen oder verändert abweist, erreicht den
+Zielort nicht; ihre Bytes löscht er sofort aus dem Eingang (30. Dezember 2026,
+ungeprüfter Entwurf). Angenommene
 Staging-Bytes dürfen nach der hash-erhaltenden Archivübernahme ebenfalls über
 diesen Journalpfad bereinigt werden. Bereits journalisierte Identitäten werden
 auch nach abgeschlossener Object-Store-Bereinigung nicht erneut selektiert.

@@ -29,7 +29,7 @@ implementation:
     und taxone der Mandantenakte, „Mein Betrieb“ im Portal) erscheinen nur bei
     eingeschaltetem Modul und bereitgestelltem Dienst; eine direkt
     aufgerufene Seite zeigt ohne Dienst einen festen Hinweis und ruft nichts
-    auf. Mit bereitgestelltem Dienst zählt der Gesundheitscheck zur
+    auf. Mit bereitgestelltem Dienst zählt der Gesundheitscheck in der Kanzlei zur
     Bereitschaft von /api/health. Einrichtung, Freischaltung von taxone,
     Rahmendaten und Betriebe übermitteln vorher die Stammdaten des Mandanten
     nach derselben Regel wie der Worker; ein nicht zugelassener oder
@@ -123,6 +123,13 @@ implementation:
     die Konsole älter ist. Transport und Ablauf von Seite, Aktion und Route teilt
     fibu mit dem Tax-CMS. Scheitert eine mehrstufige Aktion nach dem ersten
     Schreibzugriff, lädt die Seite den Stand neu.
+    Stand 29. Dezember 2026 (ungeprüfter Entwurf) – fibu führt Dienst-Token und
+    Schlüssel je Aufrufer (Kanzlei, Portal). Weist fibu einen Zugang deshalb ab,
+    zeigt die Konsole „derzeit nicht erreichbar“ und nennt Token und Schlüssel
+    in der Verbindungsprüfung; als fehlendes Recht der Person gilt das nie. Der
+    Betrieb legt für Kanzlei und Portal je einen eigenen Zugang an, erneuert sie
+    getrennt und stellt die Listen einer bestehenden Anlage beim Wechsel der Images
+    um. Die Bereitschaft des Portals hängt nicht an fibu.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -144,7 +151,7 @@ code_refs:
   - apps/web/src/server/fibu/taxone/fragen.ts
   - apps/web/src/server/fibu/taxone/fragenstand.ts
   - apps/web/src/server/fibu/taxone/kontofrage.ts
-  - apps/web/src/server/fibu/taxone/benachrichtigung.ts
+  - apps/worker/src/jobs/taxone-rueckfrage.ts
   - 'apps/web/src/app/portal/(protected)/taxone/_aktionen/fragen.ts'
   - 'apps/web/src/app/portal/(protected)/taxone/_aktionen/rahmen.ts'
   - apps/web/src/server/fibu/taxone/sichten.ts
@@ -160,16 +167,23 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/admin/settings/integrations/page.tsx'
   - 'apps/web/src/app/staff/(protected)/admin/settings/integrations/presentation.ts'
   - apps/web/src/server/fibu/aktion.ts
+  - apps/web/src/server/fibu/portal-aktion.ts
   - apps/web/src/server/fibu/seite.ts
+  - apps/web/src/server/fibu/portal-seite.ts
+  - apps/web/src/server/fibu/seitenabruf.ts
   - apps/web/src/server/fibu/route.ts
+  - apps/web/src/server/fibu/portal-route.ts
+  - apps/web/src/server/fibu/routenabruf.ts
   - packages/config/src/env-schema.ts
   - packages/db/src/tenant-modules.ts
   - apps/web/src/lib/module-registry.ts
   - apps/web/src/server/settings/modules.ts
   - 'apps/web/src/app/staff/(protected)/admin/settings/modules-actions.ts'
+  - apps/web/src/server/health/bereitschaft.ts
   - apps/web/src/server/health/checks.ts
   - .forgejo/workflows/ci.yml
   - scripts/fibu/vertragstest.sh
+  - scripts/fibu/dienst-lib.sh
   - packages/tax/src/steuerregion.ts
   - apps/worker/src/jobs/fibu-stammdaten.ts
   - apps/worker/src/jobs/fibu-stammdaten-abgleichen.ts
@@ -184,6 +198,7 @@ code_refs:
   - packages/config/src/job-queues.ts
   - scripts/ops/fibu.sh
   - scripts/ops/dienst.sh
+  - scripts/ops/compose.sh
   - scripts/ops/betrieb.mts
   - apps/web/src/server/fibu/stammdaten.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_aktionen/einrichtung.ts'
@@ -266,10 +281,12 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/bezeichnungen.ts'
   - apps/web/src/server/fibu/taxone/pfade.ts
 test_refs:
+  - apps/worker/src/__tests__/fibu-ausfall.test.ts
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
+  - apps/web/src/server/dienstanbindung/__tests__/portalseite-db.test.ts
   - apps/web/src/server/fibu/taxone/__tests__/rueckfragen.test.ts
-  - apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts
+  - apps/worker/src/jobs/__tests__/taxone-rueckfrage.test.ts
   - 'apps/web/src/app/portal/(protected)/taxone/__tests__/aktionen.test.ts'
   - apps/web/src/server/fibu/taxone/__tests__/fragen-ohne-verlauf.test.tsx
   - apps/web/src/server/rate-limit/__tests__/portal-kontingente.test.ts
@@ -378,6 +395,7 @@ Mandantenoberfläche). Nicht für die Ablage von Dateien (`FIBU-NACHWEIS-001`) u
 | Dienst antwortet mit Grund aus dem Vertrag                                            | Fester Text je Grund                                                                                                  | Keine fachliche Bewertung in der Konsole           |
 | Konfliktgrund `TAXONE_ABGELEHNT` in einer taxone-Aktion (F6)                          | Bereinigte `meldung` des Dienstes (ohne Steuer- und Richtungszeichen, höchstens 500 Zeichen), sonst fester Text       | Vertrag beschreibt sie als Text für die Mandantin  |
 | Dienst nicht erreichbar oder Antwort passt nicht zum Schema                           | Funktion gesperrt, Meldung ohne Inhalte                                                                               | Im Zweifel geschlossen                             |
+| fibu lässt Token oder Schlüssel des Prozesses nicht zu (`ZUGANG_NICHT_ZUGELASSEN`)    | Wie nicht erreichbar, nie „Kein Zugriff“; Warnung im Log; ein Worker-Lauf endet, ohne einen Beleg abzuweisen          | Fehler der Einrichtung, kein Recht der Person      |
 | Zugelassener, nicht anonymisierter Mandant, Modul an                                  | Name und Steuerregion an fibu (Systemakteur)                                                                          | fibu braucht den Mandanten vor der Einrichtung     |
 | Einrichtung, Freischaltung von taxone, Rahmendaten oder Betriebe mit „verwalten“ (F6) | Stammdaten unmittelbar vorher an fibu (handelnde Person); nicht zugelassen oder anonymisiert: Abbruch mit festem Text | Einrichtung wartet nicht auf den nächsten Lauf     |
 | Anonymisierter Mandant, Modul an (F6)                                                 | Name der Konsole, Steuerregion und `anonymisiert` an fibu (Systemakteur); 404 gilt als erledigt                       | fibu sperrt danach Mandantin und Prüfer            |
@@ -421,7 +439,8 @@ melden das fehlende Feld ohne Inhalt.
 `server/fibu/dienst.ts` verbindet sie mit dem Modulschalter (`istDienstAktiv`, dieselbe Regel wie im
 Worker). `zustand.ts` bildet
 die Gründe des Vertrags auf feste Texte ab. Seit F6 zählt der Gesundheitscheck `checkFibu` bei
-bereitgestelltem Dienst zur Bereitschaft von `/api/health` (nach außen nur der Gesamtstatus);
+bereitgestelltem Dienst zur Bereitschaft von `/api/health` (nach außen nur der Gesamtstatus), seit
+dem 29. Dezember 2026 nur im Prozess der Kanzlei (Nachtrag „Zugang je Aufrufer“);
 `/api/health/detail` zeigt `services.fibu` mit festen Texten. Ohne Dienst (`disabled`) gibt es
 keinen Aufruf, und beide Antworten bleiben wie zuvor.
 
@@ -435,6 +454,10 @@ zusätzlich `/staff/clients/[id]/taxone`. Die Ausnahmeliste `OHNE_NAVIGATION` is
 Seite keine Daten zeigen (Dienst nicht bereitgestellt, kein Zugriff, Dienst nicht erreichbar,
 Anfrage ungültig), zeigt `components/fibu/zustand.tsx` einen festen Hinweis. Was eine Person sieht
 und darf, entscheidet fibu anhand der Akteursbestätigung (`FIBU-AKTEUR-001`).
+
+Eine Mandanten- oder Portalseite liest vom Mandanten nur Kennung und Name. Mehr braucht sie nicht,
+und die Mandantennummer darf der Portalprozess nicht lesen (ACCESS-TENANT-RLS-001). Nachweis mit
+der Portalrolle: `portalseite-db.test.ts`.
 
 Einrichtung, Freischaltung von taxone, Rahmendaten und Betriebe übermitteln die Stammdaten des
 Mandanten unmittelbar vor dem eigentlichen Aufruf (`server/fibu/stammdaten.ts`, dieselbe Regel und
@@ -762,8 +785,8 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Endpunkt ein eigenes Zeitlimit (60 Sekunden für Stapelvorgänge, die Gesamtprüfung und alles, was
   eine PDF druckt), wartet die Konsole so lange, sonst zehn Sekunden; Wiederholungen eines
   Lesezugriffs zählen mit. Bräche sie früher ab, als der Dienst fertig sein kann, wüsste die Person
-  nicht, ob der Stapel festgeschrieben oder die Rechnung ausgestellt ist. Außerhalb von `/api/`
-  beendet nginx eine Anfrage nach 60 Sekunden. Eine Server-Action wartet deshalb insgesamt höchstens
+  nicht, ob der Stapel festgeschrieben oder die Rechnung ausgestellt ist. Ohne eigene
+  Einstellung beendet nginx eine Anfrage nach 60 Sekunden; die Vorlage der Konsole setzt 300. Eine Server-Action wartet deshalb insgesamt höchstens
   45 Sekunden auf solche Aufrufe (`server/dienstanbindung/aktion.ts`): Die Person sähe sonst „fehlgeschlagen“
   statt „bitte prüfen, ob die Änderung übernommen wurde“. Eine Seite wartet insgesamt höchstens
   50 Sekunden und zeigt dann „nicht erreichbar“ (`server/dienstanbindung/seite.ts`, 23. Dezember 2026). Bricht
@@ -857,6 +880,38 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Frist des Vertrags (120 Sekunden) gemeldet oder liegt gar kein Lebenszeichen vor, steht dort „Worker
   meldet sich nicht“ mit der letzten Meldung (23. Dezember 2026): Ein stehender Worker meldet keine
   Störung und erschien bis dahin als „Erreichbar“. Die Bereitschaft in `/api/health` ändert sich nicht.
+
+### Nachtrag 29. Dezember 2026: Zugang je Aufrufer
+
+Ungeprüfter Entwurf, von der Kanzlei noch zu bestätigen.
+
+- **Bindung.** fibu führt jedes Dienst-Token und jeden Schlüssel unter einem Aufrufer. Die Schlüssel der
+  Kanzlei bestätigen `KANZLEI`, `PRUEFER` und `SYSTEM`, die des Portals nur `MANDANT`. Token und Schlüssel
+  verschiedener Aufrufer taugen nicht miteinander; das Token des Portals öffnet keinen Endpunkt ohne Akteur.
+  fibu prüft das nach der Signatur und bevor es etwas ändert.
+- **Anzeige.** Der Client nennt den Fall eigens (`FibuNichtZugelassen`). Seiten und Aktionen zeigen „derzeit
+  nicht erreichbar“ und schreiben eine Warnung ins Log, die Verbindungsprüfung nennt Dienst-Token und
+  Schlüssel (`client.test.ts`, `zustand.test.ts`, `checks.test.ts`).
+- **Worker.** Der Lauf endet sofort; kein Beleg gilt deshalb als abgewiesen (`fibu-ausfall.test.ts`).
+- **Grenze.** Ein Prozess der Konsole hat je Dienst einen Zugang. Mit dem der Kanzlei weist fibu die
+  Portalseiten von taxone ab; sie brauchen einen eigenen Prozess mit dem Zugang des Portals.
+- **Einrichtung.** `fibu setup managed`, `deploy`, `update` und `doctor --fix` legen dem Portal einen eigenen
+  Zugang an, soweit er fehlt. app und worker bekommen ihn nicht, das Portal bekommt den der Kanzlei nicht. Ein
+  ungültiger Wert wird genannt und nie still ersetzt. Bei `external` nennt die CLI die Einträge beider
+  Aufrufer für den fremden Betreiber, von Tokens nur den Ablageort; bis er den Zugang des Portals
+  hinterlegt, weist fibu nur das Portal ab.
+- **Rotation.** `rotate-token` und `rotate-key` erneuern den Zugang genau eines Aufrufers (`--aufrufer portal`,
+  sonst die Kanzlei) und starten nur dessen Dienste und `fibu-api` neu. Ein angehaltenes Portal bleibt dabei
+  aus, ebenso bei `setup` und `disable`; es liest den neuen Zugang beim nächsten Start.
+- **Bestehende Anlagen.** Ältere Images kennen keine Aufrufer. Die CLI schreibt die Listen vor dem Start von
+  `fibu-api` in der Form, die dessen Vertragsstand liest, auch beim `rollback`; Token und Schlüssel der Kanzlei
+  bleiben gleich. Das gilt für jeden Aufruf, der den Container von `fibu-api` neu erzeugt, auch von Hand
+  über `./taxtronik compose`. Ein Abbruch schadet nicht, der nächste Lauf setzt fort. Der `rollback` auf einen solchen
+  Stand ist gesperrt, solange eine Rotation des Portals offen ist.
+- **Bereitschaft des Portals.** `GET /v1/health` steht dem Zugang des Portals nicht offen. Sein Prozess ruft
+  `checkFibu` deshalb nicht auf; mit dem Aufruf wäre er bei gesundem fibu dauerhaft nicht bereit. Fällt fibu
+  aus, bleibt das Portal bereit, und nur die taxone-Seiten melden „derzeit nicht erreichbar“. Die Kanzlei
+  prüft fibu unverändert (`route.test.ts` unter `api/health`, beide Prozesse).
 
 ### Nachtrag 28. Dezember 2026: gemeinsamer Client und Vertragsstand (ADR 0017)
 
@@ -1068,3 +1123,12 @@ die Gegenprobe, dass andere Gründe nie Texte des Dienstes zeigen; der Aktionste
 Mandantenakte prüft die Stammdaten nur mit „verwalten“. `25-fibu.spec.ts` und
 `27-fibu-taxone.spec.ts` laufen im Job `e2e-paranoid` gegen einen echten fibu-Dienst aus dem
 vendorten Commit.
+
+Seit dem 29. Dezember 2026: `vertrag-dienst.test.ts` prüft gegen den gebauten Dienst beide Zugänge samt
+Gegenproben: Personen und Systemakteur mit dem Schlüssel des Portals, ein Kontakt mit dem der Kanzlei,
+vertauschte Token und Schlüssel, `/v1/health` mit dem Token des Portals. Dieselben Images startet
+`scripts/ci/dienst-listen.sh` im selben Job mit den Listen der Operator-CLI: neu eingerichtet, aus einem
+Bestand ohne Aufrufer umgestellt und während einer Rotation des Portals; ohne Umstellung und ohne Token des
+Portals müssen sie den Start abbrechen. `ops-fibu.test.sh` prüft Umstellung, Abbruch, Rückweg und Rotation je
+Aufrufer mit den Prüffunktionen des vendorten Vertrags, `fibu-compose.test.mjs`, dass app und worker nur den
+Zugang der Kanzlei bekommen.

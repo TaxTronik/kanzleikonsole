@@ -112,7 +112,7 @@ dbSuite('P-13 pdf-page-count-backfill against PostgreSQL', () => {
           data: {
             documentId: document.id,
             versionNo,
-            storageBucket: 'gwg-test',
+            storageBucket: 'gwg',
             storageKey: key,
             storageVersionId: clean ? `object-${versionNo}` : null,
             sha256: Buffer.alloc(32, versionNo),
@@ -241,6 +241,7 @@ dbSuite('P-13 pdf-page-count-backfill against PostgreSQL', () => {
       counted: 5,
       unreadable: 1,
       integrity: 1,
+      unavailable: 0,
       skipped: 0,
       failed: 0,
       backlog: 0,

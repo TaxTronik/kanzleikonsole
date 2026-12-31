@@ -168,7 +168,8 @@ export async function deleteFolderAction(
         // Wartet auf offene Uploads und GwG-Ablagen in diesen Ordner; ihre
         // Einträge wandern danach mit (siehe folder-lock.ts).
         await lockFolderRows(tx, tenantId, [{ id: folderId }]);
-        // Unterordner in den Parent reparentieren. Die Dokumente hängt der
+        // Unterordner in den Parent reparentieren; sie liegen im selben Bereich
+        // (Trigger document_folder_area_guard), keiner ist verborgen. Die Dokumente hängt der
         // Trigger document_folder_reparent_documents beim Löschen um, auch
         // solche, die der löschenden Person verborgen sind.
         await tx.documentFolder.updateMany({

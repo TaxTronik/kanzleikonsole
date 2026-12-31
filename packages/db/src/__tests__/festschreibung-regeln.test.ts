@@ -144,19 +144,18 @@ it('ACCESS-TENANT-RLS-001: festgeschriebene Nachweise lassen sich nicht löschen
       SELECT t.name AS tabelle,
              has_table_privilege('taxtronik_app', 'public.' || t.name, 'DELETE, TRUNCATE') AS loeschen,
              has_any_column_privilege('taxtronik_app', 'public.' || t.name, 'UPDATE') AS aendern
-        FROM unnest(ARRAY['client_interaction', 'dsgvo_request', 'form_submission',
-                          'payroll_employee_data', 'payroll_intake', 'power_of_attorney',
-                          'tax_notice']) AS t(name)
+        FROM unnest(ARRAY['client', 'client_assistance_case', 'client_assistance_output',
+                          'client_interaction', 'dsgvo_request', 'form_submission',
+                          'gwg_person_anchor', 'payroll_employee_data', 'payroll_export',
+                          'payroll_intake', 'portal_inbox_message', 'portal_inbox_thread',
+                          'portal_inbox_upload_batch', 'power_of_attorney', 'tax_notice',
+                          'year_end_campaign', 'year_end_campaign_entry']) AS t(name)
        ORDER BY 1`,
   );
-  expect(rechte).toEqual([
-    { tabelle: 'client_interaction', loeschen: false, aendern: true },
-    { tabelle: 'dsgvo_request', loeschen: false, aendern: true },
-    { tabelle: 'form_submission', loeschen: false, aendern: true },
-    // Geschrieben wird nur über app.payroll_guest_save.
-    { tabelle: 'payroll_employee_data', loeschen: false, aendern: false },
-    { tabelle: 'payroll_intake', loeschen: false, aendern: true },
-    { tabelle: 'power_of_attorney', loeschen: false, aendern: true },
-    { tabelle: 'tax_notice', loeschen: false, aendern: true },
+  expect(rechte).toHaveLength(17);
+  expect(rechte.filter(({ loeschen }) => loeschen)).toEqual([]);
+  // Geschrieben wird payroll_employee_data nur über app.payroll_guest_save.
+  expect(rechte.filter(({ aendern }) => !aendern).map(({ tabelle }) => tabelle)).toEqual([
+    'payroll_employee_data',
   ]);
 });

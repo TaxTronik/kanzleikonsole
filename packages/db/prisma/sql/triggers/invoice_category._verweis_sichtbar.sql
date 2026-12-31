@@ -1,0 +1,1 @@
+CREATE TRIGGER _verweis_sichtbar BEFORE INSERT OR UPDATE OF email_template_id ON public.invoice_category FOR EACH ROW EXECUTE FUNCTION app.guard_sichtbare_verweise('email_template_id', 'email_template');

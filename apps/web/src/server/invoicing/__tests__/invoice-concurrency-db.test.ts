@@ -80,7 +80,7 @@ vi.mock('@/server/actions/staff-action', async () => {
         return { ok: true };
       } catch (error) {
         // Nur Meldungen der Anwendung weitergeben; ein Datenbankfehler erscheint
-        // als SQLSTATE, nie mit dem Codeausschnitt von Prisma (kk-tcms-qual).
+        // als SQLSTATE, nie mit dem Codeausschnitt von Prisma.
         const db = dbFehler(error);
         return {
           ok: false,

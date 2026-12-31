@@ -2,9 +2,10 @@
 // Fachkatalog: DOC-UPLOAD-JOURNAL-001
 // Personalvorgang durchgehend gegen echtes PostgreSQL: die echten Actions von
 // Kanzlei, Arbeitgeberportal und Gastzugang, die echte Kanzleiseite und der
-// echte Uploadweg laufen als taxtronik_app (RLS, Trigger, Audit-Kette). Ersetzt
+// echte Uploadweg laufen als taxtronik_app und taxtronik_portal (RLS, Trigger, Audit-Kette). Ersetzt
 // werden nur Sitzung, Cookies, Rate-Limit, Next-Cache, Logger und der Object
 // Store; dessen Bucket `general` vergibt wie ausgeliefert keine Objektversion.
+import { imPortalprozess, portalmodul } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +17,7 @@ import {
   staffSessionOf,
   type InboxDbFixture,
 } from '../../inbox/__tests__/inbox-db-fixture';
+import { schliesseUploadsAb } from '@/server/documents/__tests__/upload-abschluss';
 import { memoryStorage } from '../../inbox/__tests__/inbox-memory-storage';
 
 const h = vi.hoisted(() => ({
@@ -24,6 +26,9 @@ const h = vi.hoisted(() => ({
   cookies: new Map<string, string>(),
 }));
 
+vi.mock('@/app/portal/(protected)/payroll/actions', (laden) => portalmodul(laden));
+vi.mock('@/app/payroll/employee/actions', (laden) => portalmodul(laden));
+vi.mock('@/app/portal/(protected)/payroll/page', (laden) => portalmodul(laden));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.staff }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => h.portal }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
@@ -60,7 +65,8 @@ vi.mock('@taxtronik/config', async (original) => ({
   portalBaseUrl: 'https://portal.example.test',
 }));
 
-import { prisma, prismaOwner as owner } from '@taxtronik/db';
+import { prisma } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import * as staffActions from '@/app/staff/(protected)/payroll/actions';
 import * as employerActions from '@/app/portal/(protected)/payroll/actions';
 import * as employeeActions from '@/app/payroll/employee/actions';
@@ -68,6 +74,9 @@ import StaffPayrollPage from '@/app/staff/(protected)/payroll/page';
 import { underPortalLayout } from '@/__tests__/portal-layout';
 import EmployerPayrollPage from '@/app/portal/(protected)/payroll/page';
 import { guestRead } from '../capability';
+import { portalAccess } from '@/server/actions/portal-access';
+import { staffAccess } from '@/server/actions/staff-access';
+import { OPEN_UPLOAD_MESSAGE } from '../definition';
 import { payrollDownload } from '../download';
 import type { PayrollActionResult } from '@/components/payroll-action-form';
 
@@ -203,14 +212,16 @@ dbSuite('PAYROLL-INTAKE-001 Personalvorgang', () => {
       expect(refused.ok).toBe(false);
       expect(refused.error).toContain('stellt jetzt nur noch');
       // Die Sitzung der arbeitnehmenden Person läuft weiter.
-      expect((await guestRead())?.answers).toMatchObject({ iban: EMPLOYEE_ANSWERS.iban });
+      expect((await imPortalprozess(guestRead))?.answers).toMatchObject({
+        iban: EMPLOYEE_ANSWERS.iban,
+      });
 
       const replacement = await staffActions.issueEmployeeInviteAction(form({ id }));
       // Die Kanzlei-Domain kann auf das Kanzleinetz begrenzt sein.
       expect(replacement.link).toContain('https://portal.example.test/payroll/employee#invite=');
-      expect(await guestRead()).toBeNull();
+      expect(await imPortalprozess(guestRead)).toBeNull();
       await enter(replacement);
-      expect((await guestRead())?.answers).toMatchObject({ lastName: 'Muster' });
+      expect((await imPortalprozess(guestRead))?.answers).toMatchObject({ lastName: 'Muster' });
       expect(await issuedAudits(id)).toEqual([
         ['CLIENT_CONTACT', f.contactId],
         ['CLIENT_CONTACT', f.contactId],
@@ -251,7 +262,7 @@ dbSuite('PAYROLL-INTAKE-001 Personalvorgang', () => {
       expect(wrong).toMatchObject({ ok: false });
       const upload = await employeeActions.uploadEmployeeAction(form({ id: first, file: pdf() }));
       expect(upload).toMatchObject({ ok: false });
-      expect((await guestRead())?.answers).toEqual({});
+      expect((await imPortalprozess(guestRead))?.answers).toEqual({});
       expect(await owner.payrollAttachment.count({ where: { intakeId: second } })).toBe(0);
     });
   });
@@ -265,19 +276,36 @@ dbSuite('PAYROLL-INTAKE-001 Personalvorgang', () => {
         await employerActions.uploadEmployerPayrollAction(form({ id, file: pdf('ag.pdf') })),
         await employeeActions.uploadEmployeeAction(form({ id, file: pdf('an.pdf') })),
       ];
-      for (const upload of uploads) expect(upload).toMatchObject({ ok: true });
+      expect(uploads).toMatchObject([{ ok: true }, { ok: true }, { ok: true }]);
       const rows = await owner.payrollAttachment.findMany({ where: { intakeId: id } });
-      expect(rows.map((a) => [a.audience, a.status, a.storageVersionId]).sort()).toEqual([
-        ['EMPLOYEE', 'COMPLETE', null],
-        ['EMPLOYER', 'COMPLETE', null],
-        ['STAFF', 'COMPLETE', null],
-      ]);
       const idOf = (audience: string) => rows.find((a) => a.audience === audience)!.id;
-      for (const response of [
-        await payrollDownload('staff', idOf('STAFF'), id),
-        await payrollDownload('portal', idOf('EMPLOYER'), id),
-        await payrollDownload('employee', idOf('EMPLOYEE')),
-      ]) {
+      const staende = async () =>
+        Object.fromEntries(
+          (await owner.payrollAttachment.findMany({ where: { intakeId: id } })).map((a) => [
+            a.audience,
+            a.status,
+          ]),
+        );
+      const abrufe = async () => [
+        await payrollDownload(staffAccess, idOf('STAFF'), id),
+        await imPortalprozess(() => payrollDownload(portalAccess, idOf('EMPLOYER'), id)),
+        await imPortalprozess(() => payrollDownload('employee', idOf('EMPLOYEE'))),
+        await payrollDownload(staffAccess, idOf('EMPLOYEE'), id),
+      ];
+      // Bis der Worker geprüft hat, ruft niemand eine Datei aus dem Portal ab.
+      expect(await staende()).toEqual({
+        EMPLOYEE: 'PENDING',
+        EMPLOYER: 'PENDING',
+        STAFF: 'COMPLETE',
+      });
+      expect((await abrufe()).map((response) => response.status)).toEqual([200, 404, 404, 404]);
+      expect(await schliesseUploadsAb(owner, f.tenantId, { speicher: memoryStorage })).toBe(2);
+      expect(await staende()).toEqual({
+        EMPLOYEE: 'COMPLETE',
+        EMPLOYER: 'COMPLETE',
+        STAFF: 'COMPLETE',
+      });
+      for (const response of await abrufe()) {
         expect(response.status).toBe(200);
         expect(await response.text()).toMatch(/^%PDF-1\.7 /);
       }
@@ -288,7 +316,7 @@ dbSuite('PAYROLL-INTAKE-001 Personalvorgang', () => {
       for (const kind of ['PDF', 'ZIP']) {
         const exported = await staffActions.createPayrollExportAction(form({ id, kind }));
         expect(exported).toMatchObject({ ok: true });
-        const file = await payrollDownload('staff', exported.link!.split('/').at(-1)!, id);
+        const file = await payrollDownload(staffAccess, exported.link!.split('/').at(-1)!, id);
         expect(file.status).toBe(200);
       }
     });
@@ -362,7 +390,7 @@ dbSuite('PAYROLL-INTAKE-001 Personalvorgang', () => {
       expect(await owner.payrollAttachment.count({ where: { id: complete.id } })).toBe(1);
     });
 
-    it('der Beteiligten nennen den Grund und lassen sich von der Kanzlei verwerfen', async () => {
+    it('der Beteiligten halten die Abgabe auf, bis der Worker geprüft hat', async () => {
       const id = await intake();
       await enter(await staffActions.issueEmployeeInviteAction(form({ id })));
       const parties = [
@@ -376,29 +404,19 @@ dbSuite('PAYROLL-INTAKE-001 Personalvorgang', () => {
         },
       ];
       for (const { upload, submit } of parties) {
+        // Scheitert der Speicher, bleibt keine Zeile zurück.
         memoryStorage.failCommits = 1;
-        const broken = await upload(form({ id, file: pdf() }));
-        const attachmentId = broken.pendingId!;
-        expect(await submit()).toEqual({
-          ok: false,
-          error:
-            'Offenen Upload zuerst abschließen. Fehlt die Originaldatei, verwirft ihn die Lohnbearbeitung.',
-        });
-        // Fortsetzen kann ihn nur, wer ihn begonnen hat; verwerfen kann ihn die Kanzlei.
-        const html = await staffPage(id);
-        expect(html).toContain('Upload verwerfen');
-        expect(html).not.toContain('Unterbrochenen Upload wiederaufnehmen');
+        expect(await upload(form({ id, file: pdf() }))).toMatchObject({ ok: false });
         expect(
-          await staffActions.discardPayrollUploadAction(form({ id, attachmentId })),
-        ).toMatchObject({ ok: true });
+          await owner.payrollAttachment.count({ where: { intakeId: id, status: 'PENDING' } }),
+        ).toBe(0);
 
-        // Das offene Formular sendet die verworfene Kennung noch einmal mit.
-        const retry = await upload(form({ id, file: pdf(), resumeId: attachmentId }));
-        expect(retry).toEqual({
-          ok: false,
-          error: 'Der begonnene Upload wurde verworfen. Bitte die Datei erneut hochladen.',
-        });
         expect(await upload(form({ id, file: pdf() }))).toMatchObject({ ok: true });
+        expect(await submit()).toEqual({ ok: false, error: OPEN_UPLOAD_MESSAGE });
+        await schliesseUploadsAb(owner, f.tenantId, { speicher: memoryStorage });
+        // Auch eine abgewiesene Datei hält nichts auf; die Kanzlei sieht den Stand.
+        expect(await upload(form({ id, file: pdf() }))).toMatchObject({ ok: true });
+        await schliesseUploadsAb(owner, f.tenantId, { abweisen: true });
         expect(await submit()).toMatchObject({ ok: true });
       }
       expect((await row(id)).status).toBe('SUBMITTED');

@@ -1,4 +1,5 @@
 import { z, type output, type ZodType } from 'zod';
+import { FORMULARGRENZEN, type Formulargrenzen } from '@/lib/anfragegrenzen';
 import { normalizeNewlines } from '@/lib/newlines';
 import { ActionError } from './action-error';
 
@@ -12,6 +13,7 @@ export type ValidationFailure = {
 export type FormDataParseResult<T> = { ok: true; data: T } | ValidationFailure;
 
 const DEFAULT_VALIDATION_ERROR = 'Bitte prüfen Sie die markierten Angaben.';
+const FORMULAR_ZU_GROSS = 'Das Formular enthält zu viele Angaben.';
 
 type ValidationIssues = readonly { path: readonly PropertyKey[]; message: string }[];
 
@@ -191,6 +193,17 @@ export function formEntries(formData: FormData): Record<string, FormDataEntryVal
   return Object.fromEntries([...formData].map(([name, value]) => [name, entryWithLf(value)]));
 }
 
+/** Hat das Formular höchstens so viele Felder und Zeichen? Dateien zählen nur als Feld. */
+export function formularPasst(formData: FormData, grenzen: Formulargrenzen): boolean {
+  let felder = 0;
+  let zeichen = 0;
+  for (const [name, value] of formData) {
+    zeichen += name.length + (typeof value === 'string' ? value.length : 0);
+    if (++felder > grenzen.felder || zeichen > grenzen.zeichen) return false;
+  }
+  return true;
+}
+
 /**
  * Standardisiert FormData → Zod für Server-Actions.
  *
@@ -205,6 +218,9 @@ export function formEntries(formData: FormData): Record<string, FormDataEntryVal
  * kommen wie bei FormData#get als `null` an (wiederholbare wie bei getAll als
  * `[]`) — für die Umstellung handgeschriebener formData.get-Zuordnungen, ohne
  * dass sich akzeptierte Eingaben oder Meldungen ändern.
+ *
+ * Liest das Formular in einem Durchlauf: FormData#get durchsucht bei jedem Aufruf alle Felder.
+ * `grenzen` ist enger zu setzen, wo keine Anmeldung nötig ist (ANMELDEGRENZEN).
  */
 export function parseFormData<TSchema extends ZodType>(
   schema: TSchema,
@@ -213,19 +229,23 @@ export function parseFormData<TSchema extends ZodType>(
     repeatable?: readonly string[];
     errorMessage?: ValidationErrorMessage;
     absentAsNull?: boolean;
+    grenzen?: Formulargrenzen;
   } = {},
 ): FormDataParseResult<output<TSchema>> {
+  if (!formularPasst(formData, options.grenzen ?? FORMULARGRENZEN)) {
+    return validationFailure([{ path: [], message: FORMULAR_ZU_GROSS }], FORMULAR_ZU_GROSS);
+  }
   const repeatable = new Set(options.repeatable ?? []);
   const input: Record<string, FormDataEntryValue | FormDataEntryValue[] | null> = {};
-  for (const key of new Set(formData.keys())) {
+  for (const [key, value] of formData) {
     // Preserve FormData#get's established first-value semantics for scalar
     // fields; only explicitly repeatable fields become arrays.
     if (repeatable.has(key)) {
-      input[key] = formData.getAll(key).map(entryWithLf);
-      continue;
+      const values = (input[key] ??= []) as FormDataEntryValue[];
+      values.push(entryWithLf(value));
+    } else if (!Object.hasOwn(input, key)) {
+      input[key] = entryWithLf(value);
     }
-    const value = formData.get(key);
-    if (value !== null) input[key] = entryWithLf(value);
   }
   if (options.absentAsNull) {
     for (const key of objectSchemaKeys(schema)) {

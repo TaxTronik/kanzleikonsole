@@ -21,7 +21,10 @@ implementation:
     Die direkten Upload-Pfade sowie Risiko-Archiv und Engine-Rohergebnisse der
     Risikoanalyse journalisieren vor dem PUT eine Speicherabsicht, die ihre
     Commit-Transaktion abschließt; eine offen gebliebene Absicht löst der
-    Cleanup-Worker auf, statt sie wiederaufzunehmen.
+    Cleanup-Worker auf, statt sie wiederaufzunehmen. Dateien aus dem
+    Mandantenportal legt es ungeprüft im Eingang ab; der Worker prüft sie
+    und bringt sie an ihren Speicherort (ungeprüfter Entwurf,
+    30. Dezember 2026).
 sources:
   - kind: product_documentation
     citation: Technische Modulbeschreibung Dokumentenarchiv, Upload- und Kompensationsgrenzen
@@ -45,9 +48,7 @@ code_refs:
   - packages/db/prisma/migrations/20261006130000_storage_orphan_absent_resolution/migration.sql
   - packages/db/prisma/migrations/20261006130100_storage_upload_intent/migration.sql
   - apps/web/src/app/gwg-onboarding/actions.ts
-  - apps/web/src/server/gwg-onboarding/upload-compensation.ts
   - packages/db/prisma/migrations/20261222112001_gwg_failed_upload_discard/migration.sql
-  - packages/db/prisma/sql/functions/app.discard_failed_gwg_onboarding_upload(uuid,uuid).sql
   - packages/db/prisma/sql/functions/app.protect_immutable_document_version().sql
   - apps/web/src/server/inbox/staging-upload.ts
   - apps/web/src/server/inbox/accept-attachment.ts
@@ -63,7 +64,34 @@ code_refs:
   - packages/db/prisma/migrations/20261007150000_storage_intent_risk_references/migration.sql
   - packages/db/src/storage-intent.ts
   - packages/db/src/journaled-upload.ts
+  - apps/web/src/server/gwg-onboarding/guest-files.ts
+  - packages/db/prisma/migrations/20261231210300_gwg_gast_dateien/migration.sql
+  - packages/db/prisma/migrations/20261230234800_protokoll_ziehungen_speicherjournal/migration.sql
+  - packages/db/prisma/migrations/20261230234900_kontakt_nur_eigene_angaben/migration.sql
+  - apps/web/src/server/documents/portal-upload.ts
+  - apps/worker/src/jobs/upload-abschluss.ts
+  - packages/storage/src/eingang.ts
+  - packages/storage/src/clamav-ping.ts
+  - packages/db/prisma/migrations/20261231340000_uploads_prueft_der_worker/migration.sql
+  - packages/db/prisma/sql/functions/app.kontakt_speicherort_frei(text,text).sql
+  - packages/db/prisma/sql/functions/app.gwg_guest_upload(text,text,text,text,text,text,bytea,int8,int4).sql
+  - packages/db/prisma/sql/policies/document_version.document_version_contact_insert.sql
+  - packages/db/src/document-version-ready.ts
+  - apps/web/src/components/scan-state.tsx
+  - apps/web/src/app/portal/(protected)/requests/[id]/actions.ts
+  - apps/web/src/app/portal/(protected)/requests/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/requests/[id]/page.tsx
+  - apps/web/src/app/portal/(protected)/requests/[id]/response-form.tsx
 test_refs:
+  - apps/web/src/server/documents/__tests__/portal-upload.test.ts
+  - apps/web/src/server/documents/__tests__/upload-abschluss.ts
+  - apps/web/src/server/documents/__tests__/memory-object-store.ts
+  - packages/storage/src/__tests__/eingang.test.ts
+  - packages/storage/src/__tests__/clamav-ping.test.ts
+  - apps/worker/src/jobs/__tests__/upload-abschluss-db.test.ts
+  - apps/web/src/server/inbox/__tests__/angriff-portal-fremde-datei-db.test.ts
+  - apps/worker/src/jobs/__tests__/angriff-portal-speicher-db.test.ts
+  - packages/db/src/__tests__/angriff-portal-spalten.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/actions-journal.test.ts
   - apps/web/src/server/documents/__tests__/delivery-lifecycle.test.ts
   - apps/web/src/app/api/staff/documents/__tests__/delivery-access.test.ts
@@ -89,14 +117,22 @@ test_refs:
   - apps/worker/src/__tests__/run-budget.test.ts
   - apps/web/src/server/documents/__tests__/journaled-upload.test.ts
   - apps/web/src/server/documents/__tests__/storage-intent.test.ts
+  - apps/web/src/server/documents/__tests__/journal-eigene-transaktion-db.test.ts
   - packages/db/src/__tests__/storage-upload-intent.test.ts
   - apps/web/src/server/risk/__tests__/archive.test.ts
   - apps/web/src/server/risk/__tests__/persistence.test.ts
   - packages/db/src/__tests__/storage-intent-journal.test.ts
+  - apps/web/src/server/portal/__tests__/portal-uploads-db.test.ts
   - packages/db/src/__tests__/journaled-upload-core.test.ts
   - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
   - apps/web/src/app/gwg-onboarding/__tests__/actions-expiry.test.ts
-  - packages/db/src/__tests__/gwg-onboarding-document-discard.test.ts
+  - packages/db/src/__tests__/gwg-gast-dateien.test.ts
+  - packages/db/src/__tests__/angriff-personal-protokoll.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-dokumente.test.ts
+  - apps/worker/src/jobs/__tests__/angriff-kontakt-speicher-db.test.ts
+  - apps/web/src/app/portal/(protected)/requests/[id]/__tests__/antwort-dokument-db.test.tsx
+  - apps/web/src/app/staff/(protected)/requests/[id]/__tests__/internal-comment-theme.test.ts
+  - apps/e2e/tests/34-abgewiesene-datei.spec.ts
 feature_refs:
   - docs/development/module/dokumentenarchiv.md
 related_rules:
@@ -200,7 +236,12 @@ schreiben je Auslieferung genau einen Abrufnachweis mit Anzahl und
 vollständiger Liste der ausgelieferten Dokument-IDs in Archivreihenfolge, erst
 nach Größen-, Eintrags- und Slot-Prüfung; fehlt beim DATEV-Export ein Objekt
 erst während der Übertragung, bleibt seine ID im Nachweis und `index.csv`
-kennzeichnet es als FEHLT.
+kennzeichnet es als FEHLT. Ein abgebrochener DATEV-Export erhält zusätzlich
+`client.belege.export.aborted` (DOC-VERSION-IMMUTABILITY-001).
+
+Dieselbe Bedingung (`isDocumentVersionReady` in `@taxtronik/db/document-version-ready`) gilt für
+den Bescheid einer Rückfrage im Portal, für Dateien früherer Formularstände und für den Anhang
+eines Versandauftrags (MAIL-OUTBOX-001).
 
 Diese Kontrolle schließt insbesondere die Lücke zwischen erfolgreichem
 Object-Write und noch fehlender Finalisierung. Sie ersetzt keinen Virenscan:
@@ -234,26 +275,63 @@ Helper nur für `GOBD` weiter; die feste Frist eines GwG-Dokumenttyps folgt alle
 aus der Schutzstufe (`DOC-OBJECT-LOCK-001`). Der GwG-Onboarding-Pfad nutzt denselben
 PENDING-Grundmechanismus.
 
-Scheitert ein GwG-Onboarding-Upload nach dem Journaleintrag, räumt
-`upload-compensation.ts` auf. Der leere Dokumentsatz entfällt nur, wenn der Speicher
-den Write eindeutig abgelehnt hat und unter dem Schlüssel nichts liegt oder die
-geschriebene Objektversion nachweislich gelöscht wurde. Nach Zeitüberschreitung,
-Verbindungsabbruch oder unklarem Datenbank-Commit bleibt er stehen. Das
-Entfernen läuft über `app.discard_failed_gwg_onboarding_upload`: Die Funktion
-verlangt Einladung und Dokument derselben Kanzlei, genau eine Version im Zustand
-`PENDING` ohne Speicherversion und keine Verknüpfung mit einer Prüfung; alle anderen
-Versionen bleiben unveränderlich.
-
-Die direkten Upload-Pfade (Staff- und Portal-Upload, neue Version,
+Die direkten Upload-Pfade der Kanzlei (Upload, neue Version,
 Wissensanhang, Umklassifizierung mit erneuter Ablage, Fremdrechnung,
-Steuererklärungs-PDF, Formular-Upload, Rechercheablage) laufen über
+Steuererklärungs-PDF, Rechercheablage) laufen über
 `journaled-upload.ts`. Eine gemeinsame Vorprüfung je Upload-Art läuft vor Scan,
 Journal und Write; vorhersehbare Ablehnungen erzeugen so weder Journal noch
 Objekt. Nach Größenprüfung, Virenscan hochgeladener Bytes und Hashbildung
 journalisiert `storage-intent.ts` die Speicherabsicht mit festem Bucket,
-Schlüssel, SHA-256, Größe, Schutz und Retention über die Owner-Verbindung im
-Storage-Orphan-Journal (`intent`); erst danach folgt der bedingte PUT. Die
-Commit-Transaktion wiederholt die
+Schlüssel, SHA-256, Größe, Schutz und Retention im Storage-Orphan-Journal
+(`intent`); erst danach folgt der bedingte PUT. Das Journal schreibt die App-Rolle im
+SYSTEM-Kontext der Kanzlei (`ACCESS-TENANT-RLS-001`) in einer eigenen Transaktion und
+nie innerhalb einer offenen Fachtransaktion: Es überlebt deren Abbruch und wartet nicht
+auf eine zweite Verbindung desselben Pools.
+
+### Dateien aus dem Mandantenportal
+
+Ungeprüfter Entwurf (30. Dezember 2026). Betroffen sind Upload im Portal, Mandantenpost,
+Formulardateien, Lohnanlagen, Belege für fibu und Tax-CMS, Ausgaben der Assistenten und die
+GwG-Selbstauskunft.
+
+1. Das Portal prüft Größe und Dateityp sofort. Die Virenprüfung gehört dem Worker: ClamAV kennt
+   keine Anmeldung, und mit direktem Zugang könnte ein übernommenes Portal es so belegen, dass
+   Uploads der Kanzlei scheitern. Das Portal legt die Datei im Bucket `eingang` ab und trägt in
+   einer Transaktion die Zeile ein: Zielort, Größe, SHA-256, Stand `PENDING`. Ein anderes Ergebnis, eine Fassung im Speicher
+   oder eine Aufbewahrungsfrist nimmt die Datenbank von ihm nicht an. Den Zielort prüft sie
+   (`app.kontakt_speicherort_frei`): Bereich der eigenen Kanzlei, vorgesehener Bucket, von keiner
+   Zeile benutzt.
+2. Der Worker (`upload-abschluss`) vergleicht Größe und SHA-256, prüft auf Viren, legt die
+   Datei mit ihrer Aufbewahrungsfrist am Zielort ab und trägt Ergebnis, Fassung und Frist in einer
+   Transaktion ein. Sie sperrt Dokument oder Entwurf vor der Datei und schreibt das Protokoll
+   zuletzt, in derselben Reihenfolge wie Absenden, Verwerfen und Antworten; sonst hielten sich beide
+   Vorgänge gegenseitig fest, und einer bräche ab. Danach meldet er den Upload weiter (n8n, fibu).
+3. Bis dahin gilt die Datei überall als ungeprüft: kein Abruf, kein Versand, keine Übergabe, keine
+   Übernahme. Kanzlei und Portal zeigen „Virenprüfung läuft“. Absenden darf der Mandant
+   Mandantenpost, Formular und Antworten auf Anforderungen schon vorher; der Lohnbogen und die
+   GwG-Selbstauskunft verlangen das Ergebnis.
+4. Die Zeile ist zugleich Auftrag und Speicherabsicht. Das Portal stößt den Lauf an, der
+   Minutentakt holt ihn nach. Scheitert eine Datei an einem Fehler, versucht es derselbe Lauf
+   gleich noch einmal, danach mit wachsendem Abstand von einer Minute bis zu einer Stunde. Bricht
+   der Lauf nach dem Ablegen ab, findet der nächste die Datei unter demselben Schlüssel. Fehlt sie
+   eine Stunde nach dem Eintrag im Eingang, weicht sie ab oder ist sie befallen, wird die Zeile
+   abgewiesen und die Datei gelöscht. Was ohne Zeile im Eingang liegt, räumt derselbe Lauf nach
+   einer Stunde.
+5. Eine Abweisung meldet der Worker der Kanzlei in derselben Transaktion
+   (`UPLOAD_REJECTED`, `ACCESS-NOTIFICATION-RECIPIENT-001`), denn der Mandant hat die Datei womöglich
+   schon abgesendet. Kanzlei und Portal zeigen den Stand dort, wo die Datei steht, auch an der
+   Antwort auf eine Anforderung. Ob der Mandant sie noch einmal schicken soll, entscheidet die
+   Kanzlei; die Anforderung bleibt beantwortet, und das Portal sagt dem Mandanten bis dahin, dass die
+   Datei abgewiesen ist (`REQ-LIFECYCLE-001`). Einen nicht abgesendeten Entwurf der Mandantenpost
+   und ein nicht abgegebenes Formular (`PENDING`, `DRAFT`) meldet er nicht: Der Mandant sieht den
+   Stand dort und kann so nicht absenden. Gibt er im selben Augenblick ab, wartet einer auf den
+   anderen, und einer von beiden erfährt es. Ist die Datei schon vor der Antwort abgewiesen, nimmt das
+   Portal die Antwort nicht an.
+
+Verworfene Dateien (Formular, Selbstauskunft, Entwürfe der Mandantenpost) merkt die Datenbank
+oder der Worker im Speicherjournal zum Löschen vor.
+
+Die Commit-Transaktion der Kanzlei-Uploads wiederholt die
 Vorprüfung und schließt die Absicht über `app.settle_storage_intent` atomar
 ab. Die Funktion verlangt eine Dokumentversion desselben Tenants mit genau
 dieser Speicheridentität oder einen Rohergebnis- bzw. Archivverweis einer
@@ -279,7 +357,7 @@ Quelle für Web-App und Worker in `@taxtronik/db`
 ebenso das Anlegen von Dokument und erster Version aus dem Storage-Commit.
 `journaled-upload.ts`, `storage-intent.ts`, `storage-compensation.ts` und
 `upload-helpers.ts` der Web-App binden sie an Tenant-Transaktion,
-Owner-Verbindung, Logger und den bedingten PUT aus `@taxtronik/storage`. Der
+SYSTEM-Kontext der Kanzlei, Logger und den bedingten PUT aus `@taxtronik/storage`. Der
 Worker-Job `fibu-abholung` (`FIBU-NACHWEIS-001`) nutzt denselben Ablauf ohne
 eigene Vorprüfungs-Transaktion, weil er vor dem Download prüft, und schreibt
 in Logfelder statt der Fehlermeldung nur die Fehlerklasse; die Journalspalte
@@ -303,9 +381,8 @@ Objektversion offen und wird nach dem Retention-Ende versionsgenau gelöscht.
 
 Der Mandantenposteingang persistiert für jede Anlage zuerst eine PENDING-
 Staging-Identität mit unveränderlichem Bucket, Key, Hash, Größe, MIME-Typ,
-Originalname und Position. Erst nach Object-Write und sauberem Scan wird sie
-finalisiert; Submit bindet das kanonische Mehrdatei-Manifest atomar an die
-Nachricht. Dieser Pfad erzeugt vor einer Staff-Annahme bewusst noch kein
+Originalname und Position. Das Ergebnis der Virenprüfung trägt der Worker ein;
+Submit bindet das kanonische Mehrdatei-Manifest atomar an die Nachricht. Dieser Pfad erzeugt vor einer Staff-Annahme bewusst noch kein
 `Document`.
 
 Beginnt Staff die ausdrückliche Annahme, wird das neu erzeugte PENDING-
@@ -323,6 +400,18 @@ damit fort. Eine abweichende Angabe wird mit Titel und Typ der Reservierung
 abgewiesen, eine nicht mehr fortsetzbare Reservierung mit dem Hinweis auf die
 Ablehnung. Scheitert schon die Vorbereitung vor dem Journaleintrag, verspricht
 die Meldung keine Fortsetzung.
+
+Ungeprüfter Entwurf (29. Dezember 2026): Vor dem Löschen fragt der Worker jede Tabelle, die eine
+Datei nennt, auch Lohnanlagen, Anhänge des Posteingangs, Auskunftspakete und Archive des
+Prüfprotokolls. Bis dahin zählten nur Dokumentversionen und Risikoanalysen; die Vormerkung einer
+anderen Datei hätte sie gelöscht. Eine Vormerkung des Posteingangs für seine eigene
+Zwischenablage gilt weiter, auch wenn die Zeile noch steht.
+
+Ungeprüfter Entwurf (30. Dezember 2026): Jede Tabelle mit Speicherort nimmt nur die vier
+Dokument-Buckets und einen Schlüssel der eigenen Kanzlei ohne `..` und doppelte Schrägstriche an.
+SeaweedFS fasst doppelte Schrägstriche zusammen; ein so geschriebener Ort hätte beim Vergleich
+nicht als Verweis auf die Datei gezählt. Die Bereinigung löscht zusätzlich nichts unter einem nicht
+normalisierten Schlüssel, sondern meldet einen Integritätsvorfall.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -357,8 +446,8 @@ Fehlt einem Orphan-Journal aus einem unterbrochenen Commit noch die konkrete
 Storage-Version, löscht der gemeinsame Worker nicht über einen bloßen
 Delete-Marker. Er recoveriert zuerst genau eine Hash-/Größen-identische
 Objektversion, bindet deren ID dauerhaft am Journal und löscht anschließend
-versionsgenau. In einem nicht versionierten Bucket bindet er die Null-Version
-des Object Stores (ID `null`); geschützte Objekte ohne Version bleiben ein
+versionsgenau. Für Dateien aus der Zeit, als `general` nicht versioniert war,
+bindet er die Null-Version des Object Stores (ID `null`); geschützte Objekte ohne Version bleiben ein
 Fehler. Abwesenheit, Mehrdeutigkeit oder ein Bindungskonflikt bleiben als
 wiederholbarer Fehler offen. Eine vor dem Write journalisierte Absicht, unter
 deren Schlüssel nach der Sicherheitsfrist weder eine Version noch ein
@@ -394,15 +483,24 @@ die Fortsetzung mit demselben Dokument. Die Tests zeigen zugleich
 nicht, dass jeder Aufrufer den
 zweiphasigen Helper verwendet.
 
-`gwg-onboarding-document-discard.test.ts` und `einladung-db.test.ts` belegen gegen
-PostgreSQL, dass nur der leere Dokumentsatz des eigenen Uploads entfällt, und
-`actions-expiry.test.ts`, dass er bei unklarem Speicherstand stehen bleibt.
+`upload-abschluss-db.test.ts` führt den Worker gegen PostgreSQL aus: sauber, befallen, abweichend,
+fehlend, Abbruch nach dem Ablegen, zwei Läufe zugleich, Frist, Weitermeldung und den Hinweis bei
+Abweisung je Eingang. `antwort-dokument-db.test.tsx` prüft den Stand an der Antwort im Portal,
+`internal-comment-theme.test.ts` in der Kanzlei. `portal-upload.test.ts`
+belegt die Reihenfolge im Portal, `portal-uploads-db.test.ts` und `einladung-db.test.ts` die Wege mit
+der Anmeldung `taxtronik_portal`. `gwg-gast-dateien.test.ts` und `angriff-kontakt-dokumente.test.ts`
+versuchen fremde, belegte und falsch geformte Speicherorte. `angriff-portal-spalten.test.ts` trägt
+selbst ein Prüfergebnis ein, `angriff-portal-fremde-datei-db.test.ts` und
+`angriff-portal-speicher-db.test.ts` nennen den Speicherort einer internen Datei.
 
 Die Journal-Tests der direkten Upload-Pfade belegen die Reihenfolge
 Vorprüfung, Journal, PUT und Abschluss in der Commit-Transaktion, eine
 auflösbare offene Absicht nach einem Abbruch zwischen PUT und Commit, das
 Ausbleiben jedes Writes bei gescheiterter Vorprüfung, infizierten Bytes oder
 gescheitertem Journal und die Kompensation nur als Rückfallebene.
+`journal-eigene-transaktion-db.test.ts` belegt mit der App-Rolle, dass die Absicht vor
+dem PUT auf einer anderen Verbindung sichtbar ist und den Abbruch der Fachtransaktion
+überlebt, für ein Konto ohne Leitung wie für die Leitung.
 Die Tests des gemeinsamen Bausteins in `packages/db`
 (`storage-intent-journal.test.ts`, `journaled-upload-core.test.ts`) prüfen
 dieselben Fälle ohne Datenbank, dazu den Ablauf ohne Vorprüfung, den

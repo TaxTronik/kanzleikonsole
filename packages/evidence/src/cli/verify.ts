@@ -24,13 +24,10 @@ import type { Readable } from 'node:stream';
 // `tenant.findMany()` zurück → CLI schlösse stillschweigend „grün" ab und
 // würde Manipulationen nie entdecken. Compliance-blocker für die GoBD-
 // Hash-Chain-Verifikation.
-import { prismaOwner as prisma, readTenantSettingValue } from '@taxtronik/db';
-import {
-  EvidenceService,
-  LATE_TIMESTAMP_MS,
-  genesisHash,
-  type VerificationResult,
-} from '../service.js';
+import { readTenantSettingValue } from '@taxtronik/db';
+import { prismaOwner as prisma } from '@taxtronik/db/owner-client';
+import { EvidenceService, LATE_TIMESTAMP_MS, type VerificationResult } from '../service.js';
+import { genesisHash } from '../recorder.js';
 import { LocalVerificationAdapter } from '../ports/timestamp.js';
 import { createRfc3161Adapter } from '../ports/rfc3161-http.js';
 import { TSA_SETTING_KEY, selectTsa, type SelectedTsa } from '../providers/tsa-providers.js';

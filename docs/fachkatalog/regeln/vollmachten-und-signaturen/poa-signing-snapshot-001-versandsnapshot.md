@@ -49,13 +49,17 @@ sources:
 code_refs:
   - apps/web/src/server/poa/signing-snapshot.ts
   - apps/web/src/app/staff/(protected)/poa/actions.ts
-  - apps/web/src/app/staff/(protected)/poa/sign-actions.ts
+  - apps/web/src/app/poa/sign/actions.ts
   - apps/web/src/app/poa/sign/document/route.ts
   - packages/db/prisma/migrations/20260801003600_poa_signing_snapshot/migration.sql
+  - packages/db/prisma/migrations/20261231220000_vollmacht_link_im_portal/migration.sql
+  - packages/db/prisma/migrations/20261231220200_vollmacht_unterschrift_im_portal/migration.sql
+  - apps/web/src/server/poa/signing-link.ts
   - apps/web/src/server/poa/send-for-signature.ts
 test_refs:
   - apps/web/src/server/poa/__tests__/signing-snapshot.test.ts
   - apps/web/src/app/poa/sign/document/__tests__/route-snapshot.test.ts
+  - apps/web/src/server/poa/__tests__/signing-link-db.test.ts
   - packages/db/src/__tests__/poa-signing-integrity.test.ts
   - apps/web/src/server/poa/__tests__/poa-services-db.test.ts
   - apps/web/src/server/poa/__tests__/poa-resend-db.test.ts
@@ -153,6 +157,12 @@ die gebundenen Daten nach Versand. Die öffentliche Seite sowie die Download-
 Route lesen nicht den später veränderbaren Live-Text oder die neueste
 Dokumentversion, sondern ausschließlich den gespeicherten Snapshot.
 
+Seit dem 29. Dezember 2026 (ungeprüfter Entwurf) prüft die Datenbank die Bindung bei jedem Schritt
+des Links: `app.poa_signing_open`, `app.poa_signing_document` und `app.poa_signing_complete` rechnen den
+Hash des Snapshots nach und vergleichen Dokument, Fassung und SHA-256. Stimmt etwas nicht, öffnet
+der Link nichts. Den Speicherort nennt sie dem Portal nur zur versandten Fassung dieses Links; eine
+andere Kennung kann der Aufrufer nicht angeben.
+
 Der erneute Versand lädt die gebundene Dokumentversion, nicht die neueste. Eine
 Umklassierung nach dem Versand erzeugt eine neue Fassung; sie ändert den
 versandten Stand nicht und hält den Ersatz des Links nicht auf.
@@ -182,13 +192,14 @@ keine AES oder QES.
 
 ## Technische Nachweise
 
-Unit-Tests belegen Kanonisierung, Text- und PDF-Snapshots sowie die Ablehnung
-abweichender Dokumentdaten. Route-Tests belegen die Auslieferung der gebundenen
+Unit-Tests belegen Aufbau und Hash der Text- und PDF-Snapshots, `signing-link-db.test.ts` die
+Ablehnung eines veränderten Snapshots, einer anderen Fassung und eines abweichenden Dokumenthashes.
+Route-Tests belegen die Auslieferung der gebundenen
 Version. Datenbanktests belegen Hash-Paare, Statusabhängigkeit und
 Unveränderlichkeit; sie treffen keine Aussage zur rechtlichen Wirksamkeit.
-Die Downloadregression prüft zusätzlich die S3-Version-Weitergabe und sperrt
-PENDING-, Fehler-/Infektions- sowie CLEAN-Versionen ohne Abschlusszeitpunkt
-vor dem Storagezugriff.
+Die Downloadregression prüft zusätzlich die S3-Version-Weitergabe. Fassungen ohne abgeschlossene
+Scanfreigabe (`PENDING`, Fehler, Infektion, `CLEAN` ohne Abschlusszeitpunkt) liefert die Datenbank
+nicht (`signing-link-db.test.ts`).
 `poa-resend-db.test.ts` versendet nach einer Umklassierung erneut, sowohl nach
 zugestellter als auch nach fehlgeschlagener Einladung.
 

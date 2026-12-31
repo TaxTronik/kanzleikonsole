@@ -9,8 +9,10 @@
 
 import { randomUUID } from 'node:crypto';
 import { StaffPermissionName } from '@prisma/client';
-import { prisma, prismaOwner } from '@taxtronik/db';
+import { prisma } from '@taxtronik/db';
+import { prismaOwner } from '@taxtronik/db/owner-client';
 import { insertStaffStepUpGrant } from '@taxtronik/db/staff-step-up';
+import { PRIVACY_NOTICE_SETTING_KEY } from '@taxtronik/db/privacy-notice';
 import { DEFAULT_BOOLEAN_TENANT_MODULES } from '@taxtronik/db/tenant-modules';
 import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 import type { StepUpAction } from '@/lib/step-up-catalog';
@@ -51,6 +53,18 @@ export async function neueKanzlei(): Promise<Kanzlei> {
   const alleModule = Object.fromEntries(
     Object.keys(DEFAULT_BOOLEAN_TENANT_MODULES).map((name) => [name, true]),
   );
+  // Ohne Datenschutzangaben gibt es keine GwG-Einladung (GWG-SELF-ONBOARDING-001).
+  await owner.tenantSetting.create({
+    data: {
+      tenantId,
+      key: PRIVACY_NOTICE_SETTING_KEY,
+      value: {
+        responsibleBody: 'Musterkanzlei, Musterstraße 1, 10115 Berlin',
+        supervisoryAuthority: 'Musteraufsicht, Berlin',
+        privacyContact: 'datenschutz@example.test',
+      },
+    },
+  });
   await owner.tenantSetting.create({
     data: {
       tenantId,

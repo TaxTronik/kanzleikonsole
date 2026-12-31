@@ -301,7 +301,7 @@ export async function freigabeAnfordernAction(
     vorbereiten: async (tx, k, daten) => {
       const bezug = { tenantId: k.g.tenantId, mandantId };
       // Nur aktive Kontakte genau dieses Mandanten mit aktivem Portalzugang
-      // (kk-tcms-s11); die Rolle prüft der Dienst.
+      //; die Rolle prüft der Dienst.
       const empfaenger = await freigabeEmpfaengerTx(tx, bezug, daten.empfaengerId, {
         feld: 'empfaengerId',
       });

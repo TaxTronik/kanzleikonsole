@@ -8,6 +8,7 @@ import { evidenceService } from '@/server/container';
 import { istVollesJahr } from './period';
 
 import { BWA_PLAN_AXES } from '@/lib/bwa-plan';
+import { cappedTotal } from '@/lib/list-cap';
 export { BWA_PLAN_AXES } from '@/lib/bwa-plan';
 
 const planLinesSchema = z
@@ -52,6 +53,47 @@ interface BwaPlanActor {
   type: BwaPlanActorType;
 }
 
+const PLANS_CAP = 100;
+
+const akteurart = (type: string): BwaPlanActorType =>
+  type === 'STAFF' ? 'STAFF' : 'CLIENT_CONTACT';
+
+/**
+ * Planungen eines Mandanten für die Listen in Kanzlei und Portal, jüngstes Planjahr zuerst. Kontakte
+ * legen sie ohne Mengengrenze an (docs/adr/0027). Geladen werden deshalb zuerst die der Kanzlei, dann
+ * die zuletzt geänderten; `planCount` nennt alle.
+ */
+export async function loadBwaPlansTx(tx: TxClient, clientId: string) {
+  const where = { clientId };
+  const rows = await tx.bwaPlan.findMany({
+    where,
+    // 'STAFF' steht absteigend vor 'CLIENT_CONTACT'.
+    orderBy: [{ createdByType: 'desc' }, { updatedAt: 'desc' }],
+    take: PLANS_CAP,
+    select: {
+      id: true,
+      name: true,
+      year: true,
+      status: true,
+      updatedAt: true,
+      createdByType: true,
+      updatedByType: true,
+      lines: { select: { axis: true, amount: true } },
+    },
+  });
+  const plans = rows
+    .map((plan) => ({
+      ...plan,
+      createdByType: akteurart(plan.createdByType),
+      updatedByType: plan.updatedByType ? akteurart(plan.updatedByType) : null,
+    }))
+    .sort((a, b) => b.year - a.year || b.updatedAt.getTime() - a.updatedAt.getTime());
+  return {
+    plans,
+    planCount: await cappedTotal(rows, PLANS_CAP, () => tx.bwaPlan.count({ where })),
+  };
+}
+
 /** Mandanten ändern nur eigene Planungen; die der Kanzlei bleiben Leseinhalt. */
 function assertPlanWritableBy(actor: BwaPlanActor, plan: { createdByType: string }): void {
   if (actor.type === 'CLIENT_CONTACT' && plan.createdByType !== 'CLIENT_CONTACT') {
@@ -66,6 +108,17 @@ export function uniqueBwaPlanLines(lines: BwaPlanLineInput[]): BwaPlanLineInput[
     seen.add(axis);
     return true;
   });
+}
+
+/** Der Portalprozess hat kein Löschrecht an der Tabelle (ACCESS-TENANT-RLS-001). */
+async function loeschenImPortal(
+  tx: TxClient,
+  planId: string,
+  { nurZeilen }: { nurZeilen: boolean },
+): Promise<void> {
+  const [plan] = await tx.$queryRaw<Array<{ gefunden: boolean }>>`
+    SELECT app.portal_bwa_plan_delete(${planId}::uuid, ${nurZeilen}) AS gefunden`;
+  if (!plan?.gefunden) throw new ActionError('Plan nicht gefunden.');
 }
 
 export async function assertBwaBasePeriodForClientTx(
@@ -119,6 +172,7 @@ export async function createBwaPlanTx(
         })),
       },
     },
+    select: { id: true },
   });
   await evidenceService.record(tx, {
     tenantId,
@@ -149,7 +203,7 @@ export async function updateBwaPlanTx(
 ): Promise<string> {
   const { tenantId, clientId, actor, data } = input;
   const gespeichert = { where: { id: data.planId }, include: { lines: true } };
-  await tx.$queryRaw`SELECT id FROM bwa_plan WHERE id = ${data.planId}::uuid FOR NO KEY UPDATE`;
+  await tx.$queryRaw`SELECT id FROM public.bwa_plan WHERE id = ${data.planId}::uuid FOR NO KEY UPDATE`;
   const plan = await tx.bwaPlan.findUnique(gespeichert);
   if (!plan) throw new ActionError('Plan nicht gefunden.');
   if (plan.clientId !== clientId) throw new ActionError('Kein Zugriff.');
@@ -166,8 +220,10 @@ export async function updateBwaPlanTx(
       updatedBy: actor.id,
       updatedByType: actor.type,
     },
+    select: { id: true },
   });
-  await tx.bwaPlanLine.deleteMany({ where: { planId: data.planId } });
+  if (actor.type === 'CLIENT_CONTACT') await loeschenImPortal(tx, data.planId, { nurZeilen: true });
+  else await tx.bwaPlanLine.deleteMany({ where: { planId: data.planId } });
   if (lines.length > 0) {
     await tx.bwaPlanLine.createMany({
       data: lines.map((line) => ({
@@ -213,7 +269,8 @@ export async function deleteBwaPlanTx(
   if (plan.clientId !== clientId) throw new ActionError('Kein Zugriff.');
   assertPlanWritableBy(actor, plan);
 
-  await tx.bwaPlan.delete({ where: { id: planId } });
+  if (actor.type === 'CLIENT_CONTACT') await loeschenImPortal(tx, planId, { nurZeilen: false });
+  else await tx.bwaPlan.delete({ where: { id: planId } });
   await evidenceService.record(tx, {
     tenantId,
     actorType: actor.type,

@@ -1,0 +1,18 @@
+id: FK-EXC-20261229-013
+date: '2026-12-29'
+paths:
+  - packages/config/src/env-schema.ts
+rule_ids:
+  - AUDIT-ARCHIVE-001
+  - ELSTER-PRIVACY-NOTICE-001
+  - FIBU-DIENST-001
+reason: >-
+  Beim Bauen des Web-Images entfallen Prozessrolle und Ablehnung fremder Variablen, weil
+  der Build die Seiten beider Oberflächen mit Platzhalterwerten lädt. Der laufende Server
+  prüft beides unverändert. Archivierung, ELSTER und fibu lesen dieselben Werte mit
+  denselben Prüfungen wie bisher. Keine fachliche Freigabe.
+tests:
+  - packages/config/src/__tests__/env-profiles.test.ts
+  - packages/config/src/__tests__/env-fibu.test.ts
+  - packages/config/src/__tests__/env-audit-archive.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

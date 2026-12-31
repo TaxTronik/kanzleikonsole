@@ -56,7 +56,6 @@ import {
 import {
   addReminderNoteAction,
   archiveReminderAction,
-  cloneReminderAction,
   createReminderAction,
   markReminderDoneAction,
   reopenReminderAction,
@@ -175,7 +174,8 @@ dbSuite('Hinweise an andere Personen aus der Oberfläche', () => {
   }
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     const suffix = randomUUID();
     tenantId = (
       await owner.tenant.create({
@@ -465,26 +465,6 @@ dbSuite('Hinweise an andere Personen aus der Oberfläche', () => {
       expect(await open()).toEqual(['mitarbeit: CLIENT_REMINDER_DONE']);
       await as('admin', () => archiveReminderAction({ id }));
       expect(await open()).toEqual([]);
-    });
-
-    it('meldet das Nachfassen den Beteiligten der Ursprungsstufe', async () => {
-      await as('mitarbeit', () => create(openClientId, [staff.kollegium]));
-      const id = await latest();
-      await owner.notification.deleteMany({ where: { tenantId } });
-      await as('admin', () =>
-        cloneReminderAction({
-          id,
-          alsNachfrage: true,
-          dueDate: '2027-01-20',
-          assigneeStaffIds: [staff.partner],
-        }),
-      );
-      expect(await open()).toEqual([
-        'kollegium: CLIENT_REMINDER_FOLLOWUP',
-        'mitarbeit: CLIENT_REMINDER_FOLLOWUP',
-        'partner: CLIENT_REMINDER_ASSIGNED',
-      ]);
-      await expectNoForeignHints();
     });
 
     it('meldet eine angehängte Datei den Beteiligten', async () => {

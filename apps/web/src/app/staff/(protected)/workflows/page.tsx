@@ -14,10 +14,11 @@
 import Link from 'next/link';
 import { Workflow, Activity, User as UserIcon, AlertCircle, Plus } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
-import { requireModulePage } from '@/server/settings/module-page';
+import { requireStaffModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
+import type { Prisma } from '@prisma/client';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
-import { clientAccessFilter } from '@/server/auth/client-access-filter';
+import { withClientAccess } from '@/server/auth/client-access-filter';
 import { hasClientPickerOptionTx, loadClientPickerOptionTx } from '@/server/clients/picker';
 import { ClientCombobox } from '@/components/ui/client-combobox';
 import { OffsetPagination } from '@/components/offset-pagination';
@@ -40,7 +41,7 @@ export default async function ActiveWorkflowsPage({
   searchParams: Promise<SearchParams>;
 }) {
   const session = await requireStaffPage();
-  await requireModulePage('staff', 'workflows');
+  await requireStaffModulePage('workflows');
   const { tenantId, staffId } = session.user;
   const sp = await searchParams;
   const filter = (sp.filter ?? 'all') as 'all' | 'mine' | 'mineStart';
@@ -60,18 +61,19 @@ export default async function ActiveWorkflowsPage({
     { tenantId, actorId: staffId, actorType: 'STAFF' },
     async (tx) => {
       // Gesperrte/vertrauliche Mandanten aus dieser globalen Workflow-Liste
-      // ausblenden: Sichtbarkeitsregel als Relationsfilter (`client`), der
-      // optionale Dropdown-Filter (clientFilterId) bleibt ein eigener
-      // clientId-Zweig im AND. WorkflowInstance.clientId ist NOT NULL.
-      const visibleClient = clientAccessFilter(await accessibleClientsWhereFor(tx, session));
-      const baseWhere = {
-        status: 'ACTIVE' as const,
-        ...(filter === 'mineStart' ? { startedByStaff: staffId } : {}),
-        ...(filter === 'mine'
-          ? { items: { some: { assigneeStaffId: staffId, doneAt: null } } }
-          : {}),
-        AND: [...(clientFilterId ? [{ clientId: clientFilterId }] : []), visibleClient],
-      };
+      // ausblenden: Die Sichtbarkeitsregel umschließt den optionalen
+      // Dropdown-Filter (clientFilterId). WorkflowInstance.clientId ist NOT NULL.
+      const baseWhere = withClientAccess<Prisma.WorkflowInstanceWhereInput>(
+        {
+          status: 'ACTIVE',
+          ...(filter === 'mineStart' ? { startedByStaff: staffId } : {}),
+          ...(filter === 'mine'
+            ? { items: { some: { assigneeStaffId: staffId, doneAt: null } } }
+            : {}),
+          ...(clientFilterId ? { clientId: clientFilterId } : {}),
+        },
+        await accessibleClientsWhereFor(tx, session),
+      );
       const openItem = { doneAt: null, instance: baseWhere };
       const [totalCount, myItemCount, overdueCount] = await Promise.all([
         tx.workflowInstance.count({ where: baseWhere }),

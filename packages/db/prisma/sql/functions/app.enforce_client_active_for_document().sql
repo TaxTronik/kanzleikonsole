@@ -3,14 +3,16 @@ CREATE OR REPLACE FUNCTION app.enforce_client_active_for_document()
  LANGUAGE plpgsql
  SET search_path TO 'pg_catalog', 'pg_temp'
 AS $function$
+DECLARE
+  aktiv BOOLEAN;
 BEGIN
   IF NEW.client_id IS NOT NULL THEN
     PERFORM app.lock_referenced_client(NEW.tenant_id, NEW.client_id, TG_TABLE_NAME);
 
-    IF EXISTS (
-      SELECT 1 FROM public.client c
-       WHERE c.id = NEW.client_id AND c.allow_active = TRUE
-    ) THEN
+    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.client WHERE id = $1 AND allow_active)',
+                   app.read_schema())
+      INTO aktiv USING NEW.client_id;
+    IF aktiv THEN
       RETURN NEW;
     END IF;
 

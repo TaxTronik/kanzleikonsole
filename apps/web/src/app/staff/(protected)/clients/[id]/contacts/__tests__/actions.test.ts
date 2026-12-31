@@ -21,8 +21,6 @@ const m = vi.hoisted(() => {
     evidenceRecord: vi.fn(),
     staffActionGuard: vi.fn(),
     withStaff: vi.fn(),
-    sendMagicLinkToContact: vi.fn(),
-    revokeAllSessions: vi.fn(),
     revalidatePath: vi.fn(),
     tx: {
       $queryRaw: vi.fn(),
@@ -34,10 +32,6 @@ const m = vi.hoisted(() => {
 vi.mock('next/cache', () => ({ revalidatePath: m.revalidatePath }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: m.withTenantContext }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.evidenceRecord } }));
-vi.mock('@/server/auth/magic-link', () => ({
-  sendMagicLinkToContact: m.sendMagicLinkToContact,
-}));
-vi.mock('@/server/auth/revocation', () => ({ revokeAllSessions: m.revokeAllSessions }));
 vi.mock('@/server/auth/rbac', async () => ({
   // F-03: echtes Fehler-Mapping statt Nachbau (toActionError, Fehlerklassen).
   ...(await import('@/server/actions/to-action-error')),
@@ -160,7 +154,8 @@ describe('rotateIcalTokenAction — Happy Path', () => {
 });
 
 describe('updateContactAction — Portal-Identität', () => {
-  it('widerruft bestehende Portal-Sessions vor dem E-Mail-Wechsel', async () => {
+  // Die Sitzungen beendet die Datenbank mit der Änderung (portal-anmeldung-db.test.ts).
+  it('verlangt nach einem E-Mail-Wechsel eine neue Anmeldung und widerruft das Kalenderabo', async () => {
     m.tx.clientContact.findUnique.mockResolvedValue({
       fullName: 'Anna Muster',
       email: 'alt@example.test',
@@ -194,44 +189,9 @@ describe('updateContactAction — Portal-Identität', () => {
         icalTokenVersion: { increment: 1 },
       },
     });
-    expect(m.revokeAllSessions).toHaveBeenCalledWith('portal', CONTACT_ID);
-    expect(m.revokeAllSessions.mock.invocationCallOrder[0]!).toBeLessThan(
-      m.tx.clientContact.update.mock.invocationCallOrder[0]!,
-    );
   });
 
-  it('schreibt die neue E-Mail nicht, wenn der Session-Widerruf fehlschlägt', async () => {
-    m.tx.clientContact.findUnique.mockResolvedValue({
-      fullName: 'Anna Muster',
-      email: 'alt@example.test',
-      phone: null,
-      role: null,
-      clientId: CLIENT_ID,
-    });
-    m.tx.clientContact.findFirst.mockResolvedValue(null);
-    m.revokeAllSessions.mockRejectedValueOnce(
-      new Error('Session-Widerruf ist derzeit nicht verfügbar.'),
-    );
-
-    await expect(
-      updateContactAction({
-        contactId: CONTACT_ID,
-        clientId: CLIENT_ID,
-        fullName: 'Anna Muster',
-        email: 'neu@example.test',
-        phone: null,
-        role: null,
-        loaded: { fullName: 'Anna Muster', email: 'alt@example.test', phone: null, role: null },
-      }),
-    ).resolves.toEqual({
-      ok: false,
-      error: 'Session-Widerruf ist derzeit nicht verfügbar.',
-    });
-    expect(m.tx.clientContact.update).not.toHaveBeenCalled();
-    expect(m.evidenceRecord).not.toHaveBeenCalled();
-  });
-
-  it('widerruft bei unveränderter normalisierter E-Mail keine Portal-Sessions', async () => {
+  it('lässt das Kalenderabo bei unveränderter normalisierter E-Mail bestehen', async () => {
     m.tx.clientContact.findUnique.mockResolvedValue({
       fullName: 'Anna Muster',
       email: 'anna@example.test',
@@ -252,7 +212,6 @@ describe('updateContactAction — Portal-Identität', () => {
         loaded: { fullName: 'Anna Muster', email: 'anna@example.test', phone: null, role: null },
       }),
     ).resolves.toEqual({ ok: true });
-    expect(m.revokeAllSessions).not.toHaveBeenCalled();
     expect(m.tx.clientContact.update).toHaveBeenCalledWith({
       where: { id: CONTACT_ID },
       data: {

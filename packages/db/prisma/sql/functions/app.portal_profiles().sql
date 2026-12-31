@@ -13,7 +13,7 @@ AS $function$
     JOIN public.client mandant
       ON mandant.id = profil.client_id AND mandant.tenant_id = profil.tenant_id
    WHERE ich.id = app.current_actor_id()
-     AND ich.client_id = app.portal_eigener_mandant()
+     AND app.portal_eigener_mandant() IS NOT NULL
      AND profil.active
      AND mandant.allow_active
      AND mandant.anonymized_at IS NULL

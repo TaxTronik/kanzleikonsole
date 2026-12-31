@@ -257,8 +257,8 @@ async function buildFixture(tx: TxClient) {
       data: {
         documentId: created.id,
         versionNo: 1,
-        storageBucket: 'p10-test',
-        storageKey: `p10-test/${created.id}/v1`,
+        storageBucket: 'general',
+        storageKey: `tenants/${data.tenantId ?? tenantId}/none/${created.id}/v1`,
         sha256,
         sizeBytes: 1n,
         immutable: false,
@@ -411,7 +411,7 @@ describeWithDatabase('Titelsuche der Dokumentenseite: Datenbank', () => {
     const rows = await db.$queryRaw<Array<{ name: string; qual: string }>>`
       SELECT polname AS name, pg_get_expr(polqual, polrelid) AS qual
         FROM pg_policy
-       WHERE polrelid = 'public.document'::regclass
+       WHERE polrelid = 'public.document'::regclass AND NOT polpermissive
        ORDER BY polname
     `;
     expect(rows).toEqual([
@@ -419,17 +419,17 @@ describeWithDatabase('Titelsuche der Dokumentenseite: Datenbank', () => {
         name: 'document_confidential_analysis_scope',
         qual:
           '((analysis_id IS NULL) OR ' +
-          'app.risk_analysis_documents_visible(tenant_id, analysis_id))',
+          '((tenant_id = ( SELECT app.current_tenant_id() AS current_tenant_id)) AND ' +
+          '((( SELECT app.current_actor_type() AS current_actor_type) = ' +
+          "ANY (ARRAY['SYSTEM'::text, 'CLIENT_CONTACT'::text])) OR " +
+          '(analysis_id IN ( SELECT app.visible_risk_analysis_ids() ' +
+          'AS visible_risk_analysis_ids)))))',
       },
       {
         name: 'document_internal_confidential_scope',
         qual:
           '((NOT vertraulich) OR ( SELECT app.confidential_document_access(app.current_tenant_id()) ' +
           'AS confidential_document_access))',
-      },
-      {
-        name: 'document_isolation',
-        qual: '(tenant_id = ( SELECT app.current_tenant_id() AS current_tenant_id))',
       },
       {
         name: 'document_mandate_artifact_scope',

@@ -1,13 +1,13 @@
 // Fachkatalog: TCMS-DIENST-001, DOC-PORTAL-SHARING-001, ACCESS-CLIENT-MODE-001,
 // TCMS-NACHWEIS-001
-// TCMS Stufe 3, Bereich D, gegen echtes PostgreSQL über die App-Rolle (RLS):
+// TCMS Stufe 3, Bereich D, gegen echtes PostgreSQL über die App- und Portalrolle (RLS):
 //   - Abruf einer Datei, auf die das Tax-CMS verweist, über die echte
 //     Dokumentauslieferung (loadDocumentDelivery): Kanzlei nur mit
 //     Mandantenzugriff und nur Dokumente dieses Mandanten; Portal nur für den
 //     Mandanten freigegebene Dokumente; bei abweichendem SHA-256 oder Größe
 //     keine Auslieferung und KEIN Abrufnachweis im Audit.
 //   - Anlagen einer Kontrollaufgabe aus dem Portal: Verknüpfung im Kontext
-//     des Kontakts (App-Rolle, RLS), Löschsperre bis zur Freigabe nach dem
+//     des Kontakts (Portalrolle, RLS), Löschsperre bis zur Freigabe nach dem
 //     Entfernen; nur Dokumente des Sitzungsmandanten (Integration Stufe 3).
 //   - Anlagen einer Ereignismeldung (TCMS s7): ebenso gebunden, Ereignis-ID
 //     nach der Meldung, Freigabe nach dem Verwerfen durch die Kanzlei.
@@ -15,6 +15,7 @@
 //     Zuständigkeit aus der kanzleikonsole: nur aktive Personen, nur mit
 //     Zugriff auf den Mandanten.
 // Ersetzt werden nur Sitzung, Object Store und die Verbindungsgrenze.
+import { imPortalprozess } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
@@ -198,7 +199,8 @@ dbSuite('TCMS Bereich D gegen PostgreSQL', () => {
   });
 
   beforeAll(async () => {
-    ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
+    ({ prisma: app } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({ data: { slug: `tcms-d-${randomUUID()}`, name: 'TCMS D' } })
     ).id;
@@ -322,8 +324,8 @@ dbSuite('TCMS Bereich D gegen PostgreSQL', () => {
 
     it('Verknüpfung im Kontext des Kontakts sperrt das Löschen bis zur Freigabe', async () => {
       const id = await dokument('offen', true);
-      const { verknuepfungId, verweis: v } = (await fixture.run(alsKontakt(), (tx) =>
-        nachweisVerknuepfenTx(tx, bezug(), id, DURCHF),
+      const { verknuepfungId, verweis: v } = (await imPortalprozess(() =>
+        fixture.run(alsKontakt(), (tx) => nachweisVerknuepfenTx(tx, bezug(), id, DURCHF)),
       )) as Awaited<ReturnType<typeof nachweisVerknuepfenTx>>;
       expect(v).toMatchObject({ dokumentId: id, sha256: SHA, groesse: 7 });
       const zeile = await owner.tcmsDocumentReference.findUniqueOrThrow({
@@ -331,15 +333,19 @@ dbSuite('TCMS Bereich D gegen PostgreSQL', () => {
       });
       expect(zeile.createdBy).toBe(kontakt);
       expect(zeile.tcmsExecutionId).toBe(DURCHF);
-      expect(await nachweisVerknuepfungBestaetigen(alsKontakt(), verknuepfungId, NACHWEIS)).toBe(
-        true,
-      );
+      expect(
+        await imPortalprozess(() =>
+          nachweisVerknuepfungBestaetigen(alsKontakt(), verknuepfungId, NACHWEIS),
+        ),
+      ).toBe(true);
       await dbAbgewiesen(loeschen(id), /als Nachweis im Tax-CMS verknüpft/);
       expect(
-        await nachweisVerknuepfungFreigeben(
-          alsKontakt(),
-          { mandantId: mandant.offen!, durchfuehrungId: DURCHF, nachweisId: NACHWEIS },
-          'REMOVED',
+        await imPortalprozess(() =>
+          nachweisVerknuepfungFreigeben(
+            alsKontakt(),
+            { mandantId: mandant.offen!, durchfuehrungId: DURCHF, nachweisId: NACHWEIS },
+            'REMOVED',
+          ),
         ),
       ).toBe(1);
       const frei = await owner.tcmsDocumentReference.findUniqueOrThrow({
@@ -352,10 +358,14 @@ dbSuite('TCMS Bereich D gegen PostgreSQL', () => {
     it('nur Dokumente des Sitzungsmandanten', async () => {
       const fremd = await dokument('vertraulich', true);
       await expect(
-        fixture.run(alsKontakt(), (tx) => nachweisVerknuepfenTx(tx, bezug(), fremd, DURCHF)),
+        imPortalprozess(() =>
+          fixture.run(alsKontakt(), (tx) => nachweisVerknuepfenTx(tx, bezug(), fremd, DURCHF)),
+        ),
       ).rejects.toBeInstanceOf(NachweisDokumentUnzulaessig);
       await expect(
-        fixture.run(alsKontakt(), (tx) => meldungsAnlageVerknuepfenTx(tx, bezug(), fremd)),
+        imPortalprozess(() =>
+          fixture.run(alsKontakt(), (tx) => meldungsAnlageVerknuepfenTx(tx, bezug(), fremd)),
+        ),
       ).rejects.toBeInstanceOf(NachweisDokumentUnzulaessig);
       expect(await owner.tcmsDocumentReference.count({ where: { documentId: fremd } })).toBe(0);
     });
@@ -365,8 +375,10 @@ dbSuite('TCMS Bereich D gegen PostgreSQL', () => {
       const vorgang = await meldevorgangBeanspruchen(alsKontakt(), bezug(), randomUUID());
       expect(vorgang.art).toBe('neu');
       const eigener = vorgang as Meldevorgang;
-      const verknuepfungId = (await fixture.run(alsKontakt(), (tx) =>
-        meldungsAnlageVerknuepfenTx(tx, bezug(), id, eigener.schluessel),
+      const verknuepfungId = (await imPortalprozess(() =>
+        fixture.run(alsKontakt(), (tx) =>
+          meldungsAnlageVerknuepfenTx(tx, bezug(), id, eigener.schluessel),
+        ),
       )) as string;
       expect(
         await meldevorgangGesendet(alsKontakt(), bezug(), eigener, {
@@ -410,8 +422,8 @@ dbSuite('TCMS Bereich D gegen PostgreSQL', () => {
   });
 
   describe('Personen aus der kanzleikonsole', () => {
-    const imTenant = <T>(run: (tx: TxClient) => Promise<T>) =>
-      fixture.run({ tenantId, actorId: staff.anna!, actorType: 'STAFF' }, run) as Promise<T>;
+    const imTenant = <T>(run: (tx: TxClient) => Promise<T>, actorId = staff.anna!) =>
+      fixture.run({ tenantId, actorId, actorType: 'STAFF' }, run) as Promise<T>;
 
     it('Ansprechpersonen: älteste aktive Zuordnung je Rolle', async () => {
       const r = await imTenant((tx) =>
@@ -430,8 +442,9 @@ dbSuite('TCMS Bereich D gegen PostgreSQL', () => {
       expect(offen.map((o) => o.wert).sort()).toEqual(
         [staff.anna, staff.leon, staff.thomas].map((id) => `K:${id}`).sort(),
       );
-      const vertraulich = await imTenant((tx) =>
-        triageKanzleiAuswahlTx(tx, { tenantId, mandantId: mandant.vertraulich! }),
+      const vertraulich = await imTenant(
+        (tx) => triageKanzleiAuswahlTx(tx, { tenantId, mandantId: mandant.vertraulich! }),
+        staff.leon!,
       );
       expect(vertraulich).toEqual([{ wert: `K:${staff.leon}`, label: 'Person leon (Kanzlei)' }]);
     });

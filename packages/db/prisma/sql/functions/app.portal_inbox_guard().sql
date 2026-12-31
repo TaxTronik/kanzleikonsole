@@ -125,12 +125,12 @@ BEGIN
              WHERE attachment.batch_id = NEW.id
                AND (
                  attachment.message_id IS NULL
-                 OR attachment.scan_status <> 'CLEAN'
+                 OR attachment.scan_status = 'BLOCKED'
                  OR attachment.decision <> 'PENDING_REVIEW'
                )
            )
            OR NEW.manifest_sha256 IS DISTINCT FROM calculated_manifest THEN
-          RAISE EXCEPTION 'Batch-Manifest ist unvollständig, ungeprüft oder nicht hashgebunden';
+          RAISE EXCEPTION 'Batch-Manifest ist unvollständig, abgewiesen oder nicht hashgebunden';
         END IF;
         IF NEW.purpose = 'REPLY' AND EXISTS (
           SELECT 1 FROM public.portal_inbox_attachment attachment

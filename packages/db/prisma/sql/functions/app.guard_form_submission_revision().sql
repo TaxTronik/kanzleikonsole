@@ -22,7 +22,7 @@ BEGIN
   SELECT * INTO r FROM public.form_submission_revision WHERE id=NEW.revision_id;
   SELECT * INTO v FROM public.document_version WHERE id=NEW.document_version_id;
   SELECT * INTO d FROM public.document WHERE id=v.document_id;
-  IF r.id IS NULL OR v.id IS NULL OR d.tenant_id<>r.tenant_id OR d.form_submission_id IS DISTINCT FROM r.submission_id OR d.form_field_key IS DISTINCT FROM NEW.field_key OR r.answers->NEW.field_key->>'documentId' IS DISTINCT FROM d.id::text OR v.scan_status<>'CLEAN' OR (v.storage_version_id IS NULL AND v.immutable) OR btrim(v.storage_version_id)='' OR v.created_at>r.submitted_at OR encode(v.sha256,'hex')<>NEW.sha256 OR EXISTS(SELECT 1 FROM public.document_version newer WHERE newer.document_id=d.id AND newer.version_no>v.version_no AND newer.created_at<=r.submitted_at) THEN RAISE EXCEPTION 'Frozen form file source mismatch'; END IF;
+  IF r.id IS NULL OR v.id IS NULL OR d.tenant_id<>r.tenant_id OR d.form_submission_id IS DISTINCT FROM r.submission_id OR d.form_field_key IS DISTINCT FROM NEW.field_key OR r.answers->NEW.field_key->>'documentId' IS DISTINCT FROM d.id::text OR v.scan_status NOT IN ('CLEAN','PENDING') OR (v.storage_version_id IS NULL AND v.immutable) OR btrim(v.storage_version_id)='' OR v.created_at>r.submitted_at OR encode(v.sha256,'hex')<>NEW.sha256 OR EXISTS(SELECT 1 FROM public.document_version newer WHERE newer.document_id=d.id AND newer.version_no>v.version_no AND newer.created_at<=r.submitted_at) THEN RAISE EXCEPTION 'Frozen form file source mismatch'; END IF;
  END IF;
  RETURN NEW;
 END $function$;

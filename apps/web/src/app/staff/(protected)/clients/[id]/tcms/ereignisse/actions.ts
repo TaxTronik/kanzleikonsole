@@ -395,7 +395,7 @@ export async function ereignisVerwerfenAblehnenAction(
 }
 
 // ---------------------------------------------------------------------------
-// Ungeklärte Anlagen einer Portal-Meldung (kk-tcms-s10nach, TCMS-NACHWEIS-001)
+// Ungeklärte Anlagen einer Portal-Meldung (TCMS-NACHWEIS-001)
 // ---------------------------------------------------------------------------
 
 const ANLAGE_NICHT_IM_EREIGNIS =
@@ -466,7 +466,7 @@ export async function ungeklaerteAnlageZuordnenAction(
       }
       // Der Verweis des Dienstes muss die Anlage selbst bezeichnen: dieselbe
       // Dokument-ID UND derselbe SHA-256 (wie die Datei-Route), nicht nur ein
-      // Treffer unter dem angefragten Pfad (kk-tcms-fix4, Härtung).
+      // Treffer unter dem angefragten Pfad (Härtung).
       if (
         sha256 !== v.anlage.sha256 ||
         dokumentId?.toLowerCase() !== v.anlage.dokumentId.toLowerCase()
@@ -492,7 +492,7 @@ export async function ungeklaerteAnlageZuordnenAction(
 }
 
 // ---------------------------------------------------------------------------
-// Ungeklärte Anlage freigeben (kk-tcms-s11 Punkt 3, TCMS-NACHWEIS-001;
+// Ungeklärte Anlage freigeben (TCMS-NACHWEIS-001;
 // Produktentscheidung Rey Koxha, 21.10.2026)
 // ---------------------------------------------------------------------------
 

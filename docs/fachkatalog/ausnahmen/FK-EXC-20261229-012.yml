@@ -1,0 +1,65 @@
+id: FK-EXC-20261229-012
+date: '2026-12-29'
+paths:
+  - apps/web/src/app/api/portal/form-revision-files/[id]/route.ts
+  - apps/web/src/app/api/portal/taxone/[mandantId]/eingang/route.ts
+  - apps/web/src/app/api/staff/clients/[id]/reminders/route.ts
+  - apps/web/src/app/api/staff/form-revision-files/[id]/route.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
+  - apps/web/src/app/portal/(protected)/taxone/_components/eingangshinweise.tsx
+  - apps/web/src/app/portal/(protected)/tcms/ereignis/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/invite-actions-access.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/invite-actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/eingabegrenzen.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/guards-tx.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/import-client-doc.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/operator-injection.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/actions.ts
+  - apps/web/src/server/fibu/taxone/dateien.ts
+  - apps/web/src/server/forms/revision-download.ts
+  - apps/web/src/server/storage/__tests__/storage-failure-downloads.test.ts
+  - apps/web/src/server/tax-master-data/service.ts
+  - apps/web/src/server/tcms/portal/meldevorgang.ts
+  - apps/web/src/server/workflows/interactions.ts
+  - packages/evidence/src/__tests__/anchor-schedule-db.test.ts
+  - packages/evidence/src/anchor-lease.ts
+  - packages/evidence/src/anchor-schedule.ts
+  - packages/evidence/src/cli/verify.ts
+rule_ids:
+  - ACCESS-STAFF-PERMISSION-001
+  - AUDIT-ARCHIVE-001
+  - AUDIT-RFC3161-ANCHOR-001
+  - CLIENT-FEEDBACK-001
+  - CLIENT-MANDATE-LIFECYCLE-001
+  - CLIENT-OFFBOARDING-001
+  - DOC-PORTAL-SHARING-001
+  - DOC-UPLOAD-JOURNAL-001
+  - DOC-VERSION-IMMUTABILITY-001
+  - FIBU-NACHWEIS-001
+  - FORM-SCHEMA-SNAPSHOT-001
+  - GWG-BENEFICIAL-OWNERS-001
+  - GWG-IDENTIFICATION-EVIDENCE-001
+  - GWG-REPRESENTATIVE-AUTHORITY-001
+  - GWG-REVERIFICATION-VALIDITY-001
+  - GWG-SELF-ONBOARDING-001
+  - REMINDER-TICKET-001
+  - RISK-AI-SUGGESTION-001
+  - RISK-ARCHIVE-SNAPSHOT-001
+  - RISK-CONFIDENTIAL-ANALYSIS-001
+  - RISK-EXTERNAL-ANONYMIZATION-001
+  - TAX-MASTER-DATA-001
+  - TCMS-NACHWEIS-001
+  - TENANT-DISPLAY-NAME-001
+  - YEAR-END-CAMPAIGN-001
+reason: >-
+  Gemeinsame Abläufe von Kanzlei und Portal erhalten den Zugang der Oberfläche als
+  Argument, und die Gates der Kanzlei, geheime Mail-Variablen, das Eintragen in die
+  Prüfkette und die Fehlerklasse der Aktionen kommen aus eigenen Modulen
+  (ACCESS-TENANT-RLS-001). Geändert sind Importe, Attrappen und die Übergabe dieses
+  Zugangs. Prüfungen, Reihenfolge, Zustände, gespeicherte Daten und Texte sind
+  unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/__tests__/portal-importgrenze.test.ts
+  - apps/web/src/__tests__/server-action-authz.test.ts
+  - apps/web/src/__tests__/api-route-authz.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

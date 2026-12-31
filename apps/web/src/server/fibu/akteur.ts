@@ -16,7 +16,7 @@
 // - Bestätigt wird nie mehr, als die Konsole selbst gewährt: Mandantenzugriff
 //   nur nach `canStaffAccessClientTx` (ACCESS-CLIENT-MODE-001), Listen nach
 //   `accessibleClientsWhereFor`, Portalzugang nach
-//   `findPortalProfilesForContactTx`. `rechte` und `ltg` kommen aus den
+//   `findPortalProfilesTx`. `rechte` und `ltg` kommen aus den
 //   Einzelrechten und Rollen der Datenbank (ADMIN/PARTNER haben wie in
 //   `hasStaffPermission` alle drei Rechte).
 // - Personen werden je Bestätigung frisch geladen: deaktivierte oder
@@ -28,7 +28,7 @@
 // Abbildung (Claims des Vertrags):
 //   Kanzleiperson   → knd KANZLEI, sub StaffUser-ID, nam, rechte, ltg,
 //                     cli nur mit Mandantenzugriff; stp setzt aktion.ts nach
-//                     dem Einlösen der erneuten Anmeldung (erneuteAnmeldungTx).
+//                     dem Einlösen der erneuten Anmeldung (erneute-anmeldung.ts).
 //   Prüferkonto     → knd PRUEFER, sub StaffUser-ID, nam, pfg = Freigabe der
 //                     aufgerufenen Seite; Konto aktiv, Kontoart FIBU_AUDITOR,
 //                     Modul `fibu` an und Dienst konfiguriert. Ob die Freigabe
@@ -41,7 +41,6 @@
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
-import { withTenantContext } from '@taxtronik/db/tenant-context';
 import { canStaffAccessClientTx } from '@taxtronik/db/staff-client-access';
 import type { FibuAkteurAngaben } from '@taxtronik/fibu-client';
 import {
@@ -50,18 +49,15 @@ import {
   MAX_MANDANTEN_JE_ANFRAGE,
   RECHTE,
   RECHT_AUS_BERECHTIGUNG,
-  STP_MAX_ALTER_S,
   UNZULAESSIG_KLASSE,
   type Recht,
-  type StpAktion,
 } from '@taxtronik/fibu-contract';
-import { ForbiddenError, UnauthorizedError } from '@/server/actions/action-error';
-import type { StaffCtx } from '@/server/actions/staff-action';
-import { accessibleClientsWhereFor, isStaffAdmin, requireStaffSession } from '@/server/auth/rbac';
-import { portalAuth, type PortalSession } from '@/server/auth/portal';
-import { findPortalProfilesForContactTx } from '@/server/auth/portal-profiles';
-import { fibuAuditorAuth, type StaffSession } from '@/server/auth/staff';
-import { requireStepUp, StepUpRequiredError } from '@/server/auth/step-up-grant';
+import { ForbiddenError } from '@/server/actions/action-error';
+import { accessibleClientsWhereFor, isStaffAdmin } from '@/server/auth/rbac';
+import type { PortalSession } from '@/server/auth/portal';
+import { findPortalProfilesTx } from '@/server/auth/portal-profiles';
+import type { StaffSession } from '@/server/auth/staff';
+import { gleicheMenge, istUuid, kuerzen, sitzungAbgelaufen } from '@/server/dienstanbindung/akteur';
 import { fibuAktivTx } from './dienst';
 
 export type FibuVerweigerungsGrund =
@@ -92,45 +88,21 @@ export interface AbbildungsOptionen {
   jetzt?: Date;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 /** Grenze von `nam` im Vertrag (UTF-16-Codeeinheiten wie zod `max`). */
 const MAX_NAME = 200;
-/**
- * Abstand zur Altersgrenze von `stp` (STP_MAX_ALTER_S, fünf Minuten): Die
- * Bestätigung wird erst beim Senden signiert (`iat`), höchstens Sekunden nach
- * dem Ausstellen der Angaben. Ist die erneute Anmeldung älter als die Grenze
- * minus dieser Spanne, löst die Aktion sie nicht ein und verlangt eine neue
- * (fibu würde sie sonst als zu alt abweisen, nachdem sie verbraucht ist).
- */
-export const STP_PUFFER_S = 30;
 
 function verweigert(grund: FibuVerweigerungsGrund): FibuAkteurVerweigert {
   return new FibuAkteurVerweigert(grund);
 }
 
-function istUuid(wert: unknown): wert is string {
-  return typeof wert === 'string' && UUID.test(wert);
-}
-
 function pruefeAblauf(expires: unknown, jetzt: Date): void {
-  const ende = typeof expires === 'string' ? Date.parse(expires) : Number.NaN;
-  if (!Number.isFinite(ende) || ende <= jetzt.getTime()) throw verweigert('SITZUNG_ABGELAUFEN');
+  if (sitzungAbgelaufen(expires, jetzt)) throw verweigert('SITZUNG_ABGELAUFEN');
 }
 
 /** Alle Zeichen der Zeichenregel des Vertrags (global, zum Bereinigen). */
 const UNZULAESSIG_ALLE = new RegExp(`[${UNZULAESSIG_KLASSE}]`, 'gu');
 /** Zeilen- und Spaltentrenner: werden Leerzeichen statt zu verschwinden. */
 const TRENNER = /[\t\n\v\f\r\u0085\u2028\u2029]/gu;
-
-function kuerzen(text: string, max: number): string {
-  if (text.length <= max) return text;
-  let ergebnis = '';
-  for (const zeichen of text) {
-    if (ergebnis.length + zeichen.length > max) break;
-    ergebnis += zeichen;
-  }
-  return ergebnis;
-}
 
 /**
  * Anzeigename für `nam`: mit der Zeichenregel des Vertrags still bereinigt
@@ -148,12 +120,6 @@ export function anzeigename(roh: string): string {
   const name = kuerzen(bereinigt, MAX_NAME).trim();
   if (name === '' || !AkteurNameSchema.safeParse(name).success) throw verweigert('NAME_UNGUELTIG');
   return name;
-}
-
-function gleicheMenge(a: readonly string[], b: readonly string[]): boolean {
-  const x = new Set(a);
-  const y = new Set(b);
-  return x.size === y.size && [...x].every((wert) => y.has(wert));
 }
 
 /**
@@ -311,41 +277,6 @@ export async function kanzleiMandantenListeTx(
 }
 
 // ---------------------------------------------------------------------------
-// Erneute Anmeldung (Claim `stp`)
-// ---------------------------------------------------------------------------
-
-/**
- * Löst die erneute Anmeldung für `aktion` in DERSELBEN Transaktion ein, in
- * der die Akteursbestätigung entsteht (`requireStepUp`: genau eine offene,
- * noch gültige Bestätigung derselben Person, Sitzung und Aktion, mit Audit
- * `auth.step_up.consume`), und schreibt sie als `stp` in die Angaben:
- * `akt` = Aktion, `gid` = ID der verbrauchten Bestätigung, `zt` = Zeitpunkt
- * der erneuten Anmeldung (Unix-Sekunden, höchstens `jetzt`: Uhr der Datenbank
- * gegen Uhr der Anwendung). fibu nimmt jede `gid` nur einmal an.
- *
- * Fehlt die Bestätigung, wirft `requireStepUp` StepUpRequiredError
- * (`STEP_UP_REQUIRED`). Ist sie zu alt für den Vertrag (`STP_MAX_ALTER_S`
- * minus `STP_PUFFER_S`), wirft diese Funktion dasselbe, bevor die Transaktion
- * endet – das Einlösen rollt zurück, die Person bestätigt neu.
- */
-export async function erneuteAnmeldungTx(
-  tx: TxClient,
-  g: StaffCtx,
-  akteur: FibuAkteurAngaben,
-  aktion: StpAktion,
-  opts: AbbildungsOptionen = {},
-): Promise<FibuAkteurAngaben> {
-  if (akteur.knd !== 'KANZLEI' || akteur.sub !== g.staffId || akteur.tnt !== g.tenantId) {
-    throw verweigert('KEINE_ERNEUTE_ANMELDUNG');
-  }
-  const grant = await requireStepUp(tx, g, aktion);
-  const jetztS = Math.floor((opts.jetzt ?? new Date()).getTime() / 1000);
-  const zt = Math.min(Math.floor(grant.confirmedAt.getTime() / 1000), jetztS);
-  if (jetztS - zt > STP_MAX_ALTER_S - STP_PUFFER_S) throw new StepUpRequiredError(aktion);
-  return { ...akteur, stp: { akt: aktion, gid: grant.id, zt } };
-}
-
-// ---------------------------------------------------------------------------
 // Prüfer
 // ---------------------------------------------------------------------------
 
@@ -387,7 +318,7 @@ export async function prueferAkteurTx(
 /**
  * Akteur eines Mandantenkontakts aus der Portal-Sitzung: nur aktive Kontakte
  * mit Portalzugang (aktiver Kontakt, Mandant zugelassen, nicht anonymisiert,
- * Mandat nicht beendet, E-Mail der Sitzung) und nur für den Mandanten der
+ * Mandat nicht beendet) und nur für den Mandanten der
  * Sitzung. Ob taxone für den Mandanten freigeschaltet ist, prüft fibu
  * (403 PORTAL_GESPERRT).
  */
@@ -396,17 +327,12 @@ export async function portalAkteurTx(
   session: PortalSession,
   opts: AbbildungsOptionen = {},
 ): Promise<FibuAkteurAngaben> {
-  const { tenantId, contactId, clientId, email } = session.user ?? ({} as PortalSession['user']);
-  if (
-    !istUuid(tenantId) ||
-    !istUuid(contactId) ||
-    !istUuid(clientId) ||
-    typeof email !== 'string'
-  ) {
+  const { tenantId, contactId, clientId } = session.user ?? ({} as PortalSession['user']);
+  if (!istUuid(tenantId) || !istUuid(contactId) || !istUuid(clientId)) {
     throw verweigert('SITZUNG_UNGUELTIG');
   }
   pruefeAblauf(session.expires, opts.jetzt ?? new Date());
-  const profile = await findPortalProfilesForContactTx(tx, { tenantId, contactId, email });
+  const profile = await findPortalProfilesTx(tx);
   const eigenes = profile.find((p) => p.contactId === contactId && p.clientId === clientId);
   if (!eigenes) throw verweigert('KEIN_PORTALZUGANG');
   return {
@@ -416,61 +342,4 @@ export async function portalAkteurTx(
     nam: anzeigename(eigenes.contactName),
     cli: { id: clientId.toLowerCase() },
   };
-}
-
-// ---------------------------------------------------------------------------
-// Einstiege mit eigener Sitzungsprüfung (für Server-Aktionen und Routen).
-// ---------------------------------------------------------------------------
-
-function staffKontext(session: StaffSession) {
-  return {
-    tenantId: session.user.tenantId,
-    actorId: session.user.staffId,
-    actorType: 'STAFF' as const,
-  };
-}
-
-/** Akteur der angemeldeten Kanzleiperson; `mandantId: null` heißt ohne Mandantenbezug. */
-export async function kanzleiAkteur(opts: {
-  mandantId: string | null;
-}): Promise<FibuAkteurAngaben> {
-  const session = await requireStaffSession();
-  return withTenantContext(staffKontext(session), (tx) => kanzleiAkteurTx(tx, session, opts));
-}
-
-/** Akteur und Mandantenliste der angemeldeten Kanzleiperson (Arbeitsliste). */
-export async function kanzleiMandantenListe(): Promise<{
-  akteur: FibuAkteurAngaben;
-  liste: { mandantIds: string[] };
-}> {
-  const session = await requireStaffSession();
-  return withTenantContext(staffKontext(session), (tx) => kanzleiMandantenListeTx(tx, session));
-}
-
-/** Akteur des angemeldeten Mandantenkontakts (Portal-Endpunkte von fibu). */
-export async function portalAkteur(): Promise<FibuAkteurAngaben> {
-  const session = await portalAuth();
-  if (!session) throw new UnauthorizedError();
-  return withTenantContext(
-    {
-      tenantId: session.user.tenantId,
-      actorId: session.user.contactId,
-      actorType: 'CLIENT_CONTACT',
-    },
-    (tx) => portalAkteurTx(tx, session),
-  );
-}
-
-/**
- * Akteur des angemeldeten Prüferkontos. Die Transaktion läuft im Kontext
- * `STAFF` mit der ID des Prüferkontos: Die Konsole kennt keinen eigenen
- * Prüferkontext mehr (die Daten liegen in fibu); gelesen werden nur das
- * eigene Konto und der Modulschalter.
- */
-export async function prueferAkteur(
-  opts: { freigabeId?: string } = {},
-): Promise<FibuAkteurAngaben> {
-  const session = await fibuAuditorAuth();
-  if (!session?.user) throw new UnauthorizedError();
-  return withTenantContext(staffKontext(session), (tx) => prueferAkteurTx(tx, session, opts));
 }

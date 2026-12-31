@@ -12,7 +12,7 @@ import {
   ADVANCE_REVOCATION,
   GLOBAL_SESSION_REVOCATION_KEY,
   SESSION_REVOCATION_TTL_SEC,
-} from '@taxtronik/crypto';
+} from '@taxtronik/crypto/session-revocation';
 import { getRevocationTimestamp, isTokenRevoked, revokeAllSessions } from '../revocation';
 import { newSessionIssueTime } from '../session-issued-at';
 
@@ -24,7 +24,7 @@ describe.skipIf(!redisUrl)('ACCESS-TENANT-RLS-001: real Redis revocation orderin
 
   function user() {
     const id = `auth-revocation-test-${randomUUID()}`;
-    keys.push(`revoke:portal:${id}`, `revoke:staff:${id}`);
+    keys.push(`revoke:staff:${id}`);
     return id;
   }
 
@@ -71,24 +71,19 @@ describe.skipIf(!redisUrl)('ACCESS-TENANT-RLS-001: real Redis revocation orderin
         };
       },
     });
-    const olderWrite = revokeAllSessions('portal', id);
+    const olderWrite = revokeAllSessions(id);
     try {
-      await revokeAllSessions('portal', id);
-      expect(
-        await isTokenRevoked('portal', id, issued.sessionIssuedAt, issued.sessionIssuedAtMs),
-      ).toBe(true);
+      await revokeAllSessions(id);
+      expect(await isTokenRevoked(id, issued.sessionIssuedAt, issued.sessionIssuedAtMs)).toBe(true);
       // Ein jüngerer, bereits gespeicherter Cutoff bleibt auch nach einem
       // verzögerten Schreibvorgang oder rückwärts gestellter Redis-Uhr erhalten.
-      const newerCutoff = (await getRevocationTimestamp('portal', id)) + 60_000;
-      await redis.set(`revoke:portal:${id}`, String(newerCutoff));
+      const newerCutoff = (await getRevocationTimestamp(id)) + 60_000;
+      await redis.set(`revoke:staff:${id}`, String(newerCutoff));
       release();
       await olderWrite;
-      expect(
-        await isTokenRevoked('portal', id, issued.sessionIssuedAt, issued.sessionIssuedAtMs),
-      ).toBe(true);
-      expect(await getRevocationTimestamp('portal', id)).toBe(newerCutoff);
-      expect(await redis.ttl(`revoke:portal:${id}`)).toBeGreaterThan(2_591_990);
-      expect(await getRevocationTimestamp('staff', id)).toBe(0);
+      expect(await isTokenRevoked(id, issued.sessionIssuedAt, issued.sessionIssuedAtMs)).toBe(true);
+      expect(await getRevocationTimestamp(id)).toBe(newerCutoff);
+      expect(await redis.ttl(`revoke:staff:${id}`)).toBeGreaterThan(2_591_990);
     } finally {
       release();
       await olderWrite;
@@ -98,47 +93,38 @@ describe.skipIf(!redisUrl)('ACCESS-TENANT-RLS-001: real Redis revocation orderin
   it('preserves an unreadable cutoff and fails closed instead of replacing it', async () => {
     const id = user();
     h.redis = redis;
-    await redis.set(`revoke:portal:${id}`, 'invalid-existing-cutoff');
-    await expect(revokeAllSessions('portal', id)).rejects.toThrow();
-    expect(await redis.get(`revoke:portal:${id}`)).toBe('invalid-existing-cutoff');
-    expect(await isTokenRevoked('portal', id, Math.floor(Date.now() / 1000) + 1)).toBe(true);
+    await redis.set(`revoke:staff:${id}`, 'invalid-existing-cutoff');
+    await expect(revokeAllSessions(id)).rejects.toThrow();
+    expect(await redis.get(`revoke:staff:${id}`)).toBe('invalid-existing-cutoff');
+    expect(await isTokenRevoked(id, Math.floor(Date.now() / 1000) + 1)).toBe(true);
   });
 
-  it.each(['staff', 'portal'] as const)(
-    'compares precise and legacy %s logins with a real cutoff',
-    async (surface) => {
-      const id = user();
-      h.redis = redis;
-      vi.useFakeTimers({ toFake: ['Date'] });
-      const actualTime = await newSessionIssueTime();
-      expect(
-        await isTokenRevoked(surface, id, actualTime.sessionIssuedAt, actualTime.sessionIssuedAtMs),
-      ).toBe(false);
-      const future = actualTime.sessionIssuedAtMs + 60_000;
-      expect(await isTokenRevoked(surface, id, Math.floor(future / 1000), future)).toBe(true);
-      vi.setSystemTime(new Date(actualTime.sessionIssuedAtMs + 300));
-      const login = await newSessionIssueTime();
-      vi.setSystemTime(new Date(actualTime.sessionIssuedAtMs - 300));
-      await revokeAllSessions(surface, id);
-      const cutoff = await getRevocationTimestamp(surface, id);
-      expect(cutoff).toBeGreaterThanOrEqual(login.sessionIssuedAtMs);
-      expect(
-        await isTokenRevoked(surface, id, login.sessionIssuedAt, login.sessionIssuedAtMs),
-      ).toBe(true);
-      const sec = Math.floor(cutoff / 1000);
-      expect(await isTokenRevoked(surface, id, sec)).toBe(true);
-      expect(await isTokenRevoked(surface, id, Math.floor((cutoff - 1) / 1000), cutoff - 1)).toBe(
-        true,
-      );
-      expect(await isTokenRevoked(surface, id, sec, cutoff)).toBe(true);
-      await expect
-        .poll(async () => (await newSessionIssueTime()).sessionIssuedAtMs)
-        .toBeGreaterThan(cutoff);
-      expect(await isTokenRevoked(surface, id, Math.floor((cutoff + 1) / 1000), cutoff + 1)).toBe(
-        false,
-      );
-    },
-  );
+  it('compares precise and legacy logins with a real cutoff', async () => {
+    const id = user();
+    h.redis = redis;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const actualTime = await newSessionIssueTime();
+    expect(await isTokenRevoked(id, actualTime.sessionIssuedAt, actualTime.sessionIssuedAtMs)).toBe(
+      false,
+    );
+    const future = actualTime.sessionIssuedAtMs + 60_000;
+    expect(await isTokenRevoked(id, Math.floor(future / 1000), future)).toBe(true);
+    vi.setSystemTime(new Date(actualTime.sessionIssuedAtMs + 300));
+    const login = await newSessionIssueTime();
+    vi.setSystemTime(new Date(actualTime.sessionIssuedAtMs - 300));
+    await revokeAllSessions(id);
+    const cutoff = await getRevocationTimestamp(id);
+    expect(cutoff).toBeGreaterThanOrEqual(login.sessionIssuedAtMs);
+    expect(await isTokenRevoked(id, login.sessionIssuedAt, login.sessionIssuedAtMs)).toBe(true);
+    const sec = Math.floor(cutoff / 1000);
+    expect(await isTokenRevoked(id, sec)).toBe(true);
+    expect(await isTokenRevoked(id, Math.floor((cutoff - 1) / 1000), cutoff - 1)).toBe(true);
+    expect(await isTokenRevoked(id, sec, cutoff)).toBe(true);
+    await expect
+      .poll(async () => (await newSessionIssueTime()).sessionIssuedAtMs)
+      .toBeGreaterThan(cutoff);
+    expect(await isTokenRevoked(id, Math.floor((cutoff + 1) / 1000), cutoff + 1)).toBe(false);
+  });
 
   it('sperrt nach verlorenem Redis-Zustand alle älteren Sitzungen über den globalen Stichtag', async () => {
     // CVP-Nachprüfung 20.11.2026, Befund 2: Ein zurückgespielter älterer
@@ -149,28 +135,26 @@ describe.skipIf(!redisUrl)('ACCESS-TENANT-RLS-001: real Redis revocation orderin
     const other = user();
     const first = await newSessionIssueTime();
     const second = await newSessionIssueTime();
-    await revokeAllSessions('staff', loggedOut);
-    expect(
-      await isTokenRevoked('staff', loggedOut, first.sessionIssuedAt, first.sessionIssuedAtMs),
-    ).toBe(true);
+    await revokeAllSessions(loggedOut);
+    expect(await isTokenRevoked(loggedOut, first.sessionIssuedAt, first.sessionIssuedAtMs)).toBe(
+      true,
+    );
     // Verlust wie nach dem Restore: der persönliche Stichtag fehlt.
     await redis.del(`revoke:staff:${loggedOut}`);
-    expect(
-      await isTokenRevoked('staff', loggedOut, first.sessionIssuedAt, first.sessionIssuedAtMs),
-    ).toBe(false);
+    expect(await isTokenRevoked(loggedOut, first.sessionIssuedAt, first.sessionIssuedAtMs)).toBe(
+      false,
+    );
 
     // Betreiberkommando: scripts/ops/sessions.sh führt wörtlich dieses Skript aus.
     await expect(
       redis.eval(ADVANCE_REVOCATION, 1, GLOBAL_SESSION_REVOCATION_KEY, SESSION_REVOCATION_TTL_SEC),
     ).resolves.toBe('OK');
-    for (const [surface, id, issued] of [
-      ['staff', loggedOut, first],
-      ['portal', other, second],
+    for (const [id, issued] of [
+      [loggedOut, first],
+      [other, second],
     ] as const) {
-      expect(
-        await isTokenRevoked(surface, id, issued.sessionIssuedAt, issued.sessionIssuedAtMs),
-      ).toBe(true);
-      expect(await isTokenRevoked(surface, id, issued.sessionIssuedAt)).toBe(true);
+      expect(await isTokenRevoked(id, issued.sessionIssuedAt, issued.sessionIssuedAtMs)).toBe(true);
+      expect(await isTokenRevoked(id, issued.sessionIssuedAt)).toBe(true);
     }
     const global = Number(await redis.get('revoke:all'));
     expect(await redis.ttl('revoke:all')).toBeGreaterThan(24 * 60 * 60);
@@ -178,8 +162,8 @@ describe.skipIf(!redisUrl)('ACCESS-TENANT-RLS-001: real Redis revocation orderin
       .poll(async () => (await newSessionIssueTime()).sessionIssuedAtMs)
       .toBeGreaterThan(global);
     const fresh = await newSessionIssueTime();
-    expect(
-      await isTokenRevoked('staff', loggedOut, fresh.sessionIssuedAt, fresh.sessionIssuedAtMs),
-    ).toBe(false);
+    expect(await isTokenRevoked(loggedOut, fresh.sessionIssuedAt, fresh.sessionIssuedAtMs)).toBe(
+      false,
+    );
   });
 });

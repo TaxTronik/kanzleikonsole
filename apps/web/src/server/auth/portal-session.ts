@@ -1,17 +1,13 @@
 // =============================================================================
 // Portal-Session-Fabrik (S-05) — einzige Instanz für das Mandantenportal.
-// Portal-Sessions entstehen ausschließlich hier: nach bestätigtem Magic-Link
-// (confirmMagicLinkAction) und beim Profilwechsel. Auth.js stellt für das
-// Portal keine Session mehr aus (kein Provider). Siehe session-factory.ts.
+// Eine Sitzung stellt nur die Datenbank aus, beim Einlösen des Anmeldelinks; das Cookie trägt
+// ihr Geheimnis verschlüsselt (ACCESS-TENANT-RLS-001). Ein Profilwechsel ändert die Sitzung in
+// der Datenbank, nicht das Cookie. Auth.js stellt für das Portal keine Session aus.
 // =============================================================================
 
-import type { JWT } from 'next-auth/jwt';
 import { env } from '@taxtronik/config';
-import {
-  getSessionIssuedAt,
-  newSessionIssueTime,
-  type SessionIssueTime,
-} from './session-issued-at';
+import { setPortalSessionSource } from '@taxtronik/db/portal-session-source';
+import { withEmptyContext } from '@taxtronik/db/tenant-context';
 import {
   PORTAL_SESSION_COOKIE,
   PORTAL_SESSION_COOKIE_BASE,
@@ -22,6 +18,7 @@ import {
 import { createSessionFactory } from './session-factory';
 
 export const portalSessionFactory = createSessionFactory({
+  prozess: 'portal',
   cookieName: PORTAL_SESSION_COOKIE,
   cookieBase: PORTAL_SESSION_COOKIE_BASE,
   secure: USE_SECURE_COOKIES,
@@ -31,48 +28,27 @@ export const portalSessionFactory = createSessionFactory({
   secret: env.AUTH_SECRET,
 });
 
-export interface PortalSessionContact {
-  id: string;
-  tenantId: string;
-  clientId: string;
-  email: string;
-  fullName: string;
+/**
+ * Geheimnis der Sitzung aus dem Cookie oder null. Wem sie gehört und ob sie noch gilt, weiß nur
+ * die Datenbank (app.portal_session_open). Nie an den Browser weitergeben: Im Cookie steht es
+ * verschlüsselt.
+ */
+export async function portalSessionSecret(): Promise<string | null> {
+  return (await portalSessionFactory.read())?.portalSession ?? null;
+}
+setPortalSessionSource(portalSessionSecret);
+
+/** Setzt das Cookie zu einer Sitzung, die die Datenbank eben ausgestellt hat. */
+export async function writePortalSession(secret: string): Promise<void> {
+  await portalSessionFactory.issue({
+    portalSession: secret,
+    sessionIssuedAt: Math.floor(Date.now() / 1000),
+  });
 }
 
-export interface PortalSessionIdentity extends SessionIssueTime {
-  sessionOriginContactId: string;
-}
-
-/** Claims eines Portal-JWT; Profilwechsel übernehmen die ursprüngliche Identität. */
-export function portalSessionToken(
-  contact: PortalSessionContact,
-  identity: PortalSessionIdentity,
-): JWT {
-  return {
-    sub: contact.id,
-    email: contact.email,
-    name: contact.fullName,
-    contactId: contact.id,
-    tenantId: contact.tenantId,
-    clientId: contact.clientId,
-    fullName: contact.fullName,
-    sessionIssuedAt: identity.sessionIssuedAt,
-    sessionIssuedAtMs: identity.sessionIssuedAtMs,
-    sessionOriginContactId: identity.sessionOriginContactId,
-  };
-}
-
-/** New mailbox authentication starts an identity; profile switches preserve it. */
-export async function writePortalSession(
-  contact: PortalSessionContact,
-  originalIdentity?: PortalSessionIdentity,
-): Promise<void> {
-  const identity = originalIdentity ?? {
-    ...(await newSessionIssueTime()),
-    sessionOriginContactId: contact.id,
-  };
-  if (getSessionIssuedAt(identity) === undefined || !identity.sessionOriginContactId) {
-    throw new Error('Invalid original portal session identity');
-  }
-  await portalSessionFactory.issue(portalSessionToken(contact, identity));
+/** Beendet alle Sitzungen des Kontakts, der sich mit dieser angemeldet hat. */
+export async function endPortalSessions(): Promise<void> {
+  const secret = await portalSessionSecret();
+  if (!secret) return;
+  await withEmptyContext((tx) => tx.$executeRaw`SELECT app.portal_session_end(${secret})`);
 }

@@ -1,6 +1,6 @@
 // =============================================================================
 // Aktiver Portalzugang eines Mandantenkontakts (TCMS-AKTEUR-001, MAIL-OUTBOX-001;
-// kk-tcms-s11 Punkt 4, Produktentscheidung Rey Koxha, 21.10.2026).
+// Produktentscheidung Rey Koxha, 21.10.2026).
 //
 // Eine Freigabe, Risikoakzeptanz oder Kenntnisnahme im Tax-CMS gibt der
 // Kontakt im Mandantenportal mit einem Bestätigungscode per E-Mail ab. Die

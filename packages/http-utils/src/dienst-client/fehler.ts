@@ -133,6 +133,25 @@ export function dienstFehler<
   }
 
   /**
+   * 403 `ZUGANG_NICHT_ZUGELASSEN`: Token und Signatur sind gültig, aber dieser
+   * Prozess der Konsole darf das beim Dienst nicht. Entweder ist sein Schlüssel für
+   * die Akteursart nicht zugelassen, oder Token und Schlüssel gehören verschiedenen
+   * Aufrufern, oder der Endpunkt steht ihm nicht offen. Das ist ein Fehler der
+   * Einrichtung oder Missbrauch, nie ein fehlendes Recht der Person (dafür
+   * `NichtBerechtigt`). Der Dienst hat nichts geändert; den genauen Anlass nennt nur
+   * sein Log, über `requestId` auffindbar.
+   */
+  class NichtZugelassen extends Fehler {
+    constructor(details: Details = {}) {
+      super(
+        'NichtZugelassen',
+        `${dienst}: Zugang nicht zugelassen, Dienst-Token und Akteursschlüssel dieses Prozesses prüfen`,
+        details,
+      );
+    }
+  }
+
+  /**
    * Dienst nicht erreichbar oder gestört: Transport (`systemCode` z. B.
    * ECONNREFUSED), Zeitlimit des Clients, 502/503/504, 500 und Pause des
    * Schutzschalters. Endete die Anfrage am Zeitlimit der Datenbank, ist der Status
@@ -174,6 +193,7 @@ export function dienstFehler<
     Konflikt,
     Ungueltig,
     NichtAuthentifiziert,
+    NichtZugelassen,
     NichtVerfuegbar,
     ProtokollFehler,
   };

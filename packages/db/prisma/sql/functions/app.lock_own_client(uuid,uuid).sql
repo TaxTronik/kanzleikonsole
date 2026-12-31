@@ -8,7 +8,9 @@ AS $function$
 BEGIN
   -- Eine Zeilensperre verlangt unter RLS das Änderungsrecht am Mandanten; ohne es fehlt
   -- die Zeile ohne Fehler. Deshalb läuft die Sperre hier als Eigentümer. Die Funktion
-  -- meldet nichts, auch nicht, ob es den Mandanten gibt.
+  -- meldet nichts, auch nicht, ob es den Mandanten gibt. Direkt aufgerufen sperrt sie nichts:
+  -- Sonst hielte ein übernommenes Portal jeden Mandanten fest, dessen Kennung es kennt.
+  IF pg_trigger_depth() = 0 THEN RETURN; END IF;
   PERFORM 1
      FROM public.client c
     WHERE c.tenant_id = p_tenant_id

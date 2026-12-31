@@ -26,6 +26,7 @@ import {
   ResumableDocumentUploadInvariantError,
   type ResumableDocumentUploadOptions,
 } from '@/server/documents/resumable-upload';
+import { assertDocumentReleaseTx } from '@/server/gwg/document-release';
 
 /** Geprüfte Formularwerte der Anlage (Leerstring = nicht angegeben). */
 export interface PoaCreateInput {
@@ -353,6 +354,12 @@ export async function storePoaPdf(
 
   const resumeDocumentId = data.pendingDocumentId || existingIntentDocumentId;
   try {
+    // GWG-ACTIVATION-GATE-001: Nur ein neues Dokument trifft auf die Schranke.
+    if (!resumeDocumentId) {
+      await withTenantContext(g.ctx, (tx) =>
+        assertDocumentReleaseTx(tx, { clientId: data.clientId, classification: 'GOBD_CONTRACT' }),
+      );
+    }
     const upload = await persistResumableDocumentUpload(
       poaPdfUploadOptions(g, data, resumeDocumentId, readPdf),
     );

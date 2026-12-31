@@ -57,7 +57,7 @@ TCMS_ROTATION_STATE="$ROOT/.taxtronik.tcms-rotation"
 # Rotation des TCMS-Code-Schluessels (7 Tage Ueberlappung): Kennungen und
 # Zeitpunkte, keine Geheimnisse.
 TCMS_CODE_KEY_ROTATION_STATE="$ROOT/.taxtronik.tcms-code-key-rotation"
-# Letzte erfolgreiche TCMS-Sicherung (Zeitpunkt, Dateiname; kk-tcms-s11), fuer
+# Letzte erfolgreiche TCMS-Sicherung (Zeitpunkt, Dateiname), fuer
 # doctor; keine Geheimnisse.
 TCMS_BACKUP_STAMP="$ROOT/.taxtronik.tcms-backup-stamp"
 # Merker eines TCMS-Restores ohne gueltigen Stand (Zeitpunkt, Dateiname; keine

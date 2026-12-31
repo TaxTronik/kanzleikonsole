@@ -1,7 +1,7 @@
 // Fachkatalog: TAX-CONTROL-STATUS-001 — Quelle Wiedervorlagen (nur mit Mandant).
 
 import type { Prisma } from '@prisma/client';
-import { clientAccessFilter } from '@/server/auth/client-access-filter';
+import { withClientAccess } from '@/server/auth/client-access-filter';
 import { type KontrollbuchQuelle, seitenAbfrage, zaehlwerte } from './typen';
 
 const SELECT = {
@@ -41,18 +41,21 @@ export const wiedervorlagen: KontrollbuchQuelle<Row, Prisma.ClientReminderWhereI
           ],
         }
       : undefined;
-    const mit = (zweig: Prisma.ClientReminderWhereInput): Prisma.ClientReminderWhereInput => ({
-      ...clientAccessFilter(k.clientAccess),
-      AND: [
-        // Das Fristenbuch fuehrt MANDANTEN-Fristen. Interne Aufgaben ohne
-        // Mandantenbezug haben darin nichts zu suchen (und keinen Platz: der
-        // Eintrag verlangt Mandant + Name). Fuer Admin/Partner (Regel `{}`)
-        // setzt der Relationsfilter keine Bedingung, daher explizit.
-        { NOT: { clientId: null } },
-        zweig,
-        ...(zustaendig ? [zustaendig] : []),
-      ],
-    });
+    const mit = (zweig: Prisma.ClientReminderWhereInput): Prisma.ClientReminderWhereInput =>
+      withClientAccess<Prisma.ClientReminderWhereInput>(
+        {
+          AND: [
+            // Das Fristenbuch fuehrt MANDANTEN-Fristen. Interne Aufgaben ohne
+            // Mandantenbezug haben darin nichts zu suchen (und keinen Platz: der
+            // Eintrag verlangt Mandant + Name). Fuer Admin/Partner (Regel `{}`)
+            // setzt der Mandantenfilter keine Bedingung, daher explizit.
+            { NOT: { clientId: null } },
+            zweig,
+            ...(zustaendig ? [zustaendig] : []),
+          ],
+        },
+        k.clientAccess,
+      );
     return {
       fenster: mit(k.nurOffene ? offen : { OR: [offen, erledigt] }),
       offen: mit(offen),

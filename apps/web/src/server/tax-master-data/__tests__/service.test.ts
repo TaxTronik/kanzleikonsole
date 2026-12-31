@@ -2,9 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TxClient } from '@taxtronik/db';
 const record = vi.hoisted(() => vi.fn());
 vi.mock('@/server/container', () => ({ evidenceService: { record } }));
-vi.mock('@/server/actions/staff-action', () => ({
-  ActionError: class ActionError extends Error {},
-}));
 import { loadTaxMasterDataTx, saveTaxMasterDataTx } from '../service';
 
 const id = '11111111-1111-4111-8111-111111111111';

@@ -1,4 +1,4 @@
-// Der echte Worker-Einstieg (index.ts) ohne Redis: SIGTERM beendet ihn geordnet.
+// Der echte Worker-Einstieg (start.ts) ohne Redis: SIGTERM beendet ihn geordnet.
 // Port 1 auf dem eigenen Rechner nimmt nichts an. Windows kennt kein SIGTERM.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
@@ -10,6 +10,7 @@ const PLATZHALTER = {
   DATABASE_URL: 'postgresql://worker:worker@127.0.0.1:1/worker',
   DATABASE_APP_URL: 'postgresql://worker:worker@127.0.0.1:1/worker',
   AUTH_SECRET: 'worker-beenden-test-secret-with-32-chars',
+  SECRET_BOX_KEY: 'worker-beenden-test-box-key-with-32-chars',
   NEXTAUTH_URL: 'http://localhost:3000',
   S3_ENDPOINT: 'http://127.0.0.1:1',
   S3_ACCESS_KEY: 'ci',
@@ -25,7 +26,7 @@ describe.skipIf(process.platform === 'win32')('Worker-Einstieg ohne Redis', () =
 
   it('endet nach SIGTERM mit Code 0, nicht erst durch SIGKILL', async () => {
     let ausgabe = '';
-    worker = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
+    worker = spawn(process.execPath, ['--import', 'tsx', 'src/start.ts'], {
       cwd: fileURLToPath(new URL('../..', import.meta.url)),
       env: { ...PLATZHALTER, ...process.env, LOG_LEVEL: 'info', REDIS_URL: 'redis://127.0.0.1:1' },
       stdio: ['ignore', 'pipe', 'pipe'],

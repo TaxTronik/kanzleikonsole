@@ -367,6 +367,18 @@ export const JOB_QUEUES = {
       expectedMaxGapMs: 6 * HOUR,
     },
   },
+  interneAblageUmzug: {
+    name: 'interne-ablage-umzug',
+    schedule: {
+      // DOC-OBJECT-LOCK-001: zieht interne Unterlagen und DSGVO-Pakete, die früher im Bucket
+      // `general` landeten, dorthin um, wo das Portal nicht hinkommt. Der erste Lauf folgt auf
+      // das Update; danach findet der Job in der Regel nichts.
+      schedulerId: 'interne-ablage-umzug',
+      repeat: { every: 6 * HOUR },
+      jobOptions: DAILY_RETRY,
+      expectedMaxGapMs: 6 * HOUR,
+    },
+  },
   documentVersionMimeBackfill: {
     name: 'document-version-mime-backfill',
     schedule: {
@@ -395,7 +407,7 @@ export const JOB_QUEUES = {
   gwgObjectLockExtend: {
     name: 'gwg-object-lock-extend',
     schedule: {
-      // RT3D-K-01 (kk-tcms-fix5): verlängert den Object-Lock gebundener
+      // RT3D-K-01: verlängert den Object-Lock gebundener
       // GwG-Belege (steuerliche Unterlage) bis zu ihrem Aufbewahrungsende,
       // nachdem die Datenbank es angehoben hat. Stündlich; kein BullMQ-Retry:
       // der Stand liegt je Objektversion in gwg_object_lock_extension, der
@@ -419,6 +431,7 @@ export const JOB_QUEUES = {
   },
   riskAnalyseLlm: { name: 'risk-analyse-llm', schedule: null },
   reminderDoneNotify: { name: 'reminder-done-notify', schedule: null },
+  poaSigningCode: { name: 'poa-signing-code', schedule: null },
   mailOutboxDeliver: {
     name: 'mail-outbox-deliver',
     schedule: {
@@ -427,6 +440,28 @@ export const JOB_QUEUES = {
       // Anstöße, fällige Wiederholungen und hängende Versandversuche nach.
       // Kein BullMQ-Retry: der Versandzustand liegt in der Datenbank.
       schedulerId: 'mail-outbox-deliver',
+      repeat: { every: MINUTE },
+      expectedMaxGapMs: MINUTE,
+    },
+  },
+  loginLinkDeliver: {
+    name: 'login-link-deliver',
+    schedule: {
+      // Anmeldelinks: Portal und Kanzlei legen Aufträge ab und stoßen den Job an; der
+      // Minutentakt holt verlorene Anstöße nach und löscht erledigte Aufträge. Kein
+      // BullMQ-Retry: der Zustand liegt in der Datenbank.
+      schedulerId: 'login-link-deliver',
+      repeat: { every: MINUTE },
+      expectedMaxGapMs: MINUTE,
+    },
+  },
+  uploadAbschluss: {
+    name: 'upload-abschluss',
+    schedule: {
+      // Virenprüfung und Ablage der Uploads aus dem Portal (DOC-UPLOAD-JOURNAL-001). Das Portal
+      // stößt den Job nach jedem Upload an; der Minutentakt holt verlorene Anstöße und
+      // Wiederholungen nach. Kein BullMQ-Retry: der Zustand liegt in der Datenbank.
+      schedulerId: 'upload-abschluss',
       repeat: { every: MINUTE },
       expectedMaxGapMs: MINUTE,
     },
@@ -599,6 +634,20 @@ export const REMINDER_DONE_NOTIFY_JOB_OPTIONS = {
 } as const;
 
 /**
+ * POA-SIGNING-CONFIRMATION-001: the job carries no data; the worker reads the open requests from
+ * `poa_signing_code` and generates the codes, so neither code nor recipient passes through Redis.
+ * The signer waits for the code, and the database accepts a request for two minutes only.
+ * Retries cover a database or Redis hiccup before the request is claimed; a claimed request
+ * is never sent twice.
+ */
+export const POA_SIGNING_CODE_JOB_OPTIONS = {
+  attempts: 4,
+  backoff: { type: 'exponential', delay: SECOND },
+  removeOnComplete: { age: DAY / SECOND, count: 100 },
+  removeOnFail: { age: (7 * DAY) / SECOND, count: 200 },
+} as const;
+
+/**
  * S-06: the job only references the analysis. The worker loads the facts from
  * the database under the analysis lock and runs only if their SHA-256 (hex,
  * UTF-8, as `riskSourceHash` in @taxtronik/db/risk-analysis) still equals
@@ -638,15 +687,36 @@ export const RISK_ANALYSE_LLM_JOB_OPTIONS = {
 } as const;
 
 /**
- * F-08: job options of the post-commit nudge of mail-outbox-deliver. The job
- * carries no data (the outbox rows are the state) and is never retried by
- * BullMQ; the per-minute scheduler run picks up anything a lost nudge missed.
+ * F-08: job options of the post-commit nudge of mail-outbox-deliver and
+ * login-link-deliver. The job carries no data (the rows in the database are the
+ * state) and is never retried by BullMQ; the per-minute scheduler run picks up
+ * anything a lost nudge missed.
  */
 export const MAIL_OUTBOX_KICK_JOB_OPTIONS = {
   attempts: 1,
   removeOnComplete: { age: DAY / SECOND, count: 100 },
   removeOnFail: { age: (7 * DAY) / SECOND, count: 100 },
 } as const;
+
+/**
+ * Aufträge, die Kanzlei und Portal sofort anstoßen, mit den Optionen ihres Jobs. Der Webprozess
+ * setzt einen Schalter in seinem eigenen Redis; der Worker löscht ihn, ohne den Wert zu lesen,
+ * und startet den Job (apps/worker/src/anstoesse.ts). Was zu tun ist, steht nur in der Datenbank:
+ * Wer das Redis des Portals beherrscht, kann einen Lauf auslösen, ihm aber nichts mitgeben.
+ */
+export const ANSTOESSE = {
+  mailOutboxDeliver: MAIL_OUTBOX_KICK_JOB_OPTIONS,
+  loginLinkDeliver: MAIL_OUTBOX_KICK_JOB_OPTIONS,
+  poaSigningCode: POA_SIGNING_CODE_JOB_OPTIONS,
+  n8nOutboxReconcile: MAIL_OUTBOX_KICK_JOB_OPTIONS,
+  uploadAbschluss: MAIL_OUTBOX_KICK_JOB_OPTIONS,
+} as const satisfies Partial<Record<JobQueueKey, object>>;
+
+export type Anstoss = keyof typeof ANSTOESSE;
+
+export function anstossSchluessel(anstoss: Anstoss): string {
+  return `taxtronik:anstoss:${JOB_QUEUES[anstoss].name}`;
+}
 
 /**
  * Welle 15 (P-11): Auftrag zur Erzeugung eines DSGVO-Kontaktpakets. Der Job
@@ -771,13 +841,17 @@ export type QueueJobDataByName = {
   [JOB_QUEUES.workflowAutoResume.name]: EmptyJob;
   [JOB_QUEUES.storageOrphanCleanup.name]: EmptyJob;
   [JOB_QUEUES.portalInboxCleanup.name]: EmptyJob;
+  [JOB_QUEUES.interneAblageUmzug.name]: EmptyJob;
   [JOB_QUEUES.documentVersionMimeBackfill.name]: EmptyJob;
   [JOB_QUEUES.pdfPageCountBackfill.name]: EmptyJob;
   [JOB_QUEUES.gwgObjectLockExtend.name]: EmptyJob;
   [JOB_QUEUES.n8nRetention.name]: EmptyJob;
   [JOB_QUEUES.riskAnalyseLlm.name]: RiskAnalyseLlmJob;
   [JOB_QUEUES.reminderDoneNotify.name]: ReminderDoneNotifyJob;
+  [JOB_QUEUES.poaSigningCode.name]: EmptyJob;
   [JOB_QUEUES.mailOutboxDeliver.name]: EmptyJob;
+  [JOB_QUEUES.loginLinkDeliver.name]: EmptyJob;
+  [JOB_QUEUES.uploadAbschluss.name]: EmptyJob;
   [JOB_QUEUES.mailOutboxRetention.name]: EmptyJob;
   [JOB_QUEUES.dsgvoExport.name]: DsgvoExportJob;
   [JOB_QUEUES.tcmsNachrichtenZustellen.name]: EmptyJob;
@@ -893,11 +967,15 @@ export const SCHEDULE_LOG_LABELS: readonly string[] = Object.freeze(
  * und Zeitpunkt der Meldung (JSON, Uhr des Prozesses), solange seine
  * Redis-Verbindung steht; der Schlüssel läuft nach `ablaufS` ab. Der
  * Admin-Bereich (/staff/admin/jobs) zählt Prozesse, die sich innerhalb von
- * `fristMs` gemeldet haben. Gleiches Muster wie das Lebenszeichen des
+ * `fristMs` gemeldet haben. `aktiv` schreiben alle Prozesse gemeinsam in das Redis der
+ * Kanzlei und in das des Portals; der Schlüssel läuft nach `fristMs` ab und sagt der
+ * Anmeldung, ob gerade jemand Aufträge bearbeitet.
+ * Gleiches Muster wie das Lebenszeichen des
  * fibu-Workers (`GET /v1/health`, `worker`; Frist 120 s).
  */
 export const WORKER_LEBENSZEICHEN = Object.freeze({
   praefix: 'taxtronik:worker:lebenszeichen:',
+  aktiv: 'taxtronik:worker:aktiv',
   taktMs: 30_000,
   fristMs: 120_000,
   ablaufS: 7 * 24 * 60 * 60,

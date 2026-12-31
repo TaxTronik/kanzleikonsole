@@ -1,6 +1,6 @@
 // =============================================================================
-// Feste Texte zu ungeklärten Anlagen aus Portal-Meldungen (kk-tcms-s10nach,
-// kk-tcms-s11 Punkt 3; TCMS-NACHWEIS-001). Gemeinsam für die Anzeige im
+// Feste Texte zu ungeklärten Anlagen aus Portal-Meldungen
+// (TCMS-NACHWEIS-001). Gemeinsam für die Anzeige im
 // Ereigniseingang und die Aktionen „zuordnen“ und „freigeben“ – nie Texte des
 // Dienstes.
 // =============================================================================

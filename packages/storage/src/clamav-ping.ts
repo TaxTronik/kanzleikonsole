@@ -1,22 +1,37 @@
 import { once } from 'node:events';
 import { createConnection } from 'node:net';
 
-/** The zPING command and its response are NUL-terminated clamd frames. */
-export async function pingClamAv(host: string, port: number, timeoutMs: number): Promise<void> {
+import { storageConfig } from './config';
+
+const MAX_REPLY = 4096;
+
+/** Reply to a clamd command without payload; both are NUL-terminated frames. */
+export async function askClamAv(
+  host: string,
+  port: number,
+  command: string,
+  timeoutMs: number,
+): Promise<string> {
   const socket = createConnection({ host, port, signal: AbortSignal.timeout(timeoutMs) });
-  const expected = 'PONG\0';
   let received = '';
   try {
     await once(socket, 'connect');
-    socket.write('zPING\0');
+    socket.write(`z${command}\0`);
     for await (const chunk of socket) {
-      if (chunk.length > expected.length - received.length) break;
       received += chunk.toString('latin1');
-      if (received === expected) return;
-      if (!expected.startsWith(received)) break;
+      const end = received.indexOf('\0');
+      if (end >= 0) return received.slice(0, end);
+      if (received.length > MAX_REPLY) break;
     }
-    throw new Error('ClamAV hat kein vollständiges PONG gesendet.');
+    throw new Error(`ClamAV hat auf ${command} nicht vollständig geantwortet.`);
   } finally {
     socket.destroy();
+  }
+}
+
+export async function pingClamAv(timeoutMs: number): Promise<void> {
+  const { CLAMAV_HOST, CLAMAV_PORT } = storageConfig();
+  if ((await askClamAv(CLAMAV_HOST, CLAMAV_PORT, 'PING', timeoutMs)) !== 'PONG') {
+    throw new Error('ClamAV hat auf PING nicht mit PONG geantwortet.');
   }
 }

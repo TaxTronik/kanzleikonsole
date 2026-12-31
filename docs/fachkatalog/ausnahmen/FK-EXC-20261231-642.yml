@@ -1,0 +1,16 @@
+id: FK-EXC-20261231-642
+date: '2026-12-31'
+paths:
+  - apps/web/src/lib/fmt.ts
+  - apps/web/src/server/appointments/client-mail.ts
+rule_ids:
+  - APPT-BERLIN-WALLCLOCK-001
+  - MAIL-OUTBOX-001
+reason: >-
+  Die Berliner Wanduhrzeit entsteht ohne Zerlegen in Einzelteile, die möglichen Empfänger einer
+  Terminmitteilung werden je Mandant einmal bestimmt. Uhrzeiten, Empfänger, Sperrgründe und Versand
+  bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/lib/__tests__/fmt.test.ts
+  - apps/web/src/server/appointments/__tests__/client-mail.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

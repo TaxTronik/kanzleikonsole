@@ -62,11 +62,9 @@ import {
   applyUnanchoredAgePolicy,
   createVerificationResult,
   genesisCursor,
-  genesisHash,
   recomputeStoredRow,
   type ChainCursor,
   type EvidenceService,
-  type EvidenceTx,
   type IncrementalVerificationInfo,
   type SegmentBounds,
   type SegmentLimits,
@@ -75,6 +73,7 @@ import {
   type VerificationResult,
   type VerifyChainOptions,
 } from './service';
+import { genesisHash, type EvidenceTx } from './recorder';
 
 export type VerifyCheckpointKind = 'INCREMENTAL' | 'FULL' | 'FULL_TARGET';
 

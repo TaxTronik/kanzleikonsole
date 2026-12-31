@@ -51,6 +51,8 @@ vi.mock('@taxtronik/storage', async () => {
     ObjectLockExtensionError: (
       await vi.importActual<typeof import('@taxtronik/storage')>('@taxtronik/storage')
     ).ObjectLockExtensionError,
+    getBucketForTier: (tier: string) =>
+      (({ NONE: 'general', GWG: 'gwg', GOBD: 'gobd' }) as Record<string, string>)[tier],
     classificationToTier: (classification: string) => {
       if (classification.startsWith('GOBD_')) return 'GOBD';
       if (classification === 'GWG_EVIDENCE') return 'GWG';
@@ -59,9 +61,9 @@ vi.mock('@taxtronik/storage', async () => {
     gobdRetentionYears: vi.fn(() => 8),
   };
 });
-vi.mock('@/server/db/prisma-owner', async () => {
+vi.mock('@taxtronik/db/tenant-context', async () => {
   const { storageJournal } = await import('@/server/documents/__tests__/storage-journal-fake');
-  return { prismaOwner: storageJournal.owner };
+  return storageJournal.tenantContext;
 });
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.evidenceRecord } }));
 vi.mock('@/server/db/prisma-bytes', () => ({ prismaBytes: (value: unknown) => value }));
@@ -104,6 +106,7 @@ const STAFF = {
 } as unknown as StaffCtx;
 const SOURCE_SHA256 = new Uint8Array(32).fill(7);
 const SOURCE_SIZE = 14n;
+const SCAN_COMPLETED_AT = new Date('2026-09-01T08:00:00.000Z');
 
 function initialDocument(immutable: boolean) {
   return {
@@ -124,6 +127,7 @@ function initialDocument(immutable: boolean) {
         sizeBytes: SOURCE_SIZE,
         immutable,
         scanStatus: 'CLEAN',
+        scanCompletedAt: SCAN_COMPLETED_AT,
         mimeType: 'image/tiff',
       },
     ],
@@ -139,6 +143,7 @@ function matchingLatest(immutable: boolean) {
     storageVersionId: immutable ? 'old-version-id' : null,
     immutable,
     scanStatus: 'CLEAN',
+    scanCompletedAt: SCAN_COMPLETED_AT,
   };
 }
 
@@ -224,6 +229,22 @@ describe('retagDocuments concurrency and immutable history', () => {
     expect(m.fibuGebunden).not.toHaveBeenCalled();
     expect(m.txCommit.documentVersion.create).not.toHaveBeenCalled();
     expect(m.txCommit.documentVersion.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('DOC-UPLOAD-JOURNAL-001: kopiert keine Fassung ohne abgeschlossene Virenprüfung', async () => {
+    const document = initialDocument(true);
+    m.txInitial.document.findFirst.mockResolvedValue({
+      ...document,
+      versions: document.versions.map((version) => ({ ...version, scanCompletedAt: null })),
+    });
+
+    await expect(
+      retagEinzeln(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: expect.stringContaining('noch nicht abgeschlossen'),
+    });
+    expect(m.txCommit.documentVersion.create).not.toHaveBeenCalled();
   });
 
   it('aborts on latest-version drift before any DB mutation or object write', async () => {

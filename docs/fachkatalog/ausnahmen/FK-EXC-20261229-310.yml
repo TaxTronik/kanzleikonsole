@@ -1,0 +1,20 @@
+id: FK-EXC-20261229-310
+date: '2026-12-30'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/[did]/actions.ts
+  - packages/fibu-client/src/datei.ts
+  - packages/storage/src/__tests__/upload-weg.test.ts
+  - packages/storage/src/service.ts
+  - packages/storage/src/sha256.ts
+rule_ids:
+  - DOC-UPLOAD-JOURNAL-001
+  - DOC-VERSION-IMMUTABILITY-001
+  - FIBU-DIENST-001
+  - TCMS-NACHWEIS-001
+reason: >-
+  Den SHA-256 einer Datei rechnet WebCrypto außerhalb der Ereignisschleife statt node:crypto
+  darin, und die Virenprüfung überträgt in Stücken von 64 statt 4 KiB. Hashwert, Prüfergebnis,
+  Journal und gespeicherte Version bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - packages/storage/src/__tests__/upload-weg.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

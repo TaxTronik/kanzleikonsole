@@ -10,7 +10,8 @@ monatlich per Restore-Drill (Art. 32 Abs. 1 lit. d DSGVO).
 ## Komponenten
 
 - **Manueller Runner** (`apps/web/src/server/backup/runner.ts`, läuft im
-  Werkzeug-Container der Operator-CLI, nie im Web-Container): `pg_dump`
+  Werkzeug-Container der Operator-CLI mit dem ENV-Profil „cli-betrieb“, das anders
+  als das Web-Profil die Owner-Verbindung kennt, nie im Web-Container): `pg_dump`
   (custom-Format, komprimiert; Passwort via PGPASSWORD, nie in Prozess-Args)
   → lokale Operator-Kopie unter `BACKUP_LOCAL_DIR` (in Produktion Pflicht;
   `./taxtronik` setzt es auf `BACKUP_HOST_DIR`; Development-Default `backups/`) →
@@ -31,7 +32,7 @@ monatlich per Restore-Drill (Art. 32 Abs. 1 lit. d DSGVO).
   jobId). Die Admin-Übersicht fragt Job-Zustand und `BackupRecord` per GET ab;
   kein `pg_dump` im Web-Request (P-22). Wie der Tagesjob ohne lokale Kopie.
 - **Kanzleidateien-Export** (`./taxtronik backup-files`): kopiert die
-  SeaweedFS-Dokument-Buckets `gobd`, `gwg`, `general`, `staff-private` als
+  SeaweedFS-Dokument-Buckets `gobd`, `gwg`, `general`, `staff-private` und `eingang` als
   lokale Byte-Kopie nach `backups/object-store/<timestamp>/`; allein keine
   Versions-/Object-Lock-Treue.
 - **Full-Backup** (`./taxtronik backup-full`): globaler `flock`, konservativer
@@ -180,10 +181,11 @@ globalen Ausnahmen bleiben erhalten; ein leeres Inventar wird abgewiesen.
 `--no-smoke-test` schaltet diese Sicherheitsabnahme nicht aus.
 
 Datenbankbezogene Rolleneinstellungen (`pg_db_role_setting`, derzeit
-`lock_timeout = 5s` für `taxtronik_app`, Migration `20261007140000`) sind nicht
+`lock_timeout = 5s` für `taxtronik_app`, Migration `20261007140000`, und die
+Zeitgrenzen von `taxtronik_portal`, Migration `20261231100000`) sind nicht
 Teil des `pg_dump`. `restore.ts` setzt sie vor `pg_restore` aus
 `CANONICAL_ROLE_SETTINGS` (`restore-security.ts`) in der Ziel-DB, die Abnahme
-verlangt danach für `taxtronik_app` und `taxtronik_owner` genau diesen Satz
+verlangt danach für `taxtronik_app`, `taxtronik_owner` und `taxtronik_portal` genau diesen Satz
 (Welle 15). `role-settings.test.ts` bindet die Liste an alle Migrationen (jedes
 `ALTER ROLE … SET` muss dort stehen) und an eine frisch migrierte Datenbank und
 belegt an einer neu angelegten Datenbank Setzen, Wirkung für eine neue

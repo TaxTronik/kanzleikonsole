@@ -52,6 +52,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/admin/quantenlos/quantenlos-hooks.ts
   - apps/web/src/app/staff/(protected)/admin/quantenlos/quantenlos-recovery.tsx
   - apps/web/src/app/staff/(protected)/admin/quantenlos/quantenlos-ziehungen.tsx
+  - packages/db/prisma/migrations/20261230234800_protokoll_ziehungen_speicherjournal/migration.sql
 test_refs:
   - apps/web/src/server/risk/__tests__/los.test.ts
   - apps/web/src/server/risk/__tests__/los-db.test.ts
@@ -60,6 +61,7 @@ test_refs:
   - apps/web/src/app/staff/(protected)/admin/quantenlos/__tests__/quantenlos-state.test.ts
   - apps/web/src/app/staff/(protected)/admin/quantenlos/__tests__/quantenlos-hooks.test.tsx
   - apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx
+  - packages/db/src/__tests__/angriff-personal-protokoll.test.ts
 feature_refs:
   - docs/anwenderdoku/subsumtion-tcms-quantenlos.md
   - docs/assurance/known-limits.md
@@ -195,8 +197,10 @@ Audit-Ereignisses). Ein Trigger auf `audit_log` legt sie im selben INSERT wie
 das Audit-Ereignis `risk.los.gezogen` an, auch für Ziehungen eines älteren
 Release-Standes; ein Guard verlangt für jede Zeile das passende Audit-Ereignis
 desselben Tenants Feld für Feld. Die Zeilen sind unveränderlich (kein UPDATE,
-DELETE oder TRUNCATE, auch nicht für Owner und Superuser), RLS wie bei den
-Nachbartabellen. Die Los-Liste liest nur noch diese Tabelle und blättert durch
+DELETE oder TRUNCATE, auch nicht für Owner und Superuser). Weil der Rahmen Vorgänge aller
+Mandanten nennt, lesen und ziehen in der Datenbank nur ADMIN und PARTNER sowie der
+Systemprozess (ungeprüfter Entwurf, 29. Dezember 2026). Schreibt ein Kontakt des Portals einen
+Protokolleintrag mit dieser Aktion, entsteht keine Ziehung (30. Dezember 2026). Die Los-Liste liest nur noch diese Tabelle und blättert durch
 sämtliche Ziehungen; Treffer und **Nachweis prüfen** bleiben auch bei älteren
 erreichbar. Das Audit-Ereignis bleibt der Nachweis. Die Migration `20261012100000_risk_los_ziehung` hat alle
 vorhandenen Ziehungen mit vollständigem Nachweis idempotent und mit

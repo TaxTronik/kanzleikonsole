@@ -29,7 +29,8 @@ function hasLocalHttpE2eUrl(): boolean {
 
 const IS_LOCAL_HTTP_E2E =
   process.env['CI'] === 'true' &&
-  process.env['DEV_SKIP_TOTP'] === 'true' &&
+  // TOTP gibt es nur in der Kanzlei; im Portalprozess ist der Schalter nicht zulässig.
+  (process.env['DEV_SKIP_TOTP'] === 'true' || process.env['TAXTRONIK_PROZESS'] === 'portal') &&
   process.env['E2E_ALLOW_DEV_SKIP_TOTP_IN_PRODUCTION'] === 'true' &&
   hasLocalHttpE2eUrl();
 

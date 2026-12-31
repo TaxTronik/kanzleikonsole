@@ -2,9 +2,9 @@
 // n8n-Delivery-Worker
 //
 // Eine BullMQ-Ausführung stellt genau eine n8n_delivery zu. Dadurch retryen
-// mehrere abonnierende Workflows unabhängig voneinander. Bereits liegende
-// Altjobs mit `{ outboxId }` werden beim ersten Lauf in eine Legacy-Delivery
-// materialisiert und bleiben rolling-deploy-kompatibel.
+// mehrere abonnierende Workflows unabhängig voneinander. Ein Job mit
+// `{ outboxId }` plant zuerst die Zustellungen eines Ereignisses, das ohne sie
+// gespeichert wurde: Das Portal darf Verbindung und Routen nicht lesen.
 //
 // S-01: Bleibt beim Owner-Client: Der Job kennt nur die Delivery-ID, und
 // Zustellungen tenantloser Ereignisse (tenant_id NULL) sind unter der
@@ -23,18 +23,20 @@ import { isAllowedN8nEvent, signOutboundN8n } from '@taxtronik/n8n-shared';
 import {
   aggregateN8nOutboxTx,
   checkPlannedN8nRoute,
-  legacyN8nTargetUrl,
   markN8nOutboxUnroutedTx,
   N8N_ROUTE_CHANGE_REASONS,
-  n8nDeliveryJob,
-  n8nLegacyOutboxJob,
   n8nRoutingState,
+  planStoredN8nOutboxTx,
   readN8nDeliveryConfig,
   resolveN8nSigningSecret,
-  type N8nDeliverQueueJob,
   type N8nRoutingState,
   type N8nSecretFieldReader,
 } from '@taxtronik/n8n-shared/outbox-enqueue';
+import {
+  n8nDeliveryJob,
+  n8nOutboxJob,
+  type N8nDeliverQueueJob,
+} from '@taxtronik/n8n-shared/delivery-job';
 import { connection, queues, type N8nDeliverJob } from '../queues';
 import { log } from '../logger';
 import { prismaOwner } from '../prisma-owner';
@@ -97,7 +99,7 @@ interface SigningState extends N8nRoutingState {
   secret: string;
 }
 
-async function resolveSigningState(tenantId: string | null): Promise<SigningState> {
+async function resolveSigningState(tenantId: string): Promise<SigningState> {
   // Normalisierte Connection = alleinige Secret-/URL-Quelle; ein vorhandener
   // Legacy-Eintrag gilt als Ganzes; ENV nur ohne beides (R-01: eine Regel für
   // Outbox-Planung, Admin-Actions, Einstellungen und Worker).
@@ -206,66 +208,16 @@ async function markDeliveryTerminal(
   });
 }
 
-/** Materialisiert einen alten outboxId-Job genau einmal als Legacy-Delivery. */
-async function ensureLegacyDelivery(outboxId: string): Promise<string | null> {
-  return prismaOwner.$transaction(async (tx) => {
-    // Rolling Deploys oder alte Queue-Daten können mehr als einen Legacy-Job
-    // für dieselbe Outbox enthalten. Der Parent-Lock serialisiert sie vor der
-    // Materialisierung; der nullable endpointId-Unique-Key allein verhindert
-    // unter PostgreSQL keine zwei NULL-Zeilen.
-    await tx.$queryRaw`SELECT "id" FROM "n8n_outbox" WHERE "id" = ${outboxId}::uuid FOR UPDATE`;
-    const existing = await tx.n8nDelivery.findFirst({
-      where: { outboxId },
-      select: { id: true, endpointId: true, status: true },
-    });
-    if (existing) {
-      // Ein Altjob darf nur eine bereits von ihm materialisierte, noch offene
-      // Legacy-Delivery fortsetzen. Existieren neue explizite oder terminale
-      // Deliveries, gehört die Zustellung deren eigenen Jobs.
-      return existing.endpointId === null && existing.status === 'PENDING' ? existing.id : null;
-    }
-
-    const outbox = await tx.n8nOutbox.findUnique({
-      where: { id: outboxId },
-      select: { id: true, tenantId: true, event: true, status: true },
-    });
-    if (!outbox || outbox.status === 'DELIVERED' || outbox.status === 'SKIPPED') return null;
-
-    const state = await resolveSigningState(outbox.tenantId);
-    if (state.disabled || !state.legacyWebhookBaseUrl || !state.secret) {
-      const reason = state.disabled
-        ? 'n8n-Integration bewusst deaktiviert'
-        : 'n8n nicht vollständig konfiguriert';
-      await tx.n8nDelivery.create({
-        data: {
-          tenantId: outbox.tenantId,
-          outboxId,
-          connectionIdSnapshot: state.connectionId,
-          endpointNameSnapshot: 'Legacy',
-          targetUrl: null,
-          status: 'SKIPPED',
-          lastError: reason,
-        },
-      });
-      await tx.n8nOutbox.update({
-        where: { id: outboxId },
-        data: { status: 'SKIPPED', lastError: reason, deliveredAt: null },
-      });
-      return null;
-    }
-
-    const delivery = await tx.n8nDelivery.create({
-      data: {
-        tenantId: outbox.tenantId,
-        outboxId,
-        connectionIdSnapshot: state.connectionId,
-        endpointNameSnapshot: `Legacy: ${outbox.event}`,
-        targetUrl: legacyN8nTargetUrl(state.legacyWebhookBaseUrl, outbox.event),
-      },
-      select: { id: true },
-    });
-    return delivery.id;
-  });
+/**
+ * Ereignis ohne Zustellungen: erst planen, dann jede Zustellung als eigenen Job einreihen. Geht
+ * ein Job dazwischen verloren, sammelt ihn der Reconcile-Lauf ein.
+ */
+async function planOutbox(outboxId: string): Promise<void> {
+  const deliveryIds = await prismaOwner.$transaction((tx) => planStoredN8nOutboxTx(tx, outboxId));
+  for (const deliveryId of deliveryIds) {
+    const job = n8nDeliveryJob(deliveryId);
+    await queues.n8nDeliver.add(job.name, job.data, job.opts);
+  }
 }
 
 async function sendSignedDelivery(input: {
@@ -496,10 +448,11 @@ function deliveryIdFrom(data: N8nDeliverJob): string | null {
 export const n8nDeliverWorker = createWorker<N8nDeliverJob>(
   JOB_QUEUES.n8nDeliver.name,
   async (job) => {
-    const deliveryId =
-      deliveryIdFrom(job.data) ??
-      (job.data.outboxId ? await ensureLegacyDelivery(job.data.outboxId) : null);
-    if (!deliveryId) return;
+    const deliveryId = deliveryIdFrom(job.data);
+    if (!deliveryId) {
+      if (job.data.outboxId) await planOutbox(job.data.outboxId);
+      return;
+    }
     const leaseToken = randomUUID();
     if (!(await claimDelivery(deliveryId, leaseToken))) {
       log.debug({ deliveryId }, 'n8n-deliver: delivery already claimed or terminal');
@@ -522,7 +475,7 @@ export const n8nDeliverWorker = createWorker<N8nDeliverJob>(
 );
 
 /**
- * Zustellungen und Alt-Ereignisse, für die schon ein Job läuft oder wartet,
+ * Zustellungen und Ereignisse, für die schon ein Job läuft oder wartet,
  * unter welcher Kennung auch immer. Ein zweiter Job würde ihren Backoff
  * übergehen.
  */
@@ -565,7 +518,7 @@ export const n8nOutboxReconcileWorker = createWorker(
     // Ohne Obergrenze (nur Kennungen): Wartende Jobs fallen erst beim Abgleich
     // heraus und würden sonst jeden Platz belegen, bevor eine verlorene
     // Zustellung an die Reihe kommt.
-    const [stuckDeliveries, legacyOutboxes] = await Promise.all([
+    const [stuckDeliveries, unplannedOutboxes] = await Promise.all([
       prismaOwner.n8nDelivery.findMany({
         where: {
           OR: [
@@ -579,20 +532,18 @@ export const n8nOutboxReconcileWorker = createWorker(
         select: { id: true, status: true },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       }),
-      // Rolling-Deploy-Kompatibilität: Vor dieser Migration persistierte
-      // Outbox-Events besitzen noch keine Delivery. Falls ihr alter BullMQ-Job
-      // verloren ging, materialisiert der deterministische Legacy-Job sie.
+      // Ereignisse ohne Zustellungen legt nur das Portal an. Es stößt diesen Lauf an
+      // (anstoesse.ts); die Planung läuft je Ereignis unter einer festen Kennung.
       prismaOwner.n8nOutbox.findMany({
         where: {
           status: 'PENDING',
-          createdAt: { lt: cutoff },
           deliveries: { none: {} },
         },
         select: { id: true },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       }),
     ]);
-    if (stuckDeliveries.length === 0 && legacyOutboxes.length === 0) return;
+    if (stuckDeliveries.length === 0 && unplannedOutboxes.length === 0) return;
 
     const waiting = await waitingJobTargets();
     let deliveriesRequeued = 0;
@@ -601,14 +552,14 @@ export const n8nOutboxReconcileWorker = createWorker(
       await requeue((variant) => n8nDeliveryJob(id, variant), now, status === 'PROCESSING');
       deliveriesRequeued += 1;
     }
-    let legacyOutboxesRequeued = 0;
-    for (const { id } of legacyOutboxes) {
+    let outboxesRequeued = 0;
+    for (const { id } of unplannedOutboxes) {
       if (waiting.has(id)) continue;
-      await requeue((variant) => n8nLegacyOutboxJob(id, variant), now);
-      legacyOutboxesRequeued += 1;
+      await requeue((variant) => n8nOutboxJob(id, variant), now);
+      outboxesRequeued += 1;
     }
-    if (deliveriesRequeued === 0 && legacyOutboxesRequeued === 0) return;
-    log.info({ deliveriesRequeued, legacyOutboxesRequeued }, 'n8n-delivery: reconciliation');
+    if (deliveriesRequeued === 0 && outboxesRequeued === 0) return;
+    log.info({ deliveriesRequeued, outboxesRequeued }, 'n8n-delivery: reconciliation');
   },
   { connection },
 );

@@ -1,10 +1,11 @@
 'use server';
 import { z } from 'zod';
+import { portalAccess } from '@/server/actions/portal-access';
 import { portalAction } from '@/server/actions/portal-action';
 import { saveEmployer, issueEmployeeInvite } from '@/server/payroll/service';
 import { PAYROLL_REVALIDATE_PATHS, payrollActionError } from '@/server/payroll/action-result';
 import type { PayrollActionResult } from '@/components/payroll-action-form';
-import { persistPayrollFile } from '@/server/payroll/storage';
+import { persistPortalPayrollFile } from '@/server/payroll/storage';
 import { payrollUploadFromForm } from '@/server/payroll/upload-form';
 import { checkPortalWriteLimit } from '@/server/rate-limit';
 
@@ -27,11 +28,11 @@ function payrollEmployerAction(
   });
 }
 export async function saveEmployerAction(data: FormData) {
-  return payrollEmployerAction(() => saveEmployer('portal', data));
+  return payrollEmployerAction(() => saveEmployer(portalAccess, data));
 }
 export async function issueEmployeeInviteAction(data: FormData) {
   return payrollEmployerAction(async () => ({
-    link: await issueEmployeeInvite('portal', data),
+    link: await issueEmployeeInvite(portalAccess, data),
     message:
       'Neuer Einmallink. Frühere Links und Sessions sind widerrufen. Bitte ausschließlich an die betroffene Person übermitteln.',
   }));
@@ -39,8 +40,8 @@ export async function issueEmployeeInviteAction(data: FormData) {
 export async function uploadEmployerPayrollAction(data: FormData) {
   return payrollEmployerAction(async () => {
     const id = z.uuid().parse(data.get('id'));
-    const result = await persistPayrollFile({
-      surface: 'portal',
+    const result = await persistPortalPayrollFile({
+      access: portalAccess,
       intakeId: id,
       ...payrollUploadFromForm(data),
     });

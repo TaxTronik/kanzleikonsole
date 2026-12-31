@@ -63,8 +63,10 @@ it('jede Tabelle, deren UPDATE ein Trigger ablehnen kann, ist eingeordnet', asyn
      WHERE NOT t.tgisinternal
        AND t.tgtype & 2 = 2 AND t.tgtype & 16 = 16
        AND p.prosrc ~* 'raise\\s+exception'
-       -- Prüft nur, dass Kanzlei und Mandant zusammengehören.
-       AND p.proname <> 'notification_derive_client_scope'
+       -- Prüfen nur, dass Kanzlei und Mandant zusammengehören, ein Verweis sichtbar ist und das
+       -- Portal nichts Übergroßes schreibt.
+       AND p.proname NOT IN ('notification_derive_client_scope', 'guard_sichtbare_verweise',
+                             'guard_portalzeile_groesse')
        AND has_any_column_privilege('taxtronik_app', c.oid, 'UPDATE')
      ORDER BY 1`,
   );

@@ -1,7 +1,7 @@
 # ADR 0002 — Doppelte Verteidigung: RLS + App-Level-Tenancy
 
-**Status**: Akzeptiert; Rollenmodell am 2026-10-06 präzisiert (Review-Befund S-01)
-**Datum**: 2026-05-10 · aktualisiert 2026-10-06
+**Status**: Akzeptiert; Rollenmodell am 2026-10-06 präzisiert (Review-Befund S-01); Nachtrag 2026-12-29 zu Kanzlei und Portal als Vorschlag
+**Datum**: 2026-05-10 · aktualisiert 2026-12-29
 
 ## Kontext
 
@@ -61,6 +61,41 @@ Reine Postgres-RLS ist robuster, aber:
    falsch konfigurierte Rolle und einen Superuser in der Verbindung von app
    oder worker als Fehler.
 
+### Nachtrag 2026-12-29: Kanzlei und Portal (Vorschlag)
+
+Kanzlei (`app`) und Mandantenportal (`portal`) sind zwei Prozesse aus einem Image
+([ADR 0027](0027-portal-eigener-prozess.md)). Das ändert das Rollenmodell:
+
+- `taxtronik_portal` (`DATABASE_APP_URL` des Portals) bedient Mandanten und Gäste. Die
+  Datenbank erkennt sie an der Anmeldung: Personal und Systemprozess kann sie nicht sein,
+  gleich welchen Kontext sie setzt. Rechte bekommt sie einzeln je Tabelle, Spalte und
+  Funktion (`packages/db/src/testing/portalrechte.ts`), Default-Privilegien nicht; Neues ist
+  für das Portal zu. Schritte, für die sonst Systemrechte nötig wären, sind Funktionen für
+  genau einen Schritt. LOGIN und Passwort setzt die Operator-CLI
+  (`TAXTRONIK_PORTAL_PASSWORD`).
+- `taxtronik_owner` (`DATABASE_URL`) nutzt nur noch der Worker. Weder Kanzlei noch Portal
+  haben eine Verbindung mit BYPASSRLS; das Umgebungsprofil bricht ihren Start ab, wenn
+  `DATABASE_URL` gesetzt ist. Was vor dem Tenant-Kontext nötig ist, liefern einzelne
+  Datenbankfunktionen.
+- Vor der Anmeldung sucht das Portal kein Konto. Es legt für jede Adresse denselben Auftrag
+  ab; Kontensuche, Token und Versand gehören dem Worker. Links, Sitzungen und Kalenderabos
+  öffnet die Datenbank über Funktionen, die nur einen vollständigen Hash oder Kontakt und
+  Version annehmen.
+- An Vollmachten hat das Portal kein Recht. Es nennt den Hash des Linktokens und bekommt
+  Inhalt oder Dokument genau dieser Vollmacht. Den Code erzeugt und versendet der Worker;
+  hinterlegen darf ihn keine Webrolle. Zählen und Vergleichen sind zwei Transaktionen, damit
+  ein Prozess nicht vergleichen und zurückrollen kann.
+- Bei fibu und Tax-CMS haben Kanzlei und Portal je eigenes Token und eigenen Schlüssel. Der
+  des Portals bestätigt nur Mandantenkontakte, das prüft der Dienst; an einen Mandanten
+  gebunden ist er nicht.
+
+Verworfen:
+
+- weitere Policies nach Akteurart, weil der Prozess die Akteurart selbst setzt;
+- Rechte auf ganze Tabellen, weil sie Vermerke und Prüfwerte öffnen;
+- eine Funktion, die dem Portal die Kontodaten zu einer Adresse gibt, weil sie Konten verrät;
+- den Code im Portal zu erzeugen, weil ihn dann kennt, wer den Prozess übernimmt.
+
 ## Konsequenzen
 
 **Positiv**
@@ -79,15 +114,14 @@ Reine Postgres-RLS ist robuster, aber:
 
 **Negativ**
 
-- Pfade vor jedem Tenant-Kontext (Login, Token-Flows, Credential-Prüfung der
-  n8n-Callbacks, Tenant-Auflösung des iCal-Feeds), mandantenübergreifende
-  Tenant-Listen und die Wartungsjobs laufen weiter über den Owner-Client. Über
-  diese Pfade erreicht ein Angreifer weiterhin alle Mandantendaten
-  (BYPASSRLS); vor fehlenden Tenant-Filtern schützt hier nur der Code. Seit
-  der S-01-Folgearbeit laufen dagegen die mandantenbezogenen Worker-Jobs, die
-  n8n-Callbacks nach der Credential-Prüfung und der iCal-Feed nach der
-  Tenant-Auflösung über die App-Rolle (`withSystemContext`); die verbleibenden
-  Owner-Pfade und das Restrisiko führt das Threat Model
+- Mandantenübergreifende Tenant-Listen, die Zustellung der Mail-Outbox und die
+  Wartungsjobs des Workers laufen weiter über den Owner-Client. Über diese Pfade
+  erreicht ein Angreifer weiterhin alle Mandantendaten (BYPASSRLS); vor
+  fehlenden Tenant-Filtern schützt hier nur der Code. Seit der S-01-Folgearbeit
+  laufen die mandantenbezogenen Worker-Jobs über die App-Rolle
+  (`withSystemContext`), seit dem Nachtrag vom 2026-12-29 auch alle Webpfade
+  über App- oder Portalrolle; die verbleibenden Owner-Pfade und das Restrisiko
+  führt das Threat Model
   (`docs/assurance/threat-model.md`, Datenbankrollen).
 
 - Jede DB-Operation MUSS durch den Wrapper. Direkter `prisma.x.findMany()`

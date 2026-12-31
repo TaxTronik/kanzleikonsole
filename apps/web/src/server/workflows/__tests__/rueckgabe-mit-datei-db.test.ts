@@ -4,6 +4,7 @@
 // Abgabe im Portal, Rückgabe der Kanzlei, Ersetzen, erneute Abgabe, zweite Rückgabe
 // und Abruf der früheren Fassungen (Vollprüfung 2026-12-21, S1). Der Objektspeicher
 // vergibt wie der ausgelieferte im Bucket `general` keine Objektversion.
+import { portalmodul } from '@taxtronik/db/testing/zwei-prozesse';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
@@ -11,6 +12,8 @@ import type { WorkflowDbFixture } from './workflow-db-fixture';
 
 const m = vi.hoisted(() => ({ staff: null as unknown, portal: null as unknown }));
 
+vi.mock('@/app/api/portal/form-revision-files/[id]/route', (laden) => portalmodul(laden));
+vi.mock('@/app/portal/(protected)/forms/[id]/actions', (laden) => portalmodul(laden));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -39,6 +42,8 @@ import {
   returnCampaignSubmissionAction,
   rolloutCampaignAction,
 } from '@/app/staff/(protected)/year-end/actions';
+import { memoryObjects } from '@/server/documents/__tests__/memory-object-store';
+import { schliesseUploadsAb } from '@/server/documents/__tests__/upload-abschluss';
 import { freezeFormSchema } from '@/server/forms/schema-snapshot';
 import { workflowDbFixture } from './workflow-db-fixture';
 
@@ -99,6 +104,7 @@ dbSuite('Rückgabe einer Einreichung mit Datei', () => {
     upload.set('file', new File([`%PDF-1.7\n${inhalt}`], fileName, { type: 'application/pdf' }));
     const result = await uploadFormFileAction({ submissionId, fieldKey: FELD }, upload);
     expect(result).toMatchObject({ ok: true });
+    await schliesseUploadsAb(f.owner, f.tenantId, { speicher: memoryObjects });
     return { documentId: result.documentId!, fileName };
   }
 
@@ -139,8 +145,8 @@ dbSuite('Rückgabe einer Einreichung mit Datei', () => {
     expect(
       files.map(({ documentVersion: v }) => [v.storageBucket, v.storageVersionId, v.versionNo]),
     ).toEqual([
-      ['general', null, 1],
-      ['general', null, 2],
+      ['general', expect.any(String), 1],
+      ['general', expect.any(String), 2],
     ]);
     for (const GET of [staffRevisionFile, portalRevisionFile]) {
       const abruf = await Promise.all(

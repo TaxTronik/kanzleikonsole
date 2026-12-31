@@ -7,7 +7,6 @@ import {
   parseConsent,
   revokeVoluntaryConsent,
 } from '@/server/privacy/consent';
-import { lockClientConsentTx } from '@/server/privacy/consent-lock';
 import { shownClientOf, shownContactOf } from '@/lib/shown-client';
 import { audit } from '@/server/actions/audit';
 
@@ -29,6 +28,7 @@ export async function saveNotificationSettingAction(
       await tx.clientContact.update({
         where: { id: contactId },
         data: { notificationsEnabled: enabled },
+        select: { id: true },
       });
       await audit(tx, ctx, {
         action: 'portal.notifications.toggle',
@@ -64,7 +64,8 @@ export async function revokeOwnConsentAction(
 ): Promise<ActionResult> {
   const r = await withPortalContext(
     async (tx, { tenantId, contactId, clientId, ctx }) => {
-      await lockClientConsentTx(tx, clientId);
+      // Wie lockClientConsentTx der Kanzlei: „jüngster Stand“ übergeht keinen gleichzeitigen.
+      await tx.$queryRaw`SELECT app.portal_lock_client()::text`;
       const [contact, previous] = await Promise.all([
         tx.clientContact.findFirst({
           where: { id: contactId, clientId },
@@ -73,6 +74,12 @@ export async function revokeOwnConsentAction(
         tx.clientConsent.findFirst({
           where: { clientId },
           orderBy: { createdAt: 'desc' },
+          select: {
+            consents: true,
+            signedByContact: true,
+            noticeVersion: true,
+            noticeSnapshot: true,
+          },
         }),
       ]);
       if (!contact) throw new ActionError('Kontakt nicht gefunden.');
@@ -101,6 +108,7 @@ export async function revokeOwnConsentAction(
           isRevocation: true,
           note: 'Widerruf freiwilliger Einwilligungen im Mandantenportal',
         },
+        select: { id: true },
       });
       await audit(tx, ctx, {
         action: 'privacy.consent.revoke',

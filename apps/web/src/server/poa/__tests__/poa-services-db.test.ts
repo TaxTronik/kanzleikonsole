@@ -18,7 +18,6 @@ import { EvidenceService, LocalTimestampAdapter, type AuditEventInput } from '@t
 import type { CommitDocumentResult, PreparedBytesCommit } from '@taxtronik/storage';
 import type { StaffCtx } from '@/server/actions/staff-action';
 import type { StaffSession } from '@/server/auth/staff';
-import { readPoaSigningSnapshot } from '@/server/poa/signing-snapshot';
 import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const fixture = vi.hoisted(() => ({
@@ -34,7 +33,6 @@ const fixture = vi.hoisted(() => ({
 
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
-vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: {} }));
 vi.mock('@taxtronik/config', () => ({ portalBaseUrl: 'https://portal.k03.test' }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: (ctx: TenantContext, run: (tx: TxClient) => unknown) => fixture.run(ctx, run),
@@ -481,7 +479,7 @@ dbSuite('K-03 Vollmachten-Services gegen PostgreSQL', () => {
     const ttl = sent.signingTokenExpiresAt!.getTime() - Date.now();
     expect(ttl).toBeGreaterThan(71 * 60 * 60 * 1000);
     expect(ttl).toBeLessThanOrEqual(72 * 60 * 60 * 1000);
-    expect(readPoaSigningSnapshot(sent.signingContentSnapshot, sent.signingContentSha256)).toEqual({
+    expect(JSON.parse(sent.signingContentSnapshot!)).toEqual({
       schemaVersion: 1,
       subject: data.subject,
       signerName: 'Sina Signer',
@@ -534,9 +532,7 @@ dbSuite('K-03 Vollmachten-Services gegen PostgreSQL', () => {
 
     const sent = await owner.powerOfAttorney.findUniqueOrThrow({ where: { id } });
     expect(sent.signingDocumentVersionId).toBe(version.id);
-    expect(
-      readPoaSigningSnapshot(sent.signingContentSnapshot, sent.signingContentSha256)?.document,
-    ).toEqual({
+    expect(JSON.parse(sent.signingContentSnapshot!).document).toEqual({
       documentId: uploadIntentId,
       versionId: version.id,
       sha256: Buffer.from(version.sha256).toString('hex'),

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 
 // Modul-Import zieht Queue/Redis/S3/Prisma/Mailer — mocken; getestet wird die
 // pure Übergangs-Logik (Flatter-Schutz + Einmal-Alarm + Entwarnung).
@@ -16,8 +16,6 @@ vi.mock('@taxtronik/config', () => ({
     S3_REGION: 'us-east-1',
     S3_ACCESS_KEY: 'x',
     S3_SECRET_KEY: 'y',
-    CLAMAV_HOST: 'clamav',
-    CLAMAV_PORT: 3310,
     OPS_ALERT_EMAIL: 'ops@example.de',
   },
 }));
@@ -36,6 +34,7 @@ import {
   checkFailed,
   checkLesedienst,
   checkN8nEndToEnd,
+  checkWebdienst,
   evaluateTransitions,
   FAIL_THRESHOLD,
   type HealthState,
@@ -49,6 +48,7 @@ const allOk = {
   lesedienst: true,
   backup: true,
   app: true,
+  portal: true,
   n8n: true,
   n8nEndToEnd: true,
   auditAnchor: true,
@@ -110,6 +110,34 @@ describe('checkFailed', () => {
     expect(checkFailed('postgres', new Error('connect ECONNREFUSED 10.0.0.5:5432'))).toBe(false);
     expect(logWarn).toHaveBeenCalledWith(
       { component: 'health-alert', check: 'postgres', err: 'connect ECONNREFUSED 10.0.0.5:5432' },
+      'health-alert: Prüfung fehlgeschlagen',
+    );
+  });
+});
+
+describe('checkWebdienst', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ['app', 200, true],
+    ['portal', 200, true],
+    ['app', 503, false],
+    ['portal', 503, false],
+  ] as const)('%s antwortet mit %i → %s', async (dienst, status, gesund) => {
+    const fetchMock = vi.fn(async () => new Response(null, { status }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(checkWebdienst(dienst)).resolves.toBe(gesund);
+    expect(fetchMock).toHaveBeenCalledWith(
+      `http://${dienst}:3000/api/health`,
+      expect.objectContaining({ redirect: 'manual' }),
+    );
+  });
+
+  it('nennt den Dienst, der nicht erreichbar ist', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('ECONNREFUSED')));
+    await expect(checkWebdienst('portal')).resolves.toBe(false);
+    expect(logWarn).toHaveBeenCalledWith(
+      { component: 'health-alert', check: 'portal', err: 'ECONNREFUSED' },
       'health-alert: Prüfung fehlgeschlagen',
     );
   });

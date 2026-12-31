@@ -44,6 +44,7 @@ code_refs:
   - apps/web/src/server/documents/delivery.ts
   - apps/web/src/app/api/staff/documents/download/route.ts
   - apps/web/src/app/api/staff/clients/[id]/datev-belege-export/route.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/client-documents-block.tsx
   - apps/web/src/app/api/staff/documents/[id]/new-version/commit/route.ts
   - apps/web/src/server/storage/retag-policy.ts
   - apps/web/src/app/staff/(protected)/documents/actions.ts
@@ -80,6 +81,7 @@ code_refs:
   - packages/db/prisma/sql/functions/app.protect_immutable_document_version().sql
   - apps/web/src/server/documents/storage-binding.ts
   - packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql
+  - packages/db/prisma/migrations/20261230234900_kontakt_nur_eigene_angaben/migration.sql
 test_refs:
   - packages/storage/src/__tests__/object-version.test.ts
   - apps/web/src/server/documents/__tests__/delivery.test.ts
@@ -118,6 +120,8 @@ test_refs:
   - apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions.test.ts
   - apps/web/src/server/documents/__tests__/version-mime-db.test.ts
   - apps/web/src/app/api/staff/clients/[id]/datev-belege-export/__tests__/route-db.test.ts
+  - apps/web/src/app/api/staff/clients/[id]/datev-belege-export/__tests__/fremde-anfrage-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/__tests__/client-documents-block.test.tsx
   - apps/web/src/components/__tests__/retag-dialog.test.tsx
   - apps/worker/src/jobs/__tests__/document-version-mime-backfill-db.test.ts
   - apps/web/src/lib/__tests__/document-file-name.test.ts
@@ -125,6 +129,8 @@ test_refs:
   - apps/web/src/server/workflows/__tests__/year-end-db.test.ts
   - packages/db/src/__tests__/festschreibung-spalten.test.ts
   - packages/db/src/__tests__/festschreibung-regeln.test.ts
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
+  - packages/db/src/__tests__/angriff-kontakt-dokumente.test.ts
 feature_refs:
   - docs/anwenderdoku/dokumente.md
   - docs/development/module/dokumentenarchiv.md
@@ -136,7 +142,6 @@ tags:
   - versionierung
   - unveraenderlichkeit
   - retagging
-  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # DOC-VERSION-IMMUTABILITY-001 — Geschützte Dokumentversionen nur anfügen und Schutz nicht herabsetzen
@@ -228,8 +233,8 @@ ohne Storage-Version-ID bleiben beim bisherigen Key-Abruf; das ist keine
 nachträglich erfundene Versionsbindung. Wege mit gebundener Fassung
 (Formular-Rückgabe, historischer Formular-Download, Bescheid-Rückmeldung)
 verlangen die Storage-Version nur von geschützten Fassungen: Der Bucket `general`
-ist nicht versioniert, dort stehen Schlüssel, Größe und Hash für die Fassung
-(`server/documents/storage-binding.ts`). Akzeptierte Inbox-Anlagen und
+ist erst seit dem 30. Dezember 2026 versioniert. Bei älteren Dateien stehen Schlüssel, Größe und
+Hash für die Fassung (`server/documents/storage-binding.ts`). Akzeptierte Inbox-Anlagen und
 Wissensanlagen prüfen ebenfalls den Abschlussstatus der tatsächlich
 ausgewählten Dokumentversion.
 
@@ -258,9 +263,9 @@ einzeln und per Ordner gewähltes Dokument einmal) und den gewählten Ordnern. D
 DATEV-Belegexport schreibt `client.belege.export` mit dem Mandanten als
 Ressource, Anzahl, allen exportierten Dokument-IDs in Archivreihenfolge und dem
 Zeitraum. Beide Nachweise entstehen erst nach Größen-, Eintrags- und
-Slot-Prüfung und vor dem ersten Objektabruf; abgelehnte Exporte (413/429)
-erzeugen keinen. Weder die Auswahl noch die ID-Liste wird gekürzt; die
-ZIP-Eintragsgrenze begrenzt sie vorab. Ein DATEV-Beleg, dessen Objekt erst beim Streamen fehlt,
+Slot-Prüfung und vor dem ersten ausgelieferten Byte; abgelehnte Exporte (413/429)
+erzeugen keinen. Weder die Auswahl noch die ID-Liste wird gekürzt; feste
+Obergrenzen lehnen zu große Ausgaben vorab ab. Ein DATEV-Beleg, dessen Objekt erst beim Streamen fehlt,
 bleibt im Nachweis und erscheint in `index.csv` als FEHLT. Einzelabrufe
 protokollieren `document.download` mit der Dokument-ID, Vorschauen
 `document.preview` nur beim tatsächlichen Byteabruf. Der CSV-Export des
@@ -274,6 +279,30 @@ Absätze: Der DATEV-Belegexport nimmt keine Belege aus dem Papierkorb auf.
 bestandene Virenprüfung, der Abrufnachweis nur ihre Anzahl. Der Zeitraum gilt
 nach Kalendertagen in Europe/Berlin; `index.csv` führt Beträge mit zwei
 Nachkommastellen.
+
+Ungeprüfter Entwurf (29. Dezember 2026): Belege, die die exportierende Person nicht sehen darf
+(Lohnunterlagen, vertrauliche Subsumtionen, Übergabeakten), nennt `manifest.txt` nur mit ihrer
+Anzahl. Auch der Abrufnachweis führt diese Anzahl (`omittedHidden`). Titel und Grund bleiben
+verborgen. Ob schon die Anzahl zu viel sagt, ist fachlich zu bestätigen.
+
+Ungeprüfter Entwurf (30. Dezember 2026): Ein DATEV-Belegexport umfasst höchstens 40.000 Belege,
+deren Titel und Dateiangaben zusammen höchstens 24 MiB belegen. Gezählt wird jeder GoBD-Beleg im
+Zeitraum, den die Person sehen darf, auch im Papierkorb und ohne bestandene Virenprüfung, weil
+`manifest.txt` ihn nennt. Verborgene Belege zählen nicht mit, und die Ablehnung erwähnt sie nicht. Die
+Datenbank prüft beides, bevor der Export die Angaben lädt. Darüber lehnt er mit 413 ab und verweist
+auf einen kürzeren Zeitraum; er kürzt nie. Den Zeitraum bietet die Dokumentenliste des Mandanten an.
+Die Grenzen sind technisch (Speicher der Kanzlei, 2 GB) und folgen aus keiner Norm.
+
+Ungeprüfter Entwurf (31. Dezember 2026): FEHLT heißt in `index.csv` des DATEV-Belegexports nur, dass
+der Object Store geantwortet hat und der Beleg nicht da oder beschädigt ist: Das Objekt gibt es nicht,
+Größe oder SHA-256 weichen ab, oder der Speicher meldet zweimal nacheinander einen inneren Fehler oder
+bricht die begonnene Übertragung zweimal ab (verlorenes Volume). Jede andere Störung, auch 403 und 503, sagt nichts über den Beleg.
+Der Export liest dann alle fünf Sekunden erneut und beginnt nach insgesamt zwei Minuten keinen weiteren
+Versuch. Danach bricht er das Archiv sichtbar ab; ein vollständiges Archiv, das vorhandene Belege als FEHLT führt, entsteht nicht.
+Den ersten Beleg liest er vor Antwort und Nachweis: Ist der Speicher schon zu Beginn gestört, lehnt er mit
+503 ab, und es gibt keinen Nachweis. Bricht ein begonnener Export ab, bleibt `client.belege.export`
+bestehen, weil Belege das Haus schon verlassen haben können, und `client.belege.export.aborted` hält
+Ausgang und Anzahl der ausgegebenen Belege fest. Die Zeitgrenzen sind technisch und folgen aus keiner Norm.
 
 Jede Version trägt den beim Upload aus ihren Bytes erkannten Dateityp
 (`document_version.mime_type`). Download, Vorschau, Sammel- und DATEV-Export,
@@ -328,6 +357,12 @@ entfernen und die Anlage ablehnen. CLEAN-, Mehrversions-, Scope- oder
 Hashabweichungen öffnen diese Ausnahme nicht. Ein Journal ohne konkrete
 Storage-Version muss sie vor physischer Löschung eindeutig recovern und binden.
 
+Ungeprüfter Entwurf (29. Dezember 2026): Ein Kontakt legt in der Datenbank nur die erste Fassung
+eines eigenen Uploads an, weitere nur am Beleg eines offenen Formulars. Ändern kann er eine
+eigene Fassung nur, solange ihre Prüfung aussteht, und dort nur Prüfstand und
+Storage-Version. Bis dahin hätte er mit eigenen Datenbankbefehlen den Prüfstand oder den
+Speicherort eines abgegebenen Belegs ersetzen können.
+
 ## Bekannte Abweichungen und Grenzen
 
 Beim Quellcode-Abgleich vom 1. Oktober 2026 wurde eine Abweichung festgestellt:
@@ -378,7 +413,9 @@ belegen, dass eine gesperrte neueste Version auch bei vorhandenem älterem
 sauberem Stand weder im Archiv noch in Abrufnachweisen erscheint. Sie prüfen
 außerdem genau ein Ereignis je Sammelausgabe mit allen Dokument-IDs in
 Archivreihenfolge (2.000 Dokumente ohne Kürzung, DATEV einschließlich eines erst
-beim Streamen fehlenden Belegs); der Audit-Exporttest prüft die Spalte
+beim Streamen fehlenden Belegs) und beim DATEV-Export die Unterscheidung zwischen fehlendem Beleg und
+gestörtem Speicher samt Abbruch und Ablehnung; `fremde-anfrage-db.test.ts` belegt, dass die hängende
+Anfrage einer anderen Person keinen Beleg als FEHLT erscheinen lässt; der Audit-Exporttest prüft die Spalte
 „Details“ für beide Ereignisse und für DATEV-Altereignisse ohne ID-Liste.
 
 Retag-Race-Tests belegen den Abbruch bei Versionsdrift und das Anfügen statt
@@ -388,7 +425,8 @@ Teilstand und das Nachholen früherer Höherstufungen; `workflow-expansion.test.
 die Grenze des Formulartriggers. `version-mime-db.test.ts` prüft Upload, neue
 Fassung, Download, Vorschau und Datenbankschutz des Dateityps je Version,
 `document-version-mime-backfill-db.test.ts` den Nachtrag, der
-DATEV-Datenbanktest Papierkorb, Berliner Tagesgrenzen und Beträge. Policy-Tests
+DATEV-Datenbanktest Papierkorb, Berliner Tagesgrenzen, Beträge und die Obergrenzen für Anzahl und
+Umfang. Policy-Tests
 prüfen Höherstufung,
 Herabstufung, GwG-Tierwechsel und Fristverkürzung. Der PoA-/GwG-Routentest
 belegt ausgewählte Snapshot-Sperren; er ist kein Vollständigkeitsnachweis aller

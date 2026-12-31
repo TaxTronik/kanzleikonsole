@@ -252,6 +252,13 @@ run('workflow expansion against the real app role', () => {
           data: { snapshot: { version: 1, title: 'Changed' } },
         }),
       ),
+      { sqlState: '42501', meldung: 'Ein Kontakt ändert in client_interaction nicht: snapshot' },
+    );
+    await dbAbgewiesen(
+      owner.clientInteraction.update({
+        where: { id: interactionId },
+        data: { snapshot: { version: 1, title: 'Changed' } },
+      }),
       { sqlState: 'P0001', meldung: 'Interaction snapshot is immutable' },
     );
   });
@@ -291,8 +298,8 @@ run('workflow expansion against the real app role', () => {
         versions: {
           create: {
             versionNo: 1,
-            storageBucket: 'test',
-            storageKey: 'form-original',
+            storageBucket: 'general',
+            storageKey: `tenants/${tenantId}/none/form-original`,
             storageVersionId: 'original-v1',
             sha256: Buffer.alloc(32, 7),
             sizeBytes: 10n,
@@ -316,8 +323,8 @@ run('workflow expansion against the real app role', () => {
       data: {
         documentId: document.id,
         versionNo: 2,
-        storageBucket: 'test',
-        storageKey: 'form-later',
+        storageBucket: 'general',
+        storageKey: `tenants/${tenantId}/none/form-later`,
         storageVersionId: 'later-v2',
         sha256: Buffer.alloc(32, 8),
         sizeBytes: 20n,
@@ -373,7 +380,10 @@ run('workflow expansion against the real app role', () => {
     await dbAbgewiesen(
       owner.documentVersion.update({
         where: { id: document.versions[0]!.id },
-        data: { storageKey: 'retagged-source', storageVersionId: 'replacement' },
+        data: {
+          storageKey: `tenants/${tenantId}/none/retagged-source`,
+          storageVersionId: 'replacement',
+        },
       }),
       'Submitted form source identity is immutable',
     );
@@ -381,7 +391,7 @@ run('workflow expansion against the real app role', () => {
     // aber nur als geschützte Kopie derselben Bytes mit eigener Objektversion.
     const protectedCopy = {
       storageBucket: 'gobd',
-      storageKey: 'protected-copy',
+      storageKey: `tenants/${tenantId}/none/protected-copy`,
       storageVersionId: 'protected-v1',
       immutable: true,
     };
@@ -445,8 +455,8 @@ run('workflow expansion against the real app role', () => {
           versions: {
             create: {
               versionNo: 1,
-              storageBucket: 'test',
-              storageKey: 'notice/' + label,
+              storageBucket: 'general',
+              storageKey: `tenants/${tenantId}/none/notice/` + label,
               storageVersionId: 'v1',
               sha256: Buffer.alloc(32, 1),
               sizeBytes: 10n,
@@ -544,8 +554,8 @@ run('workflow expansion against the real app role', () => {
       data: {
         documentId: replaced.document.id,
         versionNo: 2,
-        storageBucket: 'test',
-        storageKey: 'notice/replaced-v2',
+        storageBucket: 'general',
+        storageKey: `tenants/${tenantId}/none/notice/replaced-v2`,
         storageVersionId: 'v2',
         sha256: Buffer.alloc(32, 2),
         sizeBytes: 10n,

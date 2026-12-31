@@ -38,7 +38,7 @@ describe('PORTAL-INBOX-SUBMISSION-001: loadMyDayEntries', () => {
         },
       },
     ]);
-    tx.clientReminder.findMany.mockResolvedValue([
+    tx.clientReminder.findMany.mockResolvedValueOnce([
       {
         id: 'reminder-1',
         subject: 'Rückruf',
@@ -157,27 +157,20 @@ describe('PORTAL-INBOX-SUBMISSION-001: loadMyDayEntries', () => {
         where: {
           assigneeStaffId: 'staff-1',
           doneAt: null,
-          instance: { status: 'ACTIVE', client: restrictedAccess },
+          instance: { AND: [{ status: 'ACTIVE' }, { client: restrictedAccess }] },
         },
       }),
     );
-    expect(tx.clientReminder.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          doneAt: null,
-          AND: expect.arrayContaining([
-            {
-              OR: [
-                { assignees: { some: { staffId: 'staff-1' } } },
-                { assignees: { none: {} }, createdByStaff: 'staff-1' },
-              ],
-            },
-            {
-              OR: [{ clientId: null }, { client: restrictedAccess }],
-            },
-          ]),
-        }),
-      }),
+    // Zugewiesen oder ohne Zuweisung selbst angelegt; beide Abfragen mit Mandantenfilter.
+    expect(tx.clientReminder.findMany.mock.calls.map(([args]) => args.where)).toEqual(
+      [
+        { assignees: { some: { staffId: 'staff-1' } } },
+        { assignees: { none: {} }, createdByStaff: 'staff-1' },
+      ].map((zustaendig) => ({
+        doneAt: null,
+        OR: [{ clientId: null }, { client: restrictedAccess }],
+        ...zustaendig,
+      })),
     );
     expect(tx.appointment.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -200,6 +193,40 @@ describe('PORTAL-INBOX-SUBMISSION-001: loadMyDayEntries', () => {
     );
   });
 
+  it('führt zugewiesene und selbst angelegte Wiedervorlagen nach Fälligkeit zusammen', async () => {
+    const wiedervorlage = (id: string, tag: number, stunde = 0) => ({
+      id,
+      subject: 'Rückruf',
+      dueDate: new Date(Date.UTC(2026, 7, tag)),
+      createdAt: new Date(Date.UTC(2026, 6, 1, stunde)),
+      client: null,
+    });
+    tx.clientReminder.findMany
+      .mockResolvedValueOnce([wiedervorlage('a', 1), wiedervorlage('d', 3, 2)])
+      .mockResolvedValueOnce([
+        wiedervorlage('b', 2),
+        wiedervorlage('c', 3, 1),
+        wiedervorlage('e', 4),
+      ]);
+    const nurWiedervorlagen = {
+      workflows: false,
+      reminders: true,
+      appointments: false,
+      phoneNotes: false,
+    };
+
+    const result = await loadMyDayEntries(
+      tx as never,
+      'staff-1',
+      {},
+      new Date('2026-08-05T12:00:00.000Z'),
+      nurWiedervorlagen,
+      4,
+    );
+
+    expect(result.map((entry) => entry.id)).toEqual(['a', 'b', 'c', 'd']);
+  });
+
   it('fragt deaktivierte Teilmodule nicht ab', async () => {
     await loadMyDayEntries(tx as never, 'staff-1', {}, new Date(), {
       workflows: false,
@@ -209,7 +236,7 @@ describe('PORTAL-INBOX-SUBMISSION-001: loadMyDayEntries', () => {
     });
 
     expect(tx.workflowItem.findMany).not.toHaveBeenCalled();
-    expect(tx.clientReminder.findMany).toHaveBeenCalledOnce();
+    expect(tx.clientReminder.findMany).toHaveBeenCalledTimes(2);
     expect(tx.appointment.findMany).not.toHaveBeenCalled();
     expect(tx.phoneNote.findMany).not.toHaveBeenCalled();
   });
@@ -225,7 +252,7 @@ describe('PORTAL-INBOX-SUBMISSION-001: loadMyDayEntries', () => {
     tx.phoneNote.findMany.mockImplementation(async ({ take }: { take: number }) =>
       notes.slice(0, take),
     );
-    tx.clientReminder.findMany.mockResolvedValue([
+    tx.clientReminder.findMany.mockResolvedValueOnce([
       {
         id: 'newer-reminder',
         subject: 'Neuere Rückfrage',

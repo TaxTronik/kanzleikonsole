@@ -1,11 +1,10 @@
 // =============================================================================
 // Eine Datenbank je Vitest-Prozess für die DB-Suiten (globalSetup).
 //
-// Die Suiten eines Laufs teilten sich eine Datenbank und liefen deshalb
-// nacheinander. Jetzt kopiert PostgreSQL die migrierte Datenbank je Prozess
-// (CREATE DATABASE … TEMPLATE); ./prozess-datenbank.setup.ts stellt die
-// Verbindungen des Prozesses darauf um. Suiten im selben Prozess laufen weiter
-// nacheinander, Suiten in verschiedenen Prozessen sehen sich nicht.
+// PostgreSQL kopiert die migrierte Datenbank je Prozess (CREATE DATABASE …
+// TEMPLATE); ./prozess-datenbank.setup.ts stellt die Verbindungen des Prozesses
+// darauf um. Suiten im selben Prozess laufen nacheinander, Suiten in
+// verschiedenen Prozessen sehen sich nicht.
 //
 // Nicht getrennt sind Rollen, pg_stat_activity und andere serverweite Zustände.
 //
@@ -14,8 +13,8 @@
 // (AUDIT-HASH-CHAIN-001). Eine gebrochene Kette lässt den Lauf scheitern.
 //
 // Die Zahl der Prozesse kommt aus dbSuiteLauf() (scripts/ci/db-suites.mjs).
-// Mit DB_TEST_WORKERS=1 entfällt die Kopie, und die Suiten laufen wie früher
-// nacheinander direkt auf der angegebenen Datenbank.
+// Mit DB_TEST_WORKERS=1 entfällt die Kopie, und die Suiten laufen nacheinander
+// direkt auf der angegebenen Datenbank.
 // =============================================================================
 
 import { execFile } from 'node:child_process';

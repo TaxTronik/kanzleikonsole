@@ -1,13 +1,16 @@
 # =============================================================================
-# fibu — Zugang der Konsole (app, worker) zum fibu-Dienst.
+# fibu — Zugaenge der Konsole (app, portal, worker) zum fibu-Dienst.
 #
 # Die Operator-CLI laedt diese Datei bei FIBU_DEPLOYMENT=managed und =external
 # zusaetzlich (scripts/ops/compose.sh), bei disabled nie. Anders als beim
 # Tax-CMS stehen die Zugangswerte deshalb nicht in docker-compose.app.yml:
-# Dienst-Token und privater Akteursschluessel erreichen app und worker nur als
-# Dateien unter /run/secrets, nie als Wert in der Umgebung des Containers.
+# Dienst-Token und privater Akteursschluessel erreichen app, portal und worker nur
+# als Dateien unter /run/secrets, nie als Wert in der Umgebung des Containers.
 #
-# Compose-Secrets mit Quelle `file` (nur lesend eingebunden; app und worker
+# app und worker teilen sich den Zugang der Kanzlei. portal hat einen eigenen, mit
+# dem fibu nur Bestaetigungen fuer Mandantenkontakte annimmt.
+#
+# Compose-Secrets mit Quelle `file` (nur lesend eingebunden; die Container
 # bleiben `read_only: true`). Die Dateien legt die Operator-CLI unter
 # .taxtronik/fibu-laufzeit/ an (Pfad relativ zum Projektverzeichnis
 # infra/compose): Verzeichnis 0700 root, Modus 0400, Eigentuemer UID/GID 1000
@@ -32,6 +35,16 @@ services:
     secrets:
       - fibu_konsole_dienst_token
       - fibu_konsole_akteur_schluessel
+  portal:
+    environment:
+      FIBU_DEPLOYMENT: ${FIBU_DEPLOYMENT:?FIBU_DEPLOYMENT fehlt - ./taxtronik fibu setup}
+      FIBU_URL: ${FIBU_URL:?FIBU_URL fehlt - ./taxtronik fibu setup}
+      FIBU_ACTOR_KEY_ID: ${FIBU_PORTAL_ACTOR_KEY_ID:?FIBU_PORTAL_ACTOR_KEY_ID fehlt - ./taxtronik doctor --fix}
+      FIBU_SERVICE_TOKEN_FILE: /run/secrets/fibu_portal_dienst_token
+      FIBU_ACTOR_PRIVATE_KEY_FILE: /run/secrets/fibu_portal_akteur_schluessel
+    secrets:
+      - fibu_portal_dienst_token
+      - fibu_portal_akteur_schluessel
   worker:
     environment:
       FIBU_DEPLOYMENT: ${FIBU_DEPLOYMENT:?FIBU_DEPLOYMENT fehlt - ./taxtronik fibu setup}
@@ -50,3 +63,8 @@ secrets:
   # Privater Ed25519-Schluessel (PKCS#8-DER, base64) zu FIBU_ACTOR_KEY_ID.
   fibu_konsole_akteur_schluessel:
     file: ../../.taxtronik/fibu-laufzeit/konsole.akteur-schluessel
+  # Dasselbe fuer das Mandantenportal, Schluessel zu FIBU_PORTAL_ACTOR_KEY_ID.
+  fibu_portal_dienst_token:
+    file: ../../.taxtronik/fibu-laufzeit/portal.dienst-token
+  fibu_portal_akteur_schluessel:
+    file: ../../.taxtronik/fibu-laufzeit/portal.akteur-schluessel

@@ -1,6 +1,7 @@
 import { portalBaseUrl } from '@taxtronik/config';
 import { withTenantContext, type TenantContext, type TxClient } from '@taxtronik/db';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
+import { filterStaffAccessClientTx } from '@taxtronik/db/staff-client-access';
 import { versandVorSmtpAbgebrochen } from '@taxtronik/mail/mail-fehler';
 import { notifyClientContacts } from '@/server/mail/dispatch';
 import { notify } from '@/server/notifications/service';
@@ -32,6 +33,48 @@ function retryableFromAudit(after: unknown): boolean {
 }
 
 /**
+ * Jüngster Journaleintrag je Kanzleiantwort. Das Protokoll nimmt von allen Mitarbeitenden
+ * Einträge zu jeder Kennung an; es zählen nur die des Systems, der Person, die geantwortet
+ * hat, und derer, die den Mandanten öffnen dürfen (ACCESS-CLIENT-MODE-001). Sonst ließe sich
+ * der Hinweis an einen gesperrten Mandanten mit einem eigenen Eintrag unterdrücken.
+ */
+async function latestJournalTx(
+  tx: TxClient,
+  { tenantId, clientId }: { tenantId: string; clientId: string },
+  messageIds: readonly string[],
+): Promise<Map<string, { action: string; after: unknown }>> {
+  const journal = await tx.auditLog.findMany({
+    where: {
+      tenantId,
+      action: { in: [...MAIL_JOURNAL_ACTIONS] },
+      resourceType: 'portal_inbox_message',
+      resourceId: { in: [...messageIds] },
+    },
+    orderBy: { id: 'desc' },
+    select: { resourceId: true, action: true, after: true, actorType: true, actorId: true },
+  });
+  const latest = new Map<string, { action: string; after: unknown }>();
+  if (journal.length === 0) return latest;
+  const replies = await tx.portalInboxMessage.findMany({
+    where: { tenantId, clientId, authorType: 'STAFF', id: { in: [...messageIds] } },
+    select: { id: true, authorId: true },
+  });
+  const authors = new Map(replies.map((reply) => [reply.id, reply.authorId]));
+  const persons = new Set(
+    journal.flatMap((e) => (e.actorType === 'STAFF' && e.actorId ? [e.actorId] : [])),
+  );
+  const allowed = await filterStaffAccessClientTx(tx, tenantId, [...persons], clientId);
+  for (const { resourceId, actorType, actorId, ...entry } of journal) {
+    if (!resourceId || latest.has(resourceId)) continue;
+    const trusted =
+      actorType === 'SYSTEM' ||
+      (actorId !== null && (actorId === authors.get(resourceId) || allowed.has(actorId)));
+    if (trusted) latest.set(resourceId, entry);
+  }
+  return latest;
+}
+
+/**
  * Review-Entscheidung C1: Kanzleiantworten, deren neutraler E-Mail-Hinweis
  * zuletzt ohne Zustellung und ohne möglichen Seiteneffekt scheiterte
  * (`safeToRetry`). Nur dort bietet der Verlauf „Erneut senden" an. Ein offener
@@ -41,34 +84,18 @@ function retryableFromAudit(after: unknown): boolean {
  */
 export async function retryableInboxClientMailsTx(
   tx: TxClient,
-  tenantId: string,
+  scope: { tenantId: string; clientId: string },
   messageIds: readonly string[],
 ): Promise<Set<string>> {
   if (messageIds.length === 0) return new Set();
-  const journal = await tx.auditLog.findMany({
-    where: {
-      tenantId,
-      action: { in: [...MAIL_JOURNAL_ACTIONS] },
-      resourceType: 'portal_inbox_message',
-      resourceId: { in: [...messageIds] },
-    },
-    orderBy: { id: 'desc' },
-    select: { resourceId: true, action: true, after: true },
-  });
-  const latest = new Map<string, { action: string; after: unknown }>();
-  for (const entry of journal) {
-    if (entry.resourceId && !latest.has(entry.resourceId)) latest.set(entry.resourceId, entry);
-  }
-  const retryable = new Set<string>();
-  for (const [messageId, entry] of latest) {
-    if (
-      entry.action === 'portal_inbox.client_activity_mail_failed' &&
-      retryableFromAudit(entry.after)
-    ) {
-      retryable.add(messageId);
-    }
-  }
-  return retryable;
+  const latest = await latestJournalTx(tx, scope, messageIds);
+  return new Set(
+    [...latest].flatMap(([messageId, entry]) =>
+      entry.action === 'portal_inbox.client_activity_mail_failed' && retryableFromAudit(entry.after)
+        ? [messageId]
+        : [],
+    ),
+  );
 }
 
 export async function sendInboxClientActivityMail(input: {
@@ -106,16 +133,7 @@ export async function sendInboxClientActivityMail(input: {
     if (!scope?.allowed) {
       throw new ActionError('Portal-Nachricht oder aktueller Mandantenzugriff nicht verfügbar.');
     }
-    const latest = await tx.auditLog.findFirst({
-      where: {
-        tenantId: input.tenantId,
-        action: { in: [...MAIL_JOURNAL_ACTIONS] },
-        resourceType: 'portal_inbox_message',
-        resourceId: input.messageId,
-      },
-      orderBy: { id: 'desc' },
-      select: { action: true, after: true },
-    });
+    const latest = (await latestJournalTx(tx, input, [input.messageId])).get(input.messageId);
     if (latest?.action === 'portal_inbox.client_activity_mail_completed') {
       return { send: false, delivered: true };
     }

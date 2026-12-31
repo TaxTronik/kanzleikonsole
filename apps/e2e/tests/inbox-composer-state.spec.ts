@@ -235,7 +235,6 @@ test('behält bei einem Serverfehler den Entwurf und dieselbe Mutation-ID für d
 
 for (const [code, status, reason] of [
   ['file_blocked', 422, 'Aus Sicherheitsgründen nicht angenommen.'],
-  ['scan_unavailable', 503, 'Die Sicherheitsprüfung ist vorübergehend nicht verfügbar.'],
   ['batch_unavailable', 409, 'Der Upload ist abgelaufen oder wurde ersetzt.'],
 ] as const) {
   test(`nennt Datei und Grund, wenn der Server eine Anlage nicht annimmt (${code})`, async ({

@@ -1,8 +1,6 @@
 // Fachkatalog: ACCESS-TENANT-RLS-001, ACCESS-NOTIFICATION-RECIPIENT-001
-// S-01: the legacy callback resolves the correlation through the owner client
-// (tenant unknown); the v1 callback reads it in the authenticated tenant's
-// SYSTEM context. Module switch and writes always use the SYSTEM context
-// (research-result-db.test.ts proves the app role against PostgreSQL).
+// S-01: correlation, module switch and writes run in the authenticated tenant's
+// SYSTEM context (research-result-db.test.ts proves the app role against PostgreSQL).
 import { randomUUID } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,7 +8,6 @@ const h = vi.hoisted(() => ({
   withSystemContext: vi.fn(),
   withTenantContext: vi.fn(),
   readBooleanTenantModules: vi.fn(),
-  researchRequestFindUnique: vi.fn(),
   tenantRequestFindFirst: vi.fn(),
   resultCreate: vi.fn(),
   requestUpdateMany: vi.fn(),
@@ -27,9 +24,6 @@ vi.mock('@taxtronik/db', () => ({
   withTenantContext: h.withTenantContext,
   readBooleanTenantModules: h.readBooleanTenantModules,
 }));
-vi.mock('@/server/db/prisma-owner', () => ({
-  prismaOwner: { riskResearchRequest: { findUnique: h.researchRequestFindUnique } },
-}));
 vi.mock('@/server/n8n/outbox', () => ({ enqueueN8nEvent: vi.fn() }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: h.evidenceRecord } }));
 vi.mock('@/server/notifications/service', () => ({ notify: h.notify }));
@@ -41,7 +35,7 @@ vi.mock('@/server/n8n/callback-receipts', () => ({
   setN8nCallbackReceiptResult: h.setReceiptResult,
 }));
 
-import { receiveResearchResult, receiveTenantResearchResult } from '@/server/risk/research';
+import { receiveTenantResearchResult } from '@/server/risk/research';
 
 const TENANT_ID = randomUUID();
 const CONNECTION_ID = randomUUID();
@@ -60,7 +54,7 @@ const tx = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  h.researchRequestFindUnique.mockResolvedValue(null);
+  h.tenantRequestFindFirst.mockResolvedValue(null);
   h.readBooleanTenantModules.mockResolvedValue({ risk: true });
   h.withSystemContext.mockImplementation(
     async (_tenantId: string, callback: (transaction: typeof tx) => Promise<unknown>) =>
@@ -82,10 +76,7 @@ describe('research callback transaction idempotency', () => {
     h.readBooleanTenantModules.mockResolvedValue({ risk: false });
 
     await expect(
-      receiveResearchResult(
-        { tenantId: TENANT_ID, body: 'Ergebnis', source: 'n8n' },
-        callbackReceipt,
-      ),
+      receiveTenantResearchResult(TENANT_ID, { body: 'Ergebnis', source: 'n8n' }, callbackReceipt),
     ).resolves.toBeNull();
 
     // S-01: only the module switch is read (SYSTEM context); no write transaction follows.
@@ -97,8 +88,9 @@ describe('research callback transaction idempotency', () => {
   });
 
   it('committed Receipt, Ergebnis-ID und Fachmutation in derselben System-Transaktion', async () => {
-    const result = await receiveResearchResult(
-      { tenantId: TENANT_ID, body: 'Ergebnis', source: 'n8n' },
+    const result = await receiveTenantResearchResult(
+      TENANT_ID,
+      { body: 'Ergebnis', source: 'n8n' },
       callbackReceipt,
     );
 
@@ -115,10 +107,7 @@ describe('research callback transaction idempotency', () => {
     h.claimReceipt.mockResolvedValue({ duplicate: true, resultId: RESULT_ID });
 
     await expect(
-      receiveResearchResult(
-        { tenantId: TENANT_ID, body: 'Ergebnis', source: 'n8n' },
-        callbackReceipt,
-      ),
+      receiveTenantResearchResult(TENANT_ID, { body: 'Ergebnis', source: 'n8n' }, callbackReceipt),
     ).resolves.toEqual({ resultId: RESULT_ID, duplicate: true });
 
     expect(h.resultCreate).not.toHaveBeenCalled();
@@ -132,7 +121,7 @@ describe('research callback transaction idempotency', () => {
     const staffId = randomUUID();
     const clientId = randomUUID();
     const analysisId = randomUUID();
-    h.researchRequestFindUnique.mockResolvedValue({
+    h.tenantRequestFindFirst.mockResolvedValue({
       tenantId: TENANT_ID,
       markingId: null,
       title: 'Umsatzsteuerliche Würdigung',
@@ -142,7 +131,7 @@ describe('research callback transaction idempotency', () => {
       analysis: { clientId },
     });
 
-    await receiveResearchResult({
+    await receiveTenantResearchResult(TENANT_ID, {
       researchRequestId: requestId,
       body: 'Ergebnis',
       source: 'n8n',
@@ -168,7 +157,7 @@ describe('research callback transaction idempotency', () => {
   ])('%s: Ergebnis bleibt gespeichert, aber Metadaten werden nicht gemeldet', async () => {
     const staffId = randomUUID();
     const clientId = randomUUID();
-    h.researchRequestFindUnique.mockResolvedValue({
+    h.tenantRequestFindFirst.mockResolvedValue({
       tenantId: TENANT_ID,
       markingId: null,
       title: 'Vertrauliche Steuerfrage',
@@ -179,7 +168,7 @@ describe('research callback transaction idempotency', () => {
     });
     h.filterStaffAccessClientTx.mockResolvedValue(new Set());
 
-    await receiveResearchResult({
+    await receiveTenantResearchResult(TENANT_ID, {
       researchRequestId: randomUUID(),
       body: 'Ergebnis',
       source: 'n8n-intern',
@@ -203,7 +192,7 @@ describe('research callback transaction idempotency', () => {
       analysisId: randomUUID(),
       analysis: { clientId: randomUUID() },
     };
-    h.researchRequestFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) =>
+    h.tenantRequestFindFirst.mockImplementation(async ({ where }: { where: { id: string } }) =>
       where.id === firstRequestId
         ? { ...requestBase, title: 'Erste Recherche' }
         : { ...requestBase, title: 'Zweite Recherche' },
@@ -212,8 +201,14 @@ describe('research callback transaction idempotency', () => {
       .mockResolvedValueOnce({ id: firstResultId })
       .mockResolvedValueOnce({ id: secondResultId });
 
-    await receiveResearchResult({ researchRequestId: firstRequestId, body: 'Erstes Ergebnis' });
-    await receiveResearchResult({ researchRequestId: secondRequestId, body: 'Zweites Ergebnis' });
+    await receiveTenantResearchResult(TENANT_ID, {
+      researchRequestId: firstRequestId,
+      body: 'Erstes Ergebnis',
+    });
+    await receiveTenantResearchResult(TENANT_ID, {
+      researchRequestId: secondRequestId,
+      body: 'Zweites Ergebnis',
+    });
 
     expect(h.resultCreate).toHaveBeenCalledTimes(2);
     expect(h.resultCreate).toHaveBeenNthCalledWith(
@@ -261,7 +256,6 @@ describe('tenant-bound research callback (v1)', () => {
       ),
     ).resolves.toEqual({ resultId: RESULT_ID, duplicate: false });
 
-    expect(h.researchRequestFindUnique).not.toHaveBeenCalled();
     expect(h.tenantRequestFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: requestId, tenantId: TENANT_ID } }),
     );
@@ -294,6 +288,5 @@ describe('tenant-bound research callback (v1)', () => {
     expect(h.withSystemContext).toHaveBeenCalledTimes(1);
     expect(h.readBooleanTenantModules).not.toHaveBeenCalled();
     expect(h.resultCreate).not.toHaveBeenCalled();
-    expect(h.researchRequestFindUnique).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,7 @@
 // =============================================================================
-// kk-tcms-s11 Punkt 5: Dokumente aus dem Tax-CMS-Kontext (Nachweise, Anlagen
-// einer Ereignismeldung) lösen `document.uploaded` über die echte n8n-Outbox
-// aus – gegen PostgreSQL; nur die BullMQ-Queue ist ersetzt. Geprüft: Ereignis
+// Nachweise der Kanzlei im Tax-CMS-Kontext lösen
+// `document.uploaded` über die echte n8n-Outbox aus (Portal:
+// server/n8n/__tests__/portal-events-db.test.ts) – gegen PostgreSQL; nur die BullMQ-Queue ist ersetzt. Geprüft: Ereignis
 // in der Whitelist, Nutzlast genau die Schlüssel der Upload-Routen plus
 // Quelle (kein Titel, keine Daten des Tax-CMS), ein Ereignis je Dokument
 // (Dedupe-Schlüssel), Tenant der Ablage.
@@ -29,7 +29,7 @@ dbSuite('document.uploaded aus dem Tax-CMS-Kontext', () => {
   const mandantId = randomUUID();
 
   beforeAll(async () => {
-    ({ prismaOwner: owner } = await import('@taxtronik/db'));
+    ({ prismaOwner: owner } = await import('@taxtronik/db/owner-client'));
     tenantId = (
       await owner.tenant.create({
         data: { slug: `tcms-s11-n8n-${randomUUID()}`, name: 'S11 n8n' },
@@ -43,28 +43,25 @@ dbSuite('document.uploaded aus dem Tax-CMS-Kontext', () => {
     await owner.$disconnect();
   });
 
-  it.each(['tcms-nachweis', 'tcms-meldung'] as const)(
-    'Quelle %s: ein Ereignis je Dokument, Nutzlast ohne Inhalte',
-    async (quelle) => {
-      const { tcmsDokumentHochgeladen } = await import('../hochgeladen');
-      const dokumentId = randomUUID();
-      const eingabe = { tenantId, mandantId, dokumentId, classification: 'GENERAL', quelle };
-      await tcmsDokumentHochgeladen(eingabe);
-      // Wiederholung (z. B. nach einem Neustart): kein zweites Ereignis.
-      await tcmsDokumentHochgeladen(eingabe);
-      const zeilen = await owner.n8nOutbox.findMany({
-        where: { tenantId, dedupeKey: `document.uploaded:${dokumentId}` },
-      });
-      expect(zeilen).toHaveLength(1);
-      expect(zeilen[0]).toMatchObject({ event: 'document.uploaded', tenantId });
-      expect(zeilen[0]!.payload).toEqual({
-        tenantId,
-        documentId: dokumentId,
-        classification: 'GENERAL',
-        clientId: mandantId,
-        isGobd: false,
-        source: quelle,
-      });
-    },
-  );
+  it('ein Ereignis je Dokument, Nutzlast ohne Inhalte', async () => {
+    const { tcmsDokumentHochgeladen } = await import('../hochgeladen');
+    const dokumentId = randomUUID();
+    const eingabe = { tenantId, mandantId, dokumentId, classification: 'GENERAL' };
+    await tcmsDokumentHochgeladen(eingabe);
+    // Wiederholung (z. B. nach einem Neustart): kein zweites Ereignis.
+    await tcmsDokumentHochgeladen(eingabe);
+    const zeilen = await owner.n8nOutbox.findMany({
+      where: { tenantId, dedupeKey: `document.uploaded:${dokumentId}` },
+    });
+    expect(zeilen).toHaveLength(1);
+    expect(zeilen[0]).toMatchObject({ event: 'document.uploaded', tenantId });
+    expect(zeilen[0]!.payload).toEqual({
+      tenantId,
+      documentId: dokumentId,
+      classification: 'GENERAL',
+      clientId: mandantId,
+      isGobd: false,
+      source: 'tcms-nachweis',
+    });
+  });
 });

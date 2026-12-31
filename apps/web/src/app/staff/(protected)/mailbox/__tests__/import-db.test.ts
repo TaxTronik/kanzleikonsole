@@ -31,12 +31,12 @@ vi.mock('@taxtronik/storage', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('@taxtronik/storage')>()),
     ...memory,
-    getBucketForTier: (tier: string) => `memory-${tier.toLowerCase()}`,
     prepareBytesCommitWithTier,
   };
 });
 
-import { prisma, prismaOwner as owner } from '@taxtronik/db';
+import { prisma } from '@taxtronik/db';
+import { prismaOwner as owner } from '@taxtronik/db/owner-client';
 import { importAttachment } from '../actions';
 
 dbSuite('Postfachanhang ins Mandantenarchiv (PostgreSQL)', () => {
@@ -79,9 +79,9 @@ dbSuite('Postfachanhang ins Mandantenarchiv (PostgreSQL)', () => {
   }) {
     const { speicherGestoert, ...typeData } = type;
     const bytes = Buffer.from(`%PDF-1.7 ${randomUUID()}`);
-    const storageKey = `tenants/${f.tenantId}/inbound/${randomUUID()}`;
+    const storageKey = `${f.tenantId}/inbound-staging/${randomUUID()}/${'ab'.repeat(32)}`;
     if (!speicherGestoert)
-      memoryStorage.objects.set(`memory-none/${storageKey}`, { bytes, versionId: null });
+      memoryStorage.objects.set(`general/${storageKey}`, { bytes, versionId: null });
     const attachment = await owner.inboundAttachment.create({
       data: {
         messageId,
@@ -116,12 +116,12 @@ dbSuite('Postfachanhang ins Mandantenarchiv (PostgreSQL)', () => {
     [
       'GoBD mit der Frist des Typs',
       { tier: 'GOBD', classificationKey: 'GOBD_INVOICE', retentionYears: 8 },
-      { classification: 'GOBD_INVOICE', immutable: true, bucket: 'memory-gobd', years: 8 },
+      { classification: 'GOBD_INVOICE', immutable: true, bucket: 'gobd', years: 8 },
     ],
     [
       'ungeschützt ohne eigene Frist',
       { tier: 'NONE', classificationKey: 'GENERAL', retentionYears: null },
-      { classification: 'GENERAL', immutable: false, bucket: 'memory-none', years: undefined },
+      { classification: 'GENERAL', immutable: false, bucket: 'general', years: undefined },
     ],
   ] as const)('archiviert %s', async (_name, type, expected) => {
     const { result, status, document, documentTypeId } = await importAs(type);

@@ -6,7 +6,8 @@
 // filterStaffAccessClientTx je Mandant: geprüft über OPEN und RESTRICTED,
 // vertrauliche Mandanten, ADMIN/PARTNER, Hauptbearbeiter/Berufsträger, andere
 // Zuständigkeitsrollen, inaktive und tenantfremde Mitarbeiter sowie unbekannte
-// Mandanten. Das Urteil hängt nicht davon ab, was der Aufrufer selbst sieht.
+// Mandanten. Personal erhält ein Urteil nur zu Mandanten, die es selbst öffnen darf; dort
+// lautet es für alle gleich.
 import { randomUUID } from 'node:crypto';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -205,7 +206,7 @@ describeWithDatabase('filterStaffAccessClientsTx entspricht der Einzelprüfung',
 
   describe('ohne eigenen Zugriff des Aufrufers', () => {
     it.each(['OPEN', 'RESTRICTED'] as const)(
-      'Modus %s: dasselbe Urteil, wenn er Mandant und Zuständigkeiten nicht sieht',
+      'Modus %s: zu gesperrten Mandanten keine Namen, zu eigenen dasselbe Urteil',
       async (mode) => {
         await setMode(mode);
         const soll = await berechtigte(tenantId, ['SYSTEM', '']);
@@ -216,14 +217,25 @@ describeWithDatabase('filterStaffAccessClientsTx entspricht der Einzelprüfung',
           await expect(
             inTx(tenantId, plain, (tx) => tx.client.count({ where: { id: clients['secret']! } })),
           ).resolves.toBe(0);
-          await expect(berechtigte(tenantId, plain)).resolves.toEqual(soll);
+          const nurEigene = Object.entries(soll).map(([mandant, personen]) => [
+            mandant,
+            personen.includes('plain') ? personen : [],
+          ]);
+          await expect(berechtigte(tenantId, plain)).resolves.toEqual(
+            Object.fromEntries(nurEigene),
+          );
+          const hb: Aufrufer = ['STAFF', staff['hb']!];
+          await expect(berechtigte(tenantId, hb)).resolves.toMatchObject({
+            assignedSecret: soll['assignedSecret'],
+          });
         } finally {
           await ohneMandantengrenze();
         }
       },
     );
 
-    it('ein Ansprechpartner erfährt nur, wer seinen eigenen Mandanten sieht', async () => {
+    // Seine Empfänger erhält er über app.client_event_recipients.
+    it('ein Ansprechpartner erfährt auch zum eigenen Mandanten keine Namen', async () => {
       await setMode('OPEN');
       const { id: kontakt } = await owner.clientContact.create({
         data: {
@@ -233,18 +245,12 @@ describeWithDatabase('filterStaffAccessClientsTx entspricht der Einzelprüfung',
           fullName: 'Kontakt Beispiel',
         },
       });
-      const nurEigener = {
+      await expect(berechtigte(tenantId, ['CLIENT_CONTACT', kontakt])).resolves.toEqual({
         open: [],
         secret: [],
         assigned: [],
-        assignedSecret: ['admin', 'bt', 'hb', 'partner'],
-      };
-      const aufrufer: Aufrufer = ['CLIENT_CONTACT', kontakt];
-      await expect(berechtigte(tenantId, aufrufer)).resolves.toEqual(nurEigener);
-      // Auch ohne Portalzugang: Eine offene Vollmacht darf der Kontakt noch
-      // unterschreiben, und die Kanzlei erhält den Hinweis (POA-SIGNING-CONFIRMATION-001).
-      await owner.clientContact.update({ where: { id: kontakt }, data: { active: false } });
-      await expect(berechtigte(tenantId, aufrufer)).resolves.toEqual(nurEigener);
+        assignedSecret: [],
+      });
     });
 
     it('ohne passende Kanzlei und für gesperrte Personen ist niemand berechtigt', async () => {

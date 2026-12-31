@@ -4,7 +4,8 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { portalBaseUrl } from '@taxtronik/config';
 import { withTenantContext } from '@taxtronik/db';
-import { enqueueDirectMailTx, kickMailOutboxDelivery } from '@/server/mail/outbox';
+import { enqueueSecretMailTx } from '@taxtronik/mail/outbox-secrets';
+import { kickMailOutboxDelivery } from '@/server/mail/outbox';
 import { emitN8nEvent } from '@/server/n8n/emit';
 import { generateInviteToken, INVITE_TTL_DAYS } from '@/server/gwg-onboarding/service';
 import { INVITEE_FIELDS, inviteInputError } from '@/server/gwg-onboarding/invitee';
@@ -110,7 +111,7 @@ export async function sendInviteAction(input: {
         });
         // F-08: Einladungsmail im selben Commit als Versandauftrag; der Link mit
         // Token liegt nur Secret-Box-verschlüsselt im Auftrag.
-        await enqueueDirectMailTx(
+        await enqueueSecretMailTx(
           tx,
           {
             tenantId,

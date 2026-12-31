@@ -5,8 +5,10 @@ CREATE OR REPLACE FUNCTION app.workflow_step_label_text(p_item_id uuid)
  SET search_path TO 'pg_catalog', 'pg_temp'
  SET row_security TO 'off'
 AS $function$
-  SELECT concat_ws(' · ', client.name, instance.name, item.title)
-         || COALESCE(' (Ansprechpartner: ' || kontakt.namen || ')', '')
+  SELECT CASE WHEN client.anonymized_at IS NOT NULL THEN 'Anonymisierter Mandant'
+              ELSE concat_ws(' · ', client.name, instance.name, item.title)
+                   || COALESCE(' (Ansprechpartner: ' || kontakt.namen || ')', '')
+         END
     FROM public.workflow_item item
     JOIN public.workflow_instance instance ON instance.id = item.instance_id
     JOIN public.client client ON client.id = instance.client_id

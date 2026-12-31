@@ -139,3 +139,20 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^scripts/tests/ops-lib\.test\.sh$''']
 regexes = ['''^\n?    export AUTH_SECRET=(0123456789abcdef){2}0123456789ab NEXTAUTH_URL=http://localhost:3000$''']
+
+# Dasselbe Muster im Fließtext des Changelogs: Der ganze Treffer besteht aus
+# zwei Regelkennungen. Ein Wert hinter einer Kennung bleibt sichtbar.
+[[rules.allowlists]]
+description = "zwei Regelkennungen nebeneinander im Changelog"
+condition = "AND"
+regexTarget = "match"
+paths = ['''^CHANGELOG\.md$''']
+regexes = ['''^[A-Z]+(-[A-Z0-9]{1,16}){1,5}-[0-9]{3}, [A-Z]+(-[A-Z0-9]{1,16}){1,5}-[0-9]{3};?$''']
+
+# Sprechender Längen-Dummy, kein Secret: genau diese Zeile in diesem Test.
+[[rules.allowlists]]
+description = "synthetisches AUTH_SECRET im Test des Meldungsinhalts"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^apps/web/src/server/tcms/__tests__/meldungsinhalt\.test\.ts$''']
+regexes = ['''^\n?  env\.AUTH_SECRET = 'synthetic-other-secret-with-at-least-32-chars';$''']

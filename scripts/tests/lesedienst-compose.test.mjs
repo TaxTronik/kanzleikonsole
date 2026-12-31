@@ -3,7 +3,7 @@
 //
 // Maschinell gelten hier:
 // - Umgebung: keine einzige Variable, kein env_file, kein Volume, kein Secret.
-// - Netz: nur `lesedienst`, intern, mit app und worker als einzigen Nachbarn;
+// - Netz: `lesedienst` mit app und worker, `portal-lesedienst` mit portal, beide intern;
 //   kein veröffentlichter Port.
 // - Härtung: read_only, no-new-privileges, cap_drop ALL, Grenzen für Speicher
 //   (ohne Swap), Kerne und Prozesse. Die Speichergrenze fasst alle Leserprozesse.
@@ -61,9 +61,9 @@ test('Lesedienst: Grenzen passen zu Plätzen und Speichergrenzen des Dienstes', 
   const plaetze = /const PLAETZE = (\d+);/.exec(read('packages/lesedienst/src/dienst/dienst.ts'));
   assert.ok(mb.length >= 7 && plaetze, 'Grenzen im Quelltext nicht gefunden');
   const leser = Number(plaetze[1]) * Math.max(...mb.map(([, wert]) => Number(wert)));
-  assert.equal(dienst.mem_limit, '2g');
+  assert.equal(dienst.mem_limit, '2560m');
   assert.equal(dienst.memswap_limit, dienst.mem_limit, 'kein Swap');
-  assert.ok(leser + 256 <= 2048, `${leser} MB Leserprozesse und 256 MB für den Dienst selbst`);
+  assert.ok(leser + 256 <= 2560, `${leser} MB Leserprozesse und 256 MB für den Dienst selbst`);
   assert.equal(dienst.cpu_quota, Number(plaetze[1]) * dienst.cpu_period, 'ein Kern je Platz');
   assert.equal(dienst.cpus, undefined, 'cpus scheitert auf einem Host mit weniger Kernen');
   assert.equal(dienst.pids_limit, 128);
@@ -77,13 +77,17 @@ test('Lesedienst: Healthcheck auf /bereit statt Heartbeat des Workers', () => {
   assert.equal(port, '3400');
 });
 
-test('app und worker kennen die Adresse und starten auch ohne den Dienst', () => {
-  for (const name of ['app', 'worker']) {
+test('app, portal und worker kennen die Adresse und starten auch ohne den Dienst', () => {
+  for (const name of ['app', 'portal', 'worker']) {
     assert.equal(services[name].environment.LESEDIENST_URL, 'http://lesedienst:3400', name);
     // service_healthy ließe Web und Worker bei einem Ausfall gar nicht starten.
     assert.equal(services[name].depends_on.lesedienst.condition, 'service_started', name);
   }
   assert.deepEqual(networks.lesedienst, { name: 'taxtronik-lesedienst', internal: true });
+  assert.deepEqual(networks['portal-lesedienst'], {
+    name: 'taxtronik-portal-lesedienst',
+    internal: true,
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -98,7 +102,7 @@ const dynamic = {
   skip: composeAvailable || requireCompose ? false : 'docker compose fehlt (in CI Pflicht)',
 };
 
-test('Compose-Modell: keine Umgebung, nur das eigene interne Netz', dynamic, () => {
+test('Compose-Modell: keine Umgebung, nur die eigenen internen Netze', dynamic, () => {
   // Jede Pflicht-Interpolation beider Dateien mit einem Wegwerfwert.
   const namen = new Set(
     [BASE, APP].flatMap((file) =>
@@ -121,12 +125,14 @@ test('Compose-Modell: keine Umgebung, nur das eigene interne Netz', dynamic, () 
   assert.deepEqual(Object.keys(environment ?? {}), []);
   assert.deepEqual(volumes ?? [], []);
   assert.deepEqual(ports ?? [], []);
-  assert.deepEqual(Object.keys(netze), ['lesedienst']);
-  assert.equal(modell.networks.lesedienst.internal, true);
-  const nachbarn = Object.entries(modell.services)
-    .filter(([, service]) => 'lesedienst' in (service.networks ?? {}))
-    .map(([name]) => name);
-  assert.deepEqual(nachbarn.sort(), ['app', 'lesedienst', 'worker']);
-  assert.equal(modell.services.lesedienst.mem_limit, String(2 * 1024 ** 3));
+  assert.deepEqual(Object.keys(netze).sort(), ['lesedienst', 'portal-lesedienst']);
+  const nachbarn = (netz) =>
+    Object.entries(modell.services)
+      .filter(([, service]) => netz in (service.networks ?? {}))
+      .map(([name]) => name)
+      .sort();
+  assert.deepEqual(nachbarn('lesedienst'), ['app', 'lesedienst', 'worker']);
+  assert.deepEqual(nachbarn('portal-lesedienst'), ['lesedienst', 'portal']);
+  assert.equal(modell.services.lesedienst.mem_limit, String(2560 * 1024 ** 2));
   assert.equal(modell.services.lesedienst.pids_limit, 128);
 });

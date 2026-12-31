@@ -18,8 +18,12 @@ Die Browsersuite läuft via `pnpm e2e` (Root) oder
 
 ## Voraussetzungen
 
-- Dev-Stack läuft auf <http://localhost:3000> (`pnpm dev` im Repo-Root)
+- Dev-Stack läuft auf <http://localhost:3000> (`pnpm dev` im Repo-Root). Er
+  bedient Kanzlei und Portal in einem Prozess; für zwei Prozesse wie im Betrieb
+  siehe unten
 - Postgres geseedet (`pnpm db:seed`)
+- Worker der Konsole läuft (`pnpm dev` startet ihn mit): Er versendet die
+  Login-Links des Portals. Ohne ihn scheitert jede Portal-Anmeldung über MailHog.
 - Synthetische lokale Ausweis-Fixture läuft via
   `node apps/web/scripts/identity-smoke-server.mjs` auf
   <http://127.0.0.1:4319>. Sie verwendet weder Kanzlei- noch Mandantendaten.
@@ -98,10 +102,27 @@ Wenn nicht gesetzt, muss lokal `DEV_SKIP_TOTP=true` aktiv sein.
 | Variable                   | Default                                               |
 | -------------------------- | ----------------------------------------------------- |
 | `E2E_BASE_URL`             | `http://localhost:3000`                               |
+| `E2E_PORTAL_BASE_URL`      | wie `E2E_BASE_URL`                                    |
 | `E2E_ADMIN_EMAIL`          | `admin@taxtronik.local`                               |
 | `E2E_ADMIN_PASSWORD`       | `dev-password-123`                                    |
 | `E2E_TOTP_SECRET`          | (leer, wenn `DEV_SKIP_TOTP=true`; sonst erforderlich) |
 | `E2E_IDENTITY_FIXTURE_URL` | `http://127.0.0.1:4319`                               |
+
+## Kanzlei und Portal unter zwei Adressen
+
+Im Betrieb und in CI laufen Kanzlei und Mandantenportal als zwei Prozesse
+([ADR 0027](../../docs/adr/0027-portal-eigener-prozess.md)). Relative Pfade gehen
+in den Specs an die Kanzlei (`baseURL`). Wege des Portals, auch `/gwg-onboarding`,
+`/payroll/employee` und `/poa/sign`, ruft jede Spec über `portalUrl()` aus
+`tests/helpers/adressen.ts` auf; ein relativer Pfad dorthin endet in CI mit 404.
+Links aus Mails nennen die öffentliche Adresse mit `https`, die Helfer ersetzen
+nur den Anfang.
+
+Beide Hosts müssen verschieden sein, ein anderer Port genügt nicht: Browser
+trennen Cookies nur nach dem Host. CI nutzt `http://localhost:3000` für die
+Kanzlei und `http://127.0.0.1:3001` für das Portal. Welche Umgebung jeder Prozess
+bekommt, steht im Job `e2e-paranoid` (`.forgejo/workflows/ci.yml`): Der
+Portalprozess startet mit leerer Umgebung und nur seinen eigenen Zugängen.
 
 ## CI-Guard
 
@@ -132,14 +153,17 @@ Browser, Datenbank oder laufende App. Er führt die Tests nicht aus und ersetzt
 keinen echten E2E-Lauf.
 
 In CI prüft die Suite das ausgelieferte Artefakt: Produktions-Build wie im
-Web-Image und der Standalone-Server (`apps/web/.next/standalone/apps/web/server.js`)
-mit `NODE_ENV=production`; PostgreSQL und Redis laufen mit den Images aus
+Web-Image und der Standalone-Server über den Einstieg des Images
+(`apps/web/.next/standalone/apps/web/start.mjs`), einmal als Kanzlei und einmal
+als Portal, mit `NODE_ENV=production`; PostgreSQL und Redis laufen mit den Images aus
 `infra/compose/docker-compose.yml`. Playwright wiederholt keine Tests
 (`retries: 0`, vom Guard geprüft), damit ein erst im Retry bestandener Test den
 Lauf nicht grün meldet. Vor der Suite prüft
-`scripts/ci/check-redirect-locations.mjs` am selben Server
+`scripts/ci/check-redirect-locations.mjs` an denselben Servern
 (`HOSTNAME=0.0.0.0` wie im Image), dass Redirects aus Proxy und Route-Handlern
 pfadrelativ bleiben und nie auf die Bind-Adresse zeigen.
+`scripts/ci/check-prozesstrennung.mjs` prüft, dass jeder Prozess Seiten, Routen
+und Server-Actions des anderen ablehnt.
 
 ## Reports
 

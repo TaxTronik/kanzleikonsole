@@ -114,7 +114,7 @@ dbSuite.each([
   ) => withTenantContext({ tenantId, actorId: staffId, actorType: 'STAFF' }, fn);
 
   async function version(b: Bestand, dokumentId: string, versionNo: number) {
-    const schluessel = `tenants/${b.tenantId}/${dokumentId}-${versionNo}.bin`;
+    const schluessel = `tenants/${b.tenantId}/gobd/${dokumentId}-${versionNo}.bin`;
     const { id } = await owner.documentVersion.create({
       data: {
         documentId: dokumentId,

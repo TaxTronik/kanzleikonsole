@@ -14,7 +14,7 @@
 // =============================================================================
 
 import Link from 'next/link';
-import { AlarmClock, CheckCircle2, FileDown, ExternalLink, ShieldAlert } from 'lucide-react';
+import { AlarmClock, CheckCircle2, FileDown, ShieldAlert } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { withTenantContext } from '@taxtronik/db';
 import { loadKontrollbuchSeite } from '@/server/fristen/kontrollbuch';
@@ -38,6 +38,7 @@ import { readModules } from '@/server/settings/modules';
 import { isStaffAdmin } from '@/server/auth/rbac';
 import { OffsetPagination } from '@/components/offset-pagination';
 import { DailyReviewForm } from './daily-review-form';
+import { FristenZeilen, type FristZeile } from './fristen-zeilen';
 
 const RANGES = [7, 30, 90] as const;
 /** Einträge je Seite, für offene und erledigte getrennt. */
@@ -394,6 +395,23 @@ function DailyReviewCard({
   );
 }
 
+function fristZeile(e: FristEintrag): FristZeile {
+  return {
+    key: `${e.quelle}-${e.id}`,
+    faellig: e.faelligAm ? fmtDateShort(e.faelligAm) : 'ohne Datum',
+    art: e.artLabel ?? QUELLE_LABELS[e.quelle],
+    titel: e.titel,
+    hinweis: e.kontrollhinweis,
+    clientId: e.clientId,
+    clientName: e.clientName,
+    verantwortlich: e.verantwortlich ?? '—',
+    erledigt: e.erledigt
+      ? `${e.kontrollzustand === 'CLOSED_DISPOSITION' ? 'Disposition' : 'Erfüllt'} · ${e.erledigtAm ? fmtDateShort(e.erledigtAm) : 'Datum fehlt'}${e.erledigtVon ? ` · ${e.erledigtVon}` : ''}`
+      : '—',
+    href: e.href,
+  };
+}
+
 function FristenTabelle({
   titel,
   rows,
@@ -434,48 +452,7 @@ function FristenTabelle({
             </tr>
           </thead>
           <tbody className="divide-y divide-border-subtle">
-            {rows.map((e) => (
-              <tr key={`${e.quelle}-${e.id}`} className="hover:bg-gray-50">
-                <td className="px-6 py-2.5 whitespace-nowrap font-medium text-primary">
-                  {e.faelligAm ? fmtDateShort(e.faelligAm) : 'ohne Datum'}
-                </td>
-                <td className="px-4 py-2.5">
-                  <span className="badge-gray text-[10px]">
-                    {e.artLabel ?? QUELLE_LABELS[e.quelle]}
-                  </span>
-                </td>
-                <td className="px-4 py-2.5 text-secondary max-w-[26rem]">
-                  <span className="block truncate" title={e.titel}>
-                    {e.titel}
-                  </span>
-                  {e.kontrollhinweis && (
-                    <span className="block text-xs text-amber-700 mt-0.5">{e.kontrollhinweis}</span>
-                  )}
-                </td>
-                <td className="px-4 py-2.5 text-secondary whitespace-nowrap">
-                  <Link href={`/staff/clients/${e.clientId}`} className="hover:underline">
-                    {e.clientName}
-                  </Link>
-                </td>
-                <td className="px-4 py-2.5 text-muted whitespace-nowrap">
-                  {e.verantwortlich ?? '—'}
-                </td>
-                <td className="px-4 py-2.5 text-muted whitespace-nowrap">
-                  {e.erledigt
-                    ? `${e.kontrollzustand === 'CLOSED_DISPOSITION' ? 'Disposition' : 'Erfüllt'} · ${e.erledigtAm ? fmtDateShort(e.erledigtAm) : 'Datum fehlt'}${e.erledigtVon ? ` · ${e.erledigtVon}` : ''}`
-                    : '—'}
-                </td>
-                <td className="px-4 py-2.5 text-right">
-                  <Link
-                    href={e.href}
-                    className="text-disabled hover:text-brand-700"
-                    title="Zum Vorgang"
-                  >
-                    <ExternalLink className="h-4 w-4 inline" />
-                  </Link>
-                </td>
-              </tr>
-            ))}
+            <FristenZeilen zeilen={rows.map(fristZeile)} />
           </tbody>
         </table>
       </div>

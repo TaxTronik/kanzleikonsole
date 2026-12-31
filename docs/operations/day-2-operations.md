@@ -26,7 +26,7 @@ Release-Wechsel in [`release.md`](release.md), Restore in
 Erwartung:
 
 - `doctor` zeigt keine `FEHLT`-Zeilen.
-- `app`, `worker`, `lesedienst`, `n8n`, `postgres`, `redis`, `seaweedfs`, `clamav`
+- `app` (Kanzlei), `portal` (Mandantenportal), `worker`, `lesedienst`, `n8n`, `postgres`, `redis`, `redis-portal`, `seaweedfs`, `clamav`
   laufen.
 - Keine wiederholten `SYSTEM_AUDIT_BREAK`, Restore-, SMTP- oder n8n-HMAC-Fehler.
 
@@ -73,11 +73,18 @@ Keine Volumes löschen, solange kein Restore-/Migrationsplan vorliegt.
    API-Key-Ablauf und Credential-Berechtigungen kontrollieren.
 5. Reverse-Proxy-Zertifikate und Ablaufdaten prüfen. Beim verwalteten
    Traefik-Weg zusätzlich `./taxtronik logs traefik --tail 80` auf ACME-Fehler
-   kontrollieren. Meldet jemand `429` beim Hochladen, liefen auf diesem Portal
-   schon sechs große Uploads zugleich; ein neuer Versuch genügt.
+   kontrollieren und mit `iptables -vnL DOCKER-USER`, ob die
+   [Grenze je Adresse](initial-deploy.md#verbindungen-je-adresse-in-der-firewall-begrenzen)
+   noch gesetzt ist. Meldet jemand `429`, liefen beim Hochladen schon zwei große
+   Uploads vom selben Anschluss, sonst 30 Anfragen von dort zugleich oder
+   dauerhaft mehr als 200 je Sekunde ([Grenzen](initial-deploy.md)); ein neuer
+   Versuch genügt.
 6. Freien Plattenplatz, Docker-Volumes und Backup-Bucket-Retention prüfen.
 
 ## Updates
+
+Der Sprung von `v0.2.1` oder einem Stand von `main` ohne eigenen Dienst `portal` braucht zusätzliche
+Vorarbeit in fester Reihenfolge: [einmaliger Umstieg](release.md#24-einmaliger-umstieg-von-v021).
 
 Vor jedem Update:
 
@@ -104,8 +111,8 @@ lokale Kopie; die lokale Kopie unter `backups/` entsteht nur mit
 Admin-Übersicht absichtlich nicht herunterladbar; Download und Restore bleiben
 Operator-Aufgaben am Host/S3.
 
-Das Verzeichnis `backups/` gehört der CLI auf dem Host. Der Webdienst bindet es
-nicht ein und enthält keinen PostgreSQL-Client; der Worker sieht nur
+Das Verzeichnis `backups/` gehört der CLI auf dem Host. Kanzlei und Portal binden es
+nicht ein und enthalten keinen PostgreSQL-Client; der Worker sieht nur
 `backups/restore-drill/`, die Ablage für die Laufkopie des monatlichen
 Restore-Drills. `deploy` und `update` legen dieses Unterverzeichnis mit den
 passenden Rechten an. Kann der Rechte-Container auf der Ablage nichts ändern
@@ -132,11 +139,12 @@ Zusätzlich sichern:
 ```
 
 `backup-full` ist bewusst ein Wartungsfenster: Ein globaler Lock verhindert
-parallele Läufe; App, Worker und n8n werden vor DB-Dumps und Object-Export
+parallele Läufe; Kanzlei, Portal, Worker und n8n werden vor DB-Dumps und Object-Export
 gestoppt. Anschließend werden `seaweed_data`, `redis_data` und `n8n_data` cold
 gesichert. Erst nach gemeinsamer age-Verschlüsselung, Löschen des
 Klartext-Stagings und Ed25519-Signatur/SHA-256-Inventar starten die
-Schreibdienste wieder. Ein Kapazitäts-Preflight rechnet konservativ ohne
+Schreibdienste wieder. Ein Portal, das neben der laufenden Kanzlei angehalten
+war, bleibt aus. Ein Kapazitäts-Preflight rechnet konservativ ohne
 Kompressionsgewinn.
 
 Abbruchsignale lösen Wiederanlauf und Staging-Cleanup aus, auch bei getrennter
@@ -165,7 +173,8 @@ einem Abbruch zählt dazu:
 - `deploy`, `update`, `rollback`, `restore`,
 - `backup`, `backup-files`, `backup-full`,
 - `tcms restore`, `tcms setup`, `tcms disable`, `tcms rotate-token`,
-  `tcms rotate-key`, `tcms rotate-code-key`.
+  `tcms rotate-key`, `tcms rotate-code-key`,
+- `doctor --fix`.
 
 `backup` und `backup-files` warten bis zu einer Stunde auf das Ende des anderen
 Laufs, die übrigen Befehle brechen nach drei Sekunden ab, ohne etwas zu ändern.
@@ -181,8 +190,8 @@ eines solchen Laufs nicht verwenden. Die Sperrdatei `.taxtronik.state.lock` blei
 liegen und muss nicht gelöscht werden.
 
 Beim Wiederanlauf starten zuerst Redis und SeaweedFS, danach jeder Dienst für
-sich: Wird ein verwaltetes `tcms-api` oder fibu nicht gesund, laufen App, Worker
-und n8n trotzdem wieder an. Der Lauf endet dann mit Fehler und nennt unter
+sich: Wird ein verwaltetes `tcms-api` oder fibu nicht gesund, laufen Kanzlei,
+Portal, Worker und n8n trotzdem wieder an. Der Lauf endet dann mit Fehler und nennt unter
 „Nach dem Full-Backup laeuft nicht alles wieder“ jeden fehlenden Dienst mit dem
 Befehl zum Nachholen. Die versiegelte Sicherung ist gültig und, falls
 eingerichtet, offsite hochgeladen.
@@ -200,13 +209,27 @@ Deploy-/Restore-/Rollback-Pfad abschließen. Dasselbe gilt für manuelle
 `./taxtronik up`-/`restart`-Aufrufe; direktes `docker compose` darf nicht als
 Umgehung verwendet werden.
 
-Einrichten (Private Keys/age-Identity getrennt bzw. offline verwahren):
+#### Full-Backup einrichten
 
 ```bash
+apt-get install -y age
+install -d -m 700 /sicher/offline
+age-keygen -o /sicher/offline/age-identity.txt     # nennt den öffentlichen Empfänger age1…
 node scripts/backup/manifest.mjs generate-key --out-dir /sicher/offline
-# BACKUP_AGE_RECIPIENT, BACKUP_MANIFEST_PRIVATE_KEY_FILE und
-# BACKUP_MANIFEST_PUBLIC_KEY_FILE gemäß .env.example setzen
 ```
+
+Danach in die `.env`:
+
+```bash
+BACKUP_AGE_RECIPIENT=age1…
+BACKUP_MANIFEST_PRIVATE_KEY_FILE=/sicher/offline/backup-manifest-private.pem
+BACKUP_MANIFEST_PUBLIC_KEY_FILE=/sicher/offline/backup-manifest-public.pem
+```
+
+`age-identity.txt` entschlüsselt jede Sicherung und gehört nicht auf den Server: auf einem anderen
+Rechner erzeugen oder nach dem ersten Lauf dorthin verschieben. Ohne sie ist die Sicherung
+wertlos. Den privaten Manifest-Schlüssel braucht nur der Lauf selbst. Fehlt etwas davon oder passen die
+beiden Manifest-Schlüssel nicht zusammen, nennt `backup-full` es und endet, bevor es Dienste anhält.
 
 Ist ein getrennt administriertes `BACKUP_OFFSITE_*`-Ziel konfiguriert, lädt
 `backup-full` die drei Artefakte automatisch hoch. Zulässig sind nur HTTPS,
@@ -267,24 +290,25 @@ aufgelöst werden.
 
 Bevor migriert wird, prüfen `./taxtronik deploy` und `update` die
 App-Konfiguration mit dem Schema des **Ziel-Images** (`dist/env-check.js` im
-Worker-Image, dasselbe Schema, mit dem App und Worker starten): das Web-Profil
-mit der Umgebung, die Compose dem `app`-Dienst gibt, das Worker-Profil mit der
-des `worker`-Dienstes. Jeder Befund erscheint als eigene Zeile. Ein Fehler
+Worker-Image, dasselbe Schema, mit dem die Dienste starten): die Profile `web`,
+`portal` und `worker` mit der Umgebung, die Compose den Diensten `app`, `portal`
+und `worker` gibt. Jeder Befund erscheint als eigene Zeile. Ein Fehler
 bricht `deploy` vor dem Pflichtbackup und `update` vor der Migration ab (das
 Update-Backup lief bereits mit dem alten Checkout vor dem Fetch); laufende
-Dienste bleiben unverändert. Warnungen blockieren nicht.
+Dienste bleiben unverändert.
 
 `./taxtronik doctor` prüft Host-, Compose- und Betriebsregeln selbst (Secrets,
 Rollen, Kanal, Traefik, n8n, Signal, Tax-CMS, SMTP-Mailhog). Regeln, die nur das
 App-Schema wiederholten (z. B. `NEXTAUTH_TRUST_HOST`, `TRUST_PROXY_HOPS`,
 Cookie-Domains, Risk-Layer-Token-Paare), zeigt doctor als
-`SCHEMA_WEB`/`SCHEMA_WORKER`-Zeilen aus dem lokal vorhandenen Worker-Image der
+`SCHEMA_WEB`-, `SCHEMA_PORTAL`- und `SCHEMA_WORKER`-Zeilen aus dem lokal vorhandenen Worker-Image der
 konfigurierten Version; fehlt es, steht dort eine INFO-Zeile. Unabhängig davon
-sind `AUTH_SECRET`, `SECRET_BOX_KEY`, die vier S3-Schlüssel und `N8N_HMAC_SECRET`
-unter 32 Zeichen `FEHLT` (`N8N_HMAC_SECRET` ist nur mit Legacy-Callbacks oder
-`N8N_WEBHOOK_BASE_URL` Pflicht), `NEXTAUTH_URL` und eine gesetzte
-`PORTAL_PUBLIC_URL` brauchen HTTPS. Zu kurze Secrets werden nie automatisch
-rotiert ([secret-rotation.md](secret-rotation.md)); einseitig gesetzte
+sind `AUTH_SECRET`, `PORTAL_AUTH_SECRET`, `SECRET_BOX_KEY`, die fünf S3-Schlüssel und
+`N8N_HMAC_SECRET` unter 32 Zeichen `FEHLT` (`N8N_HMAC_SECRET` ist nur mit Legacy-Callbacks oder
+`N8N_WEBHOOK_BASE_URL` Pflicht), `NEXTAUTH_URL` und `PORTAL_PUBLIC_URL` brauchen
+HTTPS und verschiedene Hosts. Zu kurze Secrets werden nie automatisch
+rotiert, ein fehlender `SECRET_BOX_KEY` nicht erzeugt
+([secret-rotation.md](secret-rotation.md)); einseitig gesetzte
 Cookie-Domains sind nur eine Warnung.
 
 Mit `TRUST_PROXY_REQUIRED=true` prüfen `./taxtronik deploy` und `update` vor
@@ -366,31 +390,36 @@ trotz Object-Lock löschen
 ([ADR 0005, Addendum](../adr/0005-storage-seaweedfs-objectlock-clamav.md#addendum-2026-12-22-object-lock-gilt-nur-für-die-s3-api)),
 und jeder Container kam ins Internet. Jetzt stehen Datenbank, Redis und
 Object-Store im Netz `taxtronik-daten`, n8n, ClamAV, Signal, eric-bridge und der
-Reverse-Proxy in eigenen Netzen. `taxtronik-daten`, `taxtronik-n8n` und
-`taxtronik-dienste` haben keinen Weg nach außen
+Reverse-Proxy in eigenen Netzen. `taxtronik-daten`, `taxtronik-intern-n8n` und
+`taxtronik-intern-dienste` haben keinen Weg nach außen
 ([Übersicht](../architecture.md#container-netze),
 [ADR 0019](../adr/0019-redis-zugaenge-ausgangsnetze-prozessgrenzen.md)).
 
 `./taxtronik update` und `deploy` stellen eine bestehende Installation ohne
 Handgriff um. Volumes und Daten bleiben. Postgres, SeaweedFS und ClamAV werden zu
 Beginn einmalig neu erstellt, die Datenbank startet dabei kurz neu. Die noch
-laufenden Container von App, Worker und n8n kommen sofort in die neuen Netze und
-arbeiten bis zu ihrem eigenen Neustart weiter. Das leere Netz `taxtronik`
-entfernt der Lauf am Ende.
+laufenden Container von Kanzlei, Worker und n8n kommen sofort in die neuen Netze und
+arbeiten bis zu ihrem eigenen Neustart weiter. Die leeren Netze früherer Stände
+(`taxtronik`, `taxtronik-n8n`, `taxtronik-dienste`) entfernt der Lauf am Ende.
 
 Vorher prüfen, ob einer dieser Punkte zutrifft:
 
 - **Eigener Reverse-Proxy als Container im Netz `taxtronik`:** Er erreicht App und
-  n8n dort nach dem Update nicht mehr. An das Netz `taxtronik-proxy` hängen, in dem
-  nur App und n8n stehen (`docker network connect taxtronik-proxy <container>`,
-  dauerhaft in dessen Compose-Datei), und aus `taxtronik` entfernen. Das Netz
-  entsteht beim Update; bis zum Umhängen ist die Oberfläche von außen nicht
-  erreichbar. Ein Proxy auf dem Host (`127.0.0.1:3000`, `127.0.0.1:5678`) ist nicht
-  betroffen.
+  n8n dort nach dem Update nicht mehr. An die Netze `taxtronik-proxy` (Kanzlei und
+  n8n) und `taxtronik-portal-proxy` (Mandantenportal) hängen
+  (`docker network connect taxtronik-proxy <container>`, ebenso für das zweite;
+  dauerhaft in dessen Compose-Datei), und aus `taxtronik` entfernen. Die Netze
+  entstehen beim Update; bis zum Umhängen ist die Oberfläche von außen nicht
+  erreichbar. Ein Proxy auf dem Host (`127.0.0.1:3000`, `127.0.0.1:3001`,
+  `127.0.0.1:5678`) braucht keine Änderung an Netzen.
+- **Portaladresse:** Das Mandantenportal läuft als eigener Dienst und braucht eine
+  eigene Domain, siehe
+  [Umstieg von einem Webdienst](subdomain-trennung.md#umstieg-von-einem-webdienst).
 - **ELSTER mit eric-bridge:** `deploy` und `update` erstellen den Container nicht
   neu. Nach dem Update einmal
   `./taxtronik compose --profile elster up -d eric-bridge` ausführen; bis dahin
-  erreicht ihn die App nicht.
+  erreicht ihn die App nicht. Ein leeres Netz `taxtronik-dienste` räumt der nächste
+  Lauf weg.
 - **n8n-Workflows mit Zielen im eigenen Netz** (DMS, NAS, ein anderer Mailserver
   als `SMTP_HOST`): n8n erreicht private Adressen nur noch nach Freigabe, siehe
   [Ziele im eigenen Netz](#ziele-im-eigenen-netz-n8n-ssrf-schutz).
@@ -405,8 +434,8 @@ Vorher prüfen, ob einer dieser Punkte zutrifft:
 - **Firewall-Regeln nach Docker-Subnetz oder Bridge:** Es kommen neue Netze hinzu,
   siehe [Ausgehender Verkehr](#ausgehender-verkehr).
 
-Stehen danach noch fremde Container im Netz `taxtronik-daten` oder im alten Netz
-`taxtronik`, nennt sie die Ausgabe von `deploy` und `update`, später auch
+Stehen danach noch fremde Container im Netz `taxtronik-daten` oder in einem Netz
+eines früheren Stands, nennt sie die Ausgabe von `deploy` und `update`, später auch
 `./taxtronik doctor` unter `DATENNETZ`.
 
 Zurück auf `v0.2.1` geht es wie in
@@ -417,23 +446,29 @@ beschrieben. Der ältere Stand arbeitet auf dem Host mit pnpm.
 
 Einen Weg ins Internet haben nur diese Container, jeder in einem eigenen Netz:
 
-| Container        | Netz (Bridge)                                | Ziele                                                                                                                                                                                              |
-| ---------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `app`            | `taxtronik-proxy` (`kk-proxy`)               | Zeitstempelstelle, Microsoft-Anmeldung der Postfächer, `SMTP_HOST` (Testmail, Workflow-Mail), Nachrichten-Feeds beim Abruf von Hand, tcms und fibu im Modus `external`                             |
-| `worker`         | `taxtronik-worker-ausgang` (`kk-aus-worker`) | `SMTP_HOST`, IMAP und Microsoft-Anmeldung der Postfächer, Zeitstempelstelle, `mds.fidoalliance.org`, `webgate.ec.europa.eu`, Nachrichten-Feeds, Update-Manifest, tcms und fibu im Modus `external` |
-| `clamav`         | `taxtronik-clamav-ausgang` (`kk-aus-clamav`) | `database.clamav.net` (443)                                                                                                                                                                        |
-| `eric-bridge`    | `taxtronik-eric-ausgang` (`kk-aus-eric`)     | Annahmeserver der Finanzverwaltung (443)                                                                                                                                                           |
-| `n8n`, `traefik` | `taxtronik-proxy` (`kk-proxy`)               | Ziele der Workflows; Let's Encrypt                                                                                                                                                                 |
-| `fibu-worker`    | `taxtronik-fibu-egress`                      | Bank-, Shop- und KI-Schnittstellen, siehe [fibu-betrieb.md](fibu-betrieb.md)                                                                                                                       |
+| Container     | Netz (Bridge)                                | Ziele                                                                                                                                                                                              |
+| ------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app`         | `taxtronik-proxy`                            | Zeitstempelstelle, Microsoft-Anmeldung der Postfächer, `SMTP_HOST` (Testmail, Workflow-Mail), Nachrichten-Feeds beim Abruf von Hand, tcms und fibu im Modus `external`                             |
+| `portal`      | `taxtronik-portal-proxy` (`kk-portal`)       | keine eigenen Ziele; das Netz ist für den Reverse-Proxy offen; tcms und fibu im Modus `external`                                                                                                   |
+| `worker`      | `taxtronik-worker-ausgang` (`kk-aus-worker`) | `SMTP_HOST`, IMAP und Microsoft-Anmeldung der Postfächer, Zeitstempelstelle, `mds.fidoalliance.org`, `webgate.ec.europa.eu`, Nachrichten-Feeds, Update-Manifest, tcms und fibu im Modus `external` |
+| `clamav`      | `taxtronik-clamav-ausgang` (`kk-aus-clamav`) | `database.clamav.net` (443)                                                                                                                                                                        |
+| `eric-bridge` | `taxtronik-eric-ausgang` (`kk-aus-eric`)     | Annahmeserver der Finanzverwaltung (443)                                                                                                                                                           |
+| `n8n`         | `taxtronik-proxy`                            | Ziele der Workflows                                                                                                                                                                                |
+| `traefik`     | `taxtronik-proxy`, `taxtronik-portal-proxy`  | Let's Encrypt                                                                                                                                                                                      |
+| `fibu-worker` | `taxtronik-fibu-egress`                      | Bank-, Shop- und KI-Schnittstellen, siehe [fibu-betrieb.md](fibu-betrieb.md)                                                                                                                       |
 
 Die übrigen Dienste (Postgres, Redis, SeaweedFS, Signal, n8n-Runner, tcms, fibu-API,
-Datenbanken und die Einmal-Container) kommen nicht hinaus. Die Zuordnung prüft
+Datenbanken und die Einmal-Container) kommen nicht hinaus. Ausnahme ist ein Restore in eine
+Datenbank außerhalb des Stacks: Sein Einmal-Container steht dafür in
+`taxtronik-werkzeug-ausgang`. Die Zuordnung prüft
 `scripts/tests/netztrennung-compose.test.mjs`, `./taxtronik doctor` meldet ein
 geöffnetes Netz unter `NETZ_INTERN`.
 
 Welche Adressen ein Container innerhalb seines Netzes aufruft, beschränkt der Stack
 nicht. Wer das braucht, setzt Regeln in der Kette `DOCKER-USER` der Host-Firewall.
-Die Bridge-Namen sind dafür fest. Beispiel: ClamAV nur HTTPS, keine Ziele im
+Die Bridge-Namen sind dafür fest; nur `taxtronik-proxy` hat einen von Docker
+vergebenen: `br-$(docker network inspect -f '{{slice .Id 0 12}}' taxtronik-proxy)`.
+Er bleibt, solange das Netz besteht. Beispiel: ClamAV nur HTTPS, keine Ziele im
 eigenen Netz:
 
 ```bash
@@ -447,12 +482,23 @@ iptables -I DOCKER-USER -i kk-aus-clamav -m conntrack --ctstate ESTABLISHED,RELA
 `-I` setzt jede Regel nach vorn, die Reihenfolge ist also umgekehrt. Sie überdauern
 einen Neustart nur, wenn die Host-Firewall sie selbst wieder setzt.
 
-### Datenbankrollen von app und worker (S-01)
+Das Mandantenportal hat keine eigenen Ziele im Internet. Für `kk-portal` genügen
+`DROP` und die Regel für bestehende Verbindungen, solange tcms und fibu nicht im
+Modus `external` laufen.
 
-Ab Migration `20261006160000_owner_role_least_privilege` verbinden app und
-worker ihren Owner-Client nicht mehr als Superuser `taxtronik`, sondern als
-`taxtronik_owner`: BYPASSRLS wie bisher, aber nur Daten lesen und schreiben
-(keine DDL, kein TRUNCATE, kein `COPY … PROGRAM`, keine Rollenverwaltung,
+### Datenbankrollen der Dienste (S-01)
+
+| Dienst   | Rollen                                                                  |
+| -------- | ----------------------------------------------------------------------- |
+| `app`    | `taxtronik_app` (RLS)                                                   |
+| `portal` | `taxtronik_portal` (RLS, nur Tabellen und Spalten des Portals)          |
+| `worker` | `taxtronik_app` (RLS), `taxtronik_owner` (BYPASSRLS), `taxtronik_drill` |
+
+Kanzlei und Portal haben keine Verbindung mit BYPASSRLS
+([ADR 0027](../adr/0027-portal-eigener-prozess.md)). Der Owner-Client des Workers
+verbindet seit Migration `20261006160000_owner_role_least_privilege` nicht mehr als
+Superuser `taxtronik`, sondern als `taxtronik_owner`: BYPASSRLS wie bisher, aber nur
+Daten lesen und schreiben (keine DDL, kein TRUNCATE, kein `COPY … PROGRAM`, keine Rollenverwaltung,
 Audit-Tabellen append-only). Der monatliche Restore-Drill des Workers nutzt
 `taxtronik_drill` (CREATEDB + BYPASSRLS, keine Rechte in der Produktiv-DB).
 `taxtronik` bleibt dem `migrate`-Container und den Einmal-Containern der CLI
@@ -460,25 +506,26 @@ vorbehalten (Backup vor Migrationen, Restore, `psql`).
 
 Das erste `./taxtronik update` auf diesen Stand stellt ohne Handarbeit um:
 
-1. Der aktualisierte Operator ergänzt die Secrets `TAXTRONIK_OWNER_PASSWORD`
-   und `TAXTRONIK_DRILL_PASSWORD` in `.env` (wie `doctor --fix`).
-2. Der Postgres-Container wird einmalig neu erstellt, weil er beide Werte für
+1. Der aktualisierte Operator ergänzt die Secrets `TAXTRONIK_OWNER_PASSWORD`,
+   `TAXTRONIK_DRILL_PASSWORD` und `TAXTRONIK_PORTAL_PASSWORD` in `.env` (wie
+   `doctor --fix`).
+2. Der Postgres-Container wird einmalig neu erstellt, weil er die Werte für
    sein Init-Skript erhält (kurzer DB-Neustart, die Daten bleiben im Volume).
-3. Die Rollensynchronisation legt beide Rollen mit Passwort an bzw. zieht ihre
+3. Die Rollensynchronisation legt die Rollen mit Passwort an bzw. zieht ihre
    Attribute nach.
-4. Die Migration vergibt Grants und Default-Privilegien und legt die
+4. Die Migrationen vergeben Grants und Default-Privilegien und legen die
    SECURITY-DEFINER-Funktion `app.purge_tax_deadline_request_links` für den
    DSGVO-Purge an.
-5. app und worker starten mit der neuen `DATABASE_URL` (worker zusätzlich mit
-   `DATABASE_DRILL_URL`).
+5. Der Worker startet mit der neuen `DATABASE_URL` und mit `DATABASE_DRILL_URL`,
+   Kanzlei und Portal nur mit ihrer `DATABASE_APP_URL`.
 
 Wiederholte Läufe sind idempotent. `./taxtronik doctor` prüft danach
-`DB_ROLE_SECRETS` (Passwörter getrennt), `DB_ROLE_APP`, `DB_ROLE_WORKER` und
-`DB_ROLE_DRILL` (Rollen der Compose-Definition) sowie bei laufendem Stack
-`DB_ROLE_LIVE_owner`/`DB_ROLE_LIVE_drill` (Attribute und Grants in Postgres)
-und `DB_ROLE_RUN_app`/`DB_ROLE_RUN_worker` (Rolle der laufenden Container).
-Jede Abweichung ist ein Fehler, insbesondere ein Superuser in der Verbindung
-von app oder worker.
+`DB_ROLE_SECRETS` (Passwörter getrennt), `DB_ROLE_APP`, `DB_ROLE_PORTAL`,
+`DB_ROLE_WORKER` und `DB_ROLE_DRILL` (Rollen der Compose-Definition) sowie bei
+laufendem Stack `DB_ROLE_LIVE_owner`, `_drill` und `_portal` (Attribute und Grants in
+Postgres) und `DB_ROLE_RUN_app`, `_portal` und `_worker` (Rolle der laufenden
+Container). Jede Abweichung ist ein Fehler, insbesondere ein Superuser in der
+Verbindung eines Dienstes oder BYPASSRLS in der eines Webdienstes.
 
 **„permission denied“ nach dem Update:** Ein Owner-Pfad braucht ein Recht, das
 die Migration nicht vergibt — ein Release-Fehler, kein Konfigurationsfehler.
@@ -490,60 +537,271 @@ docker exec -it taxtronik-postgres psql -U taxtronik -d taxtronik \
 ```
 
 Fehlermeldung und Grant melden; das Recht gehört in eine Migration. Die
-Superuser-URL für app oder worker ist keine zulässige Sofortmaßnahme.
+Superuser-URL für app, portal oder worker ist keine zulässige Sofortmaßnahme.
 
 **Rollback:** Die Migration ist additiv (Rollen, Grants, eine neue Funktion);
 der vorherige Release läuft technisch auf dem neuen Schema. Weil das Update
 eine Migration angewendet hat, verlangt `./taxtronik rollback` wie nach jeder
 Migration das Vor-Migrations-Backup (Disaster-Recovery-Runbook, Abschnitt
-9.2). Danach verbinden app und worker wieder als `taxtronik`. Die Rollen
-`taxtronik_owner`/`taxtronik_drill` und die beiden `.env`-Werte dürfen
-bleiben; ein späteres Update nutzt sie wieder.
+9.2). Ein Release vor dieser Migration verbindet app und worker wieder als
+`taxtronik`; eines mit nur einem Webdienst bedient das Portal mit der Rolle der
+Kanzlei. Die Rollen `taxtronik_owner`, `taxtronik_drill` und `taxtronik_portal`
+und ihre `.env`-Werte dürfen bleiben; ein späteres Update nutzt sie wieder.
 
 ### Zugriff je Person prüfen
 
-`pnpm verify:client-access` vergleicht für jedes aktive Konto, jeden aktiven
-Ansprechpartner und den Systemprozess, was die Datenbank an jeder Tabelle mit
-Mandantenbezug zeigt, mit der Regel der Anwendung (`ACCESS-CLIENT-MODE-001`).
-Gedacht ist der Befehl für Updates, die Zugriffsregeln (RLS-Policies) ändern:
-einmal an einer Kopie vor dem Update und einmal danach. Er liest nur, in
-Transaktionen mit `READ ONLY`, und gibt nur Zahlen und Kennungen aus, keine
-Namen und Inhalte.
+`./taxtronik werkzeug client-access` prüft, ob die Datenbank jeder Person genau das zeigt, was sie
+sehen soll: jedem aktiven Konto der Kanzlei, jedem aktiven Ansprechpartner und den
+Hintergrundprozessen, an jeder Tabelle mit Mandantenbezug. Gedacht ist der Befehl für
+Updates, die Zugriffsregeln (RLS-Policies) ändern. Er liest nur, in Transaktionen mit
+`READ ONLY`, und gibt nur Zahlen und Kennungen aus, keine Namen und Inhalte.
 
-Der Befehl braucht Node und den Checkout des neuen Stands sowie in `.env` oder der
-Umgebung `DATABASE_URL` (Rolle `taxtronik_owner`) und `DATABASE_APP_URL` (Rolle
-`taxtronik_app`).
-
-1. Vor dem Update bei gestoppten app und worker eine Kopie auf demselben Server
-   anlegen. Sie enthält alle Mandantendaten und braucht noch einmal den Platz der
-   Datenbank:
+1. Vor dem Update eine Kopie auf demselben Server anlegen. Sie enthält alle Mandantendaten
+   und braucht noch einmal den Platz der Datenbank:
 
    ```bash
+   ./taxtronik compose stop app portal worker n8n
    docker exec -it taxtronik-postgres psql -U taxtronik -d postgres \
      -c 'CREATE DATABASE taxtronik_vorher TEMPLATE taxtronik;'
    ```
 
-2. Update ausführen.
-3. `pnpm verify:client-access --alt taxtronik_vorher --json zugriff.json`
-4. Kopie löschen: `DROP DATABASE taxtronik_vorher;`
+   Beim [Umstieg von einem Webdienst](subdomain-trennung.md#umstieg-von-einem-webdienst)
+   gibt es `portal` vor dem Update noch nicht.
 
-Zwischen Update und Vergleich gelöschte Zeilen zählen nicht als Verlust. Ohne
-`--alt` prüft der Befehl nur, ob jemand zu viel sieht.
+2. Update ausführen. Bis das Ergebnis feststeht, `app`, `portal` und `worker` noch einmal
+   anhalten.
+3. `./taxtronik werkzeug client-access --alt taxtronik_vorher --json zugriff.json`
+4. Ergebnis am Ende der Ausgabe lesen, siehe unten.
+5. Kopie löschen: `DROP DATABASE taxtronik_vorher;`
 
-Die Ausgabe nennt je Person die Zahl der sichtbaren Zeilen vorher, nachher und im
-Soll, getrennt auch für Fristen und Aufgaben. Endet der Befehl mit 1, stehen darüber
-die Befunde:
+Ohne Kopie prüft derselbe Befehl ohne `--alt` ebenso, ob jemand zu viel oder zu wenig sieht.
+Mit ihr nennt er zusätzlich, was sich geändert hat; inzwischen gelöschte Zeilen zählen dabei
+nicht. Die geprüfte Datenbank braucht die Mandantengrenze (Migration `20261229100600`), sonst
+endet er mit 2; die Kopie hinter `--alt` darf älter sein.
 
-- `zu weit`: Die Person sieht Zeilen, deren Mandanten sie nicht sehen darf.
-- `zu eng`: Zeilen eines zugänglichen Mandanten sind nach dem Update verschwunden.
+| Letzte Zeilen             | Ende mit | Was zu tun ist                                                                                                                             |
+| ------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ERGEBNIS: BESTANDEN`     | 0        | Nichts. Die angehaltenen Dienste mit `./taxtronik deploy` starten.                                                                         |
+| `ERGEBNIS: ABWEICHUNGEN`  | 1        | Die Dienste angehalten lassen, den Fehler mit `zugriff.json` melden. Die Ausgabe nennt die Schritte.                                       |
+| `ERGEBNIS: NICHT GEPRÜFT` | 2        | Ursache aus der Meldung beheben (Verbindung, Rolle, fehlende Kopie, fehlende Migration) und wiederholen. Über den Zugriff sagt das nichts. |
 
-„Zugewiesen, Mandant aber nicht zugänglich“ ist kein Fehler der Datenbank: Diese
-Personen vertreten einen Mandanten, sind ihm fachlich zugeordnet oder haben dort noch
-Aufgaben, bekommen dadurch aber keinen Zugriff. Je Zeile entscheiden, ob die
-Zuständigkeit oder die Zuweisung geändert werden muss. Die Liste erscheint auch ohne
-`--alt` und lässt sich so vor dem Update abarbeiten. Mit `--json` stehen
-zusätzlich je Person und Tabelle Zahl und Prüfsumme der Kennungen in der Datei,
-dazu die Zahl der Zeilen ohne Mandant, für die eigene Regeln gelten.
+Bei Abweichungen steht darüber je Fehler die Tabelle, die Zahl der Personen und Zeilen und
+ein Beispiel:
+
+- `zu weit`: Jemand sieht Zeilen, die eine Regel verbirgt; die Regel steht dabei. Davor
+  schützt dann nur noch die Anwendung. Die Policies nicht zurücknehmen, das zeigt noch mehr.
+- `zu eng`: Jemandem fehlen Zeilen, die er sehen soll, womöglich Fristen. Muss die Kanzlei
+  weiterarbeiten, bevor der Fehler behoben ist, helfen die Dateien in
+  [Disaster Recovery, Abschnitt 9.3](disaster-recovery.md#93-nur-die-policies-zurück).
+
+**Gewollt anders als vorher** nennt, was die neuen Regeln verbergen, je Regel mit Quelle:
+fremde Mandanten im Portal, Rechnungsentwürfe, nicht freigegebene Dokumente und
+Erklärungen, Vollmachten (das Portal öffnet sie nur über den Signaturlink) und so weiter. Hier
+ist nichts zu tun. Die Regeln stehen in `packages/db/scripts/client-access-rules.ts`.
+
+**Hinweis für die Kanzlei** ist kein Fehler: Diese Personen vertreten einen Mandanten, sind
+ihm fachlich zugeordnet oder haben dort noch Termine und Aufgaben, bekommen dadurch aber
+keinen Zugriff (`ACCESS-CLIENT-MODE-001`). Je Zeile entscheiden, ob die Zuständigkeit oder die
+Zuweisung geändert werden muss. Die Kennungen stehen unter `zugewiesen` in `zugriff.json`.
+Wer zu einer Kennung gehört, zeigt:
+
+```bash
+docker exec -it taxtronik-postgres psql -U taxtronik -d taxtronik \
+  -c "SELECT id, email FROM staff_user WHERE id = '<Kennung>'"
+```
+
+**Dauer:** An einer Testdatenbank mit 2.300 Mandanten, 4.600 Kontakten und 1,25 Millionen
+Zeilen waren es bei acht Verbindungen je Datenbank gut fünf Minuten ohne Kopie, sechs bis acht
+mit Kopie und 24 mit `--vollstaendig` ohne Kopie. Der Fortschritt erscheint laufend. Konten der
+Kanzlei und Hintergrundprozesse sind immer vollständig geprüft. Ansprechpartner fasst der Befehl
+zusammen, wo die Policies für zwei von ihnen nachweislich dasselbe ergeben. Wo das nicht genügt
+und die Zeit nicht reicht, prüft er eine Stichprobe und nennt Tabelle und Größe.
+
+| Option             | Vorgabe                 | Wirkung                                                                    |
+| ------------------ | ----------------------- | -------------------------------------------------------------------------- |
+| `--vollstaendig`   | aus                     | alle Ansprechpartner an jeder Tabelle, ohne Zeitgrenze                     |
+| `--minuten <n>`    | 3                       | Zeit für Ansprechpartner über die Stichprobe hinaus                        |
+| `--stichprobe <n>` | 100                     | so viele Ansprechpartner je Kanzlei und Tabelle mindestens                 |
+| `--parallel <n>`   | halbe Kernzahl, 2 bis 8 | Verbindungen je Datenbank; laufen die Dienste, einen kleineren Wert wählen |
+
+### Bestand vor dem Update prüfen
+
+Die Suchen unter [Abgebrochene Migration](#abgebrochene-migration) lesen nur und laufen auch vor
+dem Update. Finden sie etwas, lässt es sich ohne Zeitdruck bereinigen. Die Abfragen zu JSON-Angaben
+und zur Rolle `taxtronik_portal` stehen als Nummer 5 und 6 im
+[Bericht zu Etappe 3](../reviews/2026-12-29-umbau-etappe-3.md#abfragen-vor-dem-update).
+
+Welche Tabelle Zeilen ohne passenden Mandanten enthält, sagt im Abbruch die Meldung. Vorher nennt es
+diese Abfrage; keine Zeile heißt keine Tabelle:
+
+```sql
+SELECT * FROM (
+  SELECT s.table_name AS tabelle,
+         (xpath('//n/text()', query_to_xml(format(
+           'SELECT count(*) AS n FROM public.%I k WHERE client_id IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM public.client m
+                                WHERE m.tenant_id = k.tenant_id AND m.id = k.client_id)',
+           s.table_name), false, true, '')))[1]::text::bigint AS zeilen
+    FROM information_schema.columns s
+    JOIN information_schema.tables t USING (table_schema, table_name)
+   WHERE s.table_schema = 'public' AND t.table_type = 'BASE TABLE'
+     AND s.column_name IN ('tenant_id', 'client_id')
+   GROUP BY s.table_name HAVING count(*) = 2) je_tabelle
+ WHERE zeilen > 0;
+```
+
+**Anonymisierter Mandant, der noch zugelassen ist**
+(`20261231420000_anonymisiert_ist_nicht_zugelassen`). Das Update entzieht ihm die Zulassung, ohne
+es zu melden. Danach nimmt die Datenbank für ihn keine Dokumente, Rechnungen und Anforderungen mehr
+an. Wer betroffen ist, zeigt nur eine Abfrage vorher:
+
+```sql
+SELECT id, datev_no, anonymized_at FROM public.client
+ WHERE anonymized_at IS NOT NULL AND allow_active;
+```
+
+### Abgebrochene Migration
+
+PostgreSQL rollt eine gescheiterte Migration vollständig zurück; die Daten sind danach wie
+vorher. Kanzlei, Portal, Worker und n8n bleiben gestoppt, das Backup liegt bereit.
+
+1. Die Ausgabe nennt Migration, Spalte, Anzahl und Abhilfe. Steht dort nur `current
+transaction is aborted`, nennt `./taxtronik logs postgres` die Ursache.
+2. Betroffene Zeilen klären und bereinigen:
+   `./taxtronik compose exec postgres psql -U taxtronik -d taxtronik`
+3. `./taxtronik update` wiederholen. Es setzt an der abgebrochenen Migration fort.
+
+Dasselbe gilt, wenn das Update unterbrochen wurde (Strg+C, getrennte Verbindung, Neustart des
+Servers): Punkt 3 genügt. Ob PostgreSQL die letzte Migration noch übernommen hat, liest der Lauf
+am Schema ab. Meldet er `Stand unklar`, hat jemand das Schema seit dem Abbruch von Hand geändert,
+oder die Migration besteht aus mehreren Transaktionen. Dann das Backup von vor dem Update
+einspielen
+([Rollback über Migrationen hinweg](disaster-recovery.md#92-rollback-über-migrationen-hinweg-letzte-option)).
+
+**Versendete Rechnung ohne Dateiversion** (`20261228130100_rechnung_festschreibung`). Die Suche
+nennt je Rechnung die Spalte des Verweises:
+
+```sql
+SELECT i.id, i.number, v.spalte
+  FROM public.invoice i
+ CROSS JOIN LATERAL (VALUES ('document_id', i.document_id),
+                            ('xrechnung_document_id', -- fehlt in v0.2.1
+                             (to_jsonb(i) ->> 'xrechnung_document_id')::uuid)) AS v(spalte, id)
+ WHERE i.status <> 'DRAFT' AND i.format <> 'PDF' AND v.id IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM public.document_version f WHERE f.document_id = v.id);
+```
+
+Fehlt die Datei auch in den Sicherungen, den Verweis dieser Spalte leeren:
+
+```sql
+UPDATE public.invoice SET <Spalte> = NULL WHERE id = '<Rechnung>';
+```
+
+**Offene GwG-Prüfung mit Freigabevermerk** (`20261228130200_gwg_pruefung_festschreibung`):
+
+```sql
+SELECT id, client_id, status, verified_at, verified_by FROM public.gwg_check
+ WHERE status IN ('DRAFT', 'IN_REVIEW') AND verified_at IS NOT NULL AND destroyed_at IS NULL;
+```
+
+Nach fachlicher Klärung den Vermerk entfernen und die Prüfung nach dem Update in der Anwendung
+freigeben:
+
+```sql
+UPDATE public.gwg_check SET verified_at = NULL, verified_by = NULL WHERE id = '<Prüfung>';
+```
+
+**Zeile ohne passenden Mandanten** (`20261228140100_mandantenpaar_fremdschluessel`). Je genannter
+Tabelle zu finden mit:
+
+```sql
+SELECT * FROM public.<Tabelle> k
+ WHERE client_id IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM public.client m
+                    WHERE m.tenant_id = k.tenant_id AND m.id = k.client_id);
+```
+
+Eine solche Zeile ist eine Störung der Mandantentrennung: Ursache klären und den richtigen
+Mandanten aus dem Vorgang bestimmen. Den Mandanten eines Hinweises und eines im Tax-CMS oder in
+fibu verknüpften Dokuments halten Schutztrigger fest. Sie ruhen nur in der Transaktion, die ihn
+berichtigt:
+
+```sql
+BEGIN;
+SET LOCAL session_replication_role = replica;
+UPDATE public.<Tabelle> SET client_id = '<Mandant>' WHERE id = '<Zeile>';
+COMMIT;
+```
+
+`portal_inbox_read` hat keine `id`; dort nennen `thread_id` und `contact_id` die Zeile. Einen
+Hinweis (`notification`) ohne zuordenbaren Vorgang stattdessen löschen. Nennt die Meldung
+`time_entry.tenant_id`, fehlt die Kanzlei; gesucht wird dann nach `tenant_id NOT IN (SELECT id FROM
+public.tenant)` und ebenso `tenant_id` berichtigt. Anlass, Zeile, alten und neuen Wert festhalten:
+Das Protokoll der Anwendung erfasst den Eingriff nicht. Ob alles stimmt, prüft die Migration beim
+nächsten Lauf.
+
+**Datenbankrolle `taxtronik_portal` mit zu vielen Rechten** (`20261231100000_portalrolle`). Das
+Update legt diese Rolle an; `v0.2.1` und `main` ohne eigenen Dienst `portal` kennen sie nicht. Gibt
+es sie schon und darf sie mehr als vorgesehen, endet das Update mit `PORTALROLLE_ABWEICHEND` und nennt
+in Klammern, was zu viel ist. Klären, wer sie angelegt hat, und sie umbenennen. Mitgliedschaften und
+Objekte behält sie, das Update legt danach eine eigene an:
+
+```sql
+ALTER ROLE taxtronik_portal RENAME TO <anderer_name>;
+```
+
+Ein Programm, das sich mit ihr anmeldet, braucht danach den neuen Namen und ein neues Passwort: Das
+Update hat ihr vor dem Abbruch schon ein eigenes gegeben und Sonderrechte wie `CREATEDB` entzogen. Wer
+sie vor dem Update umbenennt, behält beides.
+
+**JSON-Angaben in unerwarteter Form** (`20261231325000_form_der_portalangaben`). Die Ausgabe nennt
+nur die Migration, das Protokoll von PostgreSQL dazu eine Bedingung, deren Name auf `_form` endet, etwa
+`form_submission_answers_form`. Tabelle, Spalte und Anzahl liefert Abfrage 5 im
+[Bericht zu Etappe 3](../reviews/2026-12-29-umbau-etappe-3.md#abfragen-vor-dem-update).
+
+Eine allgemeine Bereinigung gibt es nicht. Die Angaben stammen aus dem Portal oder gehören zum
+Nachweis, und welche Form richtig wäre, hängt vom Einzelfall ab. Einträge in `audit_log` dürfen nicht
+geändert werden, sonst bricht die Prüfkette. Dem Hersteller mitteilen: bisherige und neue Version,
+Name der Bedingung und Ergebnis der Abfrage, aber nicht den Inhalt der Zeilen. Muss die Kanzlei bis
+dahin arbeiten, geht es nach
+[DR 9.2](disaster-recovery.md#92-rollback-über-migrationen-hinweg-letzte-option), bei `v0.2.1` nach
+[9.4](disaster-recovery.md#94-zurück-auf-v021) auf den bisherigen Stand zurück.
+
+**Zeiteintrag auf der Rechnung eines anderen Mandanten**
+(`20261231410000_zeiteintrag_rechnung_gleicher_mandant`). Die Suche nennt auch Einträge ohne
+Mandanten:
+
+```sql
+SELECT z.id, z.description, z.client_id, r.number, r.status, r.client_id AS rechnungsmandant
+  FROM public.time_entry z
+  JOIN public.invoice r ON r.id = z.invoice_id
+ WHERE (z.tenant_id, z.client_id) IS DISTINCT FROM (r.tenant_id, r.client_id);
+```
+
+Welche Angabe falsch ist, entscheidet die Kanzlei. Gehört die Leistung zum Mandanten der Rechnung,
+diesen am Zeiteintrag eintragen:
+
+```sql
+UPDATE public.time_entry SET client_id = '<Mandant>' WHERE id = '<Zeiteintrag>';
+```
+
+Gehört sie nicht auf die Rechnung, die Zuordnung lösen; der Eintrag ist dann wieder abrechenbar. Ob
+die Rechnung zu korrigieren ist, bleibt gesondert zu klären:
+
+```sql
+UPDATE public.time_entry SET invoice_id = NULL WHERE id = '<Zeiteintrag>';
+```
+
+Auch diesen Eingriff festhalten.
+
+Verweise, deren Ziel schon vor dem Update fehlte, brechen
+`20261231310100_verweisspalten_fremdschluessel` nicht ab. Sie bleiben als Teil des Nachweises
+stehen, `./taxtronik doctor` nennt sie in der Zeile `VERWEISE` mit Spalte und Anzahl. Neue Werte
+prüft die Datenbank.
+
+Ebenso hält `20261231340000_uploads_prueft_der_worker` nicht an, wenn eine alte Zeile einen
+unerwarteten Speicherort hat. `doctor` nennt die Tabelle in der Zeile `SPEICHERORTE`. Solche Zeilen
+lassen sich erst wieder ändern, wenn Bucket und Schlüssel stimmen.
 
 ### Recovery des GwG-Migrationsfehlers `03400` (P3018/42883)
 
@@ -622,14 +880,15 @@ Dateieigentümer des Deployment-Checkouts ausgeführt werden.
 
 ## Datenbankverbindungen
 
-Jeder Prozess von `app` und `worker` hat zwei Verbindungs-Pools: den App-Pool
-(`DATABASE_APP_URL`, Rolle `taxtronik_app`, RLS: Request-Transaktionen bzw.
-mandantenbezogene Worker-Jobs) und den Owner-Pool (`DATABASE_URL`, Rolle
-`taxtronik_owner`: Login/Auth bzw. Outbox-Zustellung, Wartung und
-mandantenübergreifende Listen des Workers). Zeitüberschreitungen beim Start
+Kanzlei und Portal haben je Prozess einen Verbindungs-Pool (`DATABASE_APP_URL`,
+Rollen `taxtronik_app` und `taxtronik_portal`, RLS: Request-Transaktionen samt
+Anmeldung und Sitzungsprüfung). Der Worker hat zwei: den App-Pool
+(`taxtronik_app`, mandantenbezogene Jobs) und den Owner-Pool (`DATABASE_URL`, Rolle
+`taxtronik_owner`: Outbox-Zustellung, Anmeldelinks des Portals, Wartung und
+mandantenübergreifende Listen). Zeitüberschreitungen beim Start
 von Transaktionen in Worker-Jobs deuten auf einen zu knappen Pool hin
 (`WORKER_DB_POOL_MAX` bzw. `WORKER_DB_OWNER_POOL_MAX`, Summe unten beachten).
-Keiner der beiden Pools verbindet als Superuser (S-01); die
+Kein Pool verbindet als Superuser (S-01); die
 `superuser_reserved_connections` bleiben damit auch bei ausgeschöpften Pools
 für `psql` des Operators frei. Eine Transaktion hält ihre Verbindung bis zu
 15 s. Die Obergrenzen setzt Compose je Dienst:
@@ -637,7 +896,7 @@ für `psql` des Operators frei. Eine Transaktion hält ihre Verbindung bis zu
 | `.env`-Variable            | Compose-Default | Pool                       |
 | -------------------------- | --------------- | -------------------------- |
 | `APP_DB_POOL_MAX`          | 20              | app, App-Pool              |
-| `APP_DB_OWNER_POOL_MAX`    | 5               | app, Owner-Pool            |
+| `PORTAL_DB_POOL_MAX`       | 10              | portal, App-Pool           |
 | `WORKER_DB_POOL_MAX`       | 5               | worker, App-Pool           |
 | `WORKER_DB_OWNER_POOL_MAX` | 10              | worker, Owner-Pool         |
 | `POSTGRES_MAX_CONNECTIONS` | 100             | Postgres `max_connections` |
@@ -647,7 +906,8 @@ Ohne Compose (Entwicklung, Skripte) gilt je Pool der Code-Default 10
 `DATABASE_CONNECTION_LIMIT`). `./taxtronik doctor` addiert die vier Pools, den
 n8n-Pool (2) und eine Reserve von 10 (superuser_reserved, Migration,
 Backup-Dump, `psql`) und meldet `FEHLT`, wenn die Summe `max_connections`
-übersteigt, ab 80 % `WARN`. Mit den Defaults sind es 52 von 100. Wer die Pools
+übersteigt, ab 80 % `WARN`. Mit den Defaults sind es 57 von 100.
+`APP_DB_OWNER_POOL_MAX` ist ohne Wirkung; doctor weist darauf hin. Wer die Pools
 erhöht, hebt `POSTGRES_MAX_CONNECTIONS` mit an (je Verbindung einige MB RAM) oder
 setzt PgBouncer davor.
 
@@ -659,9 +919,10 @@ Mehr als etwa 450 Verbindungen lässt das nicht zu. Den Verbrauch zeigt
 
 Zeitgrenzen der App-Rolle (F-06): Der App-Pool setzt je Verbindung
 `statement_timeout` 20 s und `idle_in_transaction_session_timeout` 30 s.
-`lock_timeout` 5 s ist eine Datenbankeinstellung der Rolle `taxtronik_app`
-(Migration `20261007140000_app_role_lock_timeout`, nur für die Datenbank
-`taxtronik`) und gilt damit für jede Verbindung dieser Rolle, auch ohne Pool.
+`lock_timeout` 5 s ist eine Datenbankeinstellung der Rollen `taxtronik_app` und
+`taxtronik_portal` (nur für die Datenbank `taxtronik`) und gilt damit für jede Verbindung
+dieser Rollen, auch ohne Pool. Für das Portal stehen dort auch
+`idle_in_transaction_session_timeout` 4 s und `transaction_timeout` 20 s.
 Wartet ein Request länger als 5 s auf eine Sperre (etwa die Audit-Sperre eines
 Tenants hinter einer langen Transaktion), bricht die Anweisung mit SQLSTATE
 `55P03` (`lock timeout`) ab, statt den App-Pool mit wartenden Requests zu
@@ -689,10 +950,66 @@ Kontrolle:
 ./taxtronik exec postgres psql -U taxtronik -d taxtronik -c "SHOW jit"
 ```
 
+### Das Portal überlastet die Datenbank
+
+Ein übernommener Portalprozess kann PostgreSQL ausbremsen, solange er läuft; Zeitgrenzen seiner
+Rolle kann er selbst aufheben ([ADR 0027](../adr/0027-portal-eigener-prozess.md)). Anzeichen in
+Kanzlei, Worker oder `./taxtronik logs postgres`:
+
+- Vorgänge brechen mit `lock timeout` (`55P03`) ab, `log_lock_waits` nennt Sitzungen von
+  `taxtronik_portal`,
+- `out of shared memory`, `sorry, too many clients already`,
+- PostgreSQL startet neu (`terminated by signal 9`, `the database system is in recovery mode`),
+- die Platte ist voll (`No space left on device`, `could not write init file`).
+
+```bash
+./taxtronik compose stop portal
+```
+
+Der Befehl beendet auch zurückgebliebene Datenbanksitzungen des Portals. Lässt sich eine nach fünf
+Sekunden nicht beenden, erzwingt er es: PostgreSQL trennt dann kurz alle Verbindungen und meldet
+`terminated by signal 9`. Kanzlei und Worker verbinden sich neu und arbeiten ohne Neustart weiter.
+Warnt der Befehl, PostgreSQL nehme keine Verbindung an, dessen Protokoll prüfen.
+
+Vor dem nächsten Start des Portals den Vorfall prüfen und die
+[Zugänge des Portals rotieren](secret-rotation.md#sitzungsschlüssel-des-mandantenportals). Aus bleibt
+das Portal bei `backup-full`, solange die Kanzlei läuft, und bei `setup`, `disable`, `rotate-token`
+und `rotate-key` von Tax-CMS und fibu. Steht auch die Kanzlei, etwa nach einem Rechnerausfall während
+der Sicherung, startet `backup-full` beide. **Es startet wieder mit `deploy`, `update` und
+`rollback`** sowie mit `./taxtronik up -d` und `restart` ohne Dienstnamen, allein mit
+`./taxtronik up -d portal`. `deploy` und `update` setzen dabei Passwort, Verbindungsgrenze und
+Einstellungen aller Dienstrollen zurück.
+
+**Wenn `./taxtronik` nicht läuft**, etwa weil `.env` fehlt, dasselbe von Hand. Ein `docker stop`
+allein genügt nicht: Eine laufende Anweisung überlebt das Ende ihres Clients und hält ihre Sperren.
+
+```bash
+docker stop taxtronik-portal
+docker exec -u postgres taxtronik-postgres pkill -TERM -f '^postgres: taxtronik_portal '
+sleep 5
+docker exec -u postgres taxtronik-postgres pkill -KILL -f '^postgres: taxtronik_portal '
+```
+
+Findet `pkill` keine Sitzung mehr, meldet es nichts und endet mit 1; dann ist nichts weiter zu tun.
+
+**Volle Platte.** Das Anhalten beendet das Wachsen, schafft aber keinen Platz. `df -h` zeigt den Stand
+am Volume der Datenbank, die Zahl der Einträge des Portals:
+
+```bash
+./taxtronik exec postgres psql -U taxtronik -d taxtronik -c \
+  "SELECT date_trunc('hour', occurred_at) AS stunde, count(*) FROM audit_log WHERE actor_type = 'CLIENT_CONTACT' GROUP BY 1 ORDER BY 1 DESC LIMIT 24"
+```
+
+Platz am Server schaffen oder das Volume vergrößern, nie Dateien im Datenverzeichnis löschen.
+PostgreSQL nimmt danach ohne Neustart wieder Verbindungen an. Die Einträge gehören zur Prüfkette und
+bleiben; Sicherungen wachsen um sie. Zurück auf den Stand davor führt nur eine Wiederherstellung der
+letzten Sicherung, und mit ihr geht auch die Arbeit der Kanzlei seither verloren. Das entscheidet die
+Kanzleileitung.
+
 ## Logs und Request-ID
 
-App und Worker schreiben strukturierte JSON-Zeilen (pino) nach stdout;
-`./taxtronik logs app` bzw. `./taxtronik logs worker` zeigen sie.
+Kanzlei, Portal und Worker schreiben strukturierte JSON-Zeilen (pino) nach stdout;
+`./taxtronik logs app`, `logs portal` und `logs worker` zeigen sie.
 
 - **Web:** Jede Antwort trägt den Header `x-request-id`. Jede Logzeile, die
   während dieses Requests entsteht (Server Components, Server Actions, Route
@@ -864,12 +1181,73 @@ braucht mehr Durchsatz (Object-Store, TSA) oder einen zusätzlichen Lauf, kein
 Abschalten des Alarms. Zum Ändern der Schwelle genügt die Konstante; nach dem
 Worker-Update gilt sie ab dem nächsten Lauf.
 
+### Uploads aus dem Portal (upload-abschluss)
+
+Eine Datei aus dem Mandantenportal liegt zunächst im Bucket `eingang`, ihre Zeile steht auf
+„Virenprüfung läuft“. Der Worker-Job `upload-abschluss` prüft sie auf Viren, legt sie mit ihrer
+Aufbewahrungsfrist am Zielort ab und trägt das Ergebnis ein, normalerweise innerhalb weniger
+Sekunden ([ADR 0005](../adr/0005-storage-seaweedfs-objectlock-clamav.md#addendum-2026-12-30-das-portal-liest-und-legt-im-eingang-ab)).
+
+- **Bleibt „Virenprüfung läuft“ stehen:** `./taxtronik ps worker clamav redis-portal` und
+  `./taxtronik logs worker --tail 200`. Ist nur `redis-portal` gestört, startet der Job nach
+  Zeitplan jede Minute. Ist ClamAV gestört, versucht er es sofort noch einmal, dann in wachsenden
+  Abständen bis zu einer Stunde; ein Neustart des Workers beginnt sofort von vorn.
+- **„Prüfung fehlgeschlagen“:** Nach einer Stunde ohne Datei im Eingang gibt der Job auf, etwa
+  weil der Upload mittendrin abbrach. Der Mandant lädt die Datei neu hoch.
+
+### Object Store oder Virenscanner antwortet nicht
+
+Kanzlei und Portal warten beim Hochladen höchstens fünf Sekunden auf eine Antwort des Object Store.
+Der Worker wartet 30 Sekunden.
+
+- **Alle Uploads enden mit einem Fehler (`500`), obwohl SeaweedFS läuft:** Es braucht länger als fünf
+  Sekunden je Antwort; bei drei Sekunden gelingen Uploads noch. `./taxtronik logs seaweedfs --tail 80`
+  lesen und prüfen, ob die Platte mit `seaweed_data` überlastet ist.
+- **Nach einem Ausfall** scheitern Uploads noch bis zu fünf Sekunden weiter, danach gehen sie ohne
+  Zutun wieder.
+- **Bleibt der Object Store stehen,** warten auch Dateien über 2 MB, die ihn nicht brauchen, etwa ein
+  BWA-Import: einmalig rund zehn Sekunden. Danach scheitern Uploads sofort und halten niemanden mehr
+  auf. Antwortet ClamAV noch auf `PING`, prüft aber nichts mehr, warteten solche Importe im Versuch
+  ebenso lange. Kleinere Dateien sind nicht betroffen.
+
+### Umzug interner Dateien (interne-ablage-umzug)
+
+Interne Dokumente, Personaldokumente und DSGVO-Pakete liegen seit der Trennung des Portals im
+Bucket `staff-private`. Vorhandene Dateien zieht der Worker bei jedem Start und danach alle sechs
+Stunden um, je Lauf höchstens zehn Minuten lang. Die alten Dateien in `general` löscht die
+Speicherbereinigung 31 Minuten nach dem Lauf; bis dahin erreicht sie noch der S3-Zugang des Portals.
+
+Fehlt eine Datei in beiden Buckets oder passt sie nicht zu ihrem Eintrag, bleibt der Eintrag stehen.
+Der Job geht an ihr vorbei, versucht sie bei jedem Lauf erneut und endet dann unter
+„System → Jobs“ als fehlgeschlagen. `./taxtronik doctor` zählt in der Zeile `INTERNE_ABLAGE`, was
+noch in `general` steht. Die einzelnen Einträge:
+
+```bash
+./taxtronik exec postgres psql -U taxtronik taxtronik -c \
+  "SELECT 'Dokument' AS art, v.id, v.storage_key FROM document_version v
+     JOIN document d ON d.id = v.document_id
+    WHERE d.classification IN ('STAFF_PRIVATE', 'PERSONNEL') AND v.storage_bucket = 'general'
+   UNION ALL
+   SELECT 'DSGVO-Paket', id, storage_key FROM dsgvo_export
+    WHERE storage_bucket = 'general' AND object_deleted_at IS NULL"
+```
+
+Ein DSGVO-Paket lässt sich am Antrag neu anfordern. Ein Dokument kommt nur aus einer Sicherung des
+Objektspeichers zurück ([Disaster Recovery](disaster-recovery.md#4-restore-procedure-seaweedfs)).
+
+Nach einer Rücksicherung der Datenbank auf einen Stand vor dem Umzug nennen die Einträge wieder
+`general`. Der Worker findet die Dateien in `staff-private` und stellt die Einträge beim nächsten
+Start um. Eine ältere Version kennt `staff-private` nicht; für sie legt `./taxtronik rollback` die
+Dateien vor dem Wechsel nach `general` zurück, merkt die Kopien in `staff-private` zum Löschen vor
+und setzt die Versionierung von `general` aus
+([Rollback](disaster-recovery.md#92-rollback-über-migrationen-hinweg-letzte-option)).
+
 ### Object-Lock gebundener GwG-Belege (gwg-object-lock-extend)
 
-Ein GwG-Beleg, der als Nachweis im Tax-CMS verknüpft ist oder war, gilt
-zugleich als steuerliche Unterlage; die Datenbank hebt sein Aufbewahrungsende
+Ein GwG-Beleg, der als Nachweis im Tax-CMS verknüpft ist oder war oder an fibu
+gebunden war, gilt zugleich als steuerliche Unterlage; die Datenbank hebt sein Aufbewahrungsende
 auf die Steuerfrist bzw. das Ende der GwG-Frist (TCMS-NACHWEIS-001,
-RT3D-K-01). Der GOVERNANCE-Lock seiner Objektversionen im GwG-Bucket endet
+FIBU-NACHWEIS-001, RT3D-K-01). Der GOVERNANCE-Lock seiner Objektversionen im GwG-Bucket endet
 dagegen 5 Jahre und 1 Tag nach dem Upload. Der Worker-Job
 `gwg-object-lock-extend` (stündlich) verlängert ihn je Objektversion bis zum
 Aufbewahrungsende: nur die exakte Version, nur verlängern (nie mit
@@ -921,6 +1299,12 @@ Mailhog ist nur Dev. Produktion benötigt ein echtes SMTP-Relay:
 - optional `SMTP_USER` / `SMTP_PASSWORD`
 
 `./taxtronik doctor` blockt `mailhog` und `localhost:1025`/`127.0.0.1:1025`.
+
+Anmeldelinks des Mandantenportals und Codes für die Unterschrift einer Vollmacht
+erzeugt und verschickt der Worker. Steht er, kommt keiner an; die Anmeldeseite sagt
+das nach spätestens zwei Minuten bei jeder Adresse gleich. Bestehende Sitzungen laufen
+weiter.
+
 Bei Mail-Ausfall:
 
 1. `doctor` ausführen.
@@ -959,7 +1343,11 @@ default-off und liefern `404`. Eine befristete Migration erfordert exakt
 `N8N_LEGACY_CALLBACKS_ENABLED=true` sowie in Produktion ein mindestens
 32 Zeichen langes `N8N_HMAC_SECRET`. Aktivierung, betroffene Workflows und
 Abschaltdatum im Betriebsjournal festhalten; nach der Migration wieder
-`false` setzen und App/Worker neu starten.
+`false` setzen und App/Worker neu starten. Der Rückruf
+`/api/n8n/research-result` ist entfallen und antwortet auch mit dem Flag `404`:
+Recherche-Workflows vor dem Update auf
+`/api/integrations/n8n/v1/research-result` umstellen (Vorlage
+`04-risk-research.json`).
 
 Den Aktivstatus einer Route wählt der Administrator beim Speichern selbst
 (ADR 0013, Nachtrag vom 2. Dezember 2026). TaxTronik erzwingt vorher keinen
@@ -1031,7 +1419,7 @@ Routen mit `taxtronik.ping` alle 15 Minuten (nicht bei n8n Cloud).
   [n8n Deployment-Umgebungsvariablen](https://docs.n8n.io/hosting/configuration/environment-variables/deployment/).
 
 Die Zustellung ist at least once. `eventId` bleibt über Fan-out und Retries
-stabil; `deliveryId` bleibt für ein einzelnes Ziel über Retries stabil. Jeder
+stabil; `deliveryId` bleibt für ein einzelnes Ziel über Retries stabil.
 Ein fachlicher Workflow muss Seiteneffekte dauerhaft und fehlertolerant nach
 `deliveryId` idempotent machen. Ein begrenzter n8n-**Remove Duplicates**-Knoten
 genügt nicht: Er kann volllaufen und vor einem fehlgeschlagenen Seiteneffekt
@@ -1231,12 +1619,14 @@ Worker-Image; `deploy`, `update` und `rollback` starten ihn mit. Einzurichten is
 nichts. Begründung und Grenzen: [ADR 0024](../adr/0024-lesedienst-fuer-fremde-dateien.md).
 Der KI-Lesedienst von fibu, der Belege per Modell ausliest, ist ein anderer Dienst.
 
-- **Abgrenzung:** eigenes internes Netz `taxtronik-lesedienst` nur mit App und Worker,
+- **Abgrenzung:** zwei interne Netze, `taxtronik-lesedienst` für Kanzlei und Worker und
+  `taxtronik-portal-lesedienst` für das Portal, damit das Portal die beiden dort nicht erreicht;
   keine Umgebungswerte aus `.env`, keine Volumes, kein Port auf dem Host,
   schreibgeschütztes Dateisystem. Je Datei läuft ein eigener Prozess mit Zeit- und
   Speichergrenze.
-- **Bedarf:** höchstens 2 GB Arbeitsspeicher und zwei Kerne, und das nur, während
-  Dateien gelesen werden; im Leerlauf rund 30 MB.
+- **Bedarf:** höchstens 2,5 GB Arbeitsspeicher und drei Kerne, und das nur, während
+  Dateien gelesen werden; im Leerlauf rund 30 MB. Er liest drei Dateien zugleich, höchstens zwei
+  je Netz: Auch wenn das Portal seine Plätze füllt, bleibt der Kanzlei einer.
 - **Ausfall:** Es liest niemand ersatzweise. BWA-Import, Textübernahme und
   zusammengeführte Belege enden mit „Der Lesedienst ist gestört oder nicht erreichbar.
   Die Datei wurde nicht gelesen.“ Der Postfachabruf hält an der Nachricht an und holt sie
@@ -1246,9 +1636,9 @@ Der KI-Lesedienst von fibu, der Belege per Modell ausliest, ist ein anderer Dien
   `./taxtronik doctor` (Zeilen `LESEDIENST`); in der App steht die Zeile „Lesedienst“
   unter Administration → Integrationen. Das Protokoll nennt je Datei Auftrag, Größe,
   Dauer und Ausgang, nie Namen oder Inhalte.
-- **Rollback auf einen Stand ohne den Dienst:** Container und Netz bleiben stehen und
+- **Rollback auf einen Stand ohne den Dienst:** Container und Netze bleiben stehen und
   stören nicht. Entfernen: `docker rm -f taxtronik-lesedienst`, danach
-  `docker network rm taxtronik-lesedienst`.
+  `docker network rm taxtronik-lesedienst taxtronik-portal-lesedienst`.
 
 ## ELSTER (eric-bridge)
 
@@ -1432,9 +1822,9 @@ Bei Fehlern:
 ./taxtronik doctor        # TCMS-Zeilen: Formate, Paarprüfung, Netze, Health
 ```
 
-- `doctor` meldet `FEHLT`, wenn app oder worker im Netz
+- `doctor` meldet `FEHLT`, wenn app, portal oder worker im Netz
   `taxtronik-tcms-backend` hängen, ein Netz nicht `internal` ist,
-  `tcms-migrate` nicht mit Exit 0 endete oder Token/Schlüssel von app/worker
+  `tcms-migrate` nicht mit Exit 0 endete oder Token/Schlüssel von app/portal/worker
   nicht in den Listen des Dienstes stehen.
 - `WARN` bei Listen mit mehr als dem aktuellen Eintrag ohne laufende Rotation
   und bei einer unterbrochenen Rotation (`./taxtronik tcms rotate-…` erneut).
@@ -1487,7 +1877,7 @@ werden:
 ## Externe Überwachung & Auto-Restart (Pflicht)
 
 Der interne `health-alert`-Job (Worker, alle 5 min) mailt bei Ausfall von
-Postgres/Redis/Object-Store/ClamAV/Lesedienst/Backup/App/n8n sowie bei einem
+Postgres/Redis/Object-Store/ClamAV/Lesedienst/Backup/Kanzlei/Portal/n8n sowie bei einem
 fehlgeschlagenen [automatischen n8n-Verbindungstest](#automatischer-n8n-verbindungstest)
 an `OPS_ALERT_EMAIL`; an
 dieselbe Adresse geht der tägliche Alarm zum
@@ -1502,7 +1892,7 @@ aber zwei Systemgrenzen, die extern abgedeckt werden MÜSSEN:
 Deshalb zusätzlich einrichten:
 
 - **Auto-Restart bei `unhealthy`** — entweder ein autoheal-Sidecar
-  (digest-gepinnt) mit `autoheal=true`-Label an app/worker/n8n, oder ein
+  (digest-gepinnt) mit `autoheal=true`-Label an app/portal/worker/n8n, oder ein
   Host-systemd-Timer:
 
   ```bash
@@ -1513,7 +1903,8 @@ Deshalb zusätzlich einrichten:
   ```
 
 - **Externer Uptime-Check** auf einer ZWEITEN Maschine / einem externen Dienst
-  (Uptime-Kuma o. ä.) gegen `https://<host>/api/health` — erkennt einen
+  (Uptime-Kuma o. ä.) gegen `/api/health` unter beiden Adressen, Kanzlei und
+  Mandantenportal — erkennt einen
   Komplettausfall (auch wenn Worker + Mailversand tot sind).
 
 Ohne diese beiden Bausteine kann ein Ausfall unbemerkt bleiben.

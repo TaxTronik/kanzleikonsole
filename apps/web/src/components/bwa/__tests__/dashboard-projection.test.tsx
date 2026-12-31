@@ -18,7 +18,13 @@ function renderDashboard(headers: string, amounts: string, now: string) {
     periodType: period.type,
   }));
   return renderToStaticMarkup(
-    <BwaDashboard periods={periods} plans={[]} linkPrefix="/portal/bwa/plan" newPlanHref={null} />,
+    <BwaDashboard
+      periods={periods}
+      plans={[]}
+      planCount={0}
+      linkPrefix="/portal/bwa/plan"
+      newPlanHref={null}
+    />,
   );
 }
 
@@ -77,6 +83,7 @@ describe('aktuelle Periode und Vorjahresvergleich', () => {
           periodType: period.type,
         }))}
         plans={[]}
+        planCount={0}
         linkPrefix="/portal/bwa/plan"
         newPlanHref={null}
       />,

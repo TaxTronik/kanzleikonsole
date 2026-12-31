@@ -10,19 +10,13 @@ AS $function$
     FROM unnest(p_client_ids, p_staff_ids) AS pair(client_id, staff_id)
    -- Ohne Mandant hieße „hat Zugriff“ in der Prüfung unten nur „gehört zur Kanzlei“.
    WHERE pair.client_id IS NOT NULL
-     -- Auch ein Kontakt ohne Portalzugang: Eine offene Vollmacht darf er noch
-     -- unterschreiben, und die Kanzlei erhält den Hinweis (POA-SIGNING-CONFIRMATION-001).
+     -- Personal fragt nur zu Mandanten, die es selbst öffnen darf. Kontakte erhalten ihre
+     -- Empfänger über app.client_event_recipients.
      AND (
-       (SELECT app.current_actor_type() = 'SYSTEM'
-            OR (app.current_actor_type() = 'STAFF'
-                AND app.notification_recipient_has_access(
-                  app.current_tenant_id(), app.current_actor_id(), NULL)))
-       OR pair.client_id = (
-         SELECT contact.client_id
-           FROM public.client_contact contact
-          WHERE app.current_actor_type() = 'CLIENT_CONTACT'
-            AND contact.id = app.current_actor_id()
-            AND contact.tenant_id = app.current_tenant_id())
+       (SELECT app.client_scope() = 'ALL')
+       OR ((SELECT app.current_actor_type() = 'STAFF')
+           AND app.notification_recipient_has_access(
+             app.current_tenant_id(), app.current_actor_id(), pair.client_id))
      )
      AND app.notification_recipient_has_access(
        app.current_tenant_id(), pair.staff_id, pair.client_id)

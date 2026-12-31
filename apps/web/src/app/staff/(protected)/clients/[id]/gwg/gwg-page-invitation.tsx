@@ -23,12 +23,14 @@ const DISABLED_REASONS: Record<GwgInviteBlocker, string> = {
     'Für mindestens eine Person sind mehrere aktuelle Ausweise hinterlegt. Ordnen Sie unten zuerst nicht zugeordnete Ausweise ihrer Person zu und legen Sie je Person einen Ausweis als aktuell fest.',
   TOO_MANY_IDENTITY_FILES:
     'Mindestens ein aktueller Ausweis hat mehr als zwei Dateien. Wählen Sie unten bei diesem Ausweis zuerst „Bearbeiten“ und entfernen Sie die Zuordnung der überzähligen Datei; sie bleibt in der Mandantenakte.',
+  PRIVACY_INCOMPLETE:
+    'Die Datenschutzangaben der Kanzlei sind unvollständig; das Formular bliebe für den Mandanten gesperrt. Eine Einladung ist möglich, sobald sie unter Administration → Datenschutz ergänzt sind.',
 };
 
 export function GwgInvitation({ model, data }: { model: GwgPageModel; data: GwgPageData }) {
   const { client, check, gwgSteps, eingereicht, openInvites, latestInvite } = model;
-  const { contacts, invites, latestInviteId, inviteMail } = data;
-  const blocker = gwgInviteBlocker(isRunningMandate(client), client, check);
+  const { contacts, invites, latestInviteId, inviteMail, privacyComplete } = data;
+  const blocker = gwgInviteBlocker(isRunningMandate(client), client, check, privacyComplete);
   const now = new Date();
   const latestExpired =
     latestInvite &&
