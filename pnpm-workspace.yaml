@@ -184,7 +184,7 @@ overrides:
   # 11.0.6 bis 11.0.9 lassen den gemeinsamen Matcher-Cache ueber einen
   # __proto__-Schluessel in den Optionen vergiften (GHSA-3924-r96c-gp9w, low).
   # 11.0.10 erschien 2026-11-30, also ohne Release-Age-Ausnahme.
-  minimatch@10: '11.0.10'
+  minimatch@10: '11.0.25'
   minimatch@11: '11.0.10'
   # fast-xml-parser <=5.11.2 braucht quadratische Zeit fuer nicht geschlossene
   # Stop-Node-Tags (GHSA-474x-hrwr-fgx4). @taxtronik/tax liest damit die
