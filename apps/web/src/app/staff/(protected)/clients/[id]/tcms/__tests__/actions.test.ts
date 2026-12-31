@@ -13,7 +13,6 @@ const h = vi.hoisted(() => ({
   anker: vi.fn(),
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/tcms/aktion', () => ({
   tcmsKanzleiAktion: vi.fn(async (spec: Record<string, unknown>) => {
     h.spec = spec;

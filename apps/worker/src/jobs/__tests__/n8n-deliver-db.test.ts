@@ -1,22 +1,11 @@
 // Worker gegen PostgreSQL: Eine Route ändert sich zwischen Planung und Versand.
 // Die Zustellung geht nicht mehr hinaus, das Ereignis bleibt aber sichtbar und
 // lässt sich neu zuordnen; nur eine abgeschaltete Integration beendet es bewusst.
-// Läuft nur mit WORKER_DB_TEST=1 bzw. DB_TESTS=1.
+// Läuft nur mit DB_TESTS=1.
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  assertLoopbackDatabases,
-  createTenantFixture,
-  deleteTenantFixtures,
-} from '../../__tests__/app-role-db';
-
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { createTenantFixture, deleteTenantFixtures } from '../../__tests__/app-role-db';
 
 const h = vi.hoisted(() => {
   // Außerhalb der Produktion erwartet der Worker die Test-URL als Ziel.
@@ -44,7 +33,7 @@ import '../n8n-deliver';
 const EVENT = 'client.created';
 const URL = 'https://n8n.example.com/webhook/ziel';
 
-(enabled ? describe : describe.skip)('n8n-deliver nach geänderter Route (PostgreSQL)', () => {
+dbSuite('n8n-deliver nach geänderter Route (PostgreSQL)', () => {
   let tenantId: string;
   let connectionId: string;
 
@@ -71,7 +60,7 @@ const URL = 'https://n8n.example.com/webhook/ziel';
     });
   });
   afterAll(async () => {
-    if (enabled) await deleteTenantFixtures(prismaOwner, [tenantId]);
+    await deleteTenantFixtures(prismaOwner, [tenantId]);
   });
 
   const route = async (name: string) =>

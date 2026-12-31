@@ -18,12 +18,12 @@
 // Fachkatalog: TCMS-NACHWEIS-001
 // =============================================================================
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient, TenantContext } from '@taxtronik/db';
 import { dbAbgewiesen } from '../../../../../../packages/db/src/testing/db-fehler';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -34,17 +34,10 @@ import { withTenantContext } from '@taxtronik/db/tenant-context';
 import { meldungsAnlageVerknuepfenTx } from '../durchfuehrung/verweis';
 import { ungeklaerteAnlageTx, ungeklaerteAnlageZuordnen } from '../portal/meldevorgang';
 
-const enabled = process.env.TCMS_BEREICH_D_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'TCMS_BEREICH_D_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
 const EREIGNIS = 'cmvfereignisrt3caaaaaaaaaaa';
 const EREIGNIS2 = 'cmvfereignisrt3cbbbbbbbbbbb';
 
-(enabled ? describe : describe.skip)('RT3C: Zuordnen und Dokumentsperren', () => {
+dbSuite('RT3C: Zuordnen und Dokumentsperren', () => {
   let owner!: PrismaClient;
   let tenantId = '';
   let mandantA = '';

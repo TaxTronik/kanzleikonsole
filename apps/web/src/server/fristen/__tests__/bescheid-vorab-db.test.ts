@@ -13,9 +13,10 @@
 // (app.legal_final_reason_sufficient) entspricht begruendungTragfaehig. Die
 // Seitenansicht des Kontrollbuchs blättert offene und erledigte Einträge genau
 // wie die vollständige Sicht (Folgepunkt „Mit Erledigten“). Fixtures liegen in
-// einem eigenen Tenant; der Test läuft nur mit FRISTEN_DB_TEST=1.
+// einem eigenen Tenant; der Test läuft nur mit DB_TESTS=1.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { TenantContext } from '@taxtronik/db';
 import { berlinCalendarDate } from '@taxtronik/tax';
 import type { StaffSession } from '@/server/auth/staff';
@@ -52,28 +53,6 @@ vi.mock('@/server/auth/rbac', () => ({
           ],
         },
 }));
-
-// B-02: lokal per FRISTEN_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['FRISTEN_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'FRISTEN_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    let url: URL;
-    try {
-      url = new URL(process.env[name] ?? '');
-    } catch {
-      throw new Error(`FRISTEN_DB_TEST requires a valid ${name}.`);
-    }
-    if (!['postgres:', 'postgresql:'].includes(url.protocol) || url.pathname.length < 2) {
-      throw new Error(`FRISTEN_DB_TEST requires a PostgreSQL ${name}.`);
-    }
-  }
-}
 
 // Einlegungszeitpunkte (UTC) um Mitternacht in UTC und Europe/Berlin sowie über
 // die Umstellungen am 29.03. (MEZ→MESZ) und 25.10.2026 (MESZ→MEZ). `verspaetet`
@@ -123,7 +102,7 @@ const BESTAETIGTE_KONTEXTE = {
 };
 const BEGRUENDUNG = 'Fristablauf und Aktenlage fachlich geprüft.';
 
-(enabled ? describe : describe.skip)('Bescheid-Vorabfragen gegen PostgreSQL', () => {
+dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
   let db: typeof import('@taxtronik/db');
   let tenantId: string;
   let staffId: string;
@@ -513,7 +492,7 @@ const BEGRUENDUNG = 'Fristablauf und Aktenlage fachlich geprüft.';
   // von loadKontrollbuch in derselben Reihenfolge (App-Rolle, REPEATABLE READ).
   it('blättert offene und erledigte Einträge genau wie die vollständige Sicht', async () => {
     const { createVerifiedLegalEntityGwgFixture } =
-      await import('../../../../../../packages/db/src/__tests__/gwg-test-fixture');
+      await import('@taxtronik/db/testing/gwg-fixture');
     const aktiv = (
       await db.prismaOwner.client.create({
         data: { tenantId, kind: 'JURPERS', name: 'Fristen-Seitenmandant GmbH' },

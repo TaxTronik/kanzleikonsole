@@ -21,7 +21,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
-import { createVerifiedLegalEntityGwgFixture } from './gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '../testing/gwg-fixture';
 import type { TxClient } from '../tenant-context';
 import { anwendungAbgewiesen, dbAbgewiesen, erwarteDbFehler } from '../testing/db-fehler';
 import { sitzung, wartetAufSperre } from '../testing/sperren';

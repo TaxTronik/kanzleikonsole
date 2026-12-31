@@ -22,7 +22,6 @@ const tx = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@taxtronik/db/tenant-context', () => ({
   withTenantContext: async (_ctx: unknown, fn: (tx: unknown) => unknown) => fn(tx),
 }));

@@ -13,7 +13,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest, NextResponse } from 'next/server';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({
   staffAuth: async () => null,
   fibuAuditorAuth: async () => null,

@@ -27,6 +27,8 @@ export interface ManagedDoc {
   folderId: string | null;
   deletedAt: string | null;
   shared: boolean;
+  /** Dokument ohne Mandant, das nur Admin und Partner sehen. */
+  vertraulich: boolean;
 }
 
 /** Felder, die der DocumentExplorer (via toManagedDoc) braucht. */
@@ -41,6 +43,7 @@ export const MANAGED_DOC_SELECT = {
   folderId: true,
   deletedAt: true,
   sharedWithClientAt: true,
+  vertraulich: true,
   versions: {
     orderBy: { versionNo: 'desc' as const },
     take: 1,
@@ -59,6 +62,7 @@ export interface ManagedDocRow {
   folderId: string | null;
   deletedAt: Date | null;
   sharedWithClientAt: Date | null;
+  vertraulich: boolean;
   versions: { sizeBytes: bigint; mimeType: string | null }[];
 }
 
@@ -76,6 +80,7 @@ export function toManagedDoc(d: ManagedDocRow): ManagedDoc {
     folderId: d.folderId,
     deletedAt: d.deletedAt ? d.deletedAt.toISOString() : null,
     shared: d.sharedWithClientAt != null,
+    vertraulich: d.vertraulich,
   };
 }
 

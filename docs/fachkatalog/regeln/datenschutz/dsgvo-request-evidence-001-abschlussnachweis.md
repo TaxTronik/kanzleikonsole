@@ -43,6 +43,8 @@ test_refs:
   - apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-db.test.tsx
   - packages/db/src/__tests__/dsgvo-evidence.test.ts
   - apps/worker/src/jobs/__tests__/dsgvo-export.test.ts
+  - packages/db/src/__tests__/festschreibung-spalten.test.ts
+  - apps/web/src/__tests__/regelgleichstand-db.test.ts
 feature_refs:
   - docs/compliance/dsgvo-konzept.md
 related_rules:
@@ -137,8 +139,9 @@ die Mandantenzugehörigkeit eines Ergebnisdokuments.
 
 ## Bekannte Abweichungen und Grenzen
 
-Keine bekannte technische Abweichung innerhalb des eng beschriebenen
-Nachweis- und Unveränderlichkeitsscopes. Nicht umfasst sind die materielle
+Die Kennung (`id`) eines abgeschlossenen Antrags ist in der Datenbank änderbar (Befund
+SP-02). Außerdem erlaubt sie den Schritt von `IN_PROGRESS` zurück zu `RECEIVED`, den die
+Anwendung ablehnt. Nicht umfasst sind die materielle
 Entscheidung über den Antrag, eine qualifikationsgebundene Freigabe, die
 Authentizität eines externen Versandbelegs und ein eigener Korrekturworkflow
 für bereits terminale Fälle.
@@ -160,3 +163,7 @@ Prüfvermerk verliert, wiederholtes Speichern ihn nicht verschiebt und ein
 veralteter Stand abgewiesen wird. `status-speichern.test.tsx` belegt das
 Verhalten des Formulars beim selbsttätigen Neuladen. Diese Tests validieren keinen
 Antwortinhalt und keine Rechtsauffassung.
+
+`festschreibung-spalten.test.ts` versucht im jeweiligen Zustand jede Spalte zu ändern und
+vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Eine neue Spalte ohne
+Schutz macht den Test rot.

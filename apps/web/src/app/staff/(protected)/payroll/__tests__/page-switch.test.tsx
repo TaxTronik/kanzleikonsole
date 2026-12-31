@@ -14,7 +14,6 @@ const h = vi.hoisted(() => ({
   task: null as { status: string; evidence: string | null } | null,
   actions: new Map<string, ReturnType<typeof vi.fn>>(),
 }));
-vi.mock('server-only', () => ({}));
 vi.mock('next/navigation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('next/navigation')>()),
   useRouter: () => ({ refresh: vi.fn() }),

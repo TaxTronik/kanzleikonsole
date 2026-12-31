@@ -8,8 +8,8 @@ import { createHash } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
-  assertLoopbackDatabase,
   createInboxDbFixture,
   portalSessionOf,
   staffSessionOf,
@@ -47,14 +47,6 @@ import { GET as staffBulkDownload } from '@/app/api/staff/documents/download/rou
 import { GET as portalDownload } from '@/app/api/portal/documents/[id]/download/route';
 import { GET as datevExport } from '@/app/api/staff/clients/[id]/datev-belege-export/route';
 
-const enabled = process.env.DOCUMENT_VERSION_MIME_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'DOCUMENT_VERSION_MIME_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabase('DOCUMENT_VERSION_MIME_DB_TEST');
-
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const PDF = 'application/pdf';
@@ -69,7 +61,7 @@ const OLE_BYTES = Buffer.from('\xd0\xcf\x11\xe0alt', 'latin1');
 const UNVERAENDERLICH = 'Der Dateityp einer Dokumentversion ist unveraenderlich.';
 const ORIGIN = 'http://localhost:3000';
 
-(enabled ? describe : describe.skip)('Dateityp und Dateiname je Dokumentversion', () => {
+dbSuite('Dateityp und Dateiname je Dokumentversion', () => {
   let f: InboxDbFixture;
   let invoiceType = '';
   let contractType = '';

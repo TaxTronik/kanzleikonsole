@@ -7,13 +7,9 @@
 // Zuvor nannte der Fehlerhinweis einen Ressourcentyp, den der Trigger ablehnt:
 // Hinweis und Journaleintrag gingen verloren, „Erneut senden“ erschien nie.
 import { randomUUID } from 'node:crypto';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  assertLoopbackDatabase,
-  createInboxDbFixture,
-  staffSessionOf,
-  type InboxDbFixture,
-} from './inbox-db-fixture';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { createInboxDbFixture, staffSessionOf, type InboxDbFixture } from './inbox-db-fixture';
 
 const h = vi.hoisted(() => ({
   rejectWith: null as number | null,
@@ -39,16 +35,7 @@ import { retryableInboxClientMailsTx, sendInboxClientActivityMail } from '../cli
 import { createPortalInboxThreadTx } from '../portal-mutations';
 import { replyInboxThreadTx } from '../staff-mutations';
 
-// B-02: lokal per PORTAL_INBOX_MAIL_DB_TEST=1, im db-CI-Job per DB_TESTS=1.
-const enabled = process.env.PORTAL_INBOX_MAIL_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'PORTAL_INBOX_MAIL_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabase('PORTAL_INBOX_MAIL_DB_TEST');
-
-(enabled ? describe : describe.skip)('Mandantenpost: E-Mail-Hinweis an den Mandanten', () => {
+dbSuite('Mandantenpost: E-Mail-Hinweis an den Mandanten', () => {
   let f: InboxDbFixture;
 
   beforeAll(async () => {

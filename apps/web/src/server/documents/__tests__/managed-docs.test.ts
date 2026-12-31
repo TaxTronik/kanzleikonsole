@@ -22,6 +22,7 @@ vi.mock('@/server/auth/staff-page', () => ({
 vi.mock('@/server/auth/rbac', () => ({
   accessibleClientsWhereFor: async () => ({}),
   canAccessClientTx: async () => true,
+  isStaffAdmin: () => true,
 }));
 vi.mock('@/server/request-creation-options', () => ({ readRequestCreationOptionsTx: vi.fn() }));
 vi.mock('@/server/mail/delivery-status', () => ({ loadMailDeliveryTx: vi.fn() }));
@@ -50,6 +51,7 @@ const ROW: ManagedDocRow = {
   folderId: 'folder-1',
   deletedAt: null,
   sharedWithClientAt: new Date('2026-09-02T10:00:00.000Z'),
+  vertraulich: false,
   versions: [{ sizeBytes: 2048n, mimeType: null }],
 };
 
@@ -76,7 +78,9 @@ describe('ein Dokument-DTO für beide Explorer-Varianten', () => {
       folderId: 'folder-1',
       deletedAt: null,
       shared: true,
+      vertraulich: false,
     });
+    expect(toManagedDoc({ ...ROW, vertraulich: true }).vertraulich).toBe(true);
     expect(MANAGED_DOC_SELECT.mimeType).toBe(true);
   });
 
@@ -117,6 +121,7 @@ const EXPECTED: ManagedDoc[] = [
     folderId: 'folder-1',
     deletedAt: null,
     shared: false,
+    vertraulich: false,
   },
   {
     id: 'doc-3',
@@ -131,6 +136,7 @@ const EXPECTED: ManagedDoc[] = [
     folderId: 'folder-1',
     deletedAt: null,
     shared: true,
+    vertraulich: false,
   },
 ];
 

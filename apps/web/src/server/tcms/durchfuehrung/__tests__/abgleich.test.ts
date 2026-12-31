@@ -16,7 +16,6 @@ const h = vi.hoisted(() => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({ log: h.log }));
 vi.mock('@/server/tcms/seite', () => ({
   tcmsTenantLesen: h.tenantLesen,

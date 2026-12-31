@@ -100,6 +100,7 @@ beforeEach(() => {
         const value = await callback(tx, {
           tenantId: TENANT,
           staffId: ACTOR,
+          ctx: { tenantId: TENANT, actorId: ACTOR, actorType: 'STAFF' },
           session: { user: { name: 'Actor' } },
         });
         return { ok: true, ...(value && typeof value === 'object' ? value : {}) };
@@ -123,6 +124,14 @@ describe('Workflow-Zuweisungen respektieren die Mandanten-Zugriffspolicy', () =>
       where: { id: ITEM },
       data: { assigneeStaffId: TARGET },
     });
+    expect(h.evidenceRecord).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        action: 'workflow.item.assignee',
+        before: { assigneeStaffId: ACTOR },
+        after: { assigneeStaffId: TARGET },
+      }),
+    );
   });
 
   it('RESTRICTED verweigert unzugeordnete Bearbeitende vor der Item-Aenderung', async () => {

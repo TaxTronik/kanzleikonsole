@@ -4,11 +4,11 @@
 // und Engpass zählen nur Vorgänge zugänglicher Mandanten. Der Engpass nennt den
 // Titel eines Schritts, und „Schritt hinzufügen“ nimmt dort freien Text an.
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { WorkflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
 const m = vi.hoisted(() => ({ session: null as unknown }));
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => m.session }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: async () => m.session }));
 vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn() }));
@@ -16,22 +16,17 @@ vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn() }))
 import WorkflowStatsPage from '../page';
 import { workflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const OFFEN = 'Unterlagen prüfen';
 const GEHEIM = 'Vertraulicher Einzelschritt';
 const tag = (n: number) => new Date(Date.UTC(2026, 0, n));
 
-(enabled ? describe : describe.skip)('Workflow-Auswertung gegen PostgreSQL', () => {
+dbSuite('Workflow-Auswertung gegen PostgreSQL', () => {
   let f!: WorkflowDbFixture;
 
   beforeAll(async () => {
     f = await workflowDbFixture();
     const { createVerifiedLegalEntityGwgFixture } =
-      await import('../../../../../../../../../packages/db/src/__tests__/gwg-test-fixture');
+      await import('@taxtronik/db/testing/gwg-fixture');
     const geheim = await f.owner.client.create({
       data: {
         tenantId: f.tenantId,

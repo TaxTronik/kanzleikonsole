@@ -18,7 +18,6 @@ const m = vi.hoisted(() => ({
   ctx: [] as unknown[],
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/actions/audit', () => ({ audit: m.audit }));
 vi.mock('@taxtronik/db/tenant-context', () => ({
   withTenantContext: async (ctx: unknown, fn: (tx: unknown) => unknown) => {

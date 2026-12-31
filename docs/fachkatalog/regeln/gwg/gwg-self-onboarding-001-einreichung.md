@@ -475,6 +475,10 @@ Transaktionsabschluss rollt die fachlichen Datenänderungen zurück. Der interne
 Hinweis läuft unter einem Savepoint; sein Fehler wird protokolliert und verwirft
 die Einreichung nicht.
 
+Ungeprüfter Entwurf (28. Dezember 2026): Der Widerruf einer Einladung, die es nicht
+gibt, meldet einen Fehler, statt ohne Hinweis zu enden. Ist sie schon zurückgezogen, bleibt es dabei
+ohne weitere Meldung.
+
 ## Bekannte Abweichungen und Grenzen
 
 Innerhalb des beschriebenen öffentlichen Einreichungspfads sind keine

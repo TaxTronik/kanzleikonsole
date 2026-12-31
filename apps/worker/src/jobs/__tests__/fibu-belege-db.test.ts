@@ -33,13 +33,7 @@ import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:c
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -79,8 +73,6 @@ import {
   reicheBelegeNach,
   type FibuNachreichenDeps,
 } from '../fibu-belege-nachreichen';
-
-const describeDb = enabled ? describe : describe.skip;
 
 /** Fehler des Objektspeichers, wie das AWS-SDK ihn wirft (404). */
 const s3Fehler = (name: string) =>
@@ -312,7 +304,7 @@ class FakeFibu {
   }
 }
 
-describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
+dbSuite('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
   let tenantId = '';
   let fremderTenant = '';
   let mandantId = '';

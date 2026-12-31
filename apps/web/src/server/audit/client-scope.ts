@@ -132,6 +132,7 @@ const OHNE_MANDANT: ReadonlySet<string> = new Set([
   'quantenlos',
   'request_template',
   'risk_catalog',
+  'risk_prompt_template',
   'rss_feed',
   'sanctions_snapshot',
   'service_provider',

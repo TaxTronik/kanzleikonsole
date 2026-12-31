@@ -2,13 +2,14 @@
 // Real invoice actions, Prisma app-role transactions and audit-chain writes.
 // Rendering/storage, request authorization and outbound notifications are isolated.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import { sitzung, wartetAufSperre } from '@taxtronik/db/testing/sperren';
 import type { TenantContext, TxClient } from '@taxtronik/db';
 import { EvidenceService, LocalTimestampAdapter, type AuditEventInput } from '@taxtronik/evidence';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const h = vi.hoisted(() => ({
   tenantId: '',
@@ -97,28 +98,6 @@ vi.mock('@/server/actions/staff-action', async () => {
 import { markPaidAction, markSentAction } from '@/app/staff/(protected)/invoices/actions';
 import { dbFehler } from '@taxtronik/db/testing/db-fehler';
 
-// B-02: lokal per INVOICE_CONCURRENCY_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env.INVOICE_CONCURRENCY_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'INVOICE_CONCURRENCY_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    let url: URL;
-    try {
-      url = new URL(process.env[name] ?? '');
-    } catch {
-      throw new Error(`INVOICE_CONCURRENCY_DB_TEST requires a valid ${name}.`);
-    }
-    if (!['postgres:', 'postgresql:'].includes(url.protocol) || url.pathname.length < 2) {
-      throw new Error(`INVOICE_CONCURRENCY_DB_TEST requires a PostgreSQL ${name} with a database.`);
-    }
-  }
-}
-
 function deferred<T>() {
   let resolve!: (value: T) => void;
   return {
@@ -138,207 +117,204 @@ function form(invoiceId: string) {
   return data;
 }
 
-(enabled ? describe : describe.skip)(
-  'invoice payment/correction concurrency against PostgreSQL',
-  () => {
-    const owner = new PrismaClient({
-      adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
-    });
-    const app = new PrismaClient({
-      adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_APP_URL)),
-    });
-    const evidence = new EvidenceService(new LocalTimestampAdapter());
-    let clientId: string;
+dbSuite('invoice payment/correction concurrency against PostgreSQL', () => {
+  const owner = new PrismaClient({
+    adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
+  });
+  const app = new PrismaClient({
+    adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_APP_URL)),
+  });
+  const evidence = new EvidenceService(new LocalTimestampAdapter());
+  let clientId: string;
 
-    beforeAll(async () => {
-      const suffix = randomUUID();
-      h.tenantId = (
-        await owner.tenant.create({
-          data: { slug: `invoice-concurrency-${suffix}`, name: 'Synthetic invoice concurrency' },
-        })
-      ).id;
-      h.staffId = (
-        await owner.staffUser.create({
-          data: {
-            tenantId: h.tenantId,
-            email: `${suffix}@example.test`,
-            fullName: 'Synthetic staff',
-            passwordHash: 'x',
-          },
-        })
-      ).id;
-      clientId = (
-        await owner.client.create({
-          data: {
-            tenantId: h.tenantId,
-            kind: 'JURPERS',
-            name: 'Synthetic client',
-            allowActive: false,
-            invoiceEmail: `invoices-${suffix}@example.test`,
-          },
-        })
-      ).id;
-      await createVerifiedLegalEntityGwgFixture(owner, {
-        tenantId: h.tenantId,
-        clientId,
-        verifiedBy: h.staffId,
-        validUntil: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
-      });
-      await owner.client.update({ where: { id: clientId }, data: { allowActive: true } });
-      h.context = { tenantId: h.tenantId, actorId: h.staffId, actorType: 'STAFF' };
-      h.run = async (ctx, run) => {
-        expect(ctx).toEqual(h.context);
-        return app.$transaction(
-          async (tx) => {
-            await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '8s'");
-            await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${h.tenantId},true), set_config('app.current_actor_id',${h.staffId},true), set_config('app.current_actor_type','STAFF',true)`;
-            return run(tx);
-          },
-          { timeout: 12_000 },
-        );
-      };
-    });
-    afterAll(async () => {
-      // Committed append-only audit rows and fixtures remain in the disposable DB.
-      // No evidence/retention trigger is disabled for cleanup.
-      await Promise.all([owner.$disconnect(), app.$disconnect()]);
-    });
-
-    async function makePair() {
-      const data = {
-        tenantId: h.tenantId,
-        clientId,
-        subject: 'Synthetic invoice',
-        issueDate: new Date('2026-06-01'),
-        dueDate: new Date('2026-07-01'),
-        format: 'XRECHNUNG' as const,
-        netAmount: 100,
-        vatAmount: 19,
-        totalAmount: 119,
-        vatRate: 19,
-        createdByStaff: h.staffId,
-      };
-      const original = await owner.invoice.create({
-        data: { ...data, number: `original-${randomUUID()}` },
-      });
-      await owner.invoice.update({ where: { id: original.id }, data: { status: 'SENT' } });
-      const correction = await owner.invoice.create({
+  beforeAll(async () => {
+    const suffix = randomUUID();
+    h.tenantId = (
+      await owner.tenant.create({
+        data: { slug: `invoice-concurrency-${suffix}`, name: 'Synthetic invoice concurrency' },
+      })
+    ).id;
+    h.staffId = (
+      await owner.staffUser.create({
         data: {
-          ...data,
-          number: `correction-${randomUUID()}`,
-          stornoOfId: original.id,
-          netAmount: -100,
-          vatAmount: -19,
-          totalAmount: -119,
+          tenantId: h.tenantId,
+          email: `${suffix}@example.test`,
+          fullName: 'Synthetic staff',
+          passwordHash: 'x',
         },
-      });
-      return { original, correction };
-    }
-
-    it('lets a claimed payment commit before correction without an audit/parent-row deadlock', async () => {
-      const { original, correction } = await makePair();
-      const paymentReady = deferred<number>();
-      const releasePayment = deferred<void>();
-      h.record = async (tx, event) => {
-        if (event.action === 'invoice.paid') {
-          paymentReady.resolve(await sitzung(tx));
-          await releasePayment.promise;
-        }
-        return evidence.record(tx, event);
-      };
-      const payment = markPaidAction(null, form(original.id));
-      // Attach rejection handlers immediately while the controlled interleaving runs.
-      const paymentResult = Promise.allSettled([payment]);
-      const paymentPid = await Promise.race([paymentReady.promise, payment.then(zuFrueh)]);
-      const sending = markSentAction(null, form(correction.id));
-      const sendResult = Promise.allSettled([sending]);
-      try {
-        await wartetAufSperre(owner, paymentPid, sending);
-      } finally {
-        releasePayment.resolve();
-        await Promise.all([paymentResult, sendResult]);
-      }
-      const [paid, sent] = await Promise.all([paymentResult, sendResult]);
-      expect(paid[0]).toMatchObject({ status: 'fulfilled', value: { ok: true } });
-      expect(
-        sent[0],
-        sent[0]?.status === 'rejected' ? String(sent[0].reason) : undefined,
-      ).toMatchObject({ status: 'fulfilled', value: { ok: true } });
-      const stored = await owner.invoice.findUniqueOrThrow({ where: { id: original.id } });
-      expect(stored.status).toBe('CANCELLED');
-      expect(stored.paidAt).not.toBeNull();
-      expect((await owner.invoice.findUniqueOrThrow({ where: { id: correction.id } })).status).toBe(
-        'SENT',
+      })
+    ).id;
+    clientId = (
+      await owner.client.create({
+        data: {
+          tenantId: h.tenantId,
+          kind: 'JURPERS',
+          name: 'Synthetic client',
+          allowActive: false,
+          invoiceEmail: `invoices-${suffix}@example.test`,
+        },
+      })
+    ).id;
+    await createVerifiedLegalEntityGwgFixture(owner, {
+      tenantId: h.tenantId,
+      clientId,
+      verifiedBy: h.staffId,
+      validUntil: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+    });
+    await owner.client.update({ where: { id: clientId }, data: { allowActive: true } });
+    h.context = { tenantId: h.tenantId, actorId: h.staffId, actorType: 'STAFF' };
+    h.run = async (ctx, run) => {
+      expect(ctx).toEqual(h.context);
+      return app.$transaction(
+        async (tx) => {
+          await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '8s'");
+          await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${h.tenantId},true), set_config('app.current_actor_id',${h.staffId},true), set_config('app.current_actor_type','STAFF',true)`;
+          return run(tx);
+        },
+        { timeout: 12_000 },
       );
-      const audit = await owner.auditLog.findMany({
-        where: { tenantId: h.tenantId, resourceId: { in: [original.id, correction.id] } },
-        orderBy: { id: 'asc' },
-      });
-      expect(audit.map((event) => event.action)).toEqual([
-        'invoice.paid',
-        'invoice.send',
-        'invoice.cancel',
-      ]);
-      expect(audit.at(-1)?.after).toMatchObject({ refundDue: true });
-      // F-08: die Rechnungsmail liegt als Versandauftrag im Festschreibungs-Commit.
-      expect(
-        await owner.mailOutbox.findMany({
-          where: { tenantId: h.tenantId, resourceType: 'invoice', resourceId: correction.id },
-          select: { kind: true, purpose: true, status: true, clientId: true },
-        }),
-      ).toEqual([{ kind: 'DIRECT', purpose: 'invoice-sent', status: 'QUEUED', clientId }]);
-      expect(await owner.$transaction((tx) => evidence.verifyChain(tx, h.tenantId))).toMatchObject({
-        ok: true,
-        checked: await owner.auditLog.count({ where: { tenantId: h.tenantId } }),
-      });
-    }, 20_000);
+    };
+  });
+  afterAll(async () => {
+    // Committed append-only audit rows and fixtures remain in the disposable DB.
+    // No evidence/retention trigger is disabled for cleanup.
+    await Promise.all([owner.$disconnect(), app.$disconnect()]);
+  });
 
-    it('lets a correction holding the original win over a subsequent payment claim', async () => {
-      const { original, correction } = await makePair();
-      const sendReady = deferred<number>();
-      const releaseSend = deferred<void>();
-      h.record = async (tx, event) => {
-        const result = await evidence.record(tx, event);
-        if (event.action === 'invoice.send') {
-          sendReady.resolve(await sitzung(tx));
-          await releaseSend.promise;
-        }
-        return result;
-      };
-      const sending = markSentAction(null, form(correction.id));
-      const sendResult = Promise.allSettled([sending]);
-      const sendPid = await Promise.race([sendReady.promise, sending.then(zuFrueh)]);
-      const payment = markPaidAction(null, form(original.id));
-      const paymentResult = Promise.allSettled([payment]);
-      try {
-        await wartetAufSperre(owner, sendPid, payment);
-      } finally {
-        releaseSend.resolve();
-        await Promise.all([paymentResult, sendResult]);
+  async function makePair() {
+    const data = {
+      tenantId: h.tenantId,
+      clientId,
+      subject: 'Synthetic invoice',
+      issueDate: new Date('2026-06-01'),
+      dueDate: new Date('2026-07-01'),
+      format: 'XRECHNUNG' as const,
+      netAmount: 100,
+      vatAmount: 19,
+      totalAmount: 119,
+      vatRate: 19,
+      createdByStaff: h.staffId,
+    };
+    const original = await owner.invoice.create({
+      data: { ...data, number: `original-${randomUUID()}` },
+    });
+    await owner.invoice.update({ where: { id: original.id }, data: { status: 'SENT' } });
+    const correction = await owner.invoice.create({
+      data: {
+        ...data,
+        number: `correction-${randomUUID()}`,
+        stornoOfId: original.id,
+        netAmount: -100,
+        vatAmount: -19,
+        totalAmount: -119,
+      },
+    });
+    return { original, correction };
+  }
+
+  it('lets a claimed payment commit before correction without an audit/parent-row deadlock', async () => {
+    const { original, correction } = await makePair();
+    const paymentReady = deferred<number>();
+    const releasePayment = deferred<void>();
+    h.record = async (tx, event) => {
+      if (event.action === 'invoice.paid') {
+        paymentReady.resolve(await sitzung(tx));
+        await releasePayment.promise;
       }
-      const [paid, sent] = await Promise.all([paymentResult, sendResult]);
-      expect(
-        sent[0],
-        sent[0]?.status === 'rejected' ? String(sent[0].reason) : undefined,
-      ).toMatchObject({ status: 'fulfilled', value: { ok: true } });
-      // Review-Befund F-01: der verlorene Zahlungsclaim kommt als Ergebnis zurück.
-      expect(paid[0]).toMatchObject({
-        status: 'fulfilled',
-        value: { ok: false, error: expect.stringMatching(/Rechnungsstatus hat sich geändert/) },
-      });
-      const stored = await owner.invoice.findUniqueOrThrow({ where: { id: original.id } });
-      expect(stored.status).toBe('CANCELLED');
-      expect(stored.paidAt).toBeNull();
-      const audit = await owner.auditLog.findMany({
-        where: { tenantId: h.tenantId, resourceId: { in: [original.id, correction.id] } },
-        orderBy: { id: 'asc' },
-      });
-      expect(audit.map((event) => event.action)).toEqual(['invoice.send', 'invoice.cancel']);
-      expect(audit.at(-1)?.after).toMatchObject({ refundDue: false });
-      expect(await owner.$transaction((tx) => evidence.verifyChain(tx, h.tenantId))).toMatchObject({
-        ok: true,
-        checked: await owner.auditLog.count({ where: { tenantId: h.tenantId } }),
-      });
-    }, 20_000);
-  },
-);
+      return evidence.record(tx, event);
+    };
+    const payment = markPaidAction(null, form(original.id));
+    // Attach rejection handlers immediately while the controlled interleaving runs.
+    const paymentResult = Promise.allSettled([payment]);
+    const paymentPid = await Promise.race([paymentReady.promise, payment.then(zuFrueh)]);
+    const sending = markSentAction(null, form(correction.id));
+    const sendResult = Promise.allSettled([sending]);
+    try {
+      await wartetAufSperre(owner, paymentPid, sending);
+    } finally {
+      releasePayment.resolve();
+      await Promise.all([paymentResult, sendResult]);
+    }
+    const [paid, sent] = await Promise.all([paymentResult, sendResult]);
+    expect(paid[0]).toMatchObject({ status: 'fulfilled', value: { ok: true } });
+    expect(
+      sent[0],
+      sent[0]?.status === 'rejected' ? String(sent[0].reason) : undefined,
+    ).toMatchObject({ status: 'fulfilled', value: { ok: true } });
+    const stored = await owner.invoice.findUniqueOrThrow({ where: { id: original.id } });
+    expect(stored.status).toBe('CANCELLED');
+    expect(stored.paidAt).not.toBeNull();
+    expect((await owner.invoice.findUniqueOrThrow({ where: { id: correction.id } })).status).toBe(
+      'SENT',
+    );
+    const audit = await owner.auditLog.findMany({
+      where: { tenantId: h.tenantId, resourceId: { in: [original.id, correction.id] } },
+      orderBy: { id: 'asc' },
+    });
+    expect(audit.map((event) => event.action)).toEqual([
+      'invoice.paid',
+      'invoice.send',
+      'invoice.cancel',
+    ]);
+    expect(audit.at(-1)?.after).toMatchObject({ refundDue: true });
+    // F-08: die Rechnungsmail liegt als Versandauftrag im Festschreibungs-Commit.
+    expect(
+      await owner.mailOutbox.findMany({
+        where: { tenantId: h.tenantId, resourceType: 'invoice', resourceId: correction.id },
+        select: { kind: true, purpose: true, status: true, clientId: true },
+      }),
+    ).toEqual([{ kind: 'DIRECT', purpose: 'invoice-sent', status: 'QUEUED', clientId }]);
+    expect(await owner.$transaction((tx) => evidence.verifyChain(tx, h.tenantId))).toMatchObject({
+      ok: true,
+      checked: await owner.auditLog.count({ where: { tenantId: h.tenantId } }),
+    });
+  }, 20_000);
+
+  it('lets a correction holding the original win over a subsequent payment claim', async () => {
+    const { original, correction } = await makePair();
+    const sendReady = deferred<number>();
+    const releaseSend = deferred<void>();
+    h.record = async (tx, event) => {
+      const result = await evidence.record(tx, event);
+      if (event.action === 'invoice.send') {
+        sendReady.resolve(await sitzung(tx));
+        await releaseSend.promise;
+      }
+      return result;
+    };
+    const sending = markSentAction(null, form(correction.id));
+    const sendResult = Promise.allSettled([sending]);
+    const sendPid = await Promise.race([sendReady.promise, sending.then(zuFrueh)]);
+    const payment = markPaidAction(null, form(original.id));
+    const paymentResult = Promise.allSettled([payment]);
+    try {
+      await wartetAufSperre(owner, sendPid, payment);
+    } finally {
+      releaseSend.resolve();
+      await Promise.all([paymentResult, sendResult]);
+    }
+    const [paid, sent] = await Promise.all([paymentResult, sendResult]);
+    expect(
+      sent[0],
+      sent[0]?.status === 'rejected' ? String(sent[0].reason) : undefined,
+    ).toMatchObject({ status: 'fulfilled', value: { ok: true } });
+    // Review-Befund F-01: der verlorene Zahlungsclaim kommt als Ergebnis zurück.
+    expect(paid[0]).toMatchObject({
+      status: 'fulfilled',
+      value: { ok: false, error: expect.stringMatching(/Rechnungsstatus hat sich geändert/) },
+    });
+    const stored = await owner.invoice.findUniqueOrThrow({ where: { id: original.id } });
+    expect(stored.status).toBe('CANCELLED');
+    expect(stored.paidAt).toBeNull();
+    const audit = await owner.auditLog.findMany({
+      where: { tenantId: h.tenantId, resourceId: { in: [original.id, correction.id] } },
+      orderBy: { id: 'asc' },
+    });
+    expect(audit.map((event) => event.action)).toEqual(['invoice.send', 'invoice.cancel']);
+    expect(audit.at(-1)?.after).toMatchObject({ refundDue: false });
+    expect(await owner.$transaction((tx) => evidence.verifyChain(tx, h.tenantId))).toMatchObject({
+      ok: true,
+      checked: await owner.auditLog.count({ where: { tenantId: h.tenantId } }),
+    });
+  }, 20_000);
+});

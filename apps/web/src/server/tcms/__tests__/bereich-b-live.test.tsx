@@ -33,7 +33,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const sitzung = vi.hoisted(() => ({ staff: null as unknown }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => sitzung.staff }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
@@ -56,16 +55,14 @@ import { ENDPUNKTE, type Endpunkt } from '@taxtronik/tcms-contract';
 import { DEMO } from '@/__tests__/tcms-fixtures';
 import { renderServerMarkup } from '@/__tests__/render-helpers';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const { JSDOM } = createRequire(import.meta.url)('jsdom') as {
   JSDOM: new (html: string) => { window: { document: Document } };
 };
 
 const enabled =
-  process.env.TCMS_LIVE_TESTS === '1' &&
-  !!process.env.TCMS_URL &&
-  (process.env.DB_TESTS === '1' || process.env.TCMS_SEITE_DB_TEST === '1');
+  process.env.TCMS_LIVE_TESTS === '1' && !!process.env.TCMS_URL && process.env.DB_TESTS === '1';
 
 async function rendern(seite: ReactNode | Promise<ReactNode>) {
   const html = await renderServerMarkup(seite);

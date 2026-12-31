@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import type { TxClient } from '../tenant-context';
-import { createVerifiedLegalEntityGwgFixture } from './gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '../testing/gwg-fixture';
 
 const SIGNATURE = 'app.portal_inbox_staff_search_candidates(text,integer)';
 

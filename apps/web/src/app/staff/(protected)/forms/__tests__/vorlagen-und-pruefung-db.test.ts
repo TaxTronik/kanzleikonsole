@@ -4,11 +4,11 @@
 // lässt sich nicht löschen; geprüft wird nur ein eingereichtes Formular.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { FormSubmissionStatus } from '@prisma/client';
 import type { WorkflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
 const m = vi.hoisted(() => ({ session: null as unknown }));
-vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => m.session }));
 vi.mock('@/server/mail/outbox', () => ({
@@ -21,12 +21,7 @@ import { deleteEmailTemplateAction } from '../../admin/email-templates/actions';
 import { deleteRequestTemplateAction } from '../../admin/request-templates/actions';
 import { deleteFormTemplateAction, reviewSubmissionAction } from '../actions';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Formular- und Mailvorlagen gegen PostgreSQL', () => {
+dbSuite('Formular- und Mailvorlagen gegen PostgreSQL', () => {
   let f!: WorkflowDbFixture;
 
   beforeAll(async () => {

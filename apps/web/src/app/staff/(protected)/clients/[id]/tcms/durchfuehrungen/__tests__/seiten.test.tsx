@@ -33,7 +33,6 @@ vi.mock('@/components/tcms/durchfuehrung/editor', async (importOriginal) => {
   };
 });
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));

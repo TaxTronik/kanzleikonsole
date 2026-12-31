@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config';
-import { warnUnstableNode } from '../../scripts/ci/db-suites.mjs';
+import { dbSuiteLauf, warnUnstableNode } from '../../scripts/ci/db-suites.mjs';
 
 warnUnstableNode();
 
@@ -17,11 +17,10 @@ if (missingDatabaseVariables.length > 0) {
 
 export default defineConfig({
   test: {
-    // Alle DB-Tests teilen eine Instanz. Explizite Datei- und Test-Serialisierung
-    // schützt auch dann, wenn später test.concurrent hinzukommt.
+    // Jeder Testprozess hat eine eigene Kopie der Datenbank (dbSuiteLauf). Innerhalb
+    // einer Datei bleiben Tests nacheinander, auch wenn test.concurrent hinzukommt.
     pool: 'forks',
-    forks: { singleFork: true },
-    fileParallelism: false,
+    ...dbSuiteLauf(process.env, true),
     maxConcurrency: 1,
     // Vitest kennt nur testTimeout; „timeout“ wurde still ignoriert (Vorgabe 5 s).
     testTimeout: 30_000,

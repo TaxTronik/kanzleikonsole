@@ -10,7 +10,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { ENDPUNKTE, fehlerSchemaFuer } from '@taxtronik/tcms-contract';
 import { TcmsKonflikt } from '@taxtronik/tcms-client';
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));

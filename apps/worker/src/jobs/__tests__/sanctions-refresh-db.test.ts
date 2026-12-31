@@ -10,15 +10,15 @@
 // Audit-Ereignisse und Hinweise wie zuvor, und der Ursprungslauf eines fremden
 // Tenants bleibt unsichtbar und ohne Folgelauf.
 //
-// Nur mit ausdrücklichem Opt-in im db-Job (WORKER_DB_TEST=1). Die Tenants
+// Nur mit ausdrücklichem Opt-in im db-Job (DB_TESTS=1). Die Tenants
 // behalten ihre append-only Audit-Zeilen und unveränderlichen Prüfläufe in der
 // Wegwerf-Datenbank.
 // =============================================================================
 
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
   assertAppRoleConnection,
-  assertLoopbackDatabases,
   createClientFixture,
   createStaffFixture,
   createTenantFixture,
@@ -27,16 +27,6 @@ import {
   resetOwnerAccess,
   type Owner,
 } from '../../__tests__/app-role-db';
-
-// B-02: lokal per WORKER_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
 
 const SUBJECT = 'Synthetic Sanktionsperson';
 
@@ -71,9 +61,7 @@ vi.mock('@taxtronik/db', async (importOriginal) => {
 import { prisma, withSystemContext } from '@taxtronik/db';
 import { runSanctionsRefresh } from '../sanctions-refresh';
 
-const describeDb = enabled ? describe : describe.skip;
-
-describeDb('S-01 sanctions-refresh via the app role', () => {
+dbSuite('S-01 sanctions-refresh via the app role', () => {
   let owner: Owner;
   const a = { tenant: '', admin: '', client: '', root: '' };
   const b = { tenant: '', admin: '', client: '', root: '' };

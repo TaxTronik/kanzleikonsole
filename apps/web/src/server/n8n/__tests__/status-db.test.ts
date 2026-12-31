@@ -1,6 +1,7 @@
 // Betriebsanzeige der n8n-Integration gegen PostgreSQL (App-Rolle, RLS): Die
 // Zahl nicht zugeordneter Ereignisse stimmt auch bei großem Rückstand.
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
   workflowDbFixture,
   type WorkflowDbFixture,
@@ -13,12 +14,7 @@ vi.mock('@/server/container', async () => {
 
 import { readN8nSetupStatus } from '../status';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('n8n-Status gegen PostgreSQL', () => {
+dbSuite('n8n-Status gegen PostgreSQL', () => {
   let f!: WorkflowDbFixture;
   beforeAll(async () => {
     f = await workflowDbFixture();

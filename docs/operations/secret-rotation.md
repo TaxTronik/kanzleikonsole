@@ -19,8 +19,8 @@ Dieses Runbook beschreibt die Rotation produktiver Geheimnisse. Für
   verlassen haben.
 - Nach jeder Rotation: `./taxtronik doctor`, Health-Smoke, fachlicher Smoke.
 - Kein Werkzeug rotiert automatisch: `./taxtronik doctor --fix` füllt nur leere
-  Werte. `AUTH_SECRET`, `SECRET_BOX_KEY`, `S3_SECRET_KEY` und `N8N_HMAC_SECRET`
-  unter 32 Zeichen meldet doctor als `FEHLT` (die App startet damit in
+  Werte. `AUTH_SECRET`, `SECRET_BOX_KEY`, die vier S3-Schlüssel und
+  `N8N_HMAC_SECRET` unter 32 Zeichen meldet doctor als `FEHLT` (die App startet damit in
   Produktion nicht); sie werden nach diesem Runbook rotiert.
 - Jede Rotation im Betreiberprotokoll dokumentieren: Datum, Grund, betroffene
   Werte, zugehörige Backup-/Key-ID, Verifikation und Rollback-Plan.
@@ -36,7 +36,10 @@ Dieses Runbook beschreibt die Rotation produktiver Geheimnisse. Für
 | `TAXTRONIK_APP_PASSWORD`                                                       | App-DB-Rolle mit RLS              | Wartungsfenster                              | App/Worker DB-Zugriff                           |
 | `TAXTRONIK_OWNER_PASSWORD`                                                     | Owner-Rolle App/Worker (S-01)     | Wartungsfenster                              | Login, Callbacks, Worker-Jobs                   |
 | `TAXTRONIK_DRILL_PASSWORD`                                                     | Restore-Drill-Rolle (S-01)        | Wartungsfenster                              | monatlicher Restore-Drill                       |
-| `S3_ACCESS_KEY` / `S3_SECRET_KEY`                                              | SeaweedFS S3                      | Wartungsfenster                              | Uploads, Backups, Restore                       |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY`                                              | SeaweedFS S3, Zugang des Betriebs | Wartungsfenster                              | Host-Backups, Restore; Name gilt für alle vier  |
+| `S3_SECRET_KEY_WEB`                                                            | SeaweedFS S3, Zugang der Web-App  | Wartungsfenster                              | Uploads, Downloads                              |
+| `S3_SECRET_KEY_WORKER`                                                         | SeaweedFS S3, Zugang des Workers  | Wartungsfenster                              | tägliche Sicherung, Aufräumen, Abholung         |
+| `S3_SECRET_KEY_INIT`                                                           | SeaweedFS S3, Bucket-Einrichtung  | Wartungsfenster                              | nächster Deploy                                 |
 | Outbound-HMAC je Tenant; `N8N_HMAC_SECRET` nur Legacy                          | TaxTronik→n8n Event-Signaturen    | koordiniert App/Worker+n8n                   | Event-Webhooks schlagen sonst fehl              |
 | n8n Callback-Key/-Token                                                        | n8n→TaxTronik Scoped Callback     | ohne Dual-Token-Fenster                      | Callbacks schlagen sonst fehl                   |
 | n8n API-Key (Tenant-Einstellung)                                               | Workflow-Verwaltung via `/api/v1` | überlappender Key-Wechsel                    | Import/Status gestört, Webhooks laufen          |
@@ -153,10 +156,22 @@ Containerstart in das flüchtige tmpfs unter `/run/seaweedfs/s3.json` (Owner UID
 Kopien werden von Setup und Operator-CLI entfernt. Die `.env` wird auf dem Host
 mit Modus `0600` geschützt.
 
+Vier Zugänge haben eigene Schlüssel und Rechte
+([ADR 0005, Addendum 2026-12-28](../adr/0005-storage-seaweedfs-objectlock-clamav.md#addendum-2026-12-28-vier-zugänge-mit-eigenen-rechten)).
+`S3_SECRET_KEY_WEB`, `S3_SECRET_KEY_WORKER` und `S3_SECRET_KEY_INIT` lassen sich
+einzeln rotieren. Alle vier Schlüssel müssen sich unterscheiden, sonst meldet
+`./taxtronik doctor` `S3_SECRET_KEYS`.
+
+Beim ersten Update auf eine Fassung mit vier Zugängen fehlen die drei neuen
+Schlüssel. `./taxtronik update` und `deploy` erzeugen sie selbst, bei direktem
+Aufruf von Compose vorher `./taxtronik doctor --fix` mit dem neuen Stand. Der
+bisherige Schlüssel bleibt als Zugang des Betriebs gültig.
+
 Reihenfolge:
 
 1. Full-Backup mit den alten Zugangsdaten verifizieren und offsite bestätigen.
-2. `S3_ACCESS_KEY` und `S3_SECRET_KEY` gemeinsam in `.env` aktualisieren.
+2. Den betroffenen Schlüssel in `.env` aktualisieren. `S3_ACCESS_KEY` benennt alle
+   vier Zugänge; ein neuer Wert gilt sofort für jeden.
 3. SeaweedFS und den Bucket-Init im Wartungsfenster mit den neuen Werten neu
    erzeugen:
 
@@ -164,7 +179,7 @@ Reihenfolge:
    ./taxtronik --infra up -d --force-recreate seaweedfs seaweedfs-init
    ```
 
-4. `./taxtronik deploy` ausführen, damit App und Worker dieselben Credentials
+4. `./taxtronik deploy` ausführen, damit App und Worker ihre neuen Zugangsdaten
    verwenden.
 5. Upload, Download, `./taxtronik backup` und anschließend einen neuen
    `backup-full`-Lauf testen. Die historische generated-Datei darf danach nicht

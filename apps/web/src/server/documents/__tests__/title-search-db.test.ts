@@ -9,27 +9,20 @@
 // Kanzlei-intern, gelöscht), Begriff, Kappung und Betrachter (ADMIN,
 // Mitarbeiter ohne Lohnrecht); fremde Tenants bleiben unsichtbar.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TxClient } from '@taxtronik/db';
 import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 
 import { MANAGED_DOC_SELECT } from '../managed-docs';
 import { loadScopeDocumentsTx, type DocumentScope } from '../title-search';
 
-// B-02: lokal per DOCUMENT_TITLE_SEARCH_DB_TEST=1, im db-CI-Job per DB_TESTS=1.
-const enabled = process.env.DOCUMENT_TITLE_SEARCH_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'DOCUMENT_TITLE_SEARCH_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
-(enabled ? describe : describe.skip)('P-10: Titelsuche der Dokumentenseite', () => {
+dbSuite('P-10: Titelsuche der Dokumentenseite', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
   });

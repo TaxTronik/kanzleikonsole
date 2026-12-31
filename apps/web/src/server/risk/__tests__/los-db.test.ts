@@ -1,4 +1,5 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 // =============================================================================
 // Fachkatalog: TCMS-SAMPLE-PROOF-001, RISK-CONFIDENTIAL-ANALYSIS-001
@@ -7,13 +8,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 // legen die Review-Wiedervorlage an, Zeitraum und Fälligkeit zählen in
 // Berliner Kalendertagen. Nur die Risk-Engine ist ein Stellvertreter.
 // =============================================================================
-
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 ist in der Datenbank-CI verpflichtend.');
-}
-
-vi.mock('server-only', () => ({}));
 
 import { withTenantContext } from '@taxtronik/db';
 import type { LosNachweis } from '@taxtronik/risk-layer';
@@ -37,7 +31,7 @@ function nachweis(rahmen: string[], stichprobe: string[]): LosNachweis {
   } as LosNachweis;
 }
 
-describe.skipIf(!enabled)('Quantenlos-Ziehung mit Mandantentreffer', () => {
+dbSuite('Quantenlos-Ziehung mit Mandantentreffer', () => {
   let f: RiskDbFixture;
   beforeAll(async () => {
     f = await riskDbFixture();

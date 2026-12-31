@@ -227,6 +227,9 @@ TAXTRONIK_OWNER_PASSWORD=owner-password-24chars-x
 TAXTRONIK_DRILL_PASSWORD=drill-password-24chars-x
 S3_ACCESS_KEY=prod-access-key
 S3_SECRET_KEY=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+S3_SECRET_KEY_WEB=web-storage-secret-with-32-chars-x
+S3_SECRET_KEY_WORKER=worker-storage-secret-with-32-chars
+S3_SECRET_KEY_INIT=init-storage-secret-with-32-chars-x
 N8N_DB_PASSWORD=n8n-db-password-24chars
 DATABASE_URL=postgresql://taxtronik:owner@localhost:5432/taxtronik?schema=public
 DATABASE_APP_URL=postgresql://taxtronik_app:app@localhost:5432/taxtronik?schema=public
@@ -248,6 +251,7 @@ run_doctor_with_env() {
   (
     unset AUTH_SECRET SECRET_BOX_KEY N8N_HMAC_SECRET N8N_ENCRYPTION_KEY N8N_RUNNERS_AUTH_TOKEN POSTGRES_PASSWORD
     unset TAXTRONIK_APP_PASSWORD S3_ACCESS_KEY S3_SECRET_KEY N8N_DB_PASSWORD
+    unset S3_SECRET_KEY_WEB S3_SECRET_KEY_WORKER S3_SECRET_KEY_INIT
     unset TAXTRONIK_OWNER_PASSWORD TAXTRONIK_DRILL_PASSWORD
     unset DATABASE_URL DATABASE_APP_URL NODE_ENV TAXTRONIK_DEPLOY_CHANNEL TAXTRONIK_IMAGE_PREFIX TAXTRONIK_VERSION NEXTAUTH_URL
     unset NEXTAUTH_TRUST_HOST TRUST_PROXY_REQUIRED TRUST_PROXY_HOPS SIGNAL_DEPLOYMENT SIGNAL_DEPLOY_CHANNEL SIGNAL_IMAGE
@@ -455,6 +459,43 @@ test_doctor_requires_32_char_app_secrets_without_rotation() {
   assert_contains "$out" "SCHWACH  POSTGRES_PASSWORD      nur 14 Zeichen (< 24)"
   assert_key_equals "$env_file" POSTGRES_PASSWORD short-postgres
   pass "doctor fails app secrets below 32 characters and never rotates them automatically"
+}
+
+# DOC-OBJECT-LOCK-001, BACKUP-DRILL-INTEGRITY-001: Eine bestehende Installation
+# kennt nur S3_SECRET_KEY. doctor --fix (auch in deploy/update) ergaenzt die drei
+# weiteren Schluessel, laesst den vorhandenen stehen und lehnt gleiche ab: Mit
+# demselben Schluessel meldete sich der Webdienst als Betrieb oder Init an.
+test_doctor_provides_separate_s3_secrets() {
+  local env_file="$TMP_DIR/s3-secrets.env" out="$TMP_DIR/s3-secrets.out" key werte
+  local drei=(S3_SECRET_KEY_WEB S3_SECRET_KEY_WORKER S3_SECRET_KEY_INIT)
+  write_prod_env "$env_file"
+  sed -i -E '/^S3_SECRET_KEY_(WEB|WORKER|INIT)=/d' "$env_file"
+  if run_doctor_with_env "$env_file" "$out"; then
+    test_fail "doctor accepted missing S3 secrets of web, worker and init"
+  fi
+  for key in "${drei[@]}"; do assert_contains "$out" "FEHLT    $key"; done
+
+  run_doctor_with_env "$env_file" "$out" --fix || { cat "$out" >&2; test_fail "doctor --fix did not provide the S3 secrets"; }
+  assert_key_equals "$env_file" S3_SECRET_KEY bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  werte="$(grep -E '^S3_SECRET_KEY(_WEB|_WORKER|_INIT)?=' "$env_file" | cut -d= -f2-)"
+  [[ "$(wc -l <<<"$werte")" == 4 && "$(sort -u <<<"$werte" | wc -l)" == 4 ]] || \
+    test_fail "doctor --fix did not create four different S3 secrets"
+  # Der Entrypoint von SeaweedFS nimmt nur diese Zeichen an.
+  if grep -qvE '^[A-Za-z0-9._-]{32,}$' <<<"$werte"; then
+    test_fail "doctor --fix created an S3 secret the SeaweedFS entrypoint rejects"
+  fi
+  cp "$env_file" "$env_file.before"
+  run_doctor_with_env "$env_file" "$out" --fix || test_fail "second doctor --fix failed"
+  for key in "${drei[@]}"; do
+    assert_key_equals "$env_file" "$key" "$(grep -E "^${key}=" "$env_file.before" | cut -d= -f2-)"
+  done
+
+  set_env_file_value "$env_file" S3_SECRET_KEY_WEB bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  if run_doctor_with_env "$env_file" "$out"; then
+    test_fail "doctor accepted the same S3 secret for web and host"
+  fi
+  assert_contains "$out" "jeder Zugang braucht einen eigenen Schluessel"
+  pass "doctor provides separate S3 secrets for web, worker and init and rejects shared ones"
 }
 
 # B4: N8N_HMAC_SECRET nur bei Bedarf Pflicht (wie das App-Schema).
@@ -6476,6 +6517,7 @@ run_test test_doctor_accepts_complete_traefik_contract
 run_test test_doctor_rejects_unsafe_traefik_proxy_trust
 run_test test_doctor_warns_without_proxy_trust
 run_test test_doctor_requires_32_char_app_secrets_without_rotation
+run_test test_doctor_provides_separate_s3_secrets
 run_test test_doctor_requires_n8n_hmac_secret_only_when_needed
 run_test test_doctor_requires_https_public_urls
 run_test test_one_sided_cookie_domains_only_warn

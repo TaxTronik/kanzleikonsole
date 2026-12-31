@@ -2,21 +2,42 @@
 // Deploy-Readiness, Speicher-Roundtrip: „put→get→delete ok“ nur, wenn alle drei
 // Schritte gelungen sind. Ein abgelehntes Löschen (Zugang ohne Löschrecht) fällt
 // sonst erst im Betrieb auf, und je Lauf bleibt ein Testobjekt liegen.
+//
+// Dazu die Zugänge von Webdienst und Worker (DOC-OBJECT-LOCK-001,
+// BACKUP-DRILL-INTEGRITY-001): Sieht der Webdienst die Sicherungen oder fehlt
+// ihm ein eigener Bucket, darf der Deploy nicht als bereit gelten.
 // =============================================================================
 
 import { Readable } from 'node:stream';
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadBucketCommand,
+  PutObjectCommand,
+} from '@aws-sdk/client-s3';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ send: vi.fn() }));
+const h = vi.hoisted(() => ({
+  send: vi.fn(),
+  zugaenge: [] as { accessKeyId: string; secretAccessKey: string }[],
+  headBucket: vi.fn(),
+}));
 
 vi.mock('../client', () => ({
   s3: { send: h.send },
+  createS3Client: (credentials: { accessKeyId: string; secretAccessKey: string }) => {
+    h.zugaenge.push(credentials);
+    return {
+      send: (command: HeadBucketCommand) =>
+        h.headBucket(credentials.accessKeyId, command.input.Bucket) as Promise<object>,
+    };
+  },
   classificationToTier: vi.fn(() => 'GENERAL'),
   getBucketForTier: vi.fn((tier: string) => tier.toLowerCase()),
 }));
 vi.mock('../config', () => ({
   storageConfig: () => ({
+    S3_ACCESS_KEY: 'kanzlei',
     S3_BUCKET_GOBD: 'gobd',
     S3_BUCKET_GWG: 'gwg',
     S3_BUCKET_GENERAL: 'general',
@@ -79,10 +100,84 @@ async function roundtrip() {
 
 const accessDenied = Object.assign(new Error('Access Denied.'), { name: 'AccessDenied' });
 
+/** Rechte wie in infra/scripts/seaweedfs-s3.template.json: web ohne Sicherungen. */
+function rechteWieVorgesehen(zugang: string, bucket: string): Promise<object> {
+  return zugang === 'kanzlei-web' && bucket === 'backups'
+    ? Promise.reject(verweigert())
+    : Promise.resolve({});
+}
+const verweigert = (status = 403) =>
+  Object.assign(new Error('UnknownError'), {
+    name: String(status),
+    $metadata: { httpStatusCode: status },
+  });
+
 beforeEach(() => {
+  vi.stubEnv('S3_SECRET_KEY_WEB', 'schluessel-web');
+  vi.stubEnv('S3_SECRET_KEY_WORKER', 'schluessel-worker');
+  h.zugaenge.length = 0;
+  h.headBucket.mockReset().mockImplementation(rechteWieVorgesehen);
   h.send.mockReset();
   objekte.clear();
   aufrufe = [];
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+async function zugang(name: 'web' | 'worker') {
+  store();
+  const report = await checkDeployReadiness({ clamavScanBytes: 1 });
+  const check = report.checks.find((c) => c.name === `s3-zugang:${name}`);
+  if (!check) throw new Error(`s3-zugang:${name} fehlt`);
+  return check;
+}
+
+describe('s3-zugang', () => {
+  it('prüft Webdienst und Worker mit deren eigenen Zugangsdaten', async () => {
+    expect(await zugang('web')).toMatchObject({
+      status: 'ok',
+      detail: 'erreicht 4 Buckets, abgewiesen an backups',
+    });
+    expect(await zugang('worker')).toMatchObject({ status: 'ok', detail: 'erreicht 5 Buckets' });
+    expect(h.zugaenge.slice(0, 2)).toEqual([
+      { accessKeyId: 'kanzlei-web', secretAccessKey: 'schluessel-web' },
+      { accessKeyId: 'kanzlei-worker', secretAccessKey: 'schluessel-worker' },
+    ]);
+  });
+
+  it('scheitert, wenn der Webdienst die Sicherungen erreicht', async () => {
+    h.headBucket.mockResolvedValue({});
+    expect(await zugang('web')).toMatchObject({ status: 'fail' });
+    expect((await zugang('web')).detail).toContain('backups ist erreichbar');
+  });
+
+  it('wertet einen Ausfall am Bucket der Sicherungen nicht als Sperre', async () => {
+    h.headBucket.mockImplementation((_zugang: string, bucket: string) =>
+      bucket === 'backups' ? Promise.reject(verweigert(503)) : Promise.resolve({}),
+    );
+    expect(await zugang('web')).toMatchObject({ status: 'fail' });
+  });
+
+  it('scheitert, wenn ein Dienst an einem eigenen Bucket abgewiesen wird', async () => {
+    h.headBucket.mockImplementation((name: string, bucket: string) =>
+      name === 'kanzlei-worker' && bucket === 'gobd'
+        ? Promise.reject(verweigert())
+        : rechteWieVorgesehen(name, bucket),
+    );
+    const check = await zugang('worker');
+    expect(check.status).toBe('fail');
+    expect(check.detail).toContain('gobd');
+  });
+
+  it('scheitert ohne eigenen Schlüssel', async () => {
+    vi.stubEnv('S3_SECRET_KEY_WEB', '');
+    expect(await zugang('web')).toMatchObject({
+      status: 'fail',
+      detail: 'S3_SECRET_KEY_WEB fehlt (./taxtronik doctor --fix).',
+    });
+  });
 });
 
 describe('storage:roundtrip', () => {

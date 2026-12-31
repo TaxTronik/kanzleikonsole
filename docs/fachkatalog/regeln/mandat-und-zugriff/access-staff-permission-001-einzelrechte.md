@@ -53,6 +53,9 @@ code_refs:
   - packages/db/prisma/migrations/20261218150000_fibu_auditor_manage_permission/migration.sql
   - 'apps/web/src/app/staff/(protected)/prueferkonten/actions.ts'
   - apps/web/src/server/clients/create.ts
+  - apps/web/src/server/risk/prompt-templates.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-composer.tsx
 test_refs:
   - apps/web/src/server/documents/__tests__/delivery.test.ts
   - apps/web/src/server/auth/__tests__/rbac.test.ts
@@ -67,6 +70,10 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/prueferkonten/__tests__/actions.test.ts'
   - apps/web/src/lib/__tests__/staff-permissions.test.ts
   - apps/web/src/app/staff/(protected)/clients/__tests__/mandantenanlage-db.test.ts
+  - apps/web/src/server/risk/__tests__/prompt-templates-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/prompt-vorlagen-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/operator-injection.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/eingabegrenzen.test.tsx
 feature_refs:
   - FEATURES.md
   - docs/development/module/zugriffsschutz.md
@@ -191,6 +198,15 @@ Bestandsmitarbeitern nicht automatisch erteilt, auch nicht Personen mit
 `FIBU_ADMIN`; ADMIN/PARTNER erfüllen es implizit. Die Datenbank prüft es
 zusätzlich (Trigger `staff_user_auditor_account_guard` über
 `app.expansion_staff_permission`, dieselbe Implizit-Regel).
+
+Ungeprüfter Entwurf (Entscheidung der Kanzlei vom 28. Dezember 2026): Prompt-Vorlagen
+der externen Recherche gelten kanzleiweit. Anlegen kann sie, wer eine Subsumtion
+bearbeiten darf; nutzen auch, wem dort nur eine Markierung zugewiesen ist. Löschen
+kann eine Vorlage nur, wer sie angelegt hat, sonst Admin oder Partner. Das
+Schreibrecht am gerade geöffneten Mandanten spielt dafür keine Rolle, ein eigenes
+Einzelrecht gibt es nicht. Die Entscheidung nannte nur „Admin“; dass Partner
+eingeschlossen sind, folgt der sonst geltenden Gleichstellung beider Rollen und ist
+von der Kanzlei noch zu bestätigen.
 
 ## Bekannte Abweichungen und Grenzen
 

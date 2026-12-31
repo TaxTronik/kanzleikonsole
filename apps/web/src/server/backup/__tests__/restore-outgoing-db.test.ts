@@ -5,7 +5,8 @@
 // ausdrücklichen Freigabe hinaus. Gegen PostgreSQL, begrenzt auf eine eigene
 // Kanzlei; den ganzen Restore eines Dumps prüft scripts/ci/restore-altstand.sh.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { StaffSession } from '@/server/auth/staff';
 import type { WorkflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
@@ -29,14 +30,9 @@ import { resendMailOutboxTx } from '@/server/mail/resend';
 import { workflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 import { heldDispatchesReport, holdWaitingDispatches } from '../restore-outgoing';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const NICHTS = { mails: 0, autoRequests: 0, n8nDeliveries: 0, n8nEvents: 0 };
 
-(enabled ? describe : describe.skip)('beim Sichern wartender Versand', () => {
+dbSuite('beim Sichern wartender Versand', () => {
   let f!: WorkflowDbFixture;
   let endpointId: string;
 

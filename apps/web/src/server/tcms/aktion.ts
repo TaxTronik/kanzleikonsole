@@ -235,11 +235,7 @@ export function tcmsKanzleiAktion<
     run: async (g, data) => {
       const { akteur, vorbereitet } = await withTenantContext(g.ctx, async (tx) => {
         await assertTcmsAktivTx(tx, g.tenantId);
-        const akteur = await kanzleiAkteurTx(
-          tx,
-          g.session,
-          spec.mandantId === null ? {} : { mandantId: spec.mandantId },
-        );
+        const akteur = await kanzleiAkteurTx(tx, g.session, { mandantId: spec.mandantId });
         const kontext: TcmsKanzleiKontext = { g, akteur, mandantId: spec.mandantId };
         const vorbereitet = spec.vorbereiten
           ? await spec.vorbereiten(tx, kontext, data)

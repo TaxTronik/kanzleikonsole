@@ -10,7 +10,8 @@
 // Die Suite entfernt sie am Ende (auditFixturesEntfernen).
 import { createHash, randomUUID } from 'node:crypto';
 import { renderToReadableStream } from 'react-dom/server.browser';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import { TX_OPTIONS } from '@taxtronik/db/tenant-context';
@@ -25,13 +26,6 @@ import {
   type TimestampPort,
   type TimestampResult,
 } from '@taxtronik/evidence';
-
-// Lokal per AUDIT_VERIFY_PAGE_DB_TEST=1, im db-Job per DB_TESTS=1. In CI
-// scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['AUDIT_VERIFY_PAGE_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('AUDIT_VERIFY_PAGE_DB_TEST=1 oder DB_TESTS=1 fehlt.');
-}
 
 /** Dauer einer Token-Prüfung; echte RFC-3161-Prüfungen brauchen 10 bis 40 ms. */
 const TOKEN_CHECK_MS = 100;
@@ -84,7 +78,7 @@ import AuditVerifyPage from '../page';
 const INTACT = 'Manipulationsevidenz intakt';
 const DEVIATION = 'Abweichung festgestellt';
 
-(enabled ? describe : describe.skip)('Prüfseite mit vielen Rolling-Ankern (PostgreSQL)', () => {
+dbSuite('Prüfseite mit vielen Rolling-Ankern (PostgreSQL)', () => {
   const service = new EvidenceService(new StubTsa());
   let owner: InstanceType<typeof PrismaClient>;
   const tenants: string[] = [];

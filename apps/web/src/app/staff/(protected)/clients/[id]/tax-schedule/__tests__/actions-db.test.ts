@@ -8,26 +8,10 @@
 // =============================================================================
 
 import { randomUUID } from 'node:crypto';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { TaxScheduleKind } from '@prisma/client';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../../../../../packages/db/src/__tests__/gwg-test-fixture';
-
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    const url = new URL(process.env[name] ?? '');
-    if (
-      !['postgres:', 'postgresql:'].includes(url.protocol) ||
-      url.pathname.length < 2 ||
-      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-    ) {
-      throw new Error(`Die Suite verlangt ein lokales PostgreSQL-Ziel in ${name}.`);
-    }
-  }
-}
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const h = vi.hoisted(() => ({
   session: null as unknown,
@@ -61,7 +45,7 @@ interface Plan {
   aktiv?: boolean;
 }
 
-(enabled ? describe : describe.skip)('Umplanung offener Steuertermine', () => {
+dbSuite('Umplanung offener Steuertermine', () => {
   let tenantId: string;
   let staffId: string;
 

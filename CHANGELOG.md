@@ -23,6 +23,10 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Hinzugefügt
 
+- **[Scope]** Dokumente unter „Kanzlei-intern“ lassen sich als vertraulich kennzeichnen, beim
+  Hochladen oder später in der Liste. Dann sehen, suchen, laden und quittieren sie nur noch Admin und
+  Partner. Vorhandene Dokumente sind nicht gekennzeichnet
+  (ACCESS-INTERNAL-DOCUMENT-001, ungeprüfter Entwurf; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
 - Tax-CMS (TCMS-DIENST-001): Der Arbeitskorb zeigt der zweiten Person Anträge, ein Ereignis zu
   verwerfen, und führt direkt zum Ereignis. Der Rückblick auf Feststellungen nennt die heutige
   Vertraulichkeit, wenn sie vom Stichtag abweicht. Die Triage kennzeichnet Folgen ohne dokumentierte
@@ -618,6 +622,19 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Geändert
 
+- Workflow-Abhängigkeiten nennen Mandant, Vorgang, Schritt und Ansprechpartner auch bei gesperrten
+  Mandanten: in der Meldung, wenn eine Verbindung einen Kreis schlösse, in der Bereitschaftsanzeige
+  und im Hinweis zu einer wieder geöffneten Vorleistung
+  (WORKFLOW-DEPENDENCY-001, ungeprüfter Entwurf; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
+- Stammdaten-Anträge: Das Feld für die Notiz heißt jetzt „Notiz an den Mandanten, im Portal sichtbar“.
+- Prompt-Vorlagen der Recherche löscht nur noch, wer sie angelegt hat, sonst Admin oder Partner.
+  Bisher konnten es alle, die eine Subsumtion bearbeiten dürfen (ACCESS-STAFF-PERMISSION-001;
+  [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
+- CI: Datenbanktests laufen gleichzeitig, jeder Testprozess auf einer eigenen Kopie der Datenbank.
+  Die Datenbankschritte des Jobs `db` brauchen lokal rund 7 statt 25 Minuten ([Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
+- Neue Tests vergleichen für jede Tabelle die Rechte je Person mit einer festen Liste, für
+  festgeschriebene Vorgänge die Spalten, die fest sein müssen, und für Regeln, die in TypeScript und SQL stehen,
+  beide Fassungen (ACCESS-TENANT-RLS-001, INV-LIFECYCLE-FREEZE-001; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
 - Tax-CMS: Vertrag und Domain auf Stand `2467b23`. **Konsole und Dienst müssen gemeinsam ausgerollt
   werden**; bei gemischten Ständen melden Cockpit, Feststellungen, Durchführungen und Ereignisse
   „derzeit nicht erreichbar“. Beim Speichern der Würdigungsangaben sendet die Konsole das Merkmal
@@ -1808,6 +1825,13 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Behoben
 
+- **[Scope]** Geänderte Fälligkeiten und Bearbeiter von Workflow-Schritten sowie angelegte und
+  gelöschte Prompt-Vorlagen stehen im Audit-Protokoll. Ein abgebrochener Workflow nennt dort seinen
+  tatsächlichen vorherigen Status (AUDIT-HASH-CHAIN-001; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
+- Eine abgewiesene GwG-Entscheidung meldet die Portalkontakte des Mandanten nicht mehr ab
+  (GWG-RISK-REVIEW-001).
+- Der Widerruf einer GwG-Einladung, die es nicht gibt, wird gemeldet, statt ohne Hinweis nichts zu tun
+  (GWG-SELF-ONBOARDING-001).
 - Der Import einer DATEV-BWA hält den Webprozess nicht mehr sekundenlang an: Die XLSX wird in einem
   eigenen Thread mit Zeit- und Speichergrenze gelesen. Werte und bisherige Meldungen bleiben gleich;
   neu sind Meldungen für zu umfangreiche Dateien und für gleichzeitige Importe
@@ -3803,6 +3827,26 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Sicherheit
 
+- **[Scope]** Kanzleiweite Zahlen sehen nur noch Admin und Partner. Für alle übrigen zählen
+  „Auswertungen“, Workflow-Vorlagen und Formularvorlagen nur Mandanten mit Zugriff
+  (ACCESS-CLIENT-MODE-001; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
+- **[Scope]** Webdienst, Worker, Bucket-Einrichtung und Betrieb haben getrennte Zugänge zum
+  Objektspeicher. Der Webdienst erreicht die Datenbanksicherungen nicht mehr, und kein dauerhaft
+  laufender Dienst kann Sperrvorgaben ändern. `./taxtronik update` und
+  `deploy` legen die drei neuen Schlüssel `S3_SECRET_KEY_WEB`, `S3_SECRET_KEY_WORKER` und
+  `S3_SECRET_KEY_INIT` in `.env` selbst an. Wer Compose direkt aufruft, führt vorher mit dem neuen
+  Stand `./taxtronik doctor --fix` aus (BACKUP-DRILL-INTEGRITY-001, DOC-OBJECT-LOCK-001; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
+- **[Scope]** Drei fibu-Aktionen prüfen den Mandantenzugriff jetzt auch, wenn in der Anfrage die
+  Mandanten-ID fehlt. Bisher konnte eine Person mit fibu-Recht, die die ID einer Belegübergabe
+  kannte, den Beleg eines gesperrten Mandanten als erledigt vermerken oder erneut übergeben.
+  Datenbankabfragen mit einer Bedingung ohne Wert werden nun überall abgewiesen; Prisma ließ eine
+  solche Bedingung weg (ACCESS-CLIENT-MODE-001, FIBU-AKTEUR-001; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
+- **[Scope]** Actions prüfen den Mandantenzugriff, bevor sie Auskunft über den Stand eines Vorgangs
+  geben. Vorher verrieten einzelne Meldungen bei Terminen, Fristen, Telefonnotizen, Mails und
+  Analysen, dass ein Vorgang eines gesperrten Mandanten schon erledigt ist (ACCESS-CLIENT-MODE-001;
+  [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
+- **[Scope]** Die Datenbankrolle der Anwendung hat keine Rechte mehr am Migrationsprotokoll
+  (ACCESS-TENANT-RLS-001; [Prüfbericht](docs/reviews/2026-12-28-umbau-etappe-2.md)).
 - **[Scope]** Der Webdienst sieht die lokalen Sicherungen nicht mehr: Das Sicherungsverzeichnis,
   `BACKUP_LOCAL_DIR` und der PostgreSQL-Client im Web-Image entfallen. Der Worker bindet nur noch das
   Unterverzeichnis `restore-drill` ein. `./taxtronik backup` und `restore` laufen unverändert auf dem

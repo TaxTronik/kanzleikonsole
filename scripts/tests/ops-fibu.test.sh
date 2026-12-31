@@ -1484,7 +1484,11 @@ test_failed_migration_start_leaves_no_connection_behind() {
     (( rc != 0 )) || { cat "$out" >&2; test_fail "$fall: the migration step reports success"; }
     [[ -e "$marke" && ! -e "$marke.leeren" ]] || { cat "$out" >&2; test_fail "Testaufbau $fall: fibu-migrate was started without its connection"; }
     # HUP und TERM beenden den Befehl sofort; geleert wird kurz danach.
-    for _ in $(seq 100); do [[ -s "$lz/fibu-migrate.superuser-url" || -s "$lz/fibu-migrate.owner-url" ]] || break; sleep 0.1; done
+    # Beim Austausch fehlt das Verzeichnis einen Moment lang; das zaehlt nicht als leer.
+    for _ in $(seq 100); do
+      [[ ! -f "$lz/fibu-migrate.superuser-url" || -s "$lz/fibu-migrate.superuser-url" || -s "$lz/fibu-migrate.owner-url" ]] || break
+      sleep 0.1
+    done
     [[ -z "$doppelt" || -e "$marke.zweites" ]] || test_fail "Testaufbau $fall: no second signal"
     [[ ! -e "$marke.weiter" ]] || test_fail "$fall: the CLI goes on after the interrupt"
     [[ ! -s "$lz/fibu-migrate.superuser-url" && ! -s "$lz/fibu-migrate.owner-url" ]] || \

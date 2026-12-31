@@ -2,7 +2,7 @@ import { requireStaffPage } from '@/server/auth/staff-page';
 import { withTenantContext } from '@taxtronik/db';
 import { redirect } from 'next/navigation';
 import type { ClientKind } from '@prisma/client';
-import { accessibleClientsWhereFor, canAccessClientTx } from '@/server/auth/rbac';
+import { accessibleClientsWhereFor, canAccessClientTx, isStaffAdmin } from '@/server/auth/rbac';
 import { toManagedDoc } from '@/server/documents/managed-docs';
 import { loadScopeDocumentsTx } from '@/server/documents/title-search';
 import { DocumentExplorer, type Entry, type Crumb } from '@/components/document-explorer';
@@ -213,7 +213,11 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
       variant="browser"
       crumbs={crumbs}
       entries={entries}
-      scope={{ clientId: scopeClientId, typeParam }}
+      scope={{
+        clientId: scopeClientId,
+        typeParam,
+        canMarkConfidential: scopeClientId === null && isStaffAdmin(session),
+      }}
       folders={folders}
       currentFolderId={folderId ?? null}
       deleted={deleted}

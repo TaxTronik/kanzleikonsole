@@ -9,7 +9,6 @@ import * as ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 
 // Die TCMS-Filter lesen Query-Werte über bereich-b/seite (Texte aus server/tcms/zustand).
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 

@@ -20,7 +20,6 @@ const m = vi.hoisted(() => ({
   settingFindMany: vi.fn(),
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@taxtronik/db/tenant-context', () => ({ withTenantContext: m.withTenantContext }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: m.withTenantContext }));
 

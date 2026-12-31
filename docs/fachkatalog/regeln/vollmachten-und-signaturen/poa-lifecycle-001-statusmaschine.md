@@ -64,6 +64,7 @@ test_refs:
   - packages/db/src/__tests__/poa-signing-integrity.test.ts
   - apps/web/src/server/poa/__tests__/poa-services-db.test.ts
   - apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts
+  - packages/db/src/__tests__/festschreibung-spalten.test.ts
 feature_refs:
   - docs/development/module/vollmachten-ablauf.md
   - FEATURES.md
@@ -248,3 +249,7 @@ Kanzlei die übrigen nicht aufhält und der Lauf danach scheitert.
 ausgeschaltetem Vollmachtsmodul sowie Warnung und Ablauf bei laufendem, beendetem
 und anonymisiertem Mandat, `sign-contact-db.test.ts` die Unterschrift ohne Hinweis
 und den Hinweis an die Leitung bei ausgeschiedener anlegender Person.
+
+`festschreibung-spalten.test.ts` versucht im jeweiligen Zustand jede Spalte zu ändern und
+vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Eine neue Spalte ohne
+Schutz macht den Test rot.

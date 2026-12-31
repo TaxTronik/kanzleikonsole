@@ -56,6 +56,7 @@ test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
   - apps/web/src/server/gwg/__tests__/services-db.test.ts
   - apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts
+  - apps/worker/src/__tests__/fibu-mandat-gleichstand-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -212,3 +213,7 @@ Berufstr채ger-Entscheidungspfad. `freigabe-gleichstand-db.test.ts` vergleicht f�
 eine gemeinsame Fallliste das Urteil von Anwendung und Datenbank zum
 Identit채tsnachweis. Diese Nachweise best채tigen nur das
 Produktverhalten, nicht dessen fachliche Freigabe.
+
+`fibu-mandat-gleichstand-db.test.ts` belegt, dass die Abholung aus fibu nichts zul채sst, was
+die Datenbank f체r ein nicht aktives Mandat abweist. Die Anonymisierung pr체ft dabei nur die
+Anwendung.

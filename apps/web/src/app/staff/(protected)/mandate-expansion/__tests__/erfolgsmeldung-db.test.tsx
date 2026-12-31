@@ -9,9 +9,9 @@
 import { randomUUID } from 'node:crypto';
 import type { ReactElement } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
-  assertLoopbackDatabase,
   createInboxClient,
   createInboxDbFixture,
   staffSessionOf,
@@ -23,7 +23,6 @@ const h = vi.hoisted(() => {
   globalThis.Uint8Array = Object.getPrototypeOf(Buffer) as Uint8ArrayConstructor;
   return { session: null as unknown, widerruf: vi.fn() };
 });
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -57,13 +56,7 @@ import OffboardingPage from '../offboarding/page';
 import { bindGwgStructureAction } from '../structure/gwg-actions';
 import VdbPage from '../vdb/page';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-if (enabled) assertLoopbackDatabase('DB_TESTS');
-
-(enabled ? describe : describe.skip)('Erfolgsmeldung nach dem Neuaufbau (PostgreSQL)', () => {
+dbSuite('Erfolgsmeldung nach dem Neuaufbau (PostgreSQL)', () => {
   let f: InboxDbFixture;
 
   beforeAll(async () => {

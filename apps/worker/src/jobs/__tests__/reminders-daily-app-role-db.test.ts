@@ -11,14 +11,14 @@
 // selben Tag, und fällige Vorgänge eines fremden Tenants bleiben unsichtbar.
 // Die Mengen- und Abschnittslogik belegt weiterhin reminders-daily-db.test.ts.
 //
-// Nur mit ausdrücklichem Opt-in im db-Job (WORKER_DB_TEST=1); eigene Tenants,
+// Nur mit ausdrücklichem Opt-in im db-Job (DB_TESTS=1); eigene Tenants,
 // die am Ende samt Kaskade gelöscht werden.
 // =============================================================================
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
   assertAppRoleConnection,
-  assertLoopbackDatabases,
   createClientFixture,
   createStaffFixture,
   createTenantFixture,
@@ -27,16 +27,6 @@ import {
   resetOwnerAccess,
   type Owner,
 } from '../../__tests__/app-role-db';
-
-// B-02: lokal per WORKER_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
 
 vi.mock('bullmq', () => import('./mocks/bullmq'));
 vi.mock('../../queues', () => ({ connection: {}, queues: {} }));
@@ -54,7 +44,6 @@ import { processors } from './mocks/bullmq';
 import { berlinTodayUtcMidnight, formatBerlinDate } from '../../date-util';
 import '../reminders-daily';
 
-const describeDb = enabled ? describe : describe.skip;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const BESCHEIDANGABEN = {
@@ -73,7 +62,7 @@ const BESCHEIDANGABEN = {
   legalRemedyInstructionNote: 'Pflichtangaben und Einzelfall geprüft.',
 };
 
-describeDb('S-01 reminders-daily via the app role', () => {
+dbSuite('S-01 reminders-daily via the app role', () => {
   let owner: Owner;
   const today = berlinTodayUtcMidnight(new Date());
   const a = { tenant: '', hb: '', admin: '', client: '', notice: '', reminder: '', internal: '' };

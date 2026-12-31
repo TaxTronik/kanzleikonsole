@@ -30,7 +30,6 @@ const h = vi.hoisted(() => ({
   schritte: [] as string[],
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/actions/audit', () => ({ audit: h.audit }));
 vi.mock('@/server/rate-limit', () => ({ checkPortalWriteLimit: h.limit }));
 vi.mock('@/server/settings/portal-features', () => ({

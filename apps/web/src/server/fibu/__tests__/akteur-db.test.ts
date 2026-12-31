@@ -11,6 +11,7 @@
 // Audit-Kette (aufgezeichnet statt geschrieben).
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TxClient } from '@taxtronik/db';
@@ -21,7 +22,7 @@ import type { FibuAkteurAngaben } from '@taxtronik/fibu-client';
 import type { StaffCtx } from '@/server/actions/staff-action';
 import type { PortalSession } from '@/server/auth/portal';
 import type { StaffSession } from '@/server/auth/staff';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const audits = vi.hoisted(() => [] as Array<{ action: string; resourceId: string }>);
 vi.mock('@/server/auth/staff', () => ({
@@ -50,15 +51,6 @@ import {
 } from '../akteur';
 import { fibuDienstZuruecksetzen } from '../dienst';
 
-// Quality hat Platzhalter-URLs, aber keine Datenbank: lokal FIBU_AKTEUR_DB_TEST=1,
-// im db-CI-Job DB_TESTS=1. In CI scheitert die Suite ohne Opt-in.
-const enabled = process.env.FIBU_AKTEUR_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'FIBU_AKTEUR_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
 const IN_EINER_STUNDE = () => new Date(Date.now() + 3_600_000).toISOString();
 const ANMELDUNG_MS = Date.now() - 60_000;
 
@@ -76,7 +68,7 @@ interface Konto {
   accountKind: 'STAFF' | 'FIBU_AUDITOR';
 }
 
-(enabled ? describe : describe.skip)('fibu-Akteursabbildung (F5)', () => {
+dbSuite('fibu-Akteursabbildung (F5)', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
   });
@@ -306,8 +298,8 @@ interface Konto {
   const alsStaff = <T>(s: StaffSession, run: (tx: TxClient) => Promise<T>) =>
     imTenant(s.user.tenantId, { id: s.user.staffId, type: 'STAFF' }, run);
 
-  const kanzlei = (s: StaffSession, mandantId?: string) =>
-    alsStaff(s, (tx) => kanzleiAkteurTx(tx, s, mandantId === undefined ? {} : { mandantId }));
+  const kanzlei = (s: StaffSession, mandantId: string | null = null) =>
+    alsStaff(s, (tx) => kanzleiAkteurTx(tx, s, { mandantId }));
 
   const pruefer = (s: StaffSession, freigabeId?: string) =>
     alsStaff(s, (tx) => prueferAkteurTx(tx, s, freigabeId === undefined ? {} : { freigabeId }));
@@ -393,6 +385,13 @@ interface Konto {
       expect(await grund(kanzlei(sitzung('admin'), mandant.fremd))).toBe('KEIN_MANDANTENZUGRIFF');
       expect(await grund(kanzlei(sitzung('admin'), randomUUID()))).toBe('KEIN_MANDANTENZUGRIFF');
       expect(await grund(kanzlei(sitzung('admin'), 'kein-uuid'))).toBe('KEIN_MANDANTENZUGRIFF');
+      // Eine Server-Action bekommt ihre Argumente vom Browser. Eine fehlende
+      // Mandanten-ID ist kein kanzleiweiter Aufruf; das ist nur `null`.
+      const admin = sitzung('admin');
+      const ohneId = { mandantId: undefined as unknown as string };
+      expect(await grund(alsStaff(admin, (tx) => kanzleiAkteurTx(tx, admin, ohneId)))).toBe(
+        'KEIN_MANDANTENZUGRIFF',
+      );
       expect(await grund(kanzlei(sitzung('fremd', { tenantId })))).toBe('PERSON_INAKTIV');
       expect(await grund(kanzlei(sitzung('admin', { tenantId: fremderTenant })))).toBe(
         'PERSON_INAKTIV',
@@ -465,7 +464,7 @@ interface Konto {
       );
     }
 
-    function einloesen(s: StaffSession, mandantId = mandant.offen, jetzt?: Date) {
+    function einloesen(s: StaffSession, mandantId = mandant.offen!, jetzt?: Date) {
       return alsStaff(s, async (tx) => {
         const basis = await kanzleiAkteurTx(tx, s, { mandantId });
         return erneuteAnmeldungTx(tx, ctx(s), basis, aktion, jetzt ? { jetzt } : {});
@@ -555,7 +554,7 @@ interface Konto {
       const grant = await bestaetige(s);
       await expect(
         alsStaff(s, async (tx) => {
-          const basis = await kanzleiAkteurTx(tx, s, { mandantId: mandant.offen });
+          const basis = await kanzleiAkteurTx(tx, s, { mandantId: mandant.offen! });
           await erneuteAnmeldungTx(tx, ctx(s), basis, aktion);
           throw new Abbruch('Vorbereitung gescheitert');
         }),

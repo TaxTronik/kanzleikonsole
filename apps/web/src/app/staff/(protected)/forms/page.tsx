@@ -4,6 +4,8 @@
 
 import Link from 'next/link';
 import { ClipboardList, Plus, FileText } from 'lucide-react';
+import { clientAccessFilter } from '@/server/auth/client-access-filter';
+import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
@@ -25,7 +27,13 @@ export default async function FormsListPage() {
       const where = { templateId: { in: idsOf(templates) } };
       const [fields, submissions] = await Promise.all([
         tx.formField.groupBy({ by: ['templateId'], where, _count: { _all: true } }),
-        tx.formSubmission.groupBy({ by: ['templateId'], where, _count: { _all: true } }),
+        // Nur Anfragen an zugängliche Mandanten; kanzleiweit zählen Admin und Partner
+        // (ACCESS-CLIENT-MODE-001).
+        tx.formSubmission.groupBy({
+          by: ['templateId'],
+          where: { ...where, ...clientAccessFilter(await accessibleClientsWhereFor(tx, session)) },
+          _count: { _all: true },
+        }),
       ]);
       return {
         templates,

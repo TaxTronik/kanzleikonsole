@@ -10,6 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import type { StaffSession } from '@/server/auth/staff';
 
@@ -48,22 +49,6 @@ import { DEFAULT_FACTORS } from '../risk-score';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-// B-02: lokal per GWG_GATE_PARITY_DB_TEST=1, im db-CI-Job per DB_TESTS=1.
-const enabled = process.env.GWG_GATE_PARITY_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'GWG_GATE_PARITY_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    const { hostname } = new URL(process.env[name] ?? '');
-    if (!['localhost', '127.0.0.1', '[::1]'].includes(hostname)) {
-      throw new Error(`GWG_GATE_PARITY_DB_TEST verlangt eine lokale Adresse in ${name}.`);
-    }
-  }
-}
-
 const ID_CARD = {
   type: 'PERSONALAUSWEIS' as const,
   number: 'L01X00T47',
@@ -86,7 +71,7 @@ const DB_ABLEHNUNG = 'explizit bestaetigte 1:1-Identitaetszuordnung';
 
 class Zurueckrollen extends Error {}
 
-(enabled ? describe : describe.skip)('GwG-Freigabe: Anwendung und Datenbank gleich', () => {
+dbSuite('GwG-Freigabe: Anwendung und Datenbank gleich', () => {
   let tenantId = '';
   let staffId = '';
   let session: StaffSession;

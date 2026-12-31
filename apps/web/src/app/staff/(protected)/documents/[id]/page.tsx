@@ -15,6 +15,34 @@ import { TIER_BADGE } from '@/components/document-browser-utils';
 import { documentTier } from '@/server/documents/managed-docs';
 import { hasInlinePreview } from '@/server/storage/preview-mime';
 
+function ProtectionBadges({
+  tier,
+  vertraulich,
+}: {
+  tier: ReturnType<typeof documentTier>;
+  vertraulich: boolean;
+}) {
+  return (
+    <>
+      {tier !== 'NONE' && (
+        <span className="badge-yellow flex items-center gap-1">
+          <Lock className="h-3 w-3" />
+          {tier === 'GOBD' ? 'GoBD-immutable' : TIER_BADGE.GWG}
+        </span>
+      )}
+      {vertraulich && (
+        <span
+          className="badge-red flex items-center gap-1"
+          title="Nur Admin und Partner sehen dieses Dokument"
+        >
+          <Lock className="h-3 w-3" />
+          Vertraulich
+        </span>
+      )}
+    </>
+  );
+}
+
 export default async function DocumentDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireStaffPage();
 
@@ -76,18 +104,7 @@ export default async function DocumentDetailPage({ params }: { params: Promise<{
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-3 mb-1 flex-wrap">
             <h1 className="text-2xl font-bold text-primary truncate">{doc.title}</h1>
-            {tier === 'GOBD' && (
-              <span className="badge-yellow flex items-center gap-1">
-                <Lock className="h-3 w-3" />
-                GoBD-immutable
-              </span>
-            )}
-            {tier === 'GWG' && (
-              <span className="badge-yellow flex items-center gap-1">
-                <Lock className="h-3 w-3" />
-                {TIER_BADGE.GWG}
-              </span>
-            )}
+            <ProtectionBadges tier={tier} vertraulich={doc.vertraulich} />
             <AcknowledgeButton
               documentId={doc.id}
               acknowledgedAt={doc.acknowledgedAt ? doc.acknowledgedAt.toISOString() : null}

@@ -15,7 +15,8 @@
 // seinen Prüf-Checkpoint. CLI und Prüfseite gleichen dafür mit dem gespeicherten
 // Prüfergebnis ab (cli-verify-db.test.ts, page-db.test.tsx).
 import { createHash, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { Prisma } from '@prisma/client';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
@@ -27,15 +28,6 @@ import { EvidenceService, genesisHash, type VerificationResult } from '../servic
 import { verifyChainWithCheckpoints } from '../verify-checkpoint';
 import { verifyChainInSegments } from '../verify-segments';
 import { createMiniTsa, type MiniTsa } from './mini-tsa';
-
-// Lokal per EVIDENCE_DB_TEST=1, im db-CI-Job per DB_TESTS=1. In CI scheitert die
-// Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['EVIDENCE_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'EVIDENCE_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
 
 type Tx = Prisma.TransactionClient;
 
@@ -492,7 +484,7 @@ function describeResult(r: VerificationResult): string {
   );
 }
 
-(enabled ? describe : describe.skip)('Manipulation der Prüfkette (PostgreSQL, echte Token)', () => {
+dbSuite('Manipulation der Prüfkette (PostgreSQL, echte Token)', () => {
   const owner = new PrismaClient({
     // Schutz-Trigger abschalten darf nur die Verwaltungsrolle (CI: eigene URL).
     adapter: createPostgresAdapter(

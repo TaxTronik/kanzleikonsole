@@ -80,8 +80,7 @@ export async function listPromptTemplatesAction(input: {
   clientId: string;
 }): Promise<OkActionResult<{ templates: PromptTemplateDTO[] }>> {
   try {
-    const { ctx } = await guard(input.clientId);
-    const templates = await listPromptTemplates(ctx);
+    const templates = await listPromptTemplates(await guard(input.clientId));
     return { ok: true, templates };
   } catch (e) {
     return toActionError(e);
@@ -114,21 +113,23 @@ export async function createPromptTemplateAction(
 }
 
 // `id` landet in deleteMany: ohne Laufzeitprüfung wäre ein Objekt wie
-// `{ not: '' }` ein Prisma-Operator und löschte alle Vorlagen der Kanzlei.
+// `{ not: '' }` ein Prisma-Operator und träfe jede Vorlage der Kanzlei.
 const DeletePromptTemplateSchema = z.object({
   clientId: z.string().uuid(),
   id: z.string().uuid(),
 });
 
-/** Löscht eine Prompt-Vorlage. */
+/**
+ * Löscht eine Prompt-Vorlage: die eigene, als Admin oder Partner jede. Der Mandant
+ * öffnet nur den Dialog; ein Schreibrecht an ihm sagt über die Vorlage nichts aus.
+ */
 export async function deletePromptTemplateAction(
   input: z.infer<typeof DeletePromptTemplateSchema>,
 ): Promise<OkActionResult> {
   try {
     const checked = parseActionInput(DeletePromptTemplateSchema, input);
     if (!checked.ok) return checked;
-    const { ctx } = await guardWrite(checked.data.clientId);
-    await deletePromptTemplate(ctx, checked.data.id);
+    await deletePromptTemplate(await guard(checked.data.clientId), checked.data.id);
     return { ok: true };
   } catch (e) {
     return toActionError(e);

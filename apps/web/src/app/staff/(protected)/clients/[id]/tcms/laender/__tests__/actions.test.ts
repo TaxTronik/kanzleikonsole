@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ spec: null as null | Record<string, unknown> }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/tcms/aktion', () => ({
   tcmsKanzleiAktion: vi.fn(async (spec: Record<string, unknown>) => {
     h.spec = spec;

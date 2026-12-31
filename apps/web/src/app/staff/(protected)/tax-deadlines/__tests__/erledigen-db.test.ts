@@ -6,24 +6,8 @@
 // =============================================================================
 
 import { randomUUID } from 'node:crypto';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
-
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    const url = new URL(process.env[name] ?? '');
-    if (
-      !['postgres:', 'postgresql:'].includes(url.protocol) ||
-      url.pathname.length < 2 ||
-      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-    ) {
-      throw new Error(`Die Suite verlangt ein lokales PostgreSQL-Ziel in ${name}.`);
-    }
-  }
-}
+import { beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 const h = vi.hoisted(() => ({ session: null as unknown }));
 
@@ -44,7 +28,7 @@ import { prismaOwner as owner } from '@taxtronik/db';
 import type { ActionResult } from '@/server/actions/types';
 import { markDeadlineDoneAction, markDeadlinesDoneAction } from '../actions';
 
-(enabled ? describe : describe.skip)('Erledigen neben Tageslauf und Umplanung', () => {
+dbSuite('Erledigen neben Tageslauf und Umplanung', () => {
   let tenantId: string;
   let staffId: string;
   let clientId: string;

@@ -14,7 +14,6 @@ const h = vi.hoisted(() => ({
   limit: vi.fn(),
 }));
 
-vi.mock('server-only', () => ({}));
 // Der echte Einstieg wird geladen (feste Antworten); Sitzungen bleiben außen vor.
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));

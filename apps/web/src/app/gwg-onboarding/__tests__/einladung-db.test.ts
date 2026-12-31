@@ -12,6 +12,7 @@
 // ersetzt.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import type { TxClient } from '@taxtronik/db';
@@ -134,22 +135,6 @@ import { emptyOwner } from '../wizard-steps';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-// B-02: lokal per GWG_INVITE_DB_TEST=1, im db-CI-Job per DB_TESTS=1.
-const enabled = process.env.GWG_INVITE_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'GWG_INVITE_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    const { hostname } = new URL(process.env[name] ?? '');
-    if (!['localhost', '127.0.0.1', '[::1]'].includes(hostname)) {
-      throw new Error(`GWG_INVITE_DB_TEST verlangt eine lokale Adresse in ${name}.`);
-    }
-  }
-}
-
 const ID_CARD = {
   idType: 'PERSONALAUSWEIS' as const,
   idNumber: 'L01X00T47',
@@ -177,7 +162,7 @@ type SubmitInput = Parameters<typeof submitOnboardingAction>[0];
 type SubmittedOwner = SubmitInput['owners'][number];
 type SubmittedRepresentative = SubmitInput['representatives'][number];
 
-(enabled ? describe : describe.skip)('GwG-Einladung (PostgreSQL)', () => {
+dbSuite('GwG-Einladung (PostgreSQL)', () => {
   let tenantId = '';
   let staffId = '';
   let displayRevision = '';

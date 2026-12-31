@@ -1,6 +1,5 @@
 // Fachkatalog: PAYROLL-INTAKE-001, DOC-UPLOAD-JOURNAL-001
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-vi.mock('server-only', () => ({}));
 const mocks = vi.hoisted(() => ({
   payrollTx: vi.fn(),
   recover: vi.fn(),

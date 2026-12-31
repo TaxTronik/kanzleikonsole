@@ -16,7 +16,7 @@
 # Start) teilt das Skript mit dem E2E-Lauf (scripts/fibu/dienst-lib.sh).
 # Container, Volume und Netz tragen das Präfix FIBU_VERTRAG_PRAEFIX (Standard
 # fibu-vertrag-<pid>) und werden am Ende entfernt; Port FIBU_VERTRAG_PORT
-# (Standard 33390).
+# (Standard 23390).
 # =============================================================================
 
 set -euo pipefail
@@ -29,7 +29,7 @@ FIBU=${1:?Aufruf: vertragstest.sh <fibu-checkout> [<commit>]}
 VENDOR_COMMIT="$(fibu_vendor_commit "$WURZEL")"
 COMMIT=${2:-$VENDOR_COMMIT}
 P=${FIBU_VERTRAG_PRAEFIX:-fibu-vertrag-$$}
-PORT=${FIBU_VERTRAG_PORT:-33390}
+PORT=${FIBU_VERTRAG_PORT:-23390}
 [[ $PORT =~ ^[1-9][0-9]{3,4}$ ]] || { echo "vertragstest: Port ungültig" >&2; exit 64; }
 fibu_vorbereiten "$FIBU" "$COMMIT" "$P"
 [[ $COMMIT == "$VENDOR_COMMIT" ]] ||

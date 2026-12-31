@@ -8,8 +8,8 @@
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
-  assertLoopbackDatabase,
   createInboxClient,
   createInboxDbFixture,
   portalSessionOf,
@@ -24,7 +24,6 @@ const h = vi.hoisted(() => ({
   cookies: new Map<string, string>(),
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.staff }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => h.portal }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
@@ -72,15 +71,6 @@ import { guestRead } from '../capability';
 import { payrollDownload } from '../download';
 import type { PayrollActionResult } from '@/components/payroll-action-form';
 
-// B-02: lokal per PAYROLL_FLOW_DB_TEST=1, im db-CI-Job per DB_TESTS=1.
-const enabled = process.env.PAYROLL_FLOW_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'PAYROLL_FLOW_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabase('PAYROLL_FLOW_DB_TEST');
-
 const EMPLOYER_ANSWERS = {
   employmentStart: '2027-02-01',
   jobTitle: 'Buchhaltung',
@@ -119,7 +109,7 @@ const pdf = (name = 'nachweis.pdf') =>
   new File([`%PDF-1.7 ${randomUUID()}`], name, { type: 'application/pdf' });
 const tokenOf = (result: PayrollActionResult) => result.link?.split('#invite=')[1] ?? '';
 
-(enabled ? describe : describe.skip)('PAYROLL-INTAKE-001 Personalvorgang', () => {
+dbSuite('PAYROLL-INTAKE-001 Personalvorgang', () => {
   let f: InboxDbFixture;
 
   beforeAll(async () => {

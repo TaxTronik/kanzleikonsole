@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 import type { StaffSession } from '@/server/auth/staff';
 
@@ -33,14 +34,9 @@ import {
 } from '../actions';
 import AbsencesPage from '../page';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 type Person = 'antrag' | 'leitung' | 'ausgeschieden';
 
-(enabled ? describe : describe.skip)('Urlaub und Abwesenheiten', () => {
+dbSuite('Urlaub und Abwesenheiten', () => {
   let owner!: PrismaClient;
   let app!: PrismaClient;
   let tenantId = '';

@@ -5,23 +5,15 @@
 // Backoff. Vorher blieb der Status unverändert, und jeder Takt (2 s) versuchte
 // es erneut. Ein Datenbankfehler beim Lesen der TSA-Einstellung bleibt ohne
 // Backoff. Gegen PostgreSQL; Status über die App-Rolle. Nur mit
-// WORKER_DB_TEST=1 bzw. DB_TESTS=1.
+// DB_TESTS=1.
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
   assertAppRoleConnection,
-  assertLoopbackDatabases,
   createTenantFixture,
   deleteTenantFixtures,
 } from '../../__tests__/app-role-db';
-
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
 
 const h = vi.hoisted(() => ({
   tenant: '',
@@ -76,7 +68,7 @@ import {
 import { processors } from './mocks/bullmq';
 import '../audit-anchor';
 
-(enabled ? describe : describe.skip)('audit-anchor: TSA-Host nicht auflösbar', () => {
+dbSuite('audit-anchor: TSA-Host nicht auflösbar', () => {
   const statusWhere = () => ({
     tenantId_key: { tenantId: h.tenant, key: AUDIT_ANCHOR_STATUS_SETTING_KEY },
   });

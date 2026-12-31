@@ -5,7 +5,8 @@
 // Mandantenseite: nur aktive Kontakte genau dieses Mandanten mit Rolle laut
 // Dienst. Die Liste ist ein Angebot; die Aktion prüft jede ID erneut.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient, TxClient } from '@taxtronik/db';
 
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
@@ -14,14 +15,7 @@ vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: 
 
 import { kanzleiPersonenAuswahlTx, mandantPersonenAuswahlTx } from '../personen-auswahl';
 
-const enabled = process.env.TCMS_SEITE_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'TCMS_SEITE_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
-(enabled ? describe : describe.skip)('Auswahllisten der Zuständigkeiten (TCMS Bereich B)', () => {
+dbSuite('Auswahllisten der Zuständigkeiten (TCMS Bereich B)', () => {
   // Freigegebene Clients aus @taxtronik/db (prisma-client-guard): Owner nur für
   // Fixtures, die App-Rolle (DATABASE_APP_URL, RLS) für alle Prüfungen. Erst im
   // beforeAll geladen, damit eine übersprungene Suite keine Verbindung braucht.

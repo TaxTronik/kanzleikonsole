@@ -6,7 +6,8 @@
 // Änderungen anderer Personen werden nicht überschrieben.
 import { randomUUID } from 'node:crypto';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 
 const m = vi.hoisted(() => {
@@ -15,7 +16,6 @@ const m = vi.hoisted(() => {
   return { session: null as unknown };
 });
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -33,17 +33,12 @@ import { saveCustomFieldValuesAction } from '../../../../admin/custom-fields/act
 import { CustomFieldsCockpitCard } from '../../cockpit-cards';
 import ClientEditPage from '../page';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const OPTIONEN = [
   { value: 'klein', label: 'Klein' },
   { value: 'gross', label: 'Groß' },
 ];
 
-(enabled ? describe : describe.skip)('Eigene Mandantenfelder (PostgreSQL)', () => {
+dbSuite('Eigene Mandantenfelder (PostgreSQL)', () => {
   let db!: typeof import('@taxtronik/db');
   let owner!: PrismaClient;
   let tenantId = '';

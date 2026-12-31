@@ -9,14 +9,8 @@
 // Echt sind Seite, Actions, Rechteprüfung, App-Rolle mit RLS, Verschlüsselung
 // und Audit. Ersetzt sind Sitzung, Cache, Log und der Mailserver.
 import { randomUUID } from 'node:crypto';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-
-const enabled = process.env.SMTP_PASSWORD_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'SMTP_PASSWORD_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 const h = vi.hoisted(() => ({ session: null as unknown, sendTestMail: vi.fn() }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
@@ -31,7 +25,6 @@ import { readSmtpFormConfig } from '@/server/settings/smtp';
 import MailSettingsPage from '../mail/page';
 import { saveSmtpAction, sendTestMailAction } from '../mail-actions';
 
-const describeDb = enabled ? describe : describe.skip;
 const PASSWORT = 'synthetisches-kennwort-77';
 
 const gespeichert = {
@@ -51,7 +44,7 @@ function formular(felder: Record<string, string> = {}): FormData {
   return data;
 }
 
-describeDb('Gespeichertes SMTP-Passwort (PostgreSQL)', () => {
+dbSuite('Gespeichertes SMTP-Passwort (PostgreSQL)', () => {
   let tenantId = '';
   const kontext = (tenant = tenantId) =>
     secretSlotContext(SECRET_SLOTS.smtpPassword, { tenantId: tenant });

@@ -709,9 +709,9 @@ export async function acceptAppointmentRequestAction(input: {
         },
       });
       if (!req) throw new ActionError('Anfrage nicht gefunden.');
-      if (req.status !== 'PENDING') throw new ActionError('Anfrage bereits entschieden.');
-      // Vertraulich-/RESTRICTED-Ventil.
+      // Vertraulich-/RESTRICTED-Ventil, vor jeder Auskunft über den Stand der Anfrage.
       await assertClientAccessTx(tx, session, req.clientId);
+      if (req.status !== 'PENDING') throw new ActionError('Anfrage bereits entschieden.');
       if (
         !(await canOtherStaffAccessClientTx(tx, tenantId, parsed.data.ownerStaffId, req.clientId))
       ) {
@@ -875,8 +875,8 @@ export async function rejectAppointmentRequestAction(input: {
         },
       });
       if (!req) throw new ActionError('Anfrage nicht gefunden.');
-      if (req.status !== 'PENDING') throw new ActionError('Anfrage bereits entschieden.');
       await assertClientAccessTx(tx, session, req.clientId);
+      if (req.status !== 'PENDING') throw new ActionError('Anfrage bereits entschieden.');
 
       // TOCTOU-Schutz: atomarer Claim (PENDING → REJECTED).
       const claim = await tx.appointmentRequest.updateMany({

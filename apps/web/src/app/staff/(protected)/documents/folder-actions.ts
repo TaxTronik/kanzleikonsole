@@ -67,7 +67,7 @@ export async function createFolderAction(
       const { parentId } = parsed.data;
       const name = parsed.data.name.trim();
 
-      const id = await withTenantContext(ctx, async (tx) => {
+      const folder = await withTenantContext(ctx, async (tx) => {
         await lockFolderTreeTx(tx, tenantId);
         // clientId aus dem Parent ableiten (ein Unterordner liegt zwingend
         // im selben Bereich wie sein Parent) — sonst der übergebene Wert.
@@ -81,19 +81,19 @@ export async function createFolderAction(
           clientId = parent.clientId;
         }
         if (clientId) await assertClientAccessTx(tx, g.session, clientId);
-        const folder = await tx.documentFolder.create({
+        const { id } = await tx.documentFolder.create({
           data: { tenantId, clientId, parentId, name, createdByStaff: staffId },
         });
         await audit(tx, g, {
           action: 'document_folder.create',
           resourceType: 'document_folder',
-          resourceId: folder.id,
+          resourceId: id,
           after: { name, clientId, parentId },
         });
-        return folder.id;
+        return { id, clientId };
       });
-      revalidate(parsed.data.clientId);
-      return { folderId: id };
+      revalidate(folder.clientId);
+      return { folderId: folder.id };
     },
     uniqueError: FOLDER_NAME_TAKEN,
   });

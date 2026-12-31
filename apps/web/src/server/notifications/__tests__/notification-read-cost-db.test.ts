@@ -8,7 +8,8 @@
 // werden die in der Transaktion tatsächlich gelesenen Tabellenzeilen, keine Laufzeiten.
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type * as Database from '@taxtronik/db';
 import type { PrismaClient, TxClient } from '@taxtronik/db';
 
@@ -20,7 +21,6 @@ const m = vi.hoisted(() => ({
   afterTransaction: null as null | (() => Promise<void>),
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => m.session }));
@@ -62,11 +62,6 @@ import NotificationsPage from '@/app/staff/(protected)/notifications/page';
 import { markAllNotificationsReadAction } from '../actions';
 import { readUnreadNotificationSummaryTx } from '../unread-summary';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const READ_HINTS = 4_000;
 const OPEN_HINTS = 2_500;
 const DAY = 86_400_000;
@@ -80,7 +75,7 @@ const KINDS = [
   'PHONE_NOTE_FORWARDED',
 ] as const;
 
-(enabled ? describe : describe.skip)('Leseaufwand der Hinweise im Aufbewahrungsjahr', () => {
+dbSuite('Leseaufwand der Hinweise im Aufbewahrungsjahr', () => {
   let owner!: PrismaClient;
   let app!: PrismaClient;
   let tenantId = '';

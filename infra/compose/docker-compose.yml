@@ -217,6 +217,9 @@ services:
       # Iceberg-Katalog und Lance-Namensraum starten sonst mit dem S3-Gateway.
       - '-s3.port.iceberg=0'
       - '-s3.port.lance=0'
+      # Benutzerverwaltung (IAM/STS) auf dem S3-Port: ungenutzt. Die Zugänge
+      # stehen fest in infra/scripts/seaweedfs-s3.template.json.
+      - '-s3.iam=false'
       - '-master.port=9333'
       - '-volume.port=8080'
       - '-filer'
@@ -235,6 +238,9 @@ services:
     environment:
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?S3_ACCESS_KEY nicht gesetzt}
       S3_SECRET_KEY: ${S3_SECRET_KEY:?S3_SECRET_KEY nicht gesetzt}
+      S3_SECRET_KEY_WEB: ${S3_SECRET_KEY_WEB:?S3_SECRET_KEY_WEB nicht gesetzt - ./taxtronik doctor --fix}
+      S3_SECRET_KEY_WORKER: ${S3_SECRET_KEY_WORKER:?S3_SECRET_KEY_WORKER nicht gesetzt - ./taxtronik doctor --fix}
+      S3_SECRET_KEY_INIT: ${S3_SECRET_KEY_INIT:?S3_SECRET_KEY_INIT nicht gesetzt - ./taxtronik doctor --fix}
     tmpfs:
       - /run/seaweedfs:size=1m,mode=0755
     healthcheck:
@@ -257,8 +263,9 @@ services:
       seaweedfs:
         condition: service_healthy
     environment:
-      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
-      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?S3_SECRET_KEY nicht gesetzt}
+      # Einziger Zugang mit Admin-Recht: Buckets anlegen, Sperren einstellen.
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY}-init
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY_INIT:?S3_SECRET_KEY_INIT nicht gesetzt - ./taxtronik doctor --fix}
       AWS_DEFAULT_REGION: us-east-1
       S3_ENDPOINT: http://seaweedfs:8333
     volumes:

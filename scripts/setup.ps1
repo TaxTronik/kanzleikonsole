@@ -140,6 +140,9 @@ if (-not (Get-EnvVar 'TAXTRONIK_APP_PASSWORD')) {
 Ensure-Secret 'POSTGRES_PASSWORD'        24
 Ensure-Secret 'TAXTRONIK_APP_PASSWORD'   24
 Ensure-Secret 'S3_SECRET_KEY'            32
+Ensure-Secret 'S3_SECRET_KEY_WEB'        32
+Ensure-Secret 'S3_SECRET_KEY_WORKER'     32
+Ensure-Secret 'S3_SECRET_KEY_INIT'       32
 Ensure-Secret 'N8N_DB_PASSWORD'          24
 
 # DATABASE_URL / DATABASE_APP_URL mit den generierten Passwörtern befüllen.

@@ -582,7 +582,7 @@ Die referenzierten Tests prüfen die Quell-Wahrheitstabellen mit Zeit und Person
 den Berliner Kalendertag der Einlegung (Sommer und Winter, 22:30/23:30 Uhr und
 00:00 Uhr UTC, beide Umstellungstage, Fristtag fristgerecht und Folgetag
 verspätet) in `filingWithinDeadline`, in den Vorabfragen gegen PostgreSQL in fünf
-Sitzungszeitzonen sowie in Trigger und Constraints (`FRISTEN_DB_TEST=1`),
+Sitzungszeitzonen sowie in Trigger und Constraints (`DB_TESTS=1`),
 Zeitfenster ohne untere Grenze, Zugriffsfilterung, getrennte Einspruchs- und
 Klagefristen, `TEILABHILFE` mit eigenem paarigem Ereignisnachweis und ohne
 Klagefrist, den Erhalt dieses Nachweises im Folgestatus, die fortbestehende

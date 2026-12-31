@@ -32,7 +32,6 @@ import { afterAll, beforeAll, describe, expect, it, vi, type MockInstance } from
 
 const sitzung = vi.hoisted(() => ({ staff: null as unknown, portal: null as unknown }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => sitzung.staff }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => sitzung.portal }));
@@ -50,12 +49,10 @@ import { NextRequest } from 'next/server';
 import type { PrismaClient } from '@taxtronik/db';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
 import { DEMO } from '@/__tests__/tcms-fixtures';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const enabled =
-  process.env.TCMS_LIVE_TESTS === '1' &&
-  !!process.env.TCMS_URL &&
-  (process.env.DB_TESTS === '1' || process.env.TCMS_SEITE_DB_TEST === '1');
+  process.env.TCMS_LIVE_TESTS === '1' && !!process.env.TCMS_URL && process.env.DB_TESTS === '1';
 
 const KEIN_ZUGRIFF = 'Kein Zugriff auf das Tax-CMS.';
 /** Anderer Mandant desselben Tenants mit Demo-Durchführungen (vertraulich gemacht). */

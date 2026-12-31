@@ -9,7 +9,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ seite: vi.fn(), lesen: vi.fn(), namen: vi.fn() }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({
   portalAuth: async () => ({ user: { clientId: DEMO.talwind } }),

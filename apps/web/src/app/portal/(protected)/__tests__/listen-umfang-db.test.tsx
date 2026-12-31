@@ -6,12 +6,12 @@
 import { randomUUID } from 'node:crypto';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 
 const h = vi.hoisted(() => ({ session: null as unknown }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => h.session }));
 vi.mock('@/server/auth/staff', () => ({
   staffAuth: async () => null,
@@ -32,11 +32,6 @@ import HandoversPage from '../handovers/page';
 import InteractionsPage from '../interactions/page';
 import StammdatenPage from '../stammdaten/page';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 type Suche = Record<string, string | undefined>;
 type Seite = (props: { searchParams: Promise<Suche> }) => Promise<ReactNode>;
 
@@ -44,7 +39,7 @@ const nummer = (i: number) => String(i + 1).padStart(3, '0');
 const minute = (i: number) => new Date(Date.UTC(2026, 0, 1, 0, i));
 const reihe = (anzahl: number) => Array.from({ length: anzahl }, (_, i) => i);
 
-(enabled ? describe : describe.skip)('Umfang der Portallisten', () => {
+dbSuite('Umfang der Portallisten', () => {
   let owner!: PrismaClient;
   let app!: PrismaClient;
   let staffId = '';

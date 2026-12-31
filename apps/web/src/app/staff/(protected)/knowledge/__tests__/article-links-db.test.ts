@@ -5,6 +5,7 @@
 // weder einen Workflow-Start noch eine Vorlage oder Anforderung aufhalten.
 // Ersetzt sind Sitzung, Next-Cache, Weiterleitung und der Mailversand.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { StaffSession } from '@/server/auth/staff';
 import type { WorkflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
@@ -46,18 +47,13 @@ import { workflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixt
 import { articleUsageAction, deleteArticleAction } from '../actions';
 import { saveKnowledgeContextAction } from '../context/actions';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const formular = (felder: Record<string, string>) => {
   const fd = new FormData();
   for (const [name, wert] of Object.entries(felder)) fd.set(name, wert);
   return fd;
 };
 
-(enabled ? describe : describe.skip)('Leitfäden nach dem Löschen gegen PostgreSQL', () => {
+dbSuite('Leitfäden nach dem Löschen gegen PostgreSQL', () => {
   let f!: WorkflowDbFixture;
 
   const artikel = (titel: string, published = true) =>

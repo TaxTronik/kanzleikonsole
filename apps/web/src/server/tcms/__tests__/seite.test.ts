@@ -22,7 +22,6 @@ const m = vi.hoisted(() => ({
   log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({ log: m.log }));
 vi.mock('next/navigation', () => ({
   notFound: () => {
@@ -247,7 +246,7 @@ describe('weitere Einstiege', () => {
   it('Admin: nur Admin/Partner, Akteur ohne Mandantenbezug', async () => {
     const seite = await tcmsAdminSeite();
     expect(m.reihenfolge[0]).toBe('requireStaffPage:admin');
-    expect(m.kanzleiAkteurTx).toHaveBeenCalledWith(m.tx, STAFF_SESSION);
+    expect(m.kanzleiAkteurTx).toHaveBeenCalledWith(m.tx, STAFF_SESSION, { mandantId: null });
     expect(seite).toMatchObject({ ok: true, art: 'ADMIN', akteur: KANZLEI_AKTEUR });
   });
 

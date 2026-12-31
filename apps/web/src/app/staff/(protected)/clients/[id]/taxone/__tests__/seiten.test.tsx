@@ -18,7 +18,6 @@ const h = vi.hoisted(() => ({
   props: {} as Record<string, Record<string, unknown>>,
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({ log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 vi.mock('@/server/actions/audit', () => ({ audit: vi.fn() }));
 vi.mock('@/server/auth/staff', () => ({

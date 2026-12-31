@@ -4,7 +4,6 @@
 // vom Dienst im Ergebnis.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('server-only', () => ({}));
 const m = vi.hoisted(() => ({ client: null as unknown, warn: vi.fn() }));
 vi.mock('@/server/logger', () => ({ log: { warn: m.warn, info: vi.fn(), error: vi.fn() } }));
 vi.mock('@/server/fibu/dienst', () => ({ fibuClient: () => m.client }));

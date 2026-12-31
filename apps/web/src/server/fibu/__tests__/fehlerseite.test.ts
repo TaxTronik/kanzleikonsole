@@ -1,9 +1,7 @@
 // Fachkatalog: FIBU-PORTAL-001
 // PDF: Öffnet jemand eine Datei im eigenen Tab und der Abruf scheitert, steht dort eine
 // lesbare Seite statt der JSON-Antwort; Text, Statuscode und Kopfzeilen bleiben gleich.
-import { describe, expect, it, vi } from 'vitest';
-
-vi.mock('server-only', () => ({}));
+import { describe, expect, it } from 'vitest';
 
 import { lesbarerFehler } from '../fehlerseite';
 

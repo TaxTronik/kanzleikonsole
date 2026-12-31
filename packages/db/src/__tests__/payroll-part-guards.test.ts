@@ -13,7 +13,7 @@ import type { Prisma } from '@prisma/client';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import { dbAbgewiesen } from '../testing/db-fehler';
-import { createVerifiedLegalEntityGwgFixture } from './gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '../testing/gwg-fixture';
 
 const owner = new PrismaClient({
   adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),

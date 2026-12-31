@@ -40,13 +40,13 @@ Feature-Stand und Release-Prozess stehen in `README.md`, `FEATURES.md` und
 
 Der Compose-Stack trennt die Dienste nach dem, was sie erreichen müssen:
 
-| Netz (Docker-Name)                    | Mitglieder                                              | Zweck                                                                |
-| ------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------- |
-| `default` (`taxtronik`)               | `postgres`, `redis`, `seaweedfs`, `app`, `worker`       | Daten der Konsole; Redis hat kein Passwort, SeaweedFS nur die S3-API |
-| `n8n` (`taxtronik-n8n`)               | `n8n`, `postgres`, `app`, `worker`                      | n8n mit seiner Datenbank, Events und Callbacks                       |
-| `dienste` (`taxtronik-dienste`)       | `clamav`, `risk-layer`, `eric-bridge`, `app`, `worker`  | Virenscan, Signal und ELSTER                                         |
-| `proxy` (`taxtronik-proxy`)           | `traefik` bzw. eigener Proxy im Container, `app`, `n8n` | öffentlicher Eingang                                                 |
-| `n8n-runner` (`taxtronik-n8n-runner`) | `n8n`, `n8n-runner`                                     | Code-Nodes, ohne Weg ins Internet                                    |
+| Netz (Docker-Name)                    | Mitglieder                                              | Zweck                                                                                                       |
+| ------------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `default` (`taxtronik`)               | `postgres`, `redis`, `seaweedfs`, `app`, `worker`       | Daten der Konsole; Redis hat kein Passwort, SeaweedFS nur die S3-API mit je einem Zugang für App und Worker |
+| `n8n` (`taxtronik-n8n`)               | `n8n`, `postgres`, `app`, `worker`                      | n8n mit seiner Datenbank, Events und Callbacks                                                              |
+| `dienste` (`taxtronik-dienste`)       | `clamav`, `risk-layer`, `eric-bridge`, `app`, `worker`  | Virenscan, Signal und ELSTER                                                                                |
+| `proxy` (`taxtronik-proxy`)           | `traefik` bzw. eigener Proxy im Container, `app`, `n8n` | öffentlicher Eingang                                                                                        |
+| `n8n-runner` (`taxtronik-n8n-runner`) | `n8n`, `n8n-runner`                                     | Code-Nodes, ohne Weg ins Internet                                                                           |
 
 Tax-CMS und fibu bringen eigene Netze mit. Ein Dienst ohne `networks`-Block
 landete im Netz `default` neben Redis und Object-Store; Fremdsoftware braucht

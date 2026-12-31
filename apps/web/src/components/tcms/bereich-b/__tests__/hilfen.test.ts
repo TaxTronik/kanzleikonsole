@@ -6,7 +6,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
 // Die Texte kommen aus server/tcms/zustand (Kette bis zur Anmeldung).
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 import { DEMO } from '@/__tests__/tcms-fixtures';

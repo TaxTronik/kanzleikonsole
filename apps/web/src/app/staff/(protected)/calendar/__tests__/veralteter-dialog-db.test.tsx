@@ -8,7 +8,8 @@
 // Anstoß des Mail-Workers.
 import { randomUUID } from 'node:crypto';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 
 const m = vi.hoisted(() => {
@@ -17,7 +18,6 @@ const m = vi.hoisted(() => {
   return { session: null as unknown, refresh: vi.fn() };
 });
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -40,12 +40,7 @@ vi.mock('../appointment-mails', () => ({ AppointmentMails: () => null }));
 
 import CalendarPage from '../page';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Überholter Termindialog (PostgreSQL)', () => {
+dbSuite('Überholter Termindialog (PostgreSQL)', () => {
   let db!: typeof import('@taxtronik/db');
   let owner!: PrismaClient;
   let tenantId = '';

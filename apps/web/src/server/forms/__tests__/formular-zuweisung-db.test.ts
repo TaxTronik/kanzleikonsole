@@ -6,7 +6,8 @@
 // kein Einstieg darf sie noch zuweisen. Ersetzt sind Session, Ratenbegrenzung,
 // n8n, Mailversand und Nachweisdienst.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 import type { StaffSession } from '@/server/auth/staff';
 
@@ -39,11 +40,6 @@ import { executeWorkflowStep } from '@/server/workflows/execute-step';
 import { freezeFormSchema, readFormSchema } from '../schema-snapshot';
 import { validateFormAnswers } from '../validate-answers';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 type Feldtyp = 'NUMBER' | 'MONEY' | 'DATE';
 const formular = (werte: Record<string, string>) => {
   const daten = new FormData();
@@ -51,7 +47,7 @@ const formular = (werte: Record<string, string>) => {
   return daten;
 };
 
-(enabled ? describe : describe.skip)('Formular zuweisen gegen PostgreSQL', () => {
+dbSuite('Formular zuweisen gegen PostgreSQL', () => {
   let owner!: PrismaClient;
   let app!: PrismaClient;
   let tenantId = '';
@@ -90,7 +86,7 @@ const formular = (werte: Record<string, string>) => {
 
   beforeAll(async () => {
     const { createVerifiedLegalEntityGwgFixture } =
-      await import('../../../../../../packages/db/src/__tests__/gwg-test-fixture');
+      await import('@taxtronik/db/testing/gwg-fixture');
     ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
     const suffix = randomUUID();
     tenantId = (

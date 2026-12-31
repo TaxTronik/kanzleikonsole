@@ -8,29 +8,19 @@
 // Default), und die Einstellung eines fremden Tenants bleibt für Tenant A
 // unsichtbar und wirkungslos.
 //
-// Nur mit ausdrücklichem Opt-in im db-Job (WORKER_DB_TEST=1).
+// Nur mit ausdrücklichem Opt-in im db-Job (DB_TESTS=1).
 // =============================================================================
 
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
   assertAppRoleConnection,
-  assertLoopbackDatabases,
   createTenantFixture,
   deleteTenantFixtures,
   ownerAccess,
   resetOwnerAccess,
   type Owner,
 } from './app-role-db';
-
-// B-02: lokal per WORKER_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
 
 vi.mock('../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -44,9 +34,7 @@ vi.mock('@taxtronik/db', async (importOriginal) => {
 import { prisma, withSystemContext } from '@taxtronik/db';
 import { selectTsaUrl } from '../tsa-port';
 
-const describeDb = enabled ? describe : describe.skip;
-
-describeDb('S-01 TSA selection via the app role', () => {
+dbSuite('S-01 TSA selection via the app role', () => {
   let owner: Owner;
   let a = '';
   let b = '';

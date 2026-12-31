@@ -431,6 +431,10 @@ Mitgliedern der Konsole zugewiesen wird. Umsetzung (Prüfbericht
   Personen nur mit FIBU_ADMIN legen keine neuen Prüferkonten mehr an (Zweck von E18); die Leitung
   weist ihnen das Recht bei Bedarf zu.
 
+Ungeprüfter Entwurf (28. Dezember 2026): Ein Akteur ohne Mandantenbezug entsteht nur mit
+ausdrücklichem `mandantId: null`. Fehlt der Wert, etwa weil eine Server Action ihn nicht
+erhalten hat, wird er wie ein fremder Mandant behandelt und abgewiesen.
+
 ## Bekannte Abweichungen und Grenzen
 
 - Konflikt (gemeldet, nicht aufgelöst; Prüfbericht `docs/reviews/2026-12-17-fibu-oberflaeche.md`):

@@ -6,7 +6,7 @@
 > „Umgesetzt“ bedeutet nicht „fachlich freigegeben“.
 > `approved` authentifiziert die eingetragene Person nur mit separater Repository-Governance oder signierter Attestation.
 
-Aktive Regeln insgesamt: 97
+Aktive Regeln insgesamt: 98
 
 ## Audit und Software-Assurance
 
@@ -381,7 +381,7 @@ Aktive Regeln im Fachbereich: 12
 
 ## Mandat und Zugriff
 
-Aktive Regeln im Fachbereich: 25
+Aktive Regeln im Fachbereich: 26
 
 ### [ABSENCE-CALENDAR-001 — Die aktuelle Woche und offene Abwesenheiten im Wandkalender nach Berliner Kalendertag anzeigen](regeln/mandat-und-zugriff/absence-calendar-001-wochenfenster.md)
 
@@ -396,6 +396,13 @@ Aktive Regeln im Fachbereich: 25
 - Umsetzung: **Umgesetzt und getestet**
 - Geltung: nicht eingegrenzt
 - Kurzfassung: TaxTronik trennt organisatorische Zuständigkeit vom technischen Lesezugriff. Im Modus OPEN dürfen aktive Mitarbeiter an allen nicht vertraulichen Mandanten der Kanzlei mitarbeiten. RESTRICTED und ein gesetztes Vertraulichkeitsflag beschränken Nicht-Admins auf zugeordnete Berufsträger oder Hauptbearbeiter; ADMIN und PARTNER sind immer zugelassen.
+
+### [ACCESS-INTERNAL-DOCUMENT-001 — Kanzleiinterne Dokumente allen Mitarbeitenden zeigen, vertrauliche nur Admin und Partner](regeln/mandat-und-zugriff/access-internal-document-001-vertrauliche-kanzleidokumente.md)
+
+- Fachprüfung: **Ungeprüfter Entwurf**
+- Umsetzung: **Umgesetzt und getestet**
+- Geltung: nicht eingegrenzt
+- Kurzfassung: Unter „Kanzlei-intern“ liegen Dokumente ohne Mandant. Alle Mitarbeitenden dürfen sie lesen und zur Kenntnis nehmen. Ist ein Dokument als vertraulich gekennzeichnet, gilt das nur noch für Admin und Partner; für alle anderen gibt es das Dokument nicht.
 
 ### [ACCESS-NOTIFICATION-RECIPIENT-001 — Mandantenbezogene Mitarbeiterbenachrichtigungen nach aktuellem Zugriff filtern](regeln/mandat-und-zugriff/access-notification-recipient-001-benachrichtigungsscope.md)
 

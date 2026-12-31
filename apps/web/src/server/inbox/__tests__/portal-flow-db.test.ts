@@ -11,10 +11,10 @@
 // RLS liefert FOR UPDATE nur Zeilen mit UPDATE-Policy). Tests mit Attrappen und
 // der E2E-Lauf ohne Anlage und Mandantenantwort bemerkten beides nicht.
 import { randomUUID } from 'node:crypto';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PortalSession } from '@/server/auth/portal';
 import {
-  assertLoopbackDatabase,
   createInboxClient,
   createInboxDbFixture,
   portalSessionOf,
@@ -49,15 +49,6 @@ import {
 import { stageInboxAttachment } from '../staging-upload';
 import { replyInboxThreadTx, resolveInboxThreadTx } from '../staff-mutations';
 
-// B-02: lokal per PORTAL_INBOX_FLOW_DB_TEST=1, im db-CI-Job per DB_TESTS=1.
-const enabled = process.env.PORTAL_INBOX_FLOW_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'PORTAL_INBOX_FLOW_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabase('PORTAL_INBOX_FLOW_DB_TEST');
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function form(values: Record<string, string>): FormData {
@@ -66,7 +57,7 @@ function form(values: Record<string, string>): FormData {
   return data;
 }
 
-(enabled ? describe : describe.skip)('Mandantenpost: Senden, Antworten und Verwerfen', () => {
+dbSuite('Mandantenpost: Senden, Antworten und Verwerfen', () => {
   let f: InboxDbFixture;
 
   beforeAll(async () => {

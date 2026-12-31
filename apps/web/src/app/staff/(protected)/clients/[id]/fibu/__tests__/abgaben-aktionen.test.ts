@@ -33,7 +33,6 @@ const m = vi.hoisted(() => ({
   tx: {} as Record<string, unknown>,
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({ log: m.log }));
 vi.mock('@/server/auth/staff', () => ({
   staffAuth: async () => null,

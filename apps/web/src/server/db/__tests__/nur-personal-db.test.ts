@@ -13,7 +13,8 @@
 // Portal-Terminanfrage, des Tax-CMS und den Zuständigen interner
 // Wiedervorlagen aus; Personen der Kanzlei bleiben (Gegenprobe).
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient, TxClient } from '@taxtronik/db';
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 
@@ -37,14 +38,7 @@ import { createReminderTx } from '@/server/reminders/service';
 import { kanzleiPersonenAuswahlTx } from '@/server/tcms/bereich-b/personen-auswahl';
 import { assertStaffInTenant, TenantScopeError } from '../assert-tenant';
 
-const enabled = process.env.NUR_PERSONAL_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'NUR_PERSONAL_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
-(enabled ? describe : describe.skip)('F6: Prüferkonten in keiner Personenliste', () => {
+dbSuite('F6: Prüferkonten in keiner Personenliste', () => {
   // Freigegebene Clients aus @taxtronik/db (prisma-client-guard): Owner nur für
   // Fixtures, die App-Rolle (DATABASE_APP_URL, RLS) für alle Prüfungen.
   let owner!: PrismaClient;

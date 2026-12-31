@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 // =============================================================================
 // Fachkatalog: RISK-AI-SUGGESTION-001
@@ -10,13 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 // Formatierung der anderen nicht zurück (Vollprüfung 2026-12-21, S2).
 // =============================================================================
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 ist in der Datenbank-CI verpflichtend.');
-}
-
 const h = vi.hoisted(() => ({ session: null as unknown }));
-vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
 vi.mock('@/server/settings/modules', async (original) => ({
@@ -39,7 +34,7 @@ const dokument = (marks?: Array<{ type: string }>) => ({
   ],
 });
 
-describe.skipIf(!enabled)('reformatSourceDoc', () => {
+dbSuite('reformatSourceDoc', () => {
   let f: RiskDbFixture;
   beforeAll(async () => {
     f = await riskDbFixture();

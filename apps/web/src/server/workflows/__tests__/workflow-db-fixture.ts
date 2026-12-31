@@ -4,8 +4,8 @@
 //
 // Der synthetische Tenant bleibt nach dem Lauf in der Wegwerf-Datenbank: Seine
 // Audit-Zeilen sind append-only (wie bulk-actions-db.test.ts). Offene Aufträge
-// räumt `close` ab: Die CI lässt danach die Worker-Suiten auf derselben
-// Datenbank laufen, und deren Läufe holen Aufträge aller Kanzleien ab.
+// räumt `close` ab: Mit DB_TEST_WORKERS=1 laufen danach auch Worker-Suiten auf
+// derselben Datenbank, und deren Läufe holen Aufträge aller Kanzleien ab.
 // =============================================================================
 
 import { randomUUID } from 'node:crypto';
@@ -33,8 +33,7 @@ export interface WorkflowDbFixture {
 }
 
 export async function workflowDbFixture(): Promise<WorkflowDbFixture> {
-  const { createVerifiedLegalEntityGwgFixture } =
-    await import('../../../../../../packages/db/src/__tests__/gwg-test-fixture');
+  const { createVerifiedLegalEntityGwgFixture } = await import('@taxtronik/db/testing/gwg-fixture');
   const { prismaOwner: owner, prisma: app } = await import('@taxtronik/db');
   const suffix = randomUUID();
   const { id: tenantId } = await owner.tenant.create({

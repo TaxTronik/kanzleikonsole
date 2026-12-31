@@ -16,14 +16,14 @@
 // Fachkatalog: DSGVO-CONSENT-SNAPSHOT-001
 // =============================================================================
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 import { sitzung, wartetAufSperre } from '@taxtronik/db/testing/sperren';
 import { emptyConsent, parseConsent, type ConsentSelections } from '@/server/privacy/consent';
 
 const m = vi.hoisted(() => ({ staff: null as unknown }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -32,13 +32,6 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }
 
 import { lockClientConsentTx } from '@/server/privacy/consent-lock';
 import { revokeAllConsentAction, saveConsentAction } from '../actions';
-
-const enabled = process.env.CLIENT_CONSENT_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'CLIENT_CONSENT_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
 
 const STALE =
   'Der Einwilligungsstand wurde inzwischen geändert. Bitte Seite neu laden und die Auswahl erneut prüfen.';
@@ -54,7 +47,7 @@ function phoneConsent(): ConsentSelections {
   return value;
 }
 
-(enabled ? describe : describe.skip)('Einwilligungen gegen PostgreSQL', () => {
+dbSuite('Einwilligungen gegen PostgreSQL', () => {
   let owner!: PrismaClient;
   let app!: PrismaClient;
   let tenantId = '';

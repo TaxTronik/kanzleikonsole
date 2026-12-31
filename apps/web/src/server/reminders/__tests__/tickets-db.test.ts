@@ -1,21 +1,15 @@
 // Fachkatalog: REMINDER-TICKET-001, ACCESS-CLIENT-MODE-001, ACCESS-TENANT-RLS-001
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { StaffSession } from '@/server/auth/staff';
 import type { TenantContext } from '@taxtronik/db';
+import { istProzessDatenbank } from '@taxtronik/db/testing/prozess-datenbank';
 
 // SQL, RLS, policies and production loaders stay real. No Next request is needed.
 vi.mock('@/server/auth/staff', () => ({ staffAuth: vi.fn() }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: vi.fn() } }));
 
-// B-02: lokal per REMINDER_TICKETS_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['REMINDER_TICKETS_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'REMINDER_TICKETS_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-(enabled ? describe : describe.skip)('ticket services against PostgreSQL app role', () => {
+dbSuite('ticket services against PostgreSQL app role', () => {
   let db: typeof import('@taxtronik/db');
   let queries: typeof import('../queries');
   let details: typeof import('../detail');
@@ -34,7 +28,8 @@ if (!enabled && process.env['CI'] === 'true') {
   beforeAll(async () => {
     for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
       const url = new URL(process.env[name] ?? '');
-      const isolated = url.pathname.startsWith('/reminder_tickets_');
+      const isolated =
+        url.pathname.startsWith('/reminder_tickets_') || istProzessDatenbank(url.href);
       const ciService = process.env['CI'] === 'true' && url.pathname === '/taxtronik';
       if (!['127.0.0.1', 'localhost'].includes(url.hostname) || (!isolated && !ciService)) {
         throw new Error('Explicit isolated local ticket test database required.');

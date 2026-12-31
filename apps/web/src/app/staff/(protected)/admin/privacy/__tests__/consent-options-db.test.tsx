@@ -8,15 +8,11 @@
 // ohne dass die Action den Konflikt erkennt.
 import { randomUUID } from 'node:crypto';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  assertLoopbackDatabase,
-  createInboxStaff,
-  staffSessionOf,
-} from '@/server/inbox/__tests__/inbox-db-fixture';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { createInboxStaff, staffSessionOf } from '@/server/inbox/__tests__/inbox-db-fixture';
 
 const h = vi.hoisted(() => ({ session: null as unknown }));
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -32,15 +28,9 @@ import { defaultConsentOptionsCatalog, type ConsentOptionsCatalog } from '@/serv
 import AdminPrivacyPage from '../page';
 import { saveConsentOptionsAction } from '../actions';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-if (enabled) assertLoopbackDatabase('DB_TESTS');
-
 const KEY = 'privacy.consent_options';
 
-(enabled ? describe : describe.skip)('Einwilligungskatalog (PostgreSQL)', () => {
+dbSuite('Einwilligungskatalog (PostgreSQL)', () => {
   let tenantId = '';
   let adminId = '';
   let andereId = '';

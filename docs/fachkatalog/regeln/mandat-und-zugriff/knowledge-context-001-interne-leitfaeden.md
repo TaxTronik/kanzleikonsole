@@ -44,6 +44,7 @@ test_refs:
   - apps/web/src/app/staff/(protected)/knowledge/__tests__/article-links-ui.test.tsx
   - apps/web/src/server/workflows/__tests__/execute-step.test.ts
   - apps/web/src/app/staff/(protected)/__tests__/veraltete-formulare-db.test.tsx
+  - apps/web/src/__tests__/regelgleichstand-db.test.ts
 feature_refs:
   - docs/development/module/workflow-expansion.md
 related_rules:
@@ -139,3 +140,6 @@ ungespeichertem und gespeichertem Stand, den laufenden Submit und den Erhalt
 des Entwurfs bei einem geworfenen Speicherfehler.
 
 Die referenzierten Unit- und Regressionstests prüfen den abgegrenzten technischen Umfang. Datenbanktests benötigen eine getrennte Owner- und App-Verbindung und sind ohne diese Umgebung als übersprungen auszuweisen. Eine Testdefinition ersetzt weder ihren erfolgreichen Datenbanklauf noch eine fachliche Freigabe.
+
+`regelgleichstand-db.test.ts` belegt, dass Anwendung und Datenbank dieselbe Höchstzahl
+verknüpfter Leitfäden durchsetzen.

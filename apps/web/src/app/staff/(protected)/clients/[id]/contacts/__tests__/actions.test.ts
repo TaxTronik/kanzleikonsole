@@ -125,7 +125,7 @@ describe('rotateIcalTokenAction — Fehlerfälle', () => {
   it('Kontakt gehört zu anderem Mandanten → Fehler, KEIN Increment', async () => {
     m.tx.clientContact.findUnique.mockResolvedValue({ clientId: 'anderer-mandant' });
     const res = await rotateIcalTokenAction({ contactId: CONTACT_ID, clientId: CLIENT_ID });
-    expect(res).toEqual({ ok: false, error: 'Mandant stimmt nicht überein.' });
+    expect(res).toEqual({ ok: false, error: 'Ansprechpartner nicht gefunden.' });
     expect(m.tx.clientContact.update).not.toHaveBeenCalled();
     expect(m.evidenceRecord).not.toHaveBeenCalled();
   });

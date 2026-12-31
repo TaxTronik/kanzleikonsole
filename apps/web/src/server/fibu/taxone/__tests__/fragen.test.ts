@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({ findMany: vi.fn(), tenantLesen: vi.fn() }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/rbac', () => ({ hasStaffPermission: () => true }));
 vi.mock('@/server/settings/portal-features', () => ({
   readPortalFeaturesTx: async () => ({ clientInbox: true }),

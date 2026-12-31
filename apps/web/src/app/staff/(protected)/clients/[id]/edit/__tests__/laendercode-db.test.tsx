@@ -9,9 +9,10 @@
 // identifizierten Angaben. Vollprüfung 2026-12-21 (N19, N37).
 import { randomUUID } from 'node:crypto';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const m = vi.hoisted(() => {
   // jsdom bringt ein eigenes Uint8Array mit; Prisma prüft Bytes gegen das von Node.
@@ -19,7 +20,6 @@ const m = vi.hoisted(() => {
   return { session: null as unknown, portal: null as unknown };
 });
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -42,12 +42,7 @@ import { decideChangeRequestAction } from '../../change-requests/actions';
 import { saveGwgFieldsAction } from '../actions';
 import ClientEditPage from '../page';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Ländercode der Stammdaten (PostgreSQL)', () => {
+dbSuite('Ländercode der Stammdaten (PostgreSQL)', () => {
   let db!: typeof import('@taxtronik/db');
   let owner!: PrismaClient;
   let tenantId = '';

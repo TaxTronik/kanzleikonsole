@@ -6,6 +6,7 @@
 // erneuten Versand ausdrücklich bestätigt. Ersetzt sind nur SMTP, Worker-Anstoß
 // und n8n.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import type { AuditEventInput } from '@taxtronik/evidence';
 import type { WorkflowDbFixture } from './workflow-db-fixture';
@@ -45,17 +46,12 @@ import { workflowStepState, WORKFLOW_STEP_STATE_SELECT } from '@/lib/workflow-st
 import { executeWorkflowStep } from '../execute-step';
 import { workflowDbFixture } from './workflow-db-fixture';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const abgelehnt = () =>
   Object.assign(new Error('Message failed: 550'), { code: 'EMESSAGE', responseCode: 550 });
 /** Verbindung nach dem Aufbau abgebrochen: Der Mailserver kann die Mail schon haben. */
 const abgebrochen = () => Object.assign(new Error('Connection closed'), { code: 'ECONNECTION' });
 
-(enabled ? describe : describe.skip)('Workflow-Schritt anstoßen gegen PostgreSQL', () => {
+dbSuite('Workflow-Schritt anstoßen gegen PostgreSQL', () => {
   let f!: WorkflowDbFixture;
 
   const anstossen = (itemId: string, extra: { resendUncertain?: boolean } = {}) =>

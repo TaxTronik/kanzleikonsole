@@ -11,8 +11,8 @@ import { randomUUID } from 'node:crypto';
 import { startTransition, use, useLayoutEffect, useState, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
-  assertLoopbackDatabase,
   createInboxDbFixture,
   staffSessionOf,
   type InboxDbFixture,
@@ -24,7 +24,6 @@ const h = vi.hoisted(() => {
   // Wie in Next bleibt der Router über alle Render dasselbe Objekt.
   return { session: null as unknown, router: { refresh: vi.fn(), push: vi.fn() } };
 });
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/auth/client-page-access', () => ({
@@ -51,13 +50,7 @@ import { prisma, prismaOwner as owner } from '@taxtronik/db';
 import { DEFAULT_FACTORS } from '@/server/gwg/risk-score';
 import GwgPage from '../page';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-if (enabled) assertLoopbackDatabase('DB_TESTS');
-
-(enabled ? describe : describe.skip)('GwG-Rollenbereich nach neuem Stand (PostgreSQL)', () => {
+dbSuite('GwG-Rollenbereich nach neuem Stand (PostgreSQL)', () => {
   let f: InboxDbFixture;
   let clientId: string;
   let ownerId: string;

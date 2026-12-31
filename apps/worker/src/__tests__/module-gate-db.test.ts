@@ -8,29 +8,19 @@
 // zuvor (eigener Eintrag, Voreinstellung ohne Eintrag), und im Kontext von
 // Tenant A bleiben die Einstellungen von Tenant B unsichtbar.
 //
-// Nur mit ausdrücklichem Opt-in im db-Job (WORKER_DB_TEST=1); eigene Tenants,
+// Nur mit ausdrücklichem Opt-in im db-Job (DB_TESTS=1); eigene Tenants,
 // die am Ende samt Kaskade gelöscht werden.
 // =============================================================================
 
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
   assertAppRoleConnection,
-  assertLoopbackDatabases,
   createTenantFixture,
   deleteTenantFixtures,
   ownerAccess,
   type Owner,
 } from './app-role-db';
-
-// B-02: lokal per WORKER_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
 
 vi.mock('@taxtronik/db', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@taxtronik/db')>();
@@ -45,9 +35,7 @@ import {
 } from '@taxtronik/db/tenant-modules';
 import { isWorkerTenantModuleEnabled, readWorkerTenantModules } from '../module-gate';
 
-const describeDb = enabled ? describe : describe.skip;
-
-describeDb('S-01 module gate via the app role', () => {
+dbSuite('S-01 module gate via the app role', () => {
   let owner: Owner;
   let tenantA = '';
   let tenantB = '';

@@ -17,7 +17,6 @@ import {
 
 // Loading build configuration must not read developer secrets or change test ENVs.
 vi.mock('dotenv', () => ({ default: { config: vi.fn() } }));
-vi.mock('server-only', () => ({}));
 
 const MIB = 1024 * 1024;
 

@@ -481,15 +481,6 @@ export async function rejectCheckTx(
     );
   }
   await assertLatestCheckForDecision(tx, input);
-  const contactIds = (
-    await tx.clientContact.findMany({
-      where: { clientId, active: true },
-      select: { id: true },
-    })
-  ).map((c) => c.id);
-  for (const contactId of contactIds) {
-    await revokeAllSessions('portal', contactId);
-  }
   // TOCTOU-Schutz: ein bereits verifizierter Check darf nicht per Race
   // nachträglich abgelehnt werden (sonst allowActive=true trotz Reject).
   const claim = await tx.gwgCheck.updateMany({
@@ -498,6 +489,17 @@ export async function rejectCheckTx(
   });
   if (claim.count === 0) {
     throw new ActionError('GwG-Check ist nicht mehr zur Entscheidung eingereicht.', 'CONFLICT');
+  }
+  // Erst nach dem Claim: Der Widerruf liegt in Redis und wird von einer
+  // abgewiesenen Entscheidung nicht zurückgerollt.
+  const contactIds = (
+    await tx.clientContact.findMany({
+      where: { clientId, active: true },
+      select: { id: true },
+    })
+  ).map((c) => c.id);
+  for (const contactId of contactIds) {
+    await revokeAllSessions('portal', contactId);
   }
   await resolveGwgCheckNotificationsTx(tx, {
     tenantId,

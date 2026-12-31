@@ -4,17 +4,13 @@
 // (App-Rolle): Automatische Anforderungen stehen auf 00:00 Uhr UTC ihres
 // Fälligkeitstags und dürfen an diesem Tag noch nicht als überfällig zählen.
 import { randomUUID } from 'node:crypto';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { prismaOwner as owner, withTenantContext } from '@taxtronik/db';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 import { loadReports } from '../data';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Auswertungen: überfällige Anforderungen', () => {
+dbSuite('Auswertungen: überfällige Anforderungen', () => {
   let tenantId = '';
   let staffId = '';
 

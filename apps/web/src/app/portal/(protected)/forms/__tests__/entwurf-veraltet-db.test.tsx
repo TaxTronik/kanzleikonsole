@@ -7,7 +7,8 @@
 // anderen Kontakts bleiben trotzdem stehen (Vollprüfung 2026-12-21, S2).
 import { randomUUID } from 'node:crypto';
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { WorkflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
 const m = vi.hoisted(() => {
@@ -16,7 +17,6 @@ const m = vi.hoisted(() => {
   return { portal: null as unknown };
 });
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -41,12 +41,7 @@ import { ShownClientProvider } from '@/components/shown-client';
 import { workflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 import PortalFormPage from '../[id]/page';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Portal-Formular zweier Kontakte (PostgreSQL)', () => {
+dbSuite('Portal-Formular zweier Kontakte (PostgreSQL)', () => {
   let f!: WorkflowDbFixture;
   let profil!: { clientId: string; contactId: string };
   beforeAll(async () => {

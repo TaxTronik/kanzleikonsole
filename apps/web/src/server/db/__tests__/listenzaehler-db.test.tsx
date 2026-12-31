@@ -7,7 +7,8 @@
 import { randomUUID } from 'node:crypto';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import type { StaffSession } from '@/server/auth/staff';
 
@@ -30,11 +31,6 @@ import RequestsOverviewPage from '@/app/staff/(protected)/requests/page';
 import PortalRequestsPage from '@/app/portal/(protected)/requests/page';
 import { loadReminderOverview } from '@/server/reminders/queries';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 async function dokument(element: Promise<ReactElement>): Promise<Document> {
   const { JSDOM } = await vi.importActual<{
     JSDOM: new (html: string) => { window: { document: Document } };
@@ -50,7 +46,7 @@ function zelle(document: Document, name: string, index: number): string | undefi
   return zeile?.querySelectorAll('td')[index]?.textContent ?? undefined;
 }
 
-(enabled ? describe : describe.skip)('Listenzähler gegen PostgreSQL', () => {
+dbSuite('Listenzähler gegen PostgreSQL', () => {
   let db: typeof import('@taxtronik/db');
   let tenantId = '';
   let staffId = '';

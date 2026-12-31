@@ -10,7 +10,6 @@ import { PROFILE_SWITCHED, SHOWN_CLIENT_FIELD, SHOWN_CONTACT_FIELD } from '@/lib
 
 const h = vi.hoisted(() => ({ withTenantContext: vi.fn(), rateLimit: vi.fn() }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
 vi.mock('@/server/auth/portal', () => ({

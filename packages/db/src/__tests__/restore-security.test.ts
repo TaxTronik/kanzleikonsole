@@ -9,6 +9,7 @@ import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, requireDatabaseUrl } from '../prisma-adapter';
 import { assertRestoreRolesPresent, assertRestoreTargetSecurity } from '../restore-security';
 import { anwendungAbgewiesen } from '../testing/db-fehler';
+import { mitRollensperre } from '../testing/rollensperre';
 
 const url = requireDatabaseUrl(process.env['DATABASE_URL'], 'DATABASE_URL');
 const owner = new PrismaClient({ adapter: createPostgresAdapter(url) });
@@ -205,18 +206,20 @@ describe('Restore: cluster roles must exist with safe attributes before pg_resto
   ])('stops before pg_restore: %s', async (mutation, message) => {
     const rollback = new Error('ROLLBACK_RESTORE_ROLE_FIXTURE');
     await expect(
-      owner.$transaction(async (tx) => {
-        // Fixed local statements only; this transaction is always rolled back.
-        await tx.$executeRawUnsafe(mutation);
-        await anwendungAbgewiesen(
-          assertRestoreRolesPresent(url, () => ({
-            $queryRaw: tx.$queryRaw.bind(tx),
-            $disconnect: async () => {},
-          })),
-          message,
-        );
-        throw rollback;
-      }),
+      mitRollensperre(() =>
+        owner.$transaction(async (tx) => {
+          // Fixed local statements only; this transaction is always rolled back.
+          await tx.$executeRawUnsafe(mutation);
+          await anwendungAbgewiesen(
+            assertRestoreRolesPresent(url, () => ({
+              $queryRaw: tx.$queryRaw.bind(tx),
+              $disconnect: async () => {},
+            })),
+            message,
+          );
+          throw rollback;
+        }),
+      ),
     ).rejects.toBe(rollback);
   });
 
@@ -228,17 +231,19 @@ describe('Restore: cluster roles must exist with safe attributes before pg_resto
 async function expectRejectedAfter(mutation: string, message: string | RegExp): Promise<void> {
   const rollback = new Error('ROLLBACK_RESTORE_SECURITY_FIXTURE');
   await expect(
-    owner.$transaction(async (tx) => {
-      // Fixed local statements only; this transaction is always rolled back.
-      await tx.$executeRawUnsafe(mutation);
-      await anwendungAbgewiesen(
-        assertRestoreTargetSecurity(url, () => ({
-          $queryRaw: tx.$queryRaw.bind(tx),
-          $disconnect: async () => {},
-        })),
-        message,
-      );
-      throw rollback;
-    }),
+    mitRollensperre(() =>
+      owner.$transaction(async (tx) => {
+        // Fixed local statements only; this transaction is always rolled back.
+        await tx.$executeRawUnsafe(mutation);
+        await anwendungAbgewiesen(
+          assertRestoreTargetSecurity(url, () => ({
+            $queryRaw: tx.$queryRaw.bind(tx),
+            $disconnect: async () => {},
+          })),
+          message,
+        );
+        throw rollback;
+      }),
+    ),
   ).rejects.toBe(rollback);
 }

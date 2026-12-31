@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 import type { CommitDocumentResult, PreparedBytesCommit } from '@taxtronik/storage';
 import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
@@ -18,7 +19,6 @@ const m = vi.hoisted(() => ({
   sendMail: vi.fn(async () => undefined),
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/navigation', async (original) => ({
   ...(await original<typeof import('next/navigation')>()),
@@ -102,11 +102,6 @@ import { invoiceCategoryState } from '@/server/actions/record-states';
 import { sendTemplateMail } from '@taxtronik/mail';
 import { mailOutboxDispatch, parseMailOutboxPayload } from '@taxtronik/mail/outbox';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const formular = (invoiceId: string) => {
   const daten = new FormData();
   daten.set('invoiceId', invoiceId);
@@ -126,7 +121,7 @@ const text = (html: string) =>
     .replace(/&quot;/g, '"')
     .replace(/\s+/g, ' ');
 
-(enabled ? describe : describe.skip)('Rechnungsversand gegen PostgreSQL', () => {
+dbSuite('Rechnungsversand gegen PostgreSQL', () => {
   let db!: typeof import('@taxtronik/db');
   let owner!: PrismaClient;
   let tenantId = '';
@@ -145,7 +140,7 @@ const text = (html: string) =>
     kontakte = 2,
   } = {}): Promise<Mandant> {
     const { createVerifiedLegalEntityGwgFixture } =
-      await import('../../../../../../packages/db/src/__tests__/gwg-test-fixture');
+      await import('@taxtronik/db/testing/gwg-fixture');
     const suffix = randomUUID().slice(0, 8);
     const rechnung = rechnungsadresse ? `rechnung-${suffix}@example.test` : null;
     const { id } = await owner.client.create({

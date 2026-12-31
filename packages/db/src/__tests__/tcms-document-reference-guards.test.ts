@@ -34,7 +34,7 @@ import { dbAbgewiesen, erwarteDbFehler, type DbErwartung } from '../testing/db-f
 import type { Prisma as PrismaTypen } from '@prisma/client';
 import { Prisma, PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
-import { createVerifiedLegalEntityGwgFixture } from './gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '../testing/gwg-fixture';
 
 const hasDatabase = Boolean(process.env['DATABASE_URL'] && process.env['DATABASE_APP_URL']);
 if (process.env['CI'] === 'true' && !hasDatabase) {

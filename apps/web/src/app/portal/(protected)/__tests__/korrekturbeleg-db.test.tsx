@@ -5,11 +5,12 @@
 // keine Forderung. Die Uhr steht so, dass UTC und Kanzleizeit verschiedene Tage
 // ergeben und der tägliche Statuswechsel noch aussteht.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { PrismaClient } from '@taxtronik/db';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const h = vi.hoisted(() => ({ session: vi.fn() }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: h.session }));
@@ -32,11 +33,6 @@ import PortalDashboardPage from '../dashboard/page';
 import PortalInvoicesPage from '../invoices/page';
 import { loadReports } from '../../../staff/(protected)/reports/data';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 /** Ohne jsdom-Umgebung: Deren Bytefelder nimmt der Datenbanktreiber nicht an. */
 async function seite(element: Promise<ReactElement>): Promise<Document> {
   const { JSDOM } = await vi.importActual<{
@@ -45,7 +41,7 @@ async function seite(element: Promise<ReactElement>): Promise<Document> {
   return new JSDOM(renderToStaticMarkup(await underPortalLayout(element))).window.document;
 }
 
-(enabled ? describe : describe.skip)('Korrekturbelege sind keine Forderung (PostgreSQL)', () => {
+dbSuite('Korrekturbelege sind keine Forderung (PostgreSQL)', () => {
   let db!: typeof import('@taxtronik/db');
   let owner!: PrismaClient;
   let tenantId = '';

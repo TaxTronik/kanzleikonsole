@@ -18,11 +18,13 @@
 # Secret-Kopie uebrig bleiben. Der historische Funktionsname bleibt, weil alle
 # Compose-Pfade ihn zentral aufrufen.
 render_s3_config() {
-  local ak sk
+  local ak sk weitere
   ak="$(get_env S3_ACCESS_KEY)"; sk="$(get_env S3_SECRET_KEY)"
   [[ -n "$ak" && -n "$sk" ]] || die "S3_ACCESS_KEY/S3_SECRET_KEY nicht in .env."
-  [[ "$ak$sk" =~ ^[A-Za-z0-9._-]+$ ]] || \
-    die "S3_ACCESS_KEY/S3_SECRET_KEY duerfen nur A-Z, a-z, 0-9, Punkt, Unterstrich und Bindestrich enthalten."
+  # Fehlt einer der drei weiteren Schluessel, meldet das Compose mit Namen.
+  weitere="$(get_env S3_SECRET_KEY_WEB)$(get_env S3_SECRET_KEY_WORKER)$(get_env S3_SECRET_KEY_INIT)"
+  [[ "$ak$sk$weitere" =~ ^[A-Za-z0-9._-]+$ ]] || \
+    die "S3_ACCESS_KEY und S3_SECRET_KEY* duerfen nur A-Z, a-z, 0-9, Punkt, Unterstrich und Bindestrich enthalten."
   if [[ -d "$S3_GENERATED" ]]; then rmdir "$S3_GENERATED" 2>/dev/null || true; fi
   [[ ! -f "$S3_GENERATED" ]] || rm -f -- "$S3_GENERATED"
 }

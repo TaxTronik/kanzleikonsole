@@ -37,14 +37,8 @@
 import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
+import { afterAll, beforeAll, beforeEach, expect, it, vi, type Mock } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -89,8 +83,6 @@ import {
   type FibuAbholDeps,
 } from '../fibu-abholung';
 import { meldeZustaende, type GesendeteStaende } from '../fibu-stammdaten';
-
-const describeDb = enabled ? describe : describe.skip;
 
 const VIRUS = Buffer.from('X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR');
 const BETREFF = 'Betreff mit Geheimnis Talwind';
@@ -321,7 +313,7 @@ function mitFremderKlasse(dienst: FibuAbholdienst, ids: ReadonlySet<string>): Fi
   };
 }
 
-describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
+dbSuite('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
   let tenantId = '';
   let mandantId = '';
   let inaktivId = '';

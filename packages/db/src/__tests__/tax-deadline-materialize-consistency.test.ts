@@ -7,7 +7,7 @@ import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import type { TxClient } from '../tenant-context';
 import { sitzung, wartetAufSperre } from '../testing/sperren';
-import { createVerifiedLegalEntityGwgFixture } from './gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '../testing/gwg-fixture';
 
 const owner = new PrismaClient({
   adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),

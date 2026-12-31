@@ -5,11 +5,11 @@
 // Kanzleiprüfung steht vor jüngeren erledigten Anfragen.
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { WorkflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
 const h = vi.hoisted(() => ({ session: null as unknown }));
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: async () => h.session }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
@@ -23,16 +23,11 @@ import { workflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixt
 import { loadInteractionSourcesAction } from '../actions';
 import InteractionsPage from '../page';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const ANZAHL = 201;
 const nummer = (i: number) => String(i + 1).padStart(3, '0');
 const minute = (i: number) => new Date(Date.UTC(2026, 0, 1, 0, i));
 
-(enabled ? describe : describe.skip)('Umfang der Rückmeldungen', () => {
+dbSuite('Umfang der Rückmeldungen', () => {
   let f!: WorkflowDbFixture;
 
   beforeAll(async () => {

@@ -4,6 +4,7 @@
 // Actions gegen PostgreSQL mit der App-Rolle, je Schrittart. Ersetzt sind nur
 // Sitzung, Next-Cache und die Ausführung (eigene Suite schritt-ausfuehrung-db).
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { StaffSession } from '@/server/auth/staff';
 import type { WorkflowStepKind } from '@/lib/workflow-step-kinds';
 import type { WorkflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
@@ -23,16 +24,12 @@ import {
   completeItemWithoutExecutionAction,
   pauseInstanceAction,
   restoreInstanceAction,
+  setItemAssigneeAction,
   setItemDueDateAction,
   startInstanceAction,
   toggleItemDoneAction,
 } from '../actions';
 import { workflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
-
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
 
 const EXTERNE_ARTEN = [
   'DOCUMENT_UPLOAD',
@@ -42,7 +39,7 @@ const EXTERNE_ARTEN = [
   'N8N_TRIGGER',
 ] as const satisfies readonly WorkflowStepKind[];
 
-(enabled ? describe : describe.skip)('Workflow-Schritt abschließen gegen PostgreSQL', () => {
+dbSuite('Workflow-Schritt abschließen gegen PostgreSQL', () => {
   let f!: WorkflowDbFixture;
   const GRUND = 'Unterlagen lagen bereits vor.';
 
@@ -284,6 +281,45 @@ const EXTERNE_ARTEN = [
       { title: 'Kollege', assigneeStaffId: f.kollegeId },
       { title: 'niemand', assigneeStaffId: null },
     ]);
+  });
+
+  it('protokolliert Fälligkeit und Bearbeiter mit altem und neuem Wert', async () => {
+    const { id } = await f.schritt('TASK', {}, { dueDate: new Date('2026-12-20T00:00:00Z') });
+    await setItemDueDateAction({ id, dueDate: '2027-01-24' });
+    await setItemAssigneeAction({ id, staffId: f.kollegeId });
+
+    const eintraege = await f.owner.auditLog.findMany({
+      where: { tenantId: f.tenantId, resourceId: id },
+      orderBy: { id: 'asc' },
+      select: { action: true, before: true, after: true },
+    });
+    expect(eintraege).toEqual([
+      {
+        action: 'workflow.item.due_date',
+        before: { dueDate: '2026-12-20' },
+        after: { dueDate: '2027-01-24' },
+      },
+      {
+        action: 'workflow.item.assignee',
+        before: { assigneeStaffId: null },
+        after: { assigneeStaffId: f.kollegeId },
+      },
+    ]);
+  });
+
+  it('protokolliert beim Abbruch den tatsächlichen vorherigen Status', async () => {
+    const { instanceId } = await f.schritt('TASK', {});
+    await pauseInstanceAction({ instanceId, reason: 'Urlaub', until: null });
+    await cancelInstanceAction({ instanceId, reason: 'Mandat beendet' });
+
+    const abbruch = await f.owner.auditLog.findFirstOrThrow({
+      where: {
+        tenantId: f.tenantId,
+        resourceId: instanceId,
+        action: 'workflow.instance.cancel',
+      },
+    });
+    expect(abbruch.before).toEqual({ status: 'PAUSED' });
   });
 
   describe('Fristen und Vermerke in Kanzleizeit', () => {

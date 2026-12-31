@@ -8,16 +8,16 @@
 // Dokument, abweichender SHA-256. Ersetzt sind der Einstieg der Seite, die Antwort von
 // fibu und der Objektspeicher.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { NextRequest } from 'next/server';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import { withTenantContext } from '@taxtronik/db/tenant-context';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const h = vi.hoisted(() => ({ seite: vi.fn(), lesen: vi.fn() }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({
   staffAuth: async () => null,
   fibuAuditorAuth: async () => null,
@@ -44,12 +44,6 @@ import {
 import { GET } from '../[grantId]/belege/[dokumentId]/route';
 import { gebundeneDokumente } from '../_lib/seite';
 
-// Quality hat Platzhalter-URLs, aber keine Datenbank: im db-CI-Job DB_TESTS=1.
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const FREIGABE = randomUUID();
 const SHA = Buffer.alloc(32, 0x5d);
 
@@ -67,7 +61,7 @@ interface Abgelegt {
   referenz: { dokumentId: string; versionId: string; sha256: string };
 }
 
-(enabled ? describe : describe.skip)('Prüferansicht: Belege aus der Ablage der Konsole', () => {
+dbSuite('Prüferansicht: Belege aus der Ablage der Konsole', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
   });

@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { prismaOwner } from '@taxtronik/db';
 import type { PortalSession } from '@/server/auth/portal';
 import type { StaffSession } from '@/server/auth/staff';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 export type InboxDbOwner = typeof prismaOwner;
 
@@ -16,16 +16,6 @@ export interface InboxDbFixture {
   caseworkerId: string;
   clientId: string;
   contactId: string;
-}
-
-/** Nur lokale PostgreSQL-Ziele; App-Zugriff muss über die App-Rolle laufen. */
-export function assertLoopbackDatabase(flag: string): void {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    const url = new URL(process.env[name] ?? '');
-    if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
-      throw new Error(`${flag} verlangt eine lokale PostgreSQL-Adresse in ${name}.`);
-    }
-  }
 }
 
 export async function createInboxStaff(

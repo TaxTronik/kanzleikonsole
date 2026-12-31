@@ -21,7 +21,7 @@ import { containsIgnoringCase } from '../like-pattern';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import type { TxClient } from '../tenant-context';
-import { createVerifiedLegalEntityGwgFixture } from './gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '../testing/gwg-fixture';
 
 const SIGNATURE = 'app.portal_inbox_contact_search_candidates(text,text,text,text,integer)';
 

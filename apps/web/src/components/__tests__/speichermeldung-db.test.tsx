@@ -7,8 +7,8 @@
 import { randomUUID } from 'node:crypto';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
-  assertLoopbackDatabase,
   createInboxDbFixture,
   staffSessionOf,
   type InboxDbFixture,
@@ -19,7 +19,6 @@ const h = vi.hoisted(() => {
   globalThis.Uint8Array = Object.getPrototypeOf(Buffer) as Uint8ArrayConstructor;
   return { session: null as unknown, ziel: null as string | null };
 });
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/auth/client-page-access', () => ({
@@ -52,13 +51,7 @@ import {
 import GwgPage from '@/app/staff/(protected)/clients/[id]/gwg/page';
 import { AssistancePage } from '../client-assistance/assistance-page';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-if (enabled) assertLoopbackDatabase('DB_TESTS');
-
-(enabled ? describe : describe.skip)('Speichermeldung nach dem Neuaufbau (PostgreSQL)', () => {
+dbSuite('Speichermeldung nach dem Neuaufbau (PostgreSQL)', () => {
   let f: InboxDbFixture;
 
   beforeAll(async () => {

@@ -4,12 +4,12 @@
 // einer Person verbarg eine Versand-Eskalation zuvor vor der ganzen Kanzlei. Geprüft
 // über Actions, Glocke und Zähler gegen PostgreSQL mit der App-Rolle.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient, TxClient } from '@taxtronik/db';
 
 const m = vi.hoisted(() => ({ session: null as unknown }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => m.session }));
 
@@ -23,12 +23,7 @@ import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { GET as readBell } from '@/app/api/staff/notifications/recent/route';
 import { markAllNotificationsReadAction, markNotificationReadByIdAction } from '../actions';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Kanzleiweite Hinweise je Person', () => {
+dbSuite('Kanzleiweite Hinweise je Person', () => {
   let owner!: PrismaClient;
   let app!: PrismaClient;
   let tenantId = '';

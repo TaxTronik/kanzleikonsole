@@ -20,6 +20,10 @@
 //      beweist Schreiben/Lesen/Löschen mit den konfigurierten Credentials. Ein
 //      abgelehntes Löschen ist ein Fehler: Das Löschrecht fehlt dann auch im
 //      Betrieb, und das Testobjekt bleibt liegen.
+//   6. Webdienst und Worker erreichen mit ihren eigenen Zugängen genau ihre
+//      Buckets; der Webdienst wird am Bucket der Sicherungen abgewiesen. Läuft
+//      SeaweedFS noch mit alter Rechtevorlage, fällt es hier auf. Die volle
+//      Rechtematrix prüft die CI (scripts/s3-zugaenge.ts).
 //
 // Read-only bei den geschützten Buckets: Es wird NIE in gobd/gwg geschrieben,
 // weil Testobjekte dort eine langfristige Retention erhielten. Der kontrollierte
@@ -33,7 +37,7 @@ import {
   GetObjectLockConfigurationCommand,
   PutObjectCommand,
 } from '@aws-sdk/client-s3';
-import { s3 } from './client';
+import { createS3Client, s3 } from './client';
 import { storageConfig } from './config';
 import { fetchObjectBytes, deleteObject, scanBytes, MAX_UPLOAD_BYTES } from './service';
 import { evaluateObjectLockConfiguration, type RequiredLockMode } from './object-lock-policy';
@@ -102,6 +106,62 @@ async function checkBucketExists(bucket: string): Promise<ReadinessCheck> {
   });
 }
 
+const errorText = (e: unknown): string =>
+  e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+
+interface Zugang {
+  /** Endung des Zugangsnamens, zugleich Name der Prüfung. */
+  name: 'web' | 'worker';
+  schluessel: string;
+  erlaubt: string[];
+  gesperrt: string[];
+}
+
+/** Meldung, wenn HeadBucket anders ausgeht als vorgesehen; sonst null. */
+async function zugangProblem(
+  client: ReturnType<typeof createS3Client>,
+  bucket: string,
+  erlaubt: boolean,
+): Promise<string | null> {
+  try {
+    await client.send(new HeadBucketCommand({ Bucket: bucket }));
+    return erlaubt ? null : `${bucket} ist erreichbar, muss aber gesperrt sein.`;
+  } catch (e) {
+    const status = (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+    if (!erlaubt && status === 403) return null;
+    return `${bucket} nicht prüfbar oder abgewiesen (${errorText(e)}).`;
+  }
+}
+
+/** Rechte eines Dienstes mit dessen eigenen Zugangsdaten; schreibt nichts. */
+async function checkZugang(zugang: Zugang): Promise<ReadinessCheck> {
+  return timed(`s3-zugang:${zugang.name}`, async () => {
+    const secretAccessKey = process.env[zugang.schluessel];
+    if (!secretAccessKey) {
+      return { status: 'fail', detail: `${zugang.schluessel} fehlt (./taxtronik doctor --fix).` };
+    }
+    const client = createS3Client({
+      accessKeyId: `${storageConfig().S3_ACCESS_KEY}-${zugang.name}`,
+      secretAccessKey,
+    });
+    const problems = (
+      await Promise.all([
+        ...zugang.erlaubt.map((bucket) => zugangProblem(client, bucket, true)),
+        ...zugang.gesperrt.map((bucket) => zugangProblem(client, bucket, false)),
+      ])
+    ).filter((problem) => problem !== null);
+    return problems.length > 0
+      ? {
+          status: 'fail',
+          detail: `${problems.join(' ')} Läuft SeaweedFS mit der aktuellen Rechtevorlage? (./taxtronik --infra up -d --force-recreate seaweedfs)`,
+        }
+      : {
+          status: 'ok',
+          detail: `erreicht ${zugang.erlaubt.length} Buckets${zugang.gesperrt.length > 0 ? `, abgewiesen an ${zugang.gesperrt.join(', ')}` : ''}`,
+        };
+  });
+}
+
 async function checkObjectLock(
   bucket: string,
   expected: { mode: RequiredLockMode; years: number },
@@ -164,9 +224,6 @@ async function checkClamavEicar(): Promise<ReadinessCheck> {
   });
 }
 
-const errorText = (e: unknown): string =>
-  e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-
 /** Meldung, wenn das Testobjekt nicht mit denselben Bytes zurückkommt; sonst null. */
 async function readBackProblem(bucket: string, key: string, payload: Buffer) {
   try {
@@ -221,18 +278,34 @@ async function checkStorageRoundtrip(): Promise<ReadinessCheck> {
  */
 export async function checkDeployReadiness(opts: ReadinessOptions = {}): Promise<ReadinessReport> {
   const config = storageConfig();
-  const appBuckets = [
+  const ablage = [
     config.S3_BUCKET_GOBD,
     config.S3_BUCKET_GWG,
     config.S3_BUCKET_GENERAL,
     config.S3_BUCKET_STAFF_PRIVATE,
-    backupsBucket(),
   ];
+  const appBuckets = [...ablage, backupsBucket()];
 
   const checks: ReadinessCheck[] = [];
   for (const b of appBuckets) checks.push(await checkBucketExists(b));
   checks.push(await checkObjectLock(config.S3_BUCKET_GOBD, { mode: 'COMPLIANCE', years: 10 }));
   checks.push(await checkObjectLock(config.S3_BUCKET_GWG, { mode: 'GOVERNANCE', years: 5 }));
+  checks.push(
+    await checkZugang({
+      name: 'web',
+      schluessel: 'S3_SECRET_KEY_WEB',
+      erlaubt: ablage,
+      gesperrt: [backupsBucket()],
+    }),
+  );
+  checks.push(
+    await checkZugang({
+      name: 'worker',
+      schluessel: 'S3_SECRET_KEY_WORKER',
+      erlaubt: appBuckets,
+      gesperrt: [],
+    }),
+  );
   checks.push(await checkStorageRoundtrip());
   checks.push(await checkClamavEicar());
   checks.push(await checkClamavSize(opts.clamavScanBytes ?? MAX_UPLOAD_BYTES));

@@ -4,11 +4,11 @@
 // zählen alle sichtbaren Vorgänge, auch jenseits einer Listenseite, und
 // Fälligkeiten gelten nach dem Berliner Kalendertag.
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { WorkflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
 const m = vi.hoisted(() => ({ session: null as unknown }));
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => m.session }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: async () => m.session }));
 vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn() }));
@@ -17,15 +17,10 @@ vi.mock('@/components/ui/client-combobox', () => ({ ClientCombobox: () => null }
 import ActiveWorkflowsPage from '../page';
 import { workflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const tag = (value: string) => new Date(`${value}T00:00:00.000Z`);
 const GEHEIM = 'Vertraulicher Vorgang';
 
-(enabled ? describe : describe.skip)('Workflow-Übersicht gegen PostgreSQL', () => {
+dbSuite('Workflow-Übersicht gegen PostgreSQL', () => {
   let f!: WorkflowDbFixture;
 
   beforeAll(async () => {
@@ -61,7 +56,7 @@ const GEHEIM = 'Vertraulicher Vorgang';
       },
     });
     const { createVerifiedLegalEntityGwgFixture } =
-      await import('../../../../../../../../packages/db/src/__tests__/gwg-test-fixture');
+      await import('@taxtronik/db/testing/gwg-fixture');
     await createVerifiedLegalEntityGwgFixture(f.owner, {
       tenantId: f.tenantId,
       clientId: geheim.id,

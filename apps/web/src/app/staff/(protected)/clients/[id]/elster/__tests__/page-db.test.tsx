@@ -7,7 +7,8 @@
 // Die Antworten sind frei erfunden und bilden kein ELSTER-Schema ab.
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 
 const m = vi.hoisted(() => ({ staff: null as unknown, kontoabfrage: vi.fn() }));
@@ -41,12 +42,7 @@ vi.mock('@taxtronik/elster', async (importOriginal) => ({
 import { kontoabfrageAction } from '../actions';
 import ElsterPage from '../page';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Abruf-Historie des Steuerkontos (PostgreSQL)', () => {
+dbSuite('Abruf-Historie des Steuerkontos (PostgreSQL)', () => {
   let owner!: PrismaClient;
   let app!: PrismaClient;
   let tenantId = '';

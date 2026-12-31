@@ -5,22 +5,14 @@
 // werden Sitzung, Cache, Log und der Object Store, der wie das Speicherpaket
 // individuelle Aufbewahrungsjahre nur für GoBD annimmt.
 import { createHash, randomUUID } from 'node:crypto';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
-  assertLoopbackDatabase,
   createInboxDbFixture,
   staffSessionOf,
   type InboxDbFixture,
 } from '@/server/inbox/__tests__/inbox-db-fixture';
 import { memoryStorage } from '@/server/inbox/__tests__/inbox-memory-storage';
-
-const enabled = process.env.MAILBOX_IMPORT_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'MAILBOX_IMPORT_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabase('MAILBOX_IMPORT_DB_TEST');
 
 type Prepare = (typeof import('@taxtronik/storage'))['prepareBytesCommitWithTier'];
 const h = vi.hoisted(() => ({
@@ -47,7 +39,7 @@ vi.mock('@taxtronik/storage', async (importOriginal) => {
 import { prisma, prismaOwner as owner } from '@taxtronik/db';
 import { importAttachment } from '../actions';
 
-(enabled ? describe : describe.skip)('Postfachanhang ins Mandantenarchiv (PostgreSQL)', () => {
+dbSuite('Postfachanhang ins Mandantenarchiv (PostgreSQL)', () => {
   let f: InboxDbFixture;
   let messageId: string;
   let part = 0;

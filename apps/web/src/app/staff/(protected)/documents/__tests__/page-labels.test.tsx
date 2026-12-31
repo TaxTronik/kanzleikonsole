@@ -22,6 +22,7 @@ vi.mock('@/server/auth/staff-page', () => ({
 vi.mock('@/server/auth/rbac', () => ({
   accessibleClientsWhereFor: async () => ({}),
   canAccessClientTx: async () => true,
+  isStaffAdmin: () => true,
 }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: async (_ctx: unknown, run: (tx: unknown) => unknown) => run(h.tx),

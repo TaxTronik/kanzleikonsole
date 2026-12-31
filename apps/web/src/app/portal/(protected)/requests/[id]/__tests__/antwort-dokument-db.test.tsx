@@ -6,12 +6,12 @@
 // solange das so bleibt. Ersetzt sind Sitzung, Logger, Cache, Limit und n8n.
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 import { workflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
 const m = vi.hoisted(() => ({ session: null as unknown }));
-vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => m.session }));
@@ -39,12 +39,7 @@ import { underPortalLayout } from '@/__tests__/portal-layout';
 import { addPortalResponseAction } from '../actions';
 import PortalRequestDetailPage from '../page';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Dokument an einer Portalantwort (PostgreSQL)', () => {
+dbSuite('Dokument an einer Portalantwort (PostgreSQL)', () => {
   let f!: Awaited<ReturnType<typeof workflowDbFixture>>;
   let owner!: PrismaClient;
 

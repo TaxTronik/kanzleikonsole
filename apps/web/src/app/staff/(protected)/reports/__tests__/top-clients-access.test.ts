@@ -22,8 +22,8 @@ const tx = {
   client: {
     // Die Datenbank wertet die Sichtbarkeitsregel aus; das Double liefert die
     // danach verbleibenden Mandanten.
-    findMany: vi.fn(async (args: { where: { AND: [{ id: { in: string[] } }, unknown] } }) =>
-      args.where.AND[0].id.in
+    findMany: vi.fn(async (args: { where: { AND?: [{ id: { in: string[] } }, unknown] } }) =>
+      (args.where.AND?.[0].id.in ?? [...visibleIds])
         .filter((id) => visibleIds.has(id))
         .map((id) => ({ id, name: `Name ${id}` })),
     ),
@@ -93,7 +93,7 @@ describe('Auswertungen — Top-Mandanten nach Stunden', () => {
 
     const reports = await load({});
 
-    expect(tx.client.findMany.mock.calls[0]![0].where.AND[1]).toEqual({});
+    expect(tx.client.findMany.mock.calls[0]![0].where.AND?.[1]).toEqual({});
     expect(topQueryOffsets).toEqual([0]);
     expect(reports.topClientsByHours.map((c) => c.client_id)).toEqual([
       'm0',

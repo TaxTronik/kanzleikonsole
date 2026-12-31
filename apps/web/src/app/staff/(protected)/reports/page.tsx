@@ -70,7 +70,7 @@ export default async function ReportsPage() {
         <p className="text-muted text-sm">
           {billing
             ? 'Kanzlei-KPIs aus Anforderungen, Zeiterfassung und Rechnungswesen.'
-            : 'Kanzlei-KPIs aus Anforderungen und Zeiterfassung.'}
+            : 'KPIs aus Anforderungen und Zeiterfassung der Mandanten, auf die Sie Zugriff haben.'}
         </p>
       </div>
 

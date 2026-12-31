@@ -15,7 +15,6 @@ const h = vi.hoisted(() => ({
   version: null as null | { sha256: Uint8Array; sizeBytes: bigint },
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/rbac', () => ({ canAccessClientTx: h.zugriff }));
 vi.mock('@/server/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('@/server/documents/delivery', () => ({

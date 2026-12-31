@@ -40,6 +40,7 @@ test_refs:
   - apps/worker/src/jobs/__tests__/backup-drill-integrity.test.ts
   - apps/worker/src/jobs/__tests__/backup-drill-verify-db.test.ts
   - scripts/tests/backup-rechte-compose.test.mjs
+  - scripts/tests/s3-zugaenge-compose.test.mjs
 feature_refs:
   - docs/development/module/backup-restore.md
 related_rules:
@@ -118,7 +119,8 @@ Datei und Cleanup. Unter POSIX trägt der Laufordner Modus 0700 und die Datei 06
 Backup-Hostpfads ein, wartet auf dessen Rechteinitialisierung und legt den Spool
 außerhalb des 64-MB-tmpfs ab. Die übrigen lokalen Sicherungen sieht der Worker
 nicht. Der Webdienst bindet das Verzeichnis nicht ein, und sein Image enthält
-keinen PostgreSQL-Client. Das Ergebnis wird weiterhin tenantgebunden protokolliert.
+keinen PostgreSQL-Client. Sein S3-Zugang hat kein Recht am Bucket `backups`; den
+Zugriff haben nur Worker und Betrieb. Das Ergebnis wird weiterhin tenantgebunden protokolliert.
 Ein äußerer Cleanup-Block versucht den Drop der eigenen Drill-Datenbank auch
 bei fehlerhafter Ergebnispersistierung, Auditfehler oder Disconnect-Fehler.
 
@@ -126,7 +128,8 @@ bei fehlerhafter Ergebnispersistierung, Auditfehler oder Disconnect-Fehler.
 
 Diese Regel ist fachlich ungeprüft. Sie garantiert weder die Vertrauenswürdigkeit
 eines kompromittierten BackupRecord noch die Isolation eines kompromittierten
-Hosts. Der Drill prüft PostgreSQL und Auditdaten, keine vollständige
+Hosts. Der Worker darf Sicherungen im Bucket auch löschen, weil er alte entfernt;
+gegen einen übernommenen Worker hilft nur eine Kopie außerhalb des Hosts. Der Drill prüft PostgreSQL und Auditdaten, keine vollständige
 Wiederherstellung aller Kanzleidateien und externen Dienste. Die Laufkopie
 benötigt zusätzlich freien Plattenplatz in Höhe des komprimierten Dumps.
 Datenbankbezogene Rolleneinstellungen (`pg_db_role_setting`, etwa das

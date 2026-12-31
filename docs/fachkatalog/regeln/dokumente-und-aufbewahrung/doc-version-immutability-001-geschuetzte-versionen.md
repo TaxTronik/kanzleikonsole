@@ -119,6 +119,7 @@ test_refs:
   - apps/web/src/lib/__tests__/document-file-name.test.ts
   - packages/db/src/__tests__/journaled-upload-core.test.ts
   - apps/web/src/server/workflows/__tests__/year-end-db.test.ts
+  - packages/db/src/__tests__/festschreibung-spalten.test.ts
 feature_refs:
   - docs/anwenderdoku/dokumente.md
   - docs/development/module/dokumentenarchiv.md
@@ -389,3 +390,7 @@ fachlichen Bindungen. Der Inbox-Integrationstest belegt zusätzlich, dass nur
 die unvollständige Resume-Reservierung atomar abgebrochen wird und parallele
 Annahme, abweichender Hash, fremder Scope oder eine zweite Version fail-closed
 bleiben.
+
+`festschreibung-spalten.test.ts` versucht im jeweiligen Zustand jede Spalte zu ändern und
+vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Eine neue Spalte ohne
+Schutz macht den Test rot.

@@ -7,7 +7,6 @@ const mocks = vi.hoisted(() => ({
   contactFindFirst: vi.fn(),
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@taxtronik/db/tenant-context', () => ({
   withTenantContext: mocks.withTenantContext,
 }));

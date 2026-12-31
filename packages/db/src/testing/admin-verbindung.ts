@@ -27,7 +27,11 @@ function adminUrl(): string {
 export async function mitAdminVerbindung<T>(
   run: (admin: PrismaClientInstance) => Promise<T>,
 ): Promise<T> {
-  const admin = new PrismaClient({ adapter: createPostgresAdapter(adminUrl()) });
+  const admin = new PrismaClient({
+    adapter: createPostgresAdapter(adminUrl()),
+    // Die Vorgabe von 2 s reicht auf einem ausgelasteten Rechner nicht für den Verbindungsaufbau.
+    transactionOptions: { maxWait: 20_000 },
+  });
   try {
     return await run(admin);
   } finally {

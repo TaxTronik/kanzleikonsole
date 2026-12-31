@@ -7,11 +7,11 @@
 import { randomUUID } from 'node:crypto';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 
 const h = vi.hoisted(() => ({ session: null as unknown }));
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: async () => h.session }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
@@ -28,12 +28,7 @@ import { searchClientPickerTx } from '@/server/clients/picker';
 import { loadInteractionSourcesAction } from '../actions';
 import InteractionsPage from '../page';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Kontaktauswahl der Rückmeldungen', () => {
+dbSuite('Kontaktauswahl der Rückmeldungen', () => {
   let db: typeof import('@taxtronik/db');
   let tenantId = '';
   const ids: Record<string, string> = {};

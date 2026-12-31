@@ -61,8 +61,7 @@ export async function decideChangeRequestAction(
   return withStaff(
     async (tx, { tenantId, staffId, session, ctx }) => {
       const req = await tx.clientMasterChangeRequest.findUnique({ where: { id: requestId } });
-      if (!req) throw new ActionError('Anfrage nicht gefunden.');
-      if (req.clientId !== clientId) throw new ActionError('Mandant stimmt nicht überein.');
+      if (req?.clientId !== clientId) throw new ActionError('Anfrage nicht gefunden.');
       await assertClientAccessTx(tx, session, req.clientId);
       if (req.status !== 'PENDING') throw new ActionError('Anfrage wurde bereits entschieden.');
 

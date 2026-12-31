@@ -16,6 +16,7 @@
 //     nur mit Zugriff bzw. als aktiver Kontakt genau dieses Mandanten.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import * as db from '@taxtronik/db';
 import type { TxClient } from '@taxtronik/db';
 import type { EntwurfKontrolle } from '@taxtronik/tcms-contract';
@@ -24,7 +25,7 @@ vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 import { ActionError } from '@/server/actions/action-error';
 import { zustaendigkeitTx } from '../../ereignisse/personen';
 import { zustaendigePersonenTx } from '../../kanzlei-personen';
@@ -38,14 +39,7 @@ import {
 } from '../zustaendigkeit';
 import { erwarteAnwendungsfehler } from '@taxtronik/db/testing/db-fehler';
 
-const enabled = process.env.TCMS_SEITE_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'TCMS_SEITE_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
-(enabled ? describe : describe.skip)('TCMS Bereich A: Personen der kanzleikonsole', () => {
+dbSuite('TCMS Bereich A: Personen der kanzleikonsole', () => {
   // Owner nur für synthetische Fixtures (wie tickets-db.test.ts); geprüft wird über die App-Rolle.
   const owner = db.prismaOwner;
   const tenants: string[] = [];

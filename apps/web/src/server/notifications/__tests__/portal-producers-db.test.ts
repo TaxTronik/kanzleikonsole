@@ -9,7 +9,8 @@
 // Ersetzt sind nur Session, Logger, Cache und Ratenbegrenzung. Die
 // Signatur einer Vollmacht prüft sign-contact-db.test.ts.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 import type { PortalSession } from '@/server/auth/portal';
 
@@ -53,16 +54,11 @@ import { addPortalResponseAction } from '@/app/portal/(protected)/requests/[id]/
 import { submitMasterChangeAction } from '@/app/portal/(protected)/stammdaten/actions';
 import { submitTaxChangeAction } from '@/app/portal/(protected)/stammdaten/tax-actions';
 import { loadTaxMasterDataTx } from '@/server/tax-master-data/service';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
-
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 type Person = 'admin' | 'betreuung' | 'kollegium';
 
-(enabled ? describe : describe.skip).each([
+dbSuite.each([
   { fall: 'offener Mandant', vertraulich: false },
   { fall: 'vertraulicher Mandant', vertraulich: true },
 ])('Hinweise aus dem Mandantenportal: $fall', ({ vertraulich }) => {

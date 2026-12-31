@@ -18,7 +18,6 @@ const h = vi.hoisted(() => ({
   detail: {} as object,
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('@/components/fibu/zustand', () => ({
   TonBadge: ({ zustand }: { zustand: { text: string } }) => <span>{zustand.text}</span>,

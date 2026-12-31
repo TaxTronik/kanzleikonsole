@@ -10,7 +10,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ returnTo: null as string | null }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('next/headers', () => ({

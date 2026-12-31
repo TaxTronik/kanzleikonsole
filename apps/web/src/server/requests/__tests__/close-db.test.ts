@@ -3,11 +3,11 @@
 // Abschluss einer Anforderung gegen PostgreSQL: Weder die Sichtung einer
 // Rückmeldung noch ein Sammelabschluss überschreibt einen früheren Abschluss.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { WorkflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
 const m = vi.hoisted(() => ({ session: null as unknown, emit: vi.fn(async () => undefined) }));
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -21,14 +21,9 @@ import { reviewInteractionAction } from '@/app/staff/(protected)/interactions/ac
 import { bulkCloseRequestsAction } from '@/app/staff/(protected)/requests/bulk-actions';
 import { workflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const FRUEHER = new Date('2026-11-02T09:00:00Z');
 
-(enabled ? describe : describe.skip)('Abschluss von Anforderungen gegen PostgreSQL', () => {
+dbSuite('Abschluss von Anforderungen gegen PostgreSQL', () => {
   let f!: WorkflowDbFixture;
   let contactId = '';
   let kollegin = '';

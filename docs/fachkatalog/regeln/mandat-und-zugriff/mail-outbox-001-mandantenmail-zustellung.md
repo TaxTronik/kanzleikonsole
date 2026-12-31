@@ -540,6 +540,9 @@ geändert und abgesagt, Workflow-Schritt, drei Tax-CMS-Mitteilungen) nur um, sol
 Text genau dem Standard entsprechen; geänderte Fassungen der Kanzlei bleiben. Zustellung,
 Aktualitätsprüfung und Status ändern sich nicht.
 
+Ungeprüfter Entwurf (28. Dezember 2026): „Erneut senden“ prüft zuerst die Berechtigung und meldet erst danach,
+ob der Auftrag noch erneut gesendet werden kann.
+
 ## Bekannte Abweichungen und Grenzen
 
 Die Umsetzung ist teilweise. Die technische Annahme durch den Versanddienst beweist weder Zugang noch

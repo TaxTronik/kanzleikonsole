@@ -13,9 +13,12 @@ BEGIN
     OR NOT EXISTS(SELECT 1 FROM public.tenant_setting WHERE tenant_id=current_tenant
       AND key='modules' AND value->>'workflowDependencies'='true') THEN RETURN NEW; END IF;
   INSERT INTO public.notification(tenant_id,client_id,staff_id,kind,title,body,href,resource_type,resource_id)
-    SELECT DISTINCT current_tenant, c.id, s.id, 'WORKFLOW_PREREQUISITE_REOPENED'::public.notification_kind,
+    SELECT DISTINCT ON (c.id, s.id) current_tenant, c.id, s.id, 'WORKFLOW_PREREQUISITE_REOPENED'::public.notification_kind,
       'Workflow-Vorleistung erneut offen',
-      'Eine ausdrücklich verknüpfte Vorleistung wurde wieder geöffnet. Bitte die Bereitschaft der abhängigen Workflows erneut prüfen.',
+      CASE WHEN wi.status='CANCELLED'
+        THEN 'Eine ausdrücklich verknüpfte Vorleistung wurde wieder geöffnet.'
+        ELSE 'Wieder geöffnet: '||(SELECT app.workflow_step_label(NEW.id))||'.'
+      END||' Bitte die Bereitschaft der abhängigen Workflows erneut prüfen.',
       '/staff/mandate-expansion/dependencies', 'client', c.id::text
     FROM public.workflow_dependency d
     JOIN public.workflow_item target ON target.id=d.successor_item_id
@@ -30,6 +33,7 @@ BEGIN
           WHERE setting.tenant_id=current_tenant AND setting.key='access' AND setting.value->>'clientAccessMode'='RESTRICTED'))
         OR EXISTS(SELECT 1 FROM public.client_responsibility r WHERE r.tenant_id=current_tenant
           AND r.client_id=c.id AND r.staff_id=s.id AND r.role IN ('BERUFSTRAEGER','HAUPTBEARBEITER'))
-      );
+      )
+    ORDER BY c.id, s.id, wi.status='CANCELLED';
   RETURN NEW;
 END $function$;

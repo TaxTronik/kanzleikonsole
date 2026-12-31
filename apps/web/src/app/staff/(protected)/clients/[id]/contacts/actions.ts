@@ -87,8 +87,8 @@ export async function sendLoginLinkAction(
           where: { id: contactId },
           select: { clientId: true, email: true },
         });
-        if (!contact) throw new ActionError('Ansprechpartner nicht gefunden.');
-        if (contact.clientId !== clientId) throw new ActionError('Mandant stimmt nicht überein.');
+        if (contact?.clientId !== clientId)
+          throw new ActionError('Ansprechpartner nicht gefunden.');
         await assertClientAccessTx(tx, session, contact.clientId);
         return contact.email;
       });
@@ -149,8 +149,7 @@ export async function updateContactAction(
         where: { id: contactId },
         select: { fullName: true, email: true, phone: true, role: true, clientId: true },
       });
-      if (!before) throw new ActionError('Ansprechpartner nicht gefunden.');
-      if (before.clientId !== clientId) throw new ActionError('Mandant stimmt nicht überein.');
+      if (before?.clientId !== clientId) throw new ActionError('Ansprechpartner nicht gefunden.');
       await assertClientAccessTx(tx, session, before.clientId);
       // ACCESS-TENANT-RLS-001: Sonst machte eine länger offene Zeile eine ersetzte
       // E-Mail wieder zur Anmeldeadresse.
@@ -229,8 +228,8 @@ export async function rotateIcalTokenAction(
           where: { id: contactId },
           select: { clientId: true },
         });
-        if (!contact) throw new ActionError('Ansprechpartner nicht gefunden.');
-        if (contact.clientId !== clientId) throw new ActionError('Mandant stimmt nicht überein.');
+        if (contact?.clientId !== clientId)
+          throw new ActionError('Ansprechpartner nicht gefunden.');
         await assertClientAccessTx(tx, session, contact.clientId);
         const updated = await tx.clientContact.update({
           where: { id: contactId },
@@ -268,8 +267,8 @@ export async function deactivateContactAction(
           where: { id: contactId },
           select: { clientId: true },
         });
-        if (!contact) throw new ActionError('Ansprechpartner nicht gefunden.');
-        if (contact.clientId !== clientId) throw new ActionError('Mandant stimmt nicht überein.');
+        if (contact?.clientId !== clientId)
+          throw new ActionError('Ansprechpartner nicht gefunden.');
         await assertClientAccessTx(tx, session, contact.clientId);
         await revokeAllSessions('portal', contactId);
         await tx.clientContact.update({

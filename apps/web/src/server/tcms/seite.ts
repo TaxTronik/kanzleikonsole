@@ -194,7 +194,7 @@ export const tcmsAdminSeite = cache(async function tcmsAdminSeite(): Promise<
   return mitZustand(() =>
     withTenantContext(staffKontext(session), async (tx) => {
       await assertTcmsAktivTx(tx, session.user.tenantId);
-      const akteur = await kanzleiAkteurTx(tx, session);
+      const akteur = await kanzleiAkteurTx(tx, session, { mandantId: null });
       return { ok: true as const, art: 'ADMIN' as const, session, akteur };
     }),
   );

@@ -7,14 +7,8 @@
 // Sitzung, Cache, Log und die DNS-basierte Adressprüfung samt Netzaufruf.
 import { randomUUID } from 'node:crypto';
 import { isValidElement, type ReactNode } from 'react';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-
-const enabled = process.env.N8N_UNREADABLE_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'N8N_UNREADABLE_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 const h = vi.hoisted(() => ({ session: null as unknown, fetch: vi.fn() }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
@@ -37,7 +31,6 @@ import {
 } from '../n8n-connection-state';
 import type { N8nBrowserConfig } from '../n8n-form-types';
 
-const describeDb = enabled ? describe : describe.skip;
 const NEUES_SECRET = 'n'.repeat(40);
 const API = 'https://n8n.kanzlei.example/api/v1';
 
@@ -52,7 +45,7 @@ function formularDaten(node: ReactNode): N8nBrowserConfig | null {
   return formularDaten(children);
 }
 
-describeDb('Nicht lesbare n8n-Geheimnisse (PostgreSQL)', () => {
+dbSuite('Nicht lesbare n8n-Geheimnisse (PostgreSQL)', () => {
   let tenantId = '';
   let signatur = '';
   let apiKey = '';

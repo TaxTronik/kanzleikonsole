@@ -16,7 +16,7 @@
 # dieses Laufs stehen in Dateien (--env-file), nie in einer Kommandozeile.
 # Container, Netz und Images tragen das Präfix TCMS_VERTRAG_PRAEFIX (Standard
 # tcms-vertrag-<pid>) und werden am Ende entfernt. Die API ist nur auf
-# 127.0.0.1 erreichbar, Port TCMS_VERTRAG_PORT (Standard 33290).
+# 127.0.0.1 erreichbar, Port TCMS_VERTRAG_PORT (Standard 23290).
 # =============================================================================
 
 set -euo pipefail
@@ -27,7 +27,7 @@ TCMS=${1:?Aufruf: vertragstest.sh <tcms-checkout> [<commit>]}
 VENDOR_COMMIT="$(node -p 'require(process.argv[1]).quelle.commit' "$WURZEL/packages/tcms-contract/VENDOR.json")"
 COMMIT=${2:-$VENDOR_COMMIT}
 P=${TCMS_VERTRAG_PRAEFIX:-tcms-vertrag-$$}
-PORT=${TCMS_VERTRAG_PORT:-33290}
+PORT=${TCMS_VERTRAG_PORT:-23290}
 HAERTUNG=(--read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp)
 
 melde() { printf 'vertragstest: %s\n' "$*"; }

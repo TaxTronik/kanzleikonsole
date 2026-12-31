@@ -4,26 +4,14 @@
 // auf, und ihr Rückstand löst trotz des gescheiterten Laufs den Alarm aus.
 // Echte Kette, Segmentprüfung, Rückstandsmessung und Hinweise gegen PostgreSQL;
 // Object Store und Redis liegen im Speicher, eine TSA ist nicht erreichbar.
-// Nur mit WORKER_DB_TEST=1 bzw. DB_TESTS=1.
+// Nur mit DB_TESTS=1.
 
 import { randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import {
-  assertLoopbackDatabases,
-  createStaffFixture,
-  createTenantFixture,
-  type Owner,
-} from '../../__tests__/app-role-db';
-
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { createStaffFixture, createTenantFixture, type Owner } from '../../__tests__/app-role-db';
 
 const h = vi.hoisted(() => {
   const redis = new Map<string, string>();
@@ -103,7 +91,7 @@ import '../audit-rotate';
 /** 90 Tage Mindestalter, danach mehr als die 7 Tage der Alarmschwelle überfällig. */
 const OVERDUE_MS = 100 * 24 * 60 * 60 * 1000;
 
-(enabled ? describe : describe.skip)('audit-rotate: gebrochene Kette einer Kanzlei', () => {
+dbSuite('audit-rotate: gebrochene Kette einer Kanzlei', () => {
   let owner: Owner;
   let broken = '';
   let intact = '';

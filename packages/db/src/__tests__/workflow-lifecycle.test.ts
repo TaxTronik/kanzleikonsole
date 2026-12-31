@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Prisma } from '@prisma/client';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
-import { createVerifiedLegalEntityGwgFixture } from './gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '../testing/gwg-fixture';
 import { createWorkflowFeedbackTx } from '../workflow-feedback';
 import { lockWorkflowInstanceTx, resumeElapsedPausedWorkflowTx } from '../workflow-lifecycle';
 import { anwendungAbgewiesen, dbAbgewiesen } from '../testing/db-fehler';

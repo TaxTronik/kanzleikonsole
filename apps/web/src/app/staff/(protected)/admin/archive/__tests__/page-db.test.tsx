@@ -7,20 +7,13 @@
 // Lücken, eine ID-Differenz ist deshalb keine Anzahl.
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import { auditFixturesEntfernen } from '@taxtronik/db/testing/audit-aufraeumen';
 import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
 import { env } from '@taxtronik/config';
-
-// Lokal per AUDIT_ARCHIVE_PAGE_DB_TEST=1, im db-Job per DB_TESTS=1. In CI
-// scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled =
-  process.env['AUDIT_ARCHIVE_PAGE_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('AUDIT_ARCHIVE_PAGE_DB_TEST=1 oder DB_TESTS=1 fehlt.');
-}
 
 const session = vi.hoisted(() => ({ tenantId: '', staffId: '' }));
 vi.mock('@/server/auth/staff-page', () => ({
@@ -33,7 +26,7 @@ const SEGMENTS = 53;
 const ENTRIES_PER_SEGMENT = 7;
 const MIB = 1024 * 1024;
 
-(enabled ? describe : describe.skip)('Archivübersicht (PostgreSQL)', () => {
+dbSuite('Archivübersicht (PostgreSQL)', () => {
   const service = new EvidenceService(new LocalTimestampAdapter());
   let owner: InstanceType<typeof PrismaClient>;
   let tenantId: string;

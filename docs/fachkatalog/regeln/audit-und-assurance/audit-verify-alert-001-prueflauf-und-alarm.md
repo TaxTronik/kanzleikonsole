@@ -52,7 +52,7 @@ test_refs:
   - apps/web/src/server/audit/__tests__/status.test.ts
   - packages/evidence/src/__tests__/verify-checkpoint.test.ts
   - packages/evidence/src/__tests__/verify-checkpoint-db.test.ts
-  - packages/evidence/src/__tests__/evidence-db-ci.test.ts
+  - scripts/tests/db-suites-ci.test.mjs
   - packages/evidence/src/__tests__/chain-tampering-db.test.ts
   - packages/evidence/src/__tests__/cli-verify-db.test.ts
   - packages/evidence/src/__tests__/chain-walk.test.ts

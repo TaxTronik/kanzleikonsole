@@ -6,6 +6,7 @@
 // werden. Ersetzt sind Sitzung, Next-Cache und die BullMQ-Queue.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { StaffSession } from '@/server/auth/staff';
 import type { WorkflowDbFixture } from './workflow-db-fixture';
 
@@ -35,12 +36,7 @@ import {
 import { emitN8nEvent } from '@/server/n8n/emit';
 import { workflowDbFixture } from './workflow-db-fixture';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('n8n-Ereignisse der Workflow-Schritte', () => {
+dbSuite('n8n-Ereignisse der Workflow-Schritte', () => {
   let f!: WorkflowDbFixture;
   let connectionId: string;
 

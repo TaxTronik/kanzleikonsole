@@ -18,7 +18,6 @@ const m = vi.hoisted(() => ({
 
 class NichtGefunden extends Error {}
 
-vi.mock('server-only', () => ({}));
 vi.mock('next/navigation', () => ({
   notFound: () => {
     throw new NichtGefunden('NEXT_NOT_FOUND');

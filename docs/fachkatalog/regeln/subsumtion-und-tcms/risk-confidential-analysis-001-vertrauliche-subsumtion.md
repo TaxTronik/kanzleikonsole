@@ -129,6 +129,11 @@ Mandantenakte und nicht im Aktenregal der Subsumtion. Es bleibt dort sichtbar.
 Soll auch der Mandant als solcher nur wenigen zugänglich sein, ist der Mandant
 vertraulich zu kennzeichnen.
 
+Der Text eines Mandantendokuments darf in jede Subsumtion desselben Mandanten
+übernommen werden, auch in eine nicht vertrauliche (Entscheidung der Kanzlei vom 28. Dezember 2026, ungeprüfter Entwurf). Voraussetzung ist, dass die übernehmende
+Person das Dokument selbst lesen darf. In einer nicht vertraulichen Subsumtion lesen
+den Text danach alle mit Mandantenzugriff.
+
 ## Beispiele
 
 ### Normalfall
@@ -157,6 +162,9 @@ die vorhandenen Wiedervorlagen in derselben Transaktion. Bereits vertrauliche
 Subsumtionen wurden mit der Migration einmalig bereinigt. Beim Löschen eines
 Ordners hängt der Datenbanktrigger `document_folder_reparent_documents` alle
 Dokumente um, auch die der löschenden Person verborgenen.
+
+Ungeprüfter Entwurf (28. Dezember 2026): Schreibende Aktionen prüfen zuerst den
+Mandantenzugriff und melden erst danach den Stand der Analyse, etwa dass sie archiviert ist.
 
 ## Bekannte Abweichungen und Grenzen
 

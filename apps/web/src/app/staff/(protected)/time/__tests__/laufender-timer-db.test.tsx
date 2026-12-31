@@ -5,7 +5,8 @@
 // möglich, alles andere am gesperrten Mandanten nicht.
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 import { sitzung, wartetAufSperre } from '@taxtronik/db/testing/sperren';
 
@@ -23,14 +24,9 @@ vi.mock('@/server/auth/staff', () => ({
 import { deleteTimeEntryAction, startTimerAction, stopTimerAction } from '../actions';
 import TimeTrackingPage from '../page';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const GESPERRT = 'Kein Zugriff auf diesen Mandanten.';
 
-(enabled ? describe : describe.skip)('Laufender Timer auf gesperrtem Mandanten', () => {
+dbSuite('Laufender Timer auf gesperrtem Mandanten', () => {
   let owner!: PrismaClient;
   let app!: PrismaClient;
   let tenantId = '';

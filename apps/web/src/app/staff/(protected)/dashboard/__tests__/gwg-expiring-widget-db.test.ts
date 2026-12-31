@@ -6,7 +6,8 @@
 // Gegen echtes PostgreSQL über die App-Rolle (RLS); läuft nur mit DB_TESTS=1.
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import type { RenderCtx } from '../widgets/_shared';
 import { GwgExpiring } from '../widgets/list-widgets';
@@ -14,12 +15,7 @@ import { GwgExpiring } from '../widgets/list-widgets';
 // Telefonzettel-Zeile eines anderen Widgets; zieht sonst den Auth-Stack herein.
 vi.mock('../phone-note-check', () => ({ PhoneNoteRow: () => null }));
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Widget „GwG läuft bald aus“ gegen PostgreSQL', () => {
+dbSuite('Widget „GwG läuft bald aus“ gegen PostgreSQL', () => {
   let db: typeof import('@taxtronik/db');
   let tenantId = '';
   let staffId = '';
@@ -29,7 +25,7 @@ if (!enabled && process.env['CI'] === 'true') {
       data: { tenantId, kind: 'JURPERS', name },
     });
     const { createVerifiedLegalEntityGwgFixture } =
-      await import('../../../../../../../../packages/db/src/__tests__/gwg-test-fixture');
+      await import('@taxtronik/db/testing/gwg-fixture');
     await createVerifiedLegalEntityGwgFixture(db.prismaOwner as never, {
       tenantId,
       clientId: client.id,

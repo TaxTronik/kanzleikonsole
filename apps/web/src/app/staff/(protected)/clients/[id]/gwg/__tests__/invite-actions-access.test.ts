@@ -95,8 +95,8 @@ describe('GwG-Einladungen — mandanteninterne Zugriffskontrolle', () => {
 
     const result = await sendInviteAction({
       clientId: CLIENT_ID,
-      inviteName: 'Rey Koxha',
-      inviteEmail: 'rey@example.test',
+      inviteName: 'Max Muster',
+      inviteEmail: 'max@example.test',
     });
 
     expect(result).toEqual({ ok: false, error: 'Kein Zugriff auf diesen Mandanten.' });
@@ -154,6 +154,21 @@ describe('GwG-Einladungen — mandanteninterne Zugriffskontrolle', () => {
     expect(tx.gwgOnboardingInvite.updateMany).not.toHaveBeenCalled();
   });
 
+  it('meldet eine unbekannte Einladung nicht als zurückgezogen', async () => {
+    const tx = {
+      gwgOnboardingInvite: { findUnique: vi.fn().mockResolvedValue(null), updateMany: vi.fn() },
+    };
+    m.withStaff.mockImplementation(
+      (callback: (transaction: typeof tx, context: typeof staffContext) => unknown) =>
+        callback(tx, staffContext),
+    );
+
+    await expect(cancelInviteAction({ id: INVITE_ID })).rejects.toThrow(
+      'Einladung nicht gefunden.',
+    );
+    expect(tx.gwgOnboardingInvite.updateMany).not.toHaveBeenCalled();
+  });
+
   it('stellt mit einem veralteten Seitenstand keinen zweiten Token aus', async () => {
     const tx = {
       gwgOnboardingInvite: {
@@ -167,8 +182,8 @@ describe('GwG-Einladungen — mandanteninterne Zugriffskontrolle', () => {
 
     const result = await sendInviteAction({
       clientId: CLIENT_ID,
-      inviteName: 'Rey Koxha',
-      inviteEmail: 'rey@example.test',
+      inviteName: 'Max Muster',
+      inviteEmail: 'max@example.test',
       expectedLatestInviteId: null,
     });
 
@@ -219,8 +234,8 @@ describe('GwG-Einladungen — mandanteninterne Zugriffskontrolle', () => {
     let settled = false;
     const action = sendInviteAction({
       clientId: CLIENT_ID,
-      inviteName: 'Rey Koxha',
-      inviteEmail: 'rey@example.test',
+      inviteName: 'Max Muster',
+      inviteEmail: 'max@example.test',
     }).then((result) => {
       settled = true;
       return result;
@@ -240,10 +255,10 @@ describe('GwG-Einladungen — mandanteninterne Zugriffskontrolle', () => {
       },
       expect.objectContaining({
         slug: 'gwg-onboarding',
-        to: 'rey@example.test',
+        to: 'max@example.test',
         vars: {
-          inviteName: 'Rey Koxha',
-          inviteEmail: 'rey@example.test',
+          inviteName: 'Max Muster',
+          inviteEmail: 'max@example.test',
           clientId: CLIENT_ID,
           gwgInviteId: INVITE_ID,
         },

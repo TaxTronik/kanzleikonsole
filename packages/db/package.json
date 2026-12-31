@@ -44,6 +44,12 @@
     "./testing/admin-verbindung": "./src/testing/admin-verbindung.ts",
     "./testing/audit-aufraeumen": "./src/testing/audit-aufraeumen.ts",
     "./testing/db-fehler": "./src/testing/db-fehler.ts",
+    "./testing/db-suite": "./src/testing/db-suite.ts",
+    "./testing/festschreibungsprobe": "./src/testing/festschreibungsprobe.ts",
+    "./testing/gwg-fixture": "./src/testing/gwg-fixture.ts",
+    "./testing/probewelt": "./src/testing/probewelt.ts",
+    "./testing/prozess-datenbank": "./src/testing/prozess-datenbank.ts",
+    "./testing/schreibprotokoll": "./src/testing/schreibprotokoll.ts",
     "./testing/sperren": "./src/testing/sperren.ts",
     "./testing/zugriffe": "./src/testing/zugriffe.ts"
   },

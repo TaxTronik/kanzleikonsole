@@ -101,7 +101,8 @@ stehen in der [Ausbauintegration](docs/development/expansion-integration.md).
   (8 Typen: Text/Textarea/Zahl/Geldbetrag/Datum/Auswahl/Häkchen/URL)
   pro Mandantentyp (NATPERS/JURPERS/PERSGES) einschränkbar
 - **Mandanten-Self-Service-Stammdaten**: Mandant schlägt Änderungen im
-  Portal vor, Kanzlei genehmigt unter `/clients/:id/change-requests`;
+  Portal vor, Kanzlei genehmigt unter `/clients/:id/change-requests`; die Notiz
+  zur Entscheidung liest der Mandant im Portal, das Feld sagt es;
   GwG-relevante Änderungen lösen automatisch Re-Verifikation aus
 - Mandanten-Detail-Cockpit mit Block-Grid: Stammdaten, GwG-Status,
   anstehende Steuertermine, aktive Workflows, **Wiedervorlagen**,
@@ -278,7 +279,8 @@ Mandanten.
 - **Browser mit Breadcrumb-Navigation**: Mandantentyp (Natürliche Person /
   Juristische Person / Personengesellschaft) → Mandant → frei anlegbare
   Ordner → Dateien. Zusätzlich ein **kanzlei-interner** Bereich für
-  mandantenlose Dokumente.
+  mandantenlose Dokumente. Admin und Partner können einzelne als **vertraulich**
+  kennzeichnen; dann sehen und quittieren nur sie das Dokument.
 - **Echte Ordnerstruktur** pro Mandant (Baum, beliebig tief): anlegen,
   umbenennen, verschieben (zyklensicher), löschen (Inhalt rückt eine Ebene
   hoch — es wird nie ein Dokument mitgelöscht).
@@ -1134,7 +1136,8 @@ Kanzlei nicht.
   Platzhalter den Originalen zu. Die Vorschau bindet den Versandstand
   serverseitig nicht. Unbekannte oder allein aus dem Kontext erkennbare
   Geheimnisse erfordern eine manuelle Prüfung.
-- **Kanzleiweite, selbst anlegbare Prompt-Vorlagen**
+- **Kanzleiweite, selbst anlegbare Prompt-Vorlagen**; löschen kann sie, wer sie angelegt
+  hat, sonst Admin oder Partner
 - **Rechercheergebnisse-Ablage**: tenantgebundener n8n-Callback
   (Bearer-Credential, `research:write`-Scope, einmalige Request-ID);
   per Korrelations-Token automatische Zuordnung zur Ursprungs-Markierung +

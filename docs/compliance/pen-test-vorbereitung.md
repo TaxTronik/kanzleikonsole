@@ -218,6 +218,8 @@ Schlüssel oder echten personenbezogenen Credentials verwenden.
 - [ ] Object-Lock: GoBD-Klassen (COMPLIANCE) wirklich unlöschbar?
       GwG-Bucket (GOVERNANCE): Frühlöschung nur mit
       `BypassGovernanceRetention`-Recht möglich?
+- [ ] Zugangsdaten des Webprozesses: Bucket `backups` weder lesbar noch
+      beschreibbar, Sperrvorgaben der Buckets nicht änderbar?
 
 ### 5.5 Server-Actions (Next.js 16)
 

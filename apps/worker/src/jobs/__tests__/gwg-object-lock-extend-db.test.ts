@@ -10,21 +10,13 @@
 // erneuten Nachlauf nach einem angehobenen Aufbewahrungsende (Mandatsende) und
 // den Rückstand je Tenant für den Alarm. Der Object Store ist eine Attrappe
 // (extendObjectLockRetention selbst prüft packages/storage); der Lauf ist auf
-// den eigenen Tenant begrenzt. Nur mit ausdrücklichem Opt-in (WORKER_DB_TEST=1
-// bzw. DB_TESTS=1); die synthetischen Tenants bleiben in der Wegwerf-Datenbank.
+// den eigenen Tenant begrenzt. Nur mit ausdrücklichem Opt-in (DB_TESTS=1); die synthetischen Tenants bleiben in der Wegwerf-Datenbank.
 // =============================================================================
 
 import { randomUUID } from 'node:crypto';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { assertLoopbackDatabases, createActiveClientFixture } from '../../__tests__/app-role-db';
-
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { createActiveClientFixture } from '../../__tests__/app-role-db';
 
 const h = vi.hoisted(() => ({
   /** Objektschlüssel → Ausgang der Attrappe; ohne Eintrag: verlängert. */
@@ -69,11 +61,10 @@ vi.mock('@taxtronik/storage', () => ({
 import { prismaOwner } from '../../prisma-owner';
 import { runGwgObjectLockExtend } from '../gwg-object-lock-extend';
 
-const describeDb = enabled ? describe : describe.skip;
 const NO_LIMIT = { exhausted: () => false };
 const JETZT = new Date('2026-10-21T12:00:00Z');
 
-describeDb('RT3D-K-01 gwg-object-lock-extend gegen PostgreSQL', () => {
+dbSuite('RT3D-K-01 gwg-object-lock-extend gegen PostgreSQL', () => {
   let tenantId = '';
   let staffId = '';
   let mandantId = '';

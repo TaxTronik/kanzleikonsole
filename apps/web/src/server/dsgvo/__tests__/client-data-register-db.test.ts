@@ -9,10 +9,9 @@
 //
 //   DB_TESTS=1 pnpm exec vitest run --config vitest.db.config.ts \
 //     src/server/dsgvo/__tests__/client-data-register-db.test.ts
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
-
-vi.mock('server-only', () => ({}));
 
 import {
   CLIENT_DATA_REGISTER,
@@ -20,17 +19,10 @@ import {
   UNLINKED_CLIENT_DATA,
 } from '../client-data-register';
 
-const enabled = process.env['DSGVO_REGISTER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'DSGVO_REGISTER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
 const isPrefixExempt = (table: string) =>
   Object.keys(EXEMPT_TABLE_PREFIXES).some((prefix) => table.startsWith(prefix));
 
-(enabled ? describe : describe.skip)('Register der Mandantendaten (PostgreSQL)', () => {
+dbSuite('Register der Mandantendaten (PostgreSQL)', () => {
   let owner!: PrismaClient;
   /** Tabelle → Spalten, die Angaben aufnehmen können. */
   const linked = new Map<string, string[]>();

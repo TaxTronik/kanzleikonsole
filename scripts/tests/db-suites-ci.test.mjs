@@ -7,7 +7,7 @@
 // uebersprungen zu werden. Eine neue Suite braucht dafuer keine
 // Workflow-Aenderung; fehlt ihr die Wache, schlaegt dieser Test fehl.
 import assert from 'node:assert/strict';
-import { globSync, readFileSync } from 'node:fs';
+import { existsSync, globSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -15,12 +15,12 @@ import yaml from 'js-yaml';
 import {
   DB_SUITE_GLOB,
   DB_SUITE_PACKAGES,
-  ISOLATED_DB_SUITES,
   checkDbSuitePackages,
   checkDbSuiteWiring,
   dbJobStepFor,
+  dbSuiteLauf,
+  dbWorkerCount,
   findDbSuites,
-  isolatedDbSuitesOf,
   repositoryReader,
   unstableNodeWarning,
 } from '../ci/db-suites.mjs';
@@ -36,10 +36,8 @@ const webGlobStep = (workflow) =>
     (step.run ?? '').includes('pnpm --filter @taxtronik/web run test:db'),
   );
 const GUARDED_SUITE = [
-  "const enabled = process.env['NEW_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';",
-  "if (!enabled && process.env['CI'] === 'true') {",
-  "  throw new Error('NEW_DB_TEST=1 oder DB_TESTS=1 fehlt.');",
-  '}',
+  "import { dbSuite } from '@taxtronik/db/testing/db-suite';",
+  "dbSuite('neu', () => {});",
 ].join('\n');
 
 test('listet alle DB-Suiten und findet fuer jede genau einen db-Schritt', (t) => {
@@ -68,14 +66,10 @@ test('nennt unter Windows die Node-Version, deren Testprozess abstürzen kann', 
 test('Paket-Skripte trennen Unit- und Glob-Lauf, die Configs nutzen denselben Glob', () => {
   assert.deepEqual(checkDbSuitePackages({ read }), []);
   for (const pkg of DB_SUITE_PACKAGES) {
-    // Was vitest.db.config.ts einschliesst: der Glob ohne die isolierten Suiten.
     const included = globSync(DB_SUITE_GLOB, { cwd: join(root, pkg.dir) })
       .map((file) => `${pkg.dir}/${file.split('\\').join('/')}`)
-      .filter((file) => !isolatedDbSuitesOf(pkg.dir).includes(file.slice(pkg.dir.length + 1)))
       .sort();
-    const expected = files.filter(
-      (file) => file.startsWith(`${pkg.dir}/`) && !(file in ISOLATED_DB_SUITES),
-    );
+    const expected = files.filter((file) => file.startsWith(`${pkg.dir}/`));
     assert.deepEqual(included, expected, pkg.dir);
   }
 });
@@ -88,13 +82,13 @@ test('eine neue Suite mit Wache laeuft ohne Workflow-Aenderung im Glob-Schritt',
   assert.equal(dbJobStepFor(workflow, added), webGlobStep(workflow));
 });
 
-test('meldet Suiten ohne CI-Wache, ohne DB_TESTS und in Paketen ohne Glob-Lauf', () => {
+test('meldet Suiten ohne dbSuite() und in Paketen ohne Glob-Lauf', () => {
   const workflow = freshWorkflow();
   const unguarded = 'apps/web/src/server/new-feature/__tests__/unguarded-db.test.ts';
   const foreign = 'packages/crypto/src/__tests__/keyring-db.test.ts';
   const reader = (file) =>
     file === unguarded
-      ? "const enabled = process.env['NEW_DB_TEST'] === '1';"
+      ? "import { describe } from 'vitest';\ndescribe('ohne Schalter', () => {});"
       : file === foreign
         ? GUARDED_SUITE
         : read(file);
@@ -103,13 +97,31 @@ test('meldet Suiten ohne CI-Wache, ohne DB_TESTS und in Paketen ohne Glob-Lauf',
     files: [...files, unguarded, foreign],
     read: reader,
   });
-  assert.equal(problems.length, 3, problems.join('\n'));
-  assert.match(problems.join('\n'), /unguarded-db\.test\.ts: scheitert in CI ohne Opt-in nicht/);
-  assert.match(problems.join('\n'), /unguarded-db\.test\.ts: wird nicht per DB_TESTS=1/);
+  assert.equal(problems.length, 2, problems.join('\n'));
+  assert.match(problems.join('\n'), /unguarded-db\.test\.ts: beginnt nicht mit dbSuite\(\)/);
   assert.match(
     problems.join('\n'),
     /keyring-db\.test\.ts: Paket packages\/crypto hat keinen Glob-Lauf/,
   );
+});
+
+test('Zugriffsfaelle beginnen ueber pruefeZugriff() mit dbSuite()', () => {
+  const workflow = freshWorkflow();
+  const dir = 'apps/web/src/__tests__/zugriffsfaelle';
+  const file = `${dir}/neu-db.test.ts`;
+  const fall =
+    "import { fall, pruefeZugriff } from './pruefe';\n\npruefeZugriff('Neu', [fall(neu)({})]);\n";
+  const problems = (text, wrapper = read(`${dir}/pruefe.ts`), pfad = file) =>
+    checkDbSuiteWiring({
+      workflow,
+      files: [...files, pfad],
+      read: (f) => (f === pfad ? text : f === `${dir}/pruefe.ts` ? wrapper : read(f)),
+    });
+  assert.deepEqual(problems(fall), []);
+  assert.equal(problems(fall.replace('pruefeZugriff(', '// pruefeZugriff(')).length, 1);
+  assert.equal(problems(fall, undefined, 'apps/web/src/server/neu-db.test.ts').length, 1);
+  const ohneWache = read(`${dir}/pruefe.ts`).replace('  dbSuite(', '  describe(');
+  assert.match(problems(fall, ohneWache).join('\n'), /neu-db\.test\.ts: beginnt nicht mit dbSuite/);
 });
 
 test('meldet einen Glob-Schritt ohne DB_TESTS, mit Bedingung, vor den Migrationen oder ohne Protokoll', () => {
@@ -172,7 +184,7 @@ test('meldet einen db-Job, dessen Commits auf die Platte des Runners warten', ()
   }
 });
 
-test('meldet DB_TESTS ausserhalb des db-Jobs und isolierte Suiten ohne eigenen Schritt', () => {
+test('meldet DB_TESTS ausserhalb des db-Jobs', () => {
   const unitJob = freshWorkflow();
   unitJob.jobs['unit-tests'].env = { ...unitJob.jobs['unit-tests'].env, DB_TESTS: '1' };
   assert.match(
@@ -194,25 +206,18 @@ test('meldet DB_TESTS ausserhalb des db-Jobs und isolierte Suiten ohne eigenen S
     ),
     false,
   );
-
-  const isolated = Object.keys(ISOLATED_DB_SUITES)[0];
-  const missing = freshWorkflow();
-  missing.jobs.db.steps = missing.jobs.db.steps.filter(
-    (step) => !(step.run ?? '').includes(isolated.slice('apps/web/'.length)),
-  );
-  assert.match(
-    checkDbSuiteWiring({ workflow: missing, files, read }).join('\n'),
-    /service-db\.test\.ts: kein \(eindeutiger\) Schritt im db-Job/,
-  );
 });
 
-test('meldet Unit-Laeufe ohne Ausschluss und Glob-Configs ohne Serialisierung', () => {
+test('meldet Unit-Laeufe ohne Ausschluss und Laeufe ohne eigene Datenbank je Prozess', () => {
   const reader = (file) => {
     if (file === 'apps/worker/package.json') {
       return JSON.stringify({ scripts: { test: 'vitest run', 'test:db': 'vitest run' } });
     }
     if (file === 'packages/evidence/vitest.db.config.ts') {
-      return read(file).replace('fileParallelism: false', 'fileParallelism: true');
+      return read(file).replace('...dbSuiteLauf()', 'fileParallelism: true');
+    }
+    if (file === 'packages/db/vitest.config.ts') {
+      return read(file).replace(/\.\.\.dbSuiteLauf\(.*\),/, 'fileParallelism: false,');
     }
     return read(file);
   };
@@ -221,6 +226,36 @@ test('meldet Unit-Laeufe ohne Ausschluss und Glob-Configs ohne Serialisierung', 
   assert.match(problems, /apps\/worker: "test:db" muss/);
   assert.match(
     problems,
-    /packages\/evidence\/vitest\.db\.config\.ts: "fileParallelism: false" fehlt/,
+    /packages\/evidence\/vitest\.db\.config\.ts: "\.\.\.dbSuiteLauf\(\)" fehlt/,
   );
+  assert.match(
+    problems,
+    /packages\/db\/vitest\.config\.ts: "\.\.\.dbSuiteLauf\(process\.env, .*" fehlt/,
+  );
+});
+
+test('Prozesszahl der DB-Suiten: Vorgabe nach Kernen, DB_TEST_WORKERS geht vor', () => {
+  assert.deepEqual(
+    [1, 4, 12, 16, 72].map((cores) => dbWorkerCount({}, cores)),
+    [2, 2, 3, 4, 8],
+  );
+  assert.equal(dbWorkerCount({ DB_TEST_WORKERS: '1' }, 72), 1);
+  assert.equal(dbWorkerCount({ DB_TEST_WORKERS: '12' }, 2), 12);
+  for (const wert of ['0', '-1', 'vier', '4.5', '100']) {
+    assert.throws(() => dbWorkerCount({ DB_TEST_WORKERS: wert }), /DB_TEST_WORKERS/);
+  }
+});
+
+test('ohne Schalter oder mit einem Prozess entsteht keine Kopie', () => {
+  const einzeln = { fileParallelism: false };
+  assert.deepEqual(dbSuiteLauf({ DB_TESTS: '1', DB_TEST_WORKERS: '1' }), einzeln);
+  assert.deepEqual(dbSuiteLauf({ DB_TEST_WORKERS: '3' }), einzeln);
+  const lauf = dbSuiteLauf({ DB_TESTS: '1', DB_TEST_WORKERS: '3' });
+  assert.equal(lauf.maxWorkers, 3);
+  for (const file of [...lauf.globalSetup, ...lauf.setupFiles]) assert.ok(existsSync(file), file);
+});
+
+test('der db-Job gibt die Zahl der Prozesse vor', () => {
+  // Ohne Angabe zaehlt der Runner alle Kerne des Rechners, auch die der anderen Jobs.
+  assert.match(freshWorkflow().jobs.db.env.DB_TEST_WORKERS, /^[2-8]$/);
 });

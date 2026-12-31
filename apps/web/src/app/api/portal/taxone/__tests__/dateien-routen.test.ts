@@ -26,7 +26,6 @@ const m = vi.hoisted(() => ({
   log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({ log: m.log }));
 vi.mock('@/server/actions/audit', () => ({ audit: vi.fn() }));
 vi.mock('@/server/auth/staff', () => ({

@@ -11,38 +11,15 @@
 // ohne Konflikt mit einer gleichnamigen eigenen Vorlage. Beginnt ein Termin oder
 // endet eine GwG-Einladung, während der Stapel noch läuft, geht die Mail nicht
 // mehr hinaus. Versand (SMTP) ist
-// eine Attrappe. Nur mit Opt-in (WORKER_DB_TEST=1 bzw. DB_TESTS=1).
+// eine Attrappe. Nur mit Opt-in (DB_TESTS=1).
 // =============================================================================
 
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { withTenantContext } from '@taxtronik/db';
 import { enqueueDirectMailTx } from '@taxtronik/mail/outbox';
-
-// B-02: lokal per WORKER_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  let url: URL;
-  try {
-    url = new URL(process.env['DATABASE_URL'] ?? '');
-  } catch {
-    throw new Error('WORKER_DB_TEST requires a valid DATABASE_URL.');
-  }
-  if (
-    !['postgres:', 'postgresql:'].includes(url.protocol) ||
-    url.pathname.length < 2 ||
-    !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-  ) {
-    throw new Error('WORKER_DB_TEST requires a loopback PostgreSQL DATABASE_URL.');
-  }
-}
 
 vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -52,8 +29,6 @@ import { prismaOwner } from '../../prisma-owner';
 import { withWorkerTenantContext } from '../../tenant-context';
 import { notify } from '../../notify';
 import { processMailOutbox, type MailOutboxDeliveryDeps } from '../mail-outbox';
-
-const describeDb = enabled ? describe : describe.skip;
 
 const templateMigration = readFileSync(
   new URL(
@@ -71,7 +46,7 @@ const templateInsert = templateMigration
   .trimEnd()
   .replace(/;$/, ' AND t."id" = ANY($1::uuid[]);');
 
-describeDb('Welle 15 Terminmitteilungen über die Mail-Outbox (PostgreSQL)', () => {
+dbSuite('Welle 15 Terminmitteilungen über die Mail-Outbox (PostgreSQL)', () => {
   let tenantId = '';
   let clientId = '';
   let staffId = '';

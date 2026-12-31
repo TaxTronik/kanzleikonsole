@@ -9,6 +9,7 @@
 // (Cookie/JWT) fehlt; sie liefert in Produktion die geprüfte Sitzung.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TxClient } from '@taxtronik/db';
@@ -17,7 +18,7 @@ import { AkteurClaimsSchema, MAX_MANDANTEN_JE_ANFRAGE } from '@taxtronik/tcms-co
 import type { TcmsAkteurAngaben } from '@taxtronik/tcms-client';
 import type { StaffSession } from '@/server/auth/staff';
 import type { PortalSession } from '@/server/auth/portal';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
@@ -33,33 +34,11 @@ import {
 } from '../akteur';
 import { erwarteAnwendungsfehler } from '@taxtronik/db/testing/db-fehler';
 
-// Quality hat Platzhalter-URLs, aber keine Datenbank: lokal TCMS_AKTEUR_DB_TEST=1,
-// im db-CI-Job DB_TESTS=1. In CI scheitert die Suite ohne Opt-in.
-const enabled = process.env.TCMS_AKTEUR_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'TCMS_AKTEUR_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    let url: URL;
-    try {
-      url = new URL(process.env[name] ?? '');
-    } catch {
-      throw new Error(`TCMS_AKTEUR_DB_TEST requires a valid ${name}.`);
-    }
-    if (!['postgres:', 'postgresql:'].includes(url.protocol) || url.pathname.length < 2) {
-      throw new Error(`TCMS_AKTEUR_DB_TEST requires a PostgreSQL ${name}.`);
-    }
-  }
-}
-
 const IN_EINER_STUNDE = () => new Date(Date.now() + 3_600_000).toISOString();
 
 type Rolle = 'EMPLOYEE' | 'PARTNER' | 'ADMIN';
 
-(enabled ? describe : describe.skip)('TCMS-Akteursabbildung (TCMS Stufe 2)', () => {
+dbSuite('TCMS-Akteursabbildung (TCMS Stufe 2)', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
   });
@@ -241,9 +220,9 @@ type Rolle = 'EMPLOYEE' | 'PARTNER' | 'ADMIN';
     });
   }
 
-  function kanzlei(s: StaffSession, mandantId?: string) {
+  function kanzlei(s: StaffSession, mandantId: string | null = null) {
     return imTenant(s.user.tenantId, { id: s.user.staffId, type: 'STAFF' }, (tx) =>
-      kanzleiAkteurTx(tx, s, mandantId === undefined ? {} : { mandantId }),
+      kanzleiAkteurTx(tx, s, { mandantId }),
     );
   }
 
@@ -404,6 +383,17 @@ type Rolle = 'EMPLOYEE' | 'PARTNER' | 'ADMIN';
       expect(await grund(kanzlei(sitzung('admin'), mandant.fremd))).toBe('KEIN_MANDANTENZUGRIFF');
       expect(await grund(kanzlei(sitzung('admin'), randomUUID()))).toBe('KEIN_MANDANTENZUGRIFF');
       expect(await grund(kanzlei(sitzung('admin'), 'kein-uuid'))).toBe('KEIN_MANDANTENZUGRIFF');
+      // Eine Server-Action bekommt ihre Argumente vom Browser. Eine fehlende
+      // Mandanten-ID ist kein kanzleiweiter Aufruf; das ist nur `null`.
+      const admin = sitzung('admin');
+      const ohneId = { mandantId: undefined as unknown as string };
+      expect(
+        await grund(
+          imTenant(tenantId, { id: admin.user.staffId, type: 'STAFF' }, (tx) =>
+            kanzleiAkteurTx(tx, admin, ohneId),
+          ),
+        ),
+      ).toBe('KEIN_MANDANTENZUGRIFF');
       expect(await grund(kanzlei({ user: { tenantId: 'x' } } as StaffSession))).toBe(
         'SITZUNG_UNGUELTIG',
       );

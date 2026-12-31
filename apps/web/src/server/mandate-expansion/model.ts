@@ -81,22 +81,28 @@ export function structureHash(input: StructureInput): string {
     ),
   });
 }
-export function wouldCreateDependencyCycle(
+/**
+ * Schlösse `from` → `to` einen Kreis, die Schritte auf dem kürzesten Weg dazwischen:
+ * zuerst der, von dem `from` unmittelbar abhängt. Sonst `null`.
+ */
+export function dependencyCyclePath(
   edges: readonly { from: string; to: string }[],
   from: string,
   to: string,
-): boolean {
-  if (from === to) return true;
-  const visited = new Set<string>();
-  const pending = [to];
-  while (pending.length) {
-    const id = pending.pop()!;
-    if (id === from) return true;
-    if (visited.has(id)) continue;
-    visited.add(id);
-    for (const e of edges) if (e.from === id) pending.push(e.to);
-  }
-  return false;
+): string[] | null {
+  if (from === to) return [];
+  const reachedFrom = new Map([[to, to]]);
+  // Die Schleife läuft auch über Schritte, die sie selbst hinzufügt (Breitensuche).
+  for (const id of reachedFrom.keys())
+    for (const edge of edges) {
+      if (edge.from !== id || reachedFrom.has(edge.to)) continue;
+      reachedFrom.set(edge.to, id);
+      if (edge.to !== from) continue;
+      const between: string[] = [];
+      for (let step = id; step !== to; step = reachedFrom.get(step)!) between.push(step);
+      return between;
+    }
+  return null;
 }
 export function dependencyReady(
   predecessors: readonly { doneAt: Date | null; instanceStatus: string }[],

@@ -263,17 +263,19 @@ function kanzleiAngaben(person: Person): FibuAkteurAngaben {
 /**
  * Akteur einer Kanzleiperson, mit `cli` genau dann, wenn `mandantId` angegeben
  * ist und die Person nach den Regeln der Konsole auf diesen Mandanten
- * zugreifen darf; sonst `FibuAkteurVerweigert` (kein Aufruf). Ohne
- * `mandantId` entsteht ein Akteur ohne Mandantenbezug (Stammdaten, `/v1/ich`).
+ * zugreifen darf; sonst `FibuAkteurVerweigert` (kein Aufruf). Nur mit
+ * `mandantId: null` entsteht ein Akteur ohne Mandantenbezug (Stammdaten,
+ * `/v1/ich`). Jeder andere Wert, auch `undefined` aus einer Server-Action,
+ * wird geprüft und abgewiesen.
  */
 export async function kanzleiAkteurTx(
   tx: TxClient,
   session: StaffSession,
-  opts: AbbildungsOptionen & { mandantId?: string } = {},
+  opts: AbbildungsOptionen & { mandantId: string | null },
 ): Promise<FibuAkteurAngaben> {
   const person = await ladePerson(tx, session, opts.jetzt ?? new Date());
   const angaben = kanzleiAngaben(person);
-  if (opts.mandantId === undefined) return angaben;
+  if (opts.mandantId === null) return angaben;
   if (!istUuid(opts.mandantId)) throw verweigert('KEIN_MANDANTENZUGRIFF');
   const mandantId = opts.mandantId.toLowerCase();
   if (!(await canStaffAccessClientTx(tx, person.tenantId, person.staffId, mandantId))) {
@@ -428,8 +430,10 @@ function staffKontext(session: StaffSession) {
   };
 }
 
-/** Akteur der angemeldeten Kanzleiperson, optional mit geprüftem Mandantenbezug. */
-export async function kanzleiAkteur(opts: { mandantId?: string } = {}): Promise<FibuAkteurAngaben> {
+/** Akteur der angemeldeten Kanzleiperson; `mandantId: null` heißt ohne Mandantenbezug. */
+export async function kanzleiAkteur(opts: {
+  mandantId: string | null;
+}): Promise<FibuAkteurAngaben> {
   const session = await requireStaffSession();
   return withTenantContext(staffKontext(session), (tx) => kanzleiAkteurTx(tx, session, opts));
 }

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, it, expect } from 'vitest';
 import { PrismaClient } from '../prisma-client';
 import type { Prisma } from '@prisma/client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
-import { createVerifiedLegalEntityGwgFixture } from './gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '../testing/gwg-fixture';
 import { dbAbgewiesen } from '../testing/db-fehler';
 const run =
   process.env['DATABASE_URL'] && process.env['DATABASE_APP_URL'] ? describe : describe.skip;

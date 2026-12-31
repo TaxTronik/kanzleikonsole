@@ -120,16 +120,17 @@ export async function resendMailOutboxTx(
   if (rows.length !== new Set(input.outboxIds).size) {
     throw new ActionError('Der Versandauftrag wurde nicht gefunden. Bitte Seite neu laden.');
   }
+  const [first] = rows;
+  if (!first || rows.some((row) => row.clientId !== first.clientId)) {
+    throw new ActionError('Der Versandauftrag wurde nicht gefunden. Bitte Seite neu laden.');
+  }
+  // Erst die Berechtigung, dann jede Auskunft über den Stand des Versands.
+  await assertResendAllowedTx(tx, actor, input, first.clientId);
   if (rows.some((row) => !RESENDABLE.has(row.status))) {
     throw new ActionError(
       'Nur fehlgeschlagene oder unklare Mails können erneut gesendet werden. Bitte Seite neu laden.',
     );
   }
-  const [first] = rows;
-  if (!first || rows.some((row) => row.clientId !== first.clientId)) {
-    throw new ActionError('Der Versandauftrag wurde nicht gefunden. Bitte Seite neu laden.');
-  }
-  await assertResendAllowedTx(tx, actor, input, first.clientId);
   if (rows.some((row) => row.status === 'UNKNOWN') && !input.confirmUncertain) {
     throw new ActionError(
       'Bitte bestätigen Sie den erneuten Versand: Die Mail wurde möglicherweise bereits zugestellt.',

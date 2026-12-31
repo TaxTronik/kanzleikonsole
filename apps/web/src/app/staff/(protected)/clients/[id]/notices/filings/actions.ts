@@ -77,8 +77,7 @@ async function checkTaxFilingTx(
   if (data.filingId) {
     await tx.$queryRaw`SELECT id FROM tax_filing WHERE id = ${data.filingId}::uuid FOR NO KEY UPDATE`;
     const before = await tx.taxFiling.findUnique({ where: { id: data.filingId } });
-    if (!before) throw new ActionError('Erklärung nicht gefunden.');
-    if (before.clientId !== data.clientId) throw new ActionError('Mandant stimmt nicht.');
+    if (before?.clientId !== data.clientId) throw new ActionError('Erklärung nicht gefunden.');
     assertFormRevision(
       data.expectedRevision,
       taxFilingState(before),
@@ -148,14 +147,14 @@ export async function saveTaxFilingAction(
 
         if (data.filingId) {
           const before = await tx.taxFiling.findUnique({ where: { id: data.filingId } });
-          if (!before) throw new ActionError('Erklärung nicht gefunden.');
           // Mandantenbindung: assertClientAccessTx (oben) autorisiert die
           // MITGESENDETE data.clientId, das Update greift aber allein über
           // data.filingId. Ohne diesen Abgleich könnte ein Mitarbeiter mit
           // Zugriff auf Mandant A per bekannter filingId die Erklärung eines
           // fremden Mandanten B überschreiben (RLS trennt nur Tenants, nicht
           // Mandanten). Vgl. shareTaxFilingAction, die genau so bindet.
-          if (before.clientId !== data.clientId) throw new ActionError('Mandant stimmt nicht.');
+          if (before?.clientId !== data.clientId)
+            throw new ActionError('Erklärung nicht gefunden.');
           // Steuerart und Zeitraum benennen die Erklärung (eindeutiger Schlüssel,
           // Zuordnung des Bescheids) und bleiben beim Bearbeiten, wie sie sind.
           const after = { ...baseData, kind: before.kind, period: before.period };
@@ -299,8 +298,7 @@ export async function shareTaxFilingAction(
   return withTaxNoticesStaff(
     async (tx, { staffId, session, ctx }) => {
       const filing = await tx.taxFiling.findUnique({ where: { id: filingId } });
-      if (!filing) throw new ActionError('Erklärung nicht gefunden.');
-      if (filing.clientId !== clientId) throw new ActionError('Mandant stimmt nicht.');
+      if (filing?.clientId !== clientId) throw new ActionError('Erklärung nicht gefunden.');
       await assertClientAccessTx(tx, session, filing.clientId);
 
       await tx.taxFiling.update({

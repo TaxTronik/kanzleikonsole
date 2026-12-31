@@ -2,12 +2,12 @@
 // die Einstellungsseite speichert, liest die Mandantenakte unverändert. Ersetzt
 // sind Sitzung, next/cache und Logger. Vollprüfung 2026-12-21 (M95).
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 
 const m = vi.hoisted(() => ({ session: null as unknown }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -27,12 +27,7 @@ import {
   type ClientGridItem,
 } from '../client-layout';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Cockpit-Layout (PostgreSQL)', () => {
+dbSuite('Cockpit-Layout (PostgreSQL)', () => {
   let db!: typeof import('@taxtronik/db');
   let owner!: PrismaClient;
   let tenantId = '';

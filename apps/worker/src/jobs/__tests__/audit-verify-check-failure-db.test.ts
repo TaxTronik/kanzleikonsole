@@ -4,25 +4,17 @@
 // der Job die übrigen und endet danach als Fehler, damit BullMQ ihn wiederholt.
 // Der Fehlerstatus steht nach jedem Versuch fest, der Hinweis folgt erst nach
 // dem letzten. Ein echter Kettenbefund wird sofort gemeldet und nicht
-// wiederholt. Gegen PostgreSQL; nur mit WORKER_DB_TEST=1 bzw. DB_TESTS=1.
+// wiederholt. Gegen PostgreSQL; nur mit DB_TESTS=1.
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
   assertAppRoleConnection,
-  assertLoopbackDatabases,
   createStaffFixture,
   createTenantFixture,
   deleteTenantFixtures,
   type Owner,
 } from '../../__tests__/app-role-db';
-
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
 
 const h = vi.hoisted(() => ({
   tenants: [] as string[],
@@ -77,7 +69,7 @@ import { AUDIT_VERIFY_RESULT_SETTING_KEY } from '@taxtronik/evidence';
 import { processors } from './mocks/bullmq';
 import '../audit-verify-check';
 
-(enabled ? describe : describe.skip)('audit-verify-check: abgebrochener Prüflauf', () => {
+dbSuite('audit-verify-check: abgebrochener Prüflauf', () => {
   let owner: Owner;
 
   /** Ein Versuch des täglichen Laufs (DAILY_RETRY: drei Versuche). */

@@ -18,15 +18,9 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as tls from 'node:tls';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { enqueueDirectMailTx } from '@taxtronik/mail/outbox';
-
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
 
 vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -38,8 +32,6 @@ import { notify } from '../../notify';
 import { prismaOwner } from '../../prisma-owner';
 import { withWorkerTenantContext } from '../../tenant-context';
 import { processMailOutbox, type MailOutboxDeliveryDeps } from '../mail-outbox';
-
-const describeDb = enabled ? describe : describe.skip;
 
 /** Selbstsigniertes Einmal-Zertifikat; nur dieser Testprozess vertraut ihm. */
 function einmalZertifikat(): { key: string; cert: string } {
@@ -125,7 +117,7 @@ class SmtpAttrappe {
   }
 }
 
-describeDb('Mail-Outbox: Mailserver nicht erreichbar', () => {
+dbSuite('Mail-Outbox: Mailserver nicht erreichbar', () => {
   let server: SmtpAttrappe;
   let tenantId = '';
   let clientId = '';

@@ -6,6 +6,7 @@
 // vergibt wie der ausgelieferte im Bucket `general` keine Objektversion.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { WorkflowDbFixture } from './workflow-db-fixture';
 
 const m = vi.hoisted(() => ({ staff: null as unknown, portal: null as unknown }));
@@ -41,83 +42,78 @@ import {
 import { freezeFormSchema } from '@/server/forms/schema-snapshot';
 import { workflowDbFixture } from './workflow-db-fixture';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 let f!: WorkflowDbFixture;
-beforeAll(async () => {
-  if (!enabled) return;
-  f = await workflowDbFixture();
-  const kontakt = await f.owner.clientContact.findFirstOrThrow({ where: { clientId: f.clientId } });
-  m.staff = f.session;
-  m.portal = {
-    user: {
-      tenantId: f.tenantId,
-      clientId: f.clientId,
-      contactId: kontakt.id,
-      name: kontakt.fullName,
-      email: kontakt.email,
-    },
-  };
-});
-afterAll(async () => f?.close());
-
-const FELD = 'inventur';
-
-async function kampagne() {
-  const template = await f.owner.formTemplate.create({
-    data: {
-      tenantId: f.tenantId,
-      name: `Checkliste ${randomUUID()}`,
-      createdByStaff: f.staffId,
-      fields: {
-        create: [{ position: 0, key: FELD, label: 'Inventur', type: 'FILE', required: true }],
+dbSuite('Rückgabe einer Einreichung mit Datei', () => {
+  beforeAll(async () => {
+    f = await workflowDbFixture();
+    const kontakt = await f.owner.clientContact.findFirstOrThrow({
+      where: { clientId: f.clientId },
+    });
+    m.staff = f.session;
+    m.portal = {
+      user: {
+        tenantId: f.tenantId,
+        clientId: f.clientId,
+        contactId: kontakt.id,
+        name: kontakt.fullName,
+        email: kontakt.email,
       },
-    },
-    include: { fields: true },
+    };
   });
-  const { id: campaignId } = await f.owner.yearEndCampaign.create({
-    data: {
-      tenantId: f.tenantId,
-      name: 'Jahreswechsel 2026',
-      year: 2026,
-      templateId: template.id,
-      schemaSnapshot: freezeFormSchema(template) as object,
-      dueAt: new Date('2026-12-31T22:59:00Z'),
-      createdByStaff: f.staffId,
-    },
-  });
-  const data = new FormData();
-  data.set('campaignId', campaignId);
-  data.append('clientId', f.clientId);
-  expect(await rolloutCampaignAction(data)).toEqual({ ok: true });
-  return f.owner.yearEndCampaignEntry.findFirstOrThrow({ where: { campaignId } });
-}
+  afterAll(async () => f?.close());
 
-async function hochladen(submissionId: string, fileName: string, inhalt: string) {
-  const upload = new FormData();
-  upload.set('file', new File([`%PDF-1.7\n${inhalt}`], fileName, { type: 'application/pdf' }));
-  const result = await uploadFormFileAction({ submissionId, fieldKey: FELD }, upload);
-  expect(result).toMatchObject({ ok: true });
-  return { documentId: result.documentId!, fileName };
-}
+  const FELD = 'inventur';
 
-async function zurueckgeben(entry: { id: string; submissionId: string }) {
-  const { updatedAt } = await f.owner.formSubmission.findUniqueOrThrow({
-    where: { id: entry.submissionId },
-  });
-  const data = new FormData();
-  data.set('entryId', entry.id);
-  data.set('note', 'Bitte den Inventurbestand ergänzen.');
-  data.set('updatedAt', updatedAt.toISOString());
-  return returnCampaignSubmissionAction(data);
-}
+  async function kampagne() {
+    const template = await f.owner.formTemplate.create({
+      data: {
+        tenantId: f.tenantId,
+        name: `Checkliste ${randomUUID()}`,
+        createdByStaff: f.staffId,
+        fields: {
+          create: [{ position: 0, key: FELD, label: 'Inventur', type: 'FILE', required: true }],
+        },
+      },
+      include: { fields: true },
+    });
+    const { id: campaignId } = await f.owner.yearEndCampaign.create({
+      data: {
+        tenantId: f.tenantId,
+        name: 'Jahreswechsel 2026',
+        year: 2026,
+        templateId: template.id,
+        schemaSnapshot: freezeFormSchema(template) as object,
+        dueAt: new Date('2026-12-31T22:59:00Z'),
+        createdByStaff: f.staffId,
+      },
+    });
+    const data = new FormData();
+    data.set('campaignId', campaignId);
+    data.append('clientId', f.clientId);
+    expect(await rolloutCampaignAction(data)).toEqual({ ok: true });
+    return f.owner.yearEndCampaignEntry.findFirstOrThrow({ where: { campaignId } });
+  }
 
-it.runIf(enabled)(
-  'gibt eine Einreichung mit Datei zweimal zurück und liefert beide früheren Fassungen',
-  async () => {
+  async function hochladen(submissionId: string, fileName: string, inhalt: string) {
+    const upload = new FormData();
+    upload.set('file', new File([`%PDF-1.7\n${inhalt}`], fileName, { type: 'application/pdf' }));
+    const result = await uploadFormFileAction({ submissionId, fieldKey: FELD }, upload);
+    expect(result).toMatchObject({ ok: true });
+    return { documentId: result.documentId!, fileName };
+  }
+
+  async function zurueckgeben(entry: { id: string; submissionId: string }) {
+    const { updatedAt } = await f.owner.formSubmission.findUniqueOrThrow({
+      where: { id: entry.submissionId },
+    });
+    const data = new FormData();
+    data.set('entryId', entry.id);
+    data.set('note', 'Bitte den Inventurbestand ergänzen.');
+    data.set('updatedAt', updatedAt.toISOString());
+    return returnCampaignSubmissionAction(data);
+  }
+
+  it('gibt eine Einreichung mit Datei zweimal zurück und liefert beide früheren Fassungen', async () => {
     const entry = await kampagne();
     const { submissionId } = entry;
     const abgeben = (datei: { documentId: string; fileName: string }) =>
@@ -164,5 +160,5 @@ it.runIf(enabled)(
         [200, 'attachment; filename="inventur-neu.pdf"', '%PDF-1.7\nzweiter Stand'],
       ]);
     }
-  },
-);
+  });
+});

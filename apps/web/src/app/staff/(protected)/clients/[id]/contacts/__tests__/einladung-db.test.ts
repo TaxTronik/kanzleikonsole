@@ -9,9 +9,10 @@
 // Ansprechpartner wird nur nach Bestätigung geändert oder reaktiviert.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 import { formRevision } from '@/server/actions/form-revision';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const m = vi.hoisted(() => ({
   session: null as unknown,
@@ -20,7 +21,6 @@ const m = vi.hoisted(() => ({
   zaehler: new Map<string, number>(),
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -52,14 +52,9 @@ import {
   updateContactAction,
 } from '../actions';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const EMAIL = 'anna.muster@example.test';
 
-(enabled ? describe : describe.skip)('Ansprechpartner einladen (PostgreSQL)', () => {
+dbSuite('Ansprechpartner einladen (PostgreSQL)', () => {
   let db!: typeof import('@taxtronik/db');
   let owner!: PrismaClient;
   const tenantIds: string[] = [];

@@ -68,7 +68,7 @@ describe('reports billing access', () => {
 
   // Seite als Render-Test (B-08, Welle 15) statt Quelltextprüfung.
   it.each([
-    [false, 'Kanzlei-KPIs aus Anforderungen und Zeiterfassung.'],
+    [false, 'KPIs aus Anforderungen und Zeiterfassung der Mandanten, auf die Sie Zugriff haben.'],
     [true, 'Kanzlei-KPIs aus Anforderungen, Zeiterfassung und Rechnungswesen.'],
   ])(
     'blendet alle Abrechnungsbereiche nach der Admin/Partner-Rolle ein (Admin: %s)',

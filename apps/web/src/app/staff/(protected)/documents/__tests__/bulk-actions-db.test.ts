@@ -7,7 +7,8 @@
 // echte Mandanten-Zugriffsprüfung. Ersetzt werden nur Session, Next-Cache,
 // Object Store und die Verbindungsgrenze (zum Zählen der Transaktionen).
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import { sitzung, wartetAufSperre } from '@taxtronik/db/testing/sperren';
@@ -15,7 +16,7 @@ import type { TenantContext, TxClient } from '@taxtronik/db';
 import { EvidenceService, LocalTimestampAdapter, type AuditEventInput } from '@taxtronik/evidence';
 import type { StaffSession } from '@/server/auth/staff';
 import { FIBU_LOESCHSPERRE, FIBU_UMKLASSIFIZIERUNGSSPERRE } from '@/server/fibu/sperre';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const fixture = vi.hoisted(() => ({
   session: null as StaffSession | null,
@@ -69,35 +70,7 @@ import {
 } from '../actions';
 import { moveDocumentItemsAction } from '../folder-actions';
 
-// Der normale Qualitätsjob hat keine Datenbank; der db-Job schaltet die Suite
-// ausdrücklich zu. Dann gelten nur lokale PostgreSQL-Ziele.
-// B-02: lokal per DOCUMENT_BULK_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env.DOCUMENT_BULK_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'DOCUMENT_BULK_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    let url: URL;
-    try {
-      url = new URL(process.env[name] ?? '');
-    } catch {
-      throw new Error(`DOCUMENT_BULK_DB_TEST requires a valid ${name}.`);
-    }
-    if (
-      !['postgres:', 'postgresql:'].includes(url.protocol) ||
-      url.pathname.length < 2 ||
-      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-    ) {
-      throw new Error(`DOCUMENT_BULK_DB_TEST requires a loopback PostgreSQL ${name}.`);
-    }
-  }
-}
-
-(enabled ? describe : describe.skip)('P-18 Bulk-Actions gegen PostgreSQL', () => {
+dbSuite('P-18 Bulk-Actions gegen PostgreSQL', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
   });

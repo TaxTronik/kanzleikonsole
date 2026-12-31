@@ -12,15 +12,15 @@
 // FP-A7-17: Kontoauszüge, die fibu angenommen, aber abgewiesen oder mit Hinweis
 // übernommen hat, sehen beide, bis die Kanzlei sie als erledigt vermerkt.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { Prisma } from '@prisma/client';
 import { FIBU_BELEG_ANNAHMEFRIST_MS } from '@taxtronik/db/fibu-bindung';
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
-vi.mock('server-only', () => ({}));
 vi.mock('../dienst', () => ({ fibuKonfiguriert: () => true }));
 
 import { ActionError } from '@/server/actions/action-error';
@@ -43,17 +43,11 @@ import {
   belegmeldungenTx,
 } from '../taxone/belegstand';
 
-// Quality hat Platzhalter-URLs, aber keine Datenbank: im db-CI-Job DB_TESTS=1.
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const SHA = Buffer.alloc(32, 0x3c);
 const SPAETER = () => new Date(Date.now() + FIBU_BELEG_ANNAHMEFRIST_MS + 60_000);
 type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
 
-(enabled ? describe : describe.skip)('FP-A9-10: nicht übergebene Belege', () => {
+dbSuite('FP-A9-10: nicht übergebene Belege', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
   });

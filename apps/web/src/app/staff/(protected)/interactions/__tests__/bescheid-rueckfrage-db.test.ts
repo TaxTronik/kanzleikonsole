@@ -7,12 +7,12 @@
 // höchstens einmal und nur mit dem Commit; die Mail nennt weder Bescheiddaten noch
 // die Erläuterung. Die Feedback-Einladung bleibt ohne Mail.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { WorkflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
 const m = vi.hoisted(() => ({ session: null as unknown, kick: vi.fn() }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -30,11 +30,6 @@ import {
   reviewInteractionAction,
 } from '../actions';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 const tag = (tage: number) =>
   new Date(`${new Date(Date.now() + tage * DAY_MS).toISOString().slice(0, 10)}T00:00:00.000Z`);
@@ -44,7 +39,7 @@ const formular = (werte: Record<string, string>) => {
   return daten;
 };
 
-(enabled ? describe : describe.skip)('Bescheid-Rückfrage gegen PostgreSQL', () => {
+dbSuite('Bescheid-Rückfrage gegen PostgreSQL', () => {
   let f!: WorkflowDbFixture;
   let contactId = '';
 

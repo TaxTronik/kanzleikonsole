@@ -39,6 +39,7 @@ sources:
 code_refs:
   - scripts/release/smoke-release-images.sh
   - scripts/release/check-release-gates.mjs
+  - packages/storage/scripts/s3-zugaenge.ts
   - packages/config/src/retention-calendar.ts
   - packages/storage/src/service.ts
   - packages/storage/src/object-lock-policy.ts
@@ -46,8 +47,11 @@ code_refs:
   - packages/db/src/journaled-upload.ts
   - packages/storage/src/object-lock-extension.ts
   - apps/web/src/server/documents/retag.ts
+  - packages/storage/src/client.ts
+  - packages/storage/src/deploy-readiness.ts
 test_refs:
   - scripts/release/tests/check-release-gates.test.mjs
+  - scripts/tests/s3-zugaenge-compose.test.mjs
   - apps/worker/src/jobs/__tests__/storage-orphan-cleanup-db.test.ts
   - packages/storage/src/__tests__/retention.test.ts
   - packages/storage/src/__tests__/object-lock-policy.test.ts
@@ -56,6 +60,7 @@ test_refs:
   - apps/web/src/server/documents/__tests__/upload-helpers.test.ts
   - packages/db/src/__tests__/journaled-upload-core.test.ts
   - apps/web/src/server/documents/__tests__/retag-db.test.ts
+  - packages/storage/src/__tests__/deploy-readiness.test.ts
 feature_refs:
   - docs/development/module/dokumentenarchiv.md
   - docs/compliance/gobd.md
@@ -114,7 +119,8 @@ konfigurierte Versionierung und Lock-Semantik korrekt durchsetzt.
 Ein korrekt gesetzter Lock schützt falsche Klassifikation oder falschen
 Fristanker ebenfalls und kann dadurch eine unzulässige Überaufbewahrung
 festschreiben. `GOVERNANCE` hängt für eine vorzeitige kontrollierte Löschung an
-besonderen Berechtigungen. Emulatoren und S3-kompatible Produkte können von
+besonderen Berechtigungen; sie haben nur die Zugänge des Webdienstes und des
+Betriebs. Emulatoren und S3-kompatible Produkte können von
 der erwarteten Semantik abweichen; die Deployment-Prüfung muss den konkreten
 Speicher testen. Backups und Replikate besitzen eigene Schutzanforderungen.
 
@@ -161,6 +167,11 @@ vorgegebene IDs von Dokument und Version und Folgeversionen
 (`createDocumentVersion`) nutzen dieselben Felder der Version; die Frist
 bleibt die des Dokuments.
 
+Ungeprüfter Entwurf (28. Dezember 2026): Webdienst, Worker, Bucket-Einrichtung und
+Betrieb haben getrennte S3-Zugänge. Nur die Einrichtung darf Buckets und ihre
+Sperrvorgaben ändern. Kein dauerhaft laufender Dienst kann damit den Schutz neuer
+Dokumente abschalten.
+
 ## Bekannte Abweichungen und Grenzen
 
 Keine bekannte technische Abweichung innerhalb der beschriebenen
@@ -182,6 +193,12 @@ GwG-Frühvernichtung mit Governance-Bypass.
 Der Release-Smoke führt die reguläre Bucket-Initialisierung vor dem Start
 von Web und Worker aus. Ein Regressionstest prüft diese Reihenfolge.
 Ein eigenes Readiness-Gate prüft die tatsächlichen Bucket-Schutzmodi.
+
+`s3-zugaenge.ts` versucht am laufenden SeaweedFS die dort aufgeführten Vorgänge mit
+jedem der vier Zugänge, darunter das Ändern der Sperrvorgabe, das Verkürzen einer Frist,
+das Löschen einer gesperrten Version sowie Policy und Ablaufregel an jedem Bucket
+(CI-Job `deploy-readiness`).
+`s3-zugaenge-compose.test.mjs` prüft, dass jeder Dienst nur seinen Zugang erhält.
 
 Object-Lock-Policy-Tests prüfen Modus und Defaultlaufzeit. Storage-Tests
 belegen vorbereitete Hash-/Bucket-/Tenant-Invarianten, Version-ID-Auflösung,

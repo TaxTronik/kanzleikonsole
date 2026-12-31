@@ -10,15 +10,15 @@
 // eine Analyse eines fremden Tenants bleibt unsichtbar und unverändert, auch
 // wenn ihre ID im Auftrag steht.
 //
-// Nur mit ausdrücklichem Opt-in im db-Job (WORKER_DB_TEST=1). Tenant A behält
+// Nur mit ausdrücklichem Opt-in im db-Job (DB_TESTS=1). Tenant A behält
 // seine append-only Audit-Zeile in der Wegwerf-Datenbank; Tenant B wird gelöscht.
 // =============================================================================
 
 import { createHash } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
   assertAppRoleConnection,
-  assertLoopbackDatabases,
   createStaffFixture,
   createTenantFixture,
   deleteTenantFixtures,
@@ -26,16 +26,6 @@ import {
   resetOwnerAccess,
   type Owner,
 } from '../../__tests__/app-role-db';
-
-// B-02: lokal per WORKER_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
 
 const engine = vi.hoisted(() => ({
   analyse: async (_input: { text: string }) => ({
@@ -69,7 +59,6 @@ import { prisma, withSystemContext } from '@taxtronik/db';
 import { processors } from './mocks/bullmq';
 import '../risk-analyse-llm';
 
-const describeDb = enabled ? describe : describe.skip;
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 
 function marking(begriff: string, herkunft: 'WOERTLICH' | 'LLM', start: number) {
@@ -92,7 +81,7 @@ function marking(begriff: string, herkunft: 'WOERTLICH' | 'LLM', start: number) 
   };
 }
 
-describeDb('S-01 risk-analyse-llm via the app role', () => {
+dbSuite('S-01 risk-analyse-llm via the app role', () => {
   let owner: Owner;
   const a = { tenant: '', staff: '', analysis: '', text: 'Sachverhalt A mit Gewerbe' };
   const b = { tenant: '', staff: '', analysis: '', text: 'Sachverhalt B mit Gewerbe' };

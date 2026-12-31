@@ -279,7 +279,7 @@ App-Schema wiederholten (z. B. `NEXTAUTH_TRUST_HOST`, `TRUST_PROXY_HOPS`,
 Cookie-Domains, Risk-Layer-Token-Paare), zeigt doctor als
 `SCHEMA_WEB`/`SCHEMA_WORKER`-Zeilen aus dem lokal vorhandenen Worker-Image der
 konfigurierten Version; fehlt es, steht dort eine INFO-Zeile. Unabhängig davon
-sind `AUTH_SECRET`, `SECRET_BOX_KEY`, `S3_SECRET_KEY` und `N8N_HMAC_SECRET`
+sind `AUTH_SECRET`, `SECRET_BOX_KEY`, die vier S3-Schlüssel und `N8N_HMAC_SECRET`
 unter 32 Zeichen `FEHLT` (`N8N_HMAC_SECRET` ist nur mit Legacy-Callbacks oder
 `N8N_WEBHOOK_BASE_URL` Pflicht), `NEXTAUTH_URL` und eine gesetzte
 `PORTAL_PUBLIC_URL` brauchen HTTPS. Zu kurze Secrets werden nie automatisch
@@ -796,8 +796,8 @@ Versions-ID und Code, ohne Schlüssel oder Antworttext).
 **Vorgehen bei Alarm.** Code im Log bzw. in `gwg_object_lock_extension.last_error`
 prüfen:
 
-- `AccessDenied`: Die S3-Zugangsdaten der App brauchen
-  `s3:GetObjectRetention` und `s3:PutObjectRetention` auf dem GwG-Bucket.
+- `AccessDenied`: Dem S3-Zugang des Workers (`<S3_ACCESS_KEY>-worker`) fehlt am
+  Bucket `gwg` ein Recht aus `infra/scripts/seaweedfs-s3.template.json`.
 - `NoSuchObjectLockConfiguration`/`InvalidRequest`: Der Bucket ist ohne
   Object-Lock angelegt (`./taxtronik doctor`, Deploy-Readiness).
 - `STORAGE_VERSION_ID_MISSING`: Altbestand ohne gespeicherte Objektversion;

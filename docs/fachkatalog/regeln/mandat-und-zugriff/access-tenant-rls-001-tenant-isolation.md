@@ -152,6 +152,8 @@ code_refs:
   - packages/db/prisma/migrations/20261222123000_appointment_request_contact_visibility/migration.sql
   - apps/web/src/server/clients/contacts.ts
   - apps/web/src/lib/login-link-delivery.ts
+  - packages/db/src/testing/schutzklassen.ts
+  - packages/db/prisma/migrations/20261228100000_migrationsprotokoll_ohne_app_rechte/migration.sql
 test_refs:
   - apps/web/src/server/backup/__tests__/restore-security.test.ts
   - apps/web/src/server/backup/__tests__/restore.test.ts
@@ -265,6 +267,7 @@ test_refs:
   - apps/web/src/server/auth/__tests__/lockout.test.ts
   - packages/db/src/__tests__/appointment-request-contact-rls.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/contacts/__tests__/einladung-db.test.ts
+  - packages/db/src/__tests__/schutzklassen.test.ts
 feature_refs:
   - docs/compliance/cookie-config.md
   - docs/architecture.md
@@ -1084,3 +1087,13 @@ erneuten Widerruf auslöst.
 Login-Links aus Akte und Onboarding sowie die Rückfrage, bevor eine Einladung einen
 vorhandenen oder deaktivierten Ansprechpartner ändert. Dieselbe Suite belegt, dass
 eine länger offene Zeile die frühere E-Mail nicht wiederherstellt.
+
+`schutzklassen.test.ts` versucht für jede Tabelle Lesen, Anlegen, Ändern und Löschen als
+Leitung, zuständige und nicht zuständige Person, Systemprozess, eigener und fremder
+Portalkontakt, andere Kanzlei und ohne Kontext. Das Ergebnis muss `schutzklassen.ts`
+entsprechen; eine neue Tabelle braucht dort eine Klasse. Trigger, CHECK-Bedingungen und
+Fremdschlüssel sind dabei abgeschaltet, gemessen werden allein Rechte und Policies. Eine zweite
+Messung ohne `staff_permission` zeigt, welche Rechte die Datenbank an ein Einzelrecht bindet.
+Funktionen mit Rechten ihres Eigentümers misst die Probe nicht. Seit
+dem 28. Dezember 2026 hat die App-Rolle keine Rechte mehr am Migrationsprotokoll
+`_prisma_migrations` (Befund SP-07).

@@ -158,7 +158,7 @@ export async function cancelInviteAction(input: { id: string }): Promise<InviteR
 
   const r = await withStaff(async (tx, { tenantId, staffId, session, ctx }) => {
     const inv = await tx.gwgOnboardingInvite.findUnique({ where: { id: parsed.data.id } });
-    if (!inv) return;
+    if (!inv) throw new ActionError('Einladung nicht gefunden.', 'NOT_FOUND');
     await assertClientAccessTx(tx, session, inv.clientId);
     await lockGwgCheckLifecycleTx(tx, { tenantId, clientId: inv.clientId });
     const current = await tx.gwgOnboardingInvite.findUnique({ where: { id: parsed.data.id } });

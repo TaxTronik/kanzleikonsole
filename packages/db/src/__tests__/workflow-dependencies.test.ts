@@ -142,6 +142,7 @@ run('WORKFLOW-DEPENDENCY-001 actual period and reopen boundaries', () => {
       staffId: recipientId,
       resourceType: 'client',
       resourceId: successorClient,
+      body: 'Wieder geöffnet: Synthetic dependency client · Synthetic workflow · Synthetic step (Ansprechpartner: Admin). Bitte die Bereitschaft der abhängigen Workflows erneut prüfen.',
     });
     expect(JSON.stringify(notifications)).not.toContain(predecessor);
     expect(

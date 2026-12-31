@@ -45,15 +45,58 @@ Skip-Grund fehlen; in CI ist die erforderliche OpenSSL-Unterstützung ein Gate.
 PostgreSQL-Suiten außerhalb von `packages/db` heißen `*-db.test.ts(x)`. Der
 Job `db` findet sie je Paket per Glob (`pnpm --filter <paket> run test:db`
 mit `vitest.db.config.ts`) und schaltet alle mit `DB_TESTS=1` ein; die
-Unit-Läufe (`test`) schließen dieselben Dateien aus. Lokal schaltet weiter das
-eigene Flag einer Suite sie ein (z. B.
-`YEAR_END_DB_TEST=1 pnpm exec vitest run <datei>`). Mit `CI=true` scheitert
-eine Suite ohne Opt-in, statt still übersprungen zu werden.
+Unit-Läufe (`test`) schließen dieselben Dateien aus. Eine Suite beginnt mit
+`dbSuite('Name', () => { … })` aus `@taxtronik/db/testing/db-suite`. Der Helfer
+überspringt sie ohne den Schalter, verlangt eine lokale Datenbank und lässt sie
+mit `CI=true` scheitern, statt sie still zu überspringen.
 `scripts/tests/db-suites-ci.test.mjs` listet im Job `quality` alle gefundenen
 Suiten und prüft je Datei Wache, ausführenden Schritt und archiviertes
-Protokoll. Suiten mit eigener Datenbank stehen begründet in
-`scripts/ci/db-suites.mjs` (`ISOLATED_DB_SUITES`) und laufen in einem eigenen
-Schritt.
+Protokoll.
+
+Jeder Testprozess arbeitet auf einer eigenen Kopie der migrierten Datenbank
+(`packages/db/src/testing/prozess-datenbanken.ts`), auch in `packages/db`.
+Suiten verschiedener Prozesse laufen gleichzeitig und sehen einander nicht. Im
+selben Prozess folgen sie aufeinander und teilen sich die Kopie; jede Suite legt
+deshalb weiter ihre eigene Kanzlei an. Rollen und Sichten wie `pg_stat_activity`
+gelten für den ganzen Server: Abfragen darauf auf die eigene Verbindung oder
+Datenbank eingrenzen und Dienstrollen nur unter `mitRollensperre` ändern
+(`packages/db/src/testing/rollensperre.ts`). `DB_TEST_WORKERS` setzt die Zahl der Prozesse, in der CI
+vier. Mit `DB_TEST_WORKERS=1` entfällt die Kopie, und die Suiten laufen
+nacheinander auf der angegebenen Datenbank. Das ist neben `pnpm dev` nötig, denn
+eine Datenbank mit offenen Verbindungen lässt sich nicht kopieren:
+
+```bash
+DB_TESTS=1 DB_TEST_WORKERS=1 pnpm --filter @taxtronik/web run test:db <datei>
+```
+
+Vor dem Löschen einer Kopie prüft der Aufbau darin die Audit-Ketten wie
+`pnpm verify:chain`; eine gebrochene Kette lässt den Lauf scheitern.
+
+Vier Gruppen von DB-Tests prüfen nicht einzelne Funktionen, sondern den ganzen
+Bestand:
+
+- **Zugriffsfälle** (`apps/web/src/__tests__/zugriffsfaelle/`): jede Server Action
+  mit Mandantenbezug, aufgerufen als nicht zuständige Person für einen vertraulichen
+  Mandanten. Erwartet werden Ablehnung, kein Schreibzugriff und kein Audit-Eintrag,
+  auch wenn in der Anfrage die Mandanten-ID fehlt.
+  Der Aufbau steht in `pruefe.ts`;
+  `mandantenzugriff-authz.test.ts` verlangt für jede solche Action einen Fall.
+- **Schutzklassen** (`packages/db/src/__tests__/schutzklassen.test.ts`): Rechte je
+  Tabelle und Person gegen `packages/db/src/testing/schutzklassen.ts`. Eine neue
+  Tabelle braucht dort eine Klasse. `ABWEICHUNGEN` nennt, wo die Datenbank mehr
+  erlaubt als vorgesehen; die Liste wird nur kürzer. `NUR_MIT_EINZELRECHT` nennt,
+  was die Datenbank an ein Einzelrecht (`staff_permission`) bindet.
+- **Festschreibung** (`festschreibung-spalten.test.ts`): Welche Spalten eines
+  festgeschriebenen Vorgangs lassen sich noch ändern? Jede Tabelle mit einem
+  sperrenden UPDATE-Trigger braucht einen Fall in `festschreibungsfaelle.ts` oder
+  einen Grund, warum nicht.
+- **Regelgleichstand** (`regelgleichstand-db.test.ts`, `outbox-hint-db.test.ts`,
+  `fibu-mandat-gleichstand-db.test.ts`): Regeln, die in TypeScript und SQL stehen,
+  beurteilen dieselben Fälle.
+
+Schutzklassen und Festschreibung legen in einer Transaktion je Tabelle erfundene
+Zeilen für drei Mandanten an (`packages/db/src/testing/probewelt.ts`) und rollen
+alles zurück.
 
 Negativtests gegen Datenbankregeln (Trigger, CHECK, RLS, Rechte) prüfen nur,
 was die Datenbank liefert. Prisma hängt an seine Fehlermeldung einen

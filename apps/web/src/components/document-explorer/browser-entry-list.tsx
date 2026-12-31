@@ -17,6 +17,8 @@ import {
   CornerLeftUp,
   Share2,
   EyeOff,
+  Lock,
+  LockOpen,
   type LucideIcon,
 } from 'lucide-react';
 import {
@@ -27,7 +29,7 @@ import {
   navIcon,
   type Entry,
 } from '@/components/document-browser-utils';
-import { ShareBadge, type DocumentOps } from './ops';
+import { ConfidentialBadge, ShareBadge, type DocumentOps } from './ops';
 import { documentsDownloadUrl } from './browser-operations';
 import type { BrowserSelection, FileEntry } from './browser-selection';
 import type { BrowserProps } from './types';
@@ -258,6 +260,7 @@ function FileTitle({
               {TIER_BADGE[e.tier]}
             </span>
           )}
+          {e.vertraulich && <ConfidentialBadge />}
           {scope?.clientId && !e.deletedAt && <ShareBadge shared={e.shared} />}
         </div>
         <div className="text-xs text-disabled truncate">
@@ -312,6 +315,21 @@ function FileRowActions({
               className={`p-1.5 ${e.shared ? 'text-green-600 hover:text-green-700' : 'text-disabled hover:text-brand-700'}`}
             >
               {e.shared ? <Share2 className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+            </button>
+          )}
+          {scope?.canMarkConfidential && (
+            <button
+              type="button"
+              disabled={busy}
+              title={
+                e.vertraulich
+                  ? 'Vertraulichkeit aufheben'
+                  : 'Als vertraulich kennzeichnen (nur Admin und Partner)'
+              }
+              onClick={() => ops.toggleConfidential(e.id, e.title, !e.vertraulich)}
+              className={`p-1.5 ${e.vertraulich ? 'text-red-600 hover:text-red-700' : 'text-disabled hover:text-brand-700'}`}
+            >
+              {e.vertraulich ? <Lock className="h-4 w-4" /> : <LockOpen className="h-4 w-4" />}
             </button>
           )}
           <button

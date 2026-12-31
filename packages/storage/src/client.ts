@@ -37,13 +37,23 @@ let client: S3Client | undefined;
 export function getS3Client(): S3Client {
   if (client) return client;
   const config = storageConfig();
-  client = new S3Client({
+  client = createS3Client({
+    accessKeyId: config.S3_ACCESS_KEY,
+    secretAccessKey: config.S3_SECRET_KEY,
+  });
+  return client;
+}
+
+/** Client mit eigenen Zugangsdaten, sonst wie der des Prozesses (Prüfung der Zugänge). */
+export function createS3Client(credentials: {
+  accessKeyId: string;
+  secretAccessKey: string;
+}): S3Client {
+  const config = storageConfig();
+  return new S3Client({
     endpoint: config.S3_ENDPOINT,
     region: config.S3_REGION,
-    credentials: {
-      accessKeyId: config.S3_ACCESS_KEY,
-      secretAccessKey: config.S3_SECRET_KEY,
-    },
+    credentials,
     forcePathStyle: true,
     requestChecksumCalculation: 'WHEN_REQUIRED',
     responseChecksumValidation: 'WHEN_REQUIRED',
@@ -55,7 +65,6 @@ export function getS3Client(): S3Client {
     // offen zu halten.
     requestHandler: new NodeHttpHandler(S3_TIMEOUTS),
   });
-  return client;
 }
 
 /**

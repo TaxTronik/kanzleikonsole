@@ -7,12 +7,8 @@
 // Ersetzt sind Log, Redis und die n8n-Zustellung.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { NextRequest } from 'next/server';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 vi.mock('@/server/auth/staff', () => ({
@@ -27,13 +23,13 @@ vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: vi.fn(async () => ({ ok: tru
 import { prismaOwner as owner } from '@taxtronik/db';
 import { POST as mailEingang } from '@/app/api/integrations/n8n/v1/request-inbound/route';
 import { POST as recherche } from '@/app/api/integrations/n8n/v1/research-result/route';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const NUL = String.fromCharCode(0);
 /** NUL, BEL, ESC, DEL und ein C1-Zeichen; Tabulator und Umbruch gehören zum Text. */
 const STEUERZEICHEN = [0, 7, 27, 127, 133].map((code) => String.fromCharCode(code)).join('');
 
-(enabled ? describe : describe.skip)('n8n-Eingänge mit Steuerzeichen (PostgreSQL)', () => {
+dbSuite('n8n-Eingänge mit Steuerzeichen (PostgreSQL)', () => {
   const token = `ttn8n_${randomBytes(36).toString('base64url')}`;
   const email = `anna-${randomUUID()}@example.test`;
   let tenantId = '';

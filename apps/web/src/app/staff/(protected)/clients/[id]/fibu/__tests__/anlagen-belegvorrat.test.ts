@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ findMany: vi.fn(), findFirst: vi.fn(), lesen: vi.fn() }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/fibu/seite', () => ({
   fibuLesen: h.lesen,
   fibuTenantLesen: async (_seite: unknown, lesen: (tx: unknown) => Promise<unknown>) =>

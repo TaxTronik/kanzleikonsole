@@ -17,7 +17,6 @@ const h = vi.hoisted(() => ({
   findMany: vi.fn(),
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }),
   notFound: () => {

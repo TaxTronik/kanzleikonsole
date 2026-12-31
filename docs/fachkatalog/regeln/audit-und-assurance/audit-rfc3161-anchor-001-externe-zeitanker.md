@@ -67,7 +67,7 @@ test_refs:
   - packages/evidence/src/__tests__/service-seal-trust.test.ts
   - packages/evidence/src/__tests__/service-anchor.test.ts
   - packages/evidence/src/__tests__/anchor-schedule-db.test.ts
-  - packages/evidence/src/__tests__/evidence-db-ci.test.ts
+  - scripts/tests/db-suites-ci.test.mjs
   - packages/evidence/src/__tests__/verify-checkpoint-db.test.ts
   - apps/worker/src/jobs/__tests__/evidence-seal.test.ts
   - apps/worker/src/jobs/__tests__/evidence-seal-db.test.ts

@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import type { ReactElement } from 'react';
 import { cleanup, render } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 import type { ActionResult } from '@/server/actions/types';
 
@@ -19,7 +20,6 @@ const m = vi.hoisted(() => {
   return { session: null as unknown };
 });
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -45,11 +45,6 @@ import { resetSmtpAction, saveSmtpAction } from '../mail-actions';
 import { resetN8nAction, saveN8nAction } from '../n8n-actions';
 import N8nSettingsPage from '../n8n/page';
 import SellerSettingsPage from '../seller/page';
-
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
 
 type Speichern = (vorher: null, daten: FormData) => Promise<ActionResult & { revision?: string }>;
 type Werte = Record<string, string>;
@@ -129,7 +124,7 @@ const FORMULARE: Array<{
   },
 ];
 
-(enabled ? describe : describe.skip)('Veraltete Kanzlei-Einstellungen (PostgreSQL)', () => {
+dbSuite('Veraltete Kanzlei-Einstellungen (PostgreSQL)', () => {
   let db!: typeof import('@taxtronik/db');
   let owner!: PrismaClient;
   let tenantId = '';

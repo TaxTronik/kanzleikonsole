@@ -6,7 +6,8 @@
 // Der offene Zweig bleibt ohne untere Datumsgrenze und liest die Teilindizes der
 // unerledigten Zeilen statt der erledigten Vorjahre.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TxClient } from '@taxtronik/db';
@@ -14,14 +15,9 @@ import { analysiere } from '@taxtronik/db/testing/admin-verbindung';
 import { beiAbfrage } from '@taxtronik/db/testing/zugriffe';
 import type { StaffSession } from '@/server/auth/staff';
 import { loadKontrollbuch, loadKontrollbuchSeite } from '../kontrollbuch';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 vi.mock('@/server/auth/rbac', () => ({ accessibleClientsWhereFor: async () => ({}) }));
-
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
 
 const HEUTE = new Date('2026-12-22T00:00:00.000Z');
 // Weit vor dem Fenster, Vortag, Stichtag, Folgetag, Horizont und dahinter.
@@ -36,7 +32,7 @@ interface Abfrage {
   params: string;
 }
 
-(enabled ? describe : describe.skip)('Zählung des Fristenkontrollbuchs', () => {
+dbSuite('Zählung des Fristenkontrollbuchs', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env['DATABASE_URL'])),
   });

@@ -656,7 +656,9 @@ docker run --rm --network taxtronik \
   --endpoint-url http://seaweedfs:8333 s3 sync /backup/gobd s3://gobd --only-show-errors
 ```
 
-Für `gwg`, `general` und `staff-private` analog wiederholen.
+Für `gwg`, `general` und `staff-private` analog wiederholen. `S3_ACCESS_KEY` und
+`S3_SECRET_KEY` sind der Zugang des Betriebs; er darf in alle Buckets schreiben. Die
+Zugänge von Web-App und Worker eignen sich dafür nicht.
 
 Grenze: Dieser Export ist eine Datei-Byte-Kopie. Er erhält nicht zuverlässig
 alle Object-Lock-/Versioning-Metadaten des Object-Stores. Für GoBD-/GwG-

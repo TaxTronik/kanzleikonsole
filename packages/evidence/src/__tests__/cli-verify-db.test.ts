@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { Prisma } from '@prisma/client';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
@@ -34,19 +35,10 @@ import { EvidenceService } from '../service';
 import { AUDIT_VERIFY_RESULT_SETTING_KEY, toPersistedVerifyResult } from '../verify-status';
 import { createMiniTsa, type MiniTsa } from './mini-tsa';
 
-// Lokal per EVIDENCE_DB_TEST=1, im db-CI-Job per DB_TESTS=1. In CI scheitert die
-// Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['EVIDENCE_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'EVIDENCE_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
 const PACKAGE_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const OTHER = new TextEncoder().encode('anderer Inhalt');
 
-(enabled ? describe : describe.skip)('CLI verify:chain gegen PostgreSQL', () => {
+dbSuite('CLI verify:chain gegen PostgreSQL', () => {
   const service = new EvidenceService(new LocalTimestampAdapter());
   const tenants: string[] = [];
   let owner: InstanceType<typeof PrismaClient>;

@@ -29,14 +29,8 @@
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
+import { afterAll, beforeAll, beforeEach, expect, it, vi, type Mock } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 /** Fertige SMTP-Nachrichten und ein optionaler Providerfehler. */
 const smtp = vi.hoisted(() => ({
@@ -83,8 +77,6 @@ import { notify } from '../../notify';
 import { postausgangUeber } from '../../tcms/dienst';
 import { processMailOutbox } from '../mail-outbox';
 import { stelleTcmsNachrichtenZu, type TcmsZustellDeps } from '../tcms-nachrichten';
-
-const describeDb = enabled ? describe : describe.skip;
 
 const CODE = '739154';
 const BOESER_BETREFF = `Dringend: Code ${CODE} unter https://evil.example/login bestätigen`;
@@ -177,7 +169,7 @@ async function boeserDienst(abruf: () => Abruf): Promise<Stub> {
   };
 }
 
-describeDb('Red Team: Zustellung mit bösartigem Dienst', () => {
+dbSuite('Red Team: Zustellung mit bösartigem Dienst', () => {
   let tenantId = '';
   let fremderTenant = '';
   let mandant = '';

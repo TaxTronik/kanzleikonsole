@@ -5,16 +5,15 @@
 // echte Umklassierung (neue Dokumentfassung) und echter Versand als
 // taxtronik_app. Ersetzt sind nur Sitzung, Mail, Logger und der Object Store.
 import { randomUUID } from 'node:crypto';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
-  assertLoopbackDatabase,
   createInboxDbFixture,
   staffSessionOf,
   type InboxDbFixture,
 } from '@/server/inbox/__tests__/inbox-db-fixture';
 
 const h = vi.hoisted(() => ({ mails: [] as Array<{ vars: { link: string } }>, mailOk: true }));
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 vi.mock('@/server/mail/dispatch', () => ({
@@ -35,16 +34,7 @@ import { createPoaRecord, preparePoaCreate, type PoaCreateInput } from '../creat
 import { sendPoaForSignature } from '../send-for-signature';
 import { hashToken } from '@/server/auth/token-hash';
 
-// B-02: lokal per POA_RESEND_DB_TEST=1, im db-CI-Job per DB_TESTS=1.
-const enabled = process.env.POA_RESEND_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'POA_RESEND_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabase('POA_RESEND_DB_TEST');
-
-(enabled ? describe : describe.skip)('POA-SIGNING-SNAPSHOT-001 erneuter Versand', () => {
+dbSuite('POA-SIGNING-SNAPSHOT-001 erneuter Versand', () => {
   let f: InboxDbFixture;
   let staff: StaffCtx;
 

@@ -13,7 +13,6 @@ const h = vi.hoisted(() => ({
   kontexte: 0,
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/fibu/seite', () => ({
   fibuTenantLesen: async (_seite: unknown, lesen: (tx: unknown) => Promise<unknown>) => {
     h.kontexte += 1;

@@ -14,14 +14,14 @@
 // zwei Dateien ergibt eine Anforderung und je Empfänger einen Hinweis.
 //
 // Redis (Portal-Widerruf) ist eine Attrappe. Nur mit ausdrücklichem Opt-in im
-// db-Job (WORKER_DB_TEST=1). Die Tenants behalten ihre append-only Audit-Zeilen
+// db-Job (DB_TESTS=1). Die Tenants behalten ihre append-only Audit-Zeilen
 // und GwG-Prüfungen in der Wegwerf-Datenbank.
 // =============================================================================
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
   assertAppRoleConnection,
-  assertLoopbackDatabases,
   createActiveClientFixture,
   createStaffFixture,
   createTenantFixture,
@@ -30,16 +30,6 @@ import {
   resetOwnerAccess,
   type Owner,
 } from '../../__tests__/app-role-db';
-
-// B-02: lokal per WORKER_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
 
 const redis = vi.hoisted(() => ({ revoked: [] as string[] }));
 
@@ -69,10 +59,9 @@ import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import { processors } from './mocks/bullmq';
 import '../gwg-expiry-check';
 
-const describeDb = enabled ? describe : describe.skip;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-describeDb('S-01 gwg-expiry-check via the app role', () => {
+dbSuite('S-01 gwg-expiry-check via the app role', () => {
   let owner: Owner;
   const a = { tenant: '', admin: '', hb: '', stage1: '', stage3: '', contact: '', idDoc: '' };
   const checks = { stage1: '', stage3: '' };

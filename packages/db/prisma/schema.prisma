@@ -2555,6 +2555,10 @@ model Document {
   classification              DocumentClassification
   /// Additional staff-only read restriction for generated payroll material.
   requiresPayrollAccess       Boolean                @default(false) @map("requires_payroll_access")
+  /// Nur ohne Mandant und ohne Vorgang (CHECK document_vertraulich_only_internal):
+  /// lesen, quittieren und kennzeichnen nur ADMIN und PARTNER (RLS-Policy
+  /// document_internal_confidential_scope).
+  vertraulich                 Boolean                @default(false)
   /// P-01: Ein Mandatsartefakt verweist auf dieses Dokument. Nur die Datenbank
   /// setzt das Flag (Trigger auf mandate_artifact, Migration 20261007100400), und
   /// es ist monoton. Nur markierte Dokumente durchlaufen in der RLS-Policy
@@ -5083,8 +5087,9 @@ enum PendingBinderStatus {
 enum ClientResponsibilityRole {
   BERUFSTRAEGER
   HAUPTBEARBEITER
-  /// Keine Oberfläche vergibt diese Rolle. Vorhandene Einträge zählen beim Zugriff
-  /// wie jede andere Zuständigkeit; der Wert bleibt deshalb bestehen.
+  /// Keine Oberfläche vergibt diese Rolle. Zugriff auf einen vertraulichen Mandanten
+  /// gibt sie nicht, das tun nur BERUFSTRAEGER und HAUPTBEARBEITER
+  /// (ACCESS-CLIENT-MODE-001). Der Wert bleibt für vorhandene Einträge bestehen.
   VERTRETER
   FACHLICH
 

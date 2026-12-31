@@ -396,10 +396,10 @@ export async function phoneNoteToReminderAction(input: {
       },
     });
     if (!note) throw new ActionError('Telefonzettel nicht gefunden.');
-    if (note.doneAt) throw new ActionError('Bereits erledigt.');
     if (!note.clientId)
       throw new ActionError('Telefonzettel ohne Mandantenbezug — Wiedervorlage nicht möglich.');
     await assertClientAccessTx(tx, session, note.clientId);
+    if (note.doneAt) throw new ActionError('Bereits erledigt.');
 
     // P-7 (Befund 5): vom Aufrufer übergebene assigneeStaffId Tenant-Sanity.
     // (note.forwardToStaff/staffId stammen aus dem Tenant-Kontext selbst.)

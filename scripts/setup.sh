@@ -116,6 +116,9 @@ fi
 ensure_secret 'POSTGRES_PASSWORD'        24
 ensure_secret 'TAXTRONIK_APP_PASSWORD'   24
 ensure_secret 'S3_SECRET_KEY'            32
+ensure_secret 'S3_SECRET_KEY_WEB'        32
+ensure_secret 'S3_SECRET_KEY_WORKER'     32
+ensure_secret 'S3_SECRET_KEY_INIT'       32
 ensure_secret 'N8N_DB_PASSWORD'          24
 
 # DB-URLs mit den generierten Passwörtern befüllen (für lokale Dev-Verbindung)

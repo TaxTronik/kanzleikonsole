@@ -84,6 +84,7 @@ test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
   - apps/web/src/server/gwg/__tests__/services-db.test.ts
   - packages/gwg/src/__tests__/check-lifecycle.test.ts
+  - packages/db/src/__tests__/festschreibung-spalten.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -247,9 +248,11 @@ im selben Entscheidungspfad geprüft und auditiert.
 
 ## Bekannte Abweichungen und Grenzen
 
-Innerhalb des beschriebenen Score- und Produktfreigabe-Scopes sind keine
-bekannten technischen Abweichungen festgestellt. Fachlich bleiben wesentliche
-Grenzen:
+Nach der Freigabe schützt die Datenbank Rechtsträger, Vertretung und wirtschaftlich
+Berechtigte, nicht aber Risikoangaben, Punktzahl, Stufe, Notizen, Prüfperson,
+Freigabezeitpunkt und Gültigkeit der Prüfung selbst; auch der Status ließe sich
+zurücksetzen (Befund SP-08). Die Anwendung setzt dort nur noch `EXPIRED`. Fachlich bleiben
+wesentliche Grenzen:
 
 - Die im Kommentar erwähnte Tenant-Konfiguration `gwg.risk_weights` wird vom
   aktuellen Action-Pfad nicht geladen; tatsächlich werden die im Quellcode
@@ -313,3 +316,7 @@ Das ist eine Produktannahme; die fachliche Bestätigung steht aus.
 ### Ergänzung: neue Strukturübernahme verlangt erneute Einreichung
 
 Die ausdrücklich bestätigte Übernahme einer unveränderlichen Strukturversion nach MANDATE-STRUCTURE-001 verwendet denselben GwG-Lifecycle-Lock und Mutationsclaim wie die bisherigen Fachformulare. Eine laufende Einreichung wird auf DRAFT zurückgesetzt und ihre Einreichungsdaten werden geleert. Nur die neueste offene Prüfung ist zugelassen; abgeschlossene Prüfungen werden nicht verändert. Die Übernahme ist eine dokumentierte Arbeitsgrundlage, keine fachliche Freigabe und keine automatische Ermittlung wirtschaftlich Berechtigter.
+
+`festschreibung-spalten.test.ts` versucht im jeweiligen Zustand jede Spalte zu ändern und
+vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Eine neue Spalte ohne
+Schutz macht den Test rot.

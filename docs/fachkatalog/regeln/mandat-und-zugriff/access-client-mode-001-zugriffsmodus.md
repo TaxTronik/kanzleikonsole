@@ -74,6 +74,8 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/[analysisId]/page.tsx
   - apps/web/src/server/absences/coverage.ts
   - apps/web/src/app/staff/(protected)/reports/data.ts
+  - apps/web/src/app/staff/(protected)/forms/page.tsx
+  - apps/web/src/app/staff/(protected)/workflows/templates/page.tsx
   - apps/web/src/app/staff/(protected)/workflows/stats/page.tsx
   - apps/web/src/server/db/assert-tenant.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/_data.ts
@@ -104,15 +106,23 @@ code_refs:
   - apps/web/src/server/audit/client-scope.ts
   - apps/web/src/server/dashboard/document-count.ts
   - apps/web/src/app/staff/(protected)/dashboard/widgets/list-widgets.tsx
+  - packages/db/src/bedingungen.ts
+  - apps/web/src/app/staff/(protected)/documents/acknowledge-actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/_guards.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/change-requests/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/actions.ts
+  - apps/web/src/app/staff/(protected)/documents/folder-actions.ts
 test_refs:
+  - apps/web/src/__tests__/zugriffsfaelle/dokumente-routen-db.test.ts
+  - apps/web/src/__tests__/zugriffsfaelle/gwg-akte-db.test.ts
+  - apps/web/src/__tests__/zugriffsfaelle/workflows-ablauf-db.test.ts
   - apps/web/src/server/settings/__tests__/settings-atomicity-db.test.ts
-  - apps/web/src/server/settings/__tests__/settings-atomicity-ci.test.ts
+  - scripts/tests/db-suites-ci.test.mjs
   - apps/web/src/server/settings/__tests__/access-policy.test.ts
   - apps/web/src/server/settings/__tests__/access-policy.property.test.ts
   - apps/web/src/server/auth/__tests__/rbac.test.ts
   - apps/web/src/app/staff/(protected)/invoices/new/__tests__/page.test.tsx
   - apps/web/src/server/auth/__tests__/invoice-selection-db.test.tsx
-  - apps/web/src/server/auth/__tests__/invoice-selection-ci.test.ts
   - apps/web/src/app/staff/(protected)/dashboard/__tests__/my-work-basket.test.tsx
   - apps/web/src/app/staff/(protected)/clients/change-requests/__tests__/page.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/change-requests/__tests__/selected-request.test.tsx
@@ -124,6 +134,7 @@ test_refs:
   - apps/web/src/server/absences/__tests__/coverage.test.ts
   - apps/web/src/app/staff/(protected)/reports/__tests__/top-clients-access.test.ts
   - apps/web/src/app/staff/(protected)/reports/__tests__/top-clients-db.test.ts
+  - apps/web/src/app/staff/(protected)/reports/__tests__/kanzleiweite-zahlen-db.test.tsx
   - apps/web/src/app/staff/(protected)/workflows/stats/__tests__/page-db.test.tsx
   - apps/web/src/__tests__/personenlisten-nur-personal.test.ts
   - apps/web/src/server/db/__tests__/nur-personal-db.test.ts
@@ -143,6 +154,9 @@ test_refs:
   - apps/web/src/server/dashboard/__tests__/document-count.test.ts
   - apps/web/src/server/db/__tests__/listenzaehler-db.test.tsx
   - apps/web/src/__tests__/mandantenzugriff-authz.test.ts
+  - packages/db/src/__tests__/bedingungen.test.ts
+  - apps/web/src/__tests__/regelgleichstand-db.test.ts
+  - packages/db/src/__tests__/schutzklassen.test.ts
 feature_refs:
   - FEATURES.md
   - docs/development/module/zugriffsschutz.md
@@ -224,6 +238,13 @@ verweist an die Kanzleileitung. Sie lässt sich mit „Trotzdem anlegen“ über
 Name und E-Mail-Adresse werden ohne Rücksicht auf Groß- und Kleinschreibung
 verglichen, aber zeichengenau: `_` und `%` gelten nicht als Platzhalter. Ein
 eingegebenes „%“ fragt den Bestand so nicht ab.
+
+Den Namen eines nicht zugänglichen Mandanten nennt die Anwendung nur bei den
+Workflow-Abhängigkeiten bewusst, jeweils mit Vorgang, Schritt und Ansprechpartner:
+in der Meldung, wenn eine neue Verbindung einen Kreis schlösse, in der
+Bereitschaftsanzeige und im Hinweis zu einer wieder geöffneten Vorleistung
+(WORKFLOW-DEPENDENCY-001; Entscheidungen der Kanzlei vom 28. Dezember 2026,
+ungeprüfter Entwurf).
 
 Das Formular der Verwaltungsdaten ersetzt alle Felder zugleich, auch die
 Vertraulich-Markierung. Es sendet deshalb den Stand mit, aus dem es vorbelegt
@@ -376,11 +397,11 @@ Mandantenzugriff, und ein Test schrieb das fest. Entfiel der Zugriff während de
 Laufs, ließ sich der Eintrag nicht mehr beenden und kein neuer Timer starten,
 auch keiner ohne Mandant.
 
-Drei Seiten zählen weiter kanzleiweit, auch Vorgänge gesperrter Mandanten: die
-Kennzahlen zu Anforderungen unter „Auswertungen“ sowie die Anzahl der Vorgänge je
-Workflow-Vorlage und der Anfragen je Formularvorlage. Sie nennen weder Mandant noch
-Titel, lassen bei kleinen Zahlen aber erkennen, dass es einen Vorgang gibt. Ob das
-gewollt ist, ist nicht entschieden; die Dashboard-Kacheln filtern.
+Kanzleiweite Zahlen sehen nur Admin und Partner (Entscheidung der Kanzlei vom 28. Dezember 2026, ungeprüfter Entwurf). Für alle übrigen zählen die Kennzahlen zu
+Anforderungen unter „Auswertungen“, die Vorgänge je Workflow-Vorlage und die Anfragen
+je Formularvorlage nur Mandanten mit Zugriff. Bis dahin zählten diese drei Seiten auch
+Vorgänge gesperrter Mandanten mit und ließen bei kleinen Zahlen erkennen, dass es
+einen gibt.
 
 Ebenfalls bis zum 22. Dezember 2026 nannte die Doppelwarnung der Schnellanlage den
 Namen eines vertraulichen Mandanten auch Personen ohne Zugriff, sofern sie dessen
@@ -393,13 +414,19 @@ dass ein Treffer besteht; die Anlage eines Doppels wäre der größere Schaden.
 jüngsten Audit-Ereignisse der ganzen Kanzlei, auch zu gesperrten und vertraulichen
 Mandanten.
 
+Die Datenbankfunktion `app.notification_staff_can_access_client` schließt Prüferkonten
+(`FIBU_AUDITOR`) nicht aus, anders als die Anwendung (Befund SP-01 vom 27. Dezember 2026).
+`regelgleichstand-db.test.ts` hält diese eine Abweichung fest. Für die meisten Tabellen
+trennt die Datenbank außerdem nur nach Kanzlei; den Mandanten prüft dort allein die
+Anwendung. `schutzklassen.ts` nennt die betroffenen Tabellen.
+
 ## Fachliche Prüffragen
 
 - Ist OPEN für den konkreten Kanzleibetrieb und seine Datenarten angemessen?
 - Welche Mandanten oder Sachverhalte müssen unabhängig von Zuständigkeiten vertraulich sein?
 - Reichen die zwei zugriffsbegründenden Zuordnungsrollen aus?
 - Soll ein ungültiges Setting weiterhin auf OPEN statt RESTRICTED fallen?
-- Dürfen Anzahlen ohne Mandantennamen kanzleiweit gezeigt werden?
+- Genügt es, dass kanzleiweite Anzahlen nur Admin und Partner sehen?
 
 ## Technische Nachweise
 
@@ -453,13 +480,12 @@ Zuständigkeit, gezielte Hauptbearbeiterzuordnung, OPEN mit Vertraulichkeitsflag
 und Admin-Override. Authentifizierung und nachgelagerte Eingabeformulare sind
 in diesen isolierten Tests ersetzt; Auswahlabfrage, Policy und RLS sind echt.
 
-Der Datenbanktest läuft lokal mit `INVOICE_SELECTION_DB_TEST=1`, in CI im
-verpflichtenden `db`-Job mit `DB_TESTS=1` im Glob-Schritt der Web-DB-Suiten
-nach den Migrationen; das Protokoll wird als `testbericht-web-db.log`
+Der Datenbanktest läuft mit `DB_TESTS=1`, in CI verpflichtend im `db`-Job im
+Glob-Schritt der Web-DB-Suiten nach den Migrationen; das Protokoll wird als `testbericht-web-db.log`
 archiviert. Ungültige oder fehlende Datenbank-URLs führen bei aktiviertem Test
 zum Fehler. Der Unit-Lauf im Job `unit-tests` schließt `*-db.test.ts(x)` aus; mit
 `CI=true` scheitert die Datei ohne Opt-in, statt übersprungen zu werden. Ein
-regulärer Unit-Test prüft die verbindliche CI-Zuordnung, das Opt-in und die
+regulärer Test (`db-suites-ci.test.mjs`) prüft die verbindliche CI-Zuordnung, das Opt-in und die
 Logarchivierung.
 
 Die Regressionen `page-access.test.tsx`, `route-analysis-access.test.ts`,
@@ -490,3 +516,15 @@ Mandanten für Mitarbeitende fehlen und für die Leitung erscheinen.
 in `client-scope.ts` keiner Liste zugeordnet ist. `listenzaehler-db.test.tsx` prüft,
 dass die Zähler der Listen Papierkorb, ehemalige Kontakte und nicht zugängliche
 Folgetickets auslassen.
+
+Die Zugriffsfälle unter `apps/web/src/__tests__/zugriffsfaelle/` rufen jede Server Action mit
+Mandantenbezug als nicht zuständige Person für einen vertraulichen Mandanten auf, mit der
+App-Rolle und gegen PostgreSQL. Verlangt werden eine Ablehnung, kein Schreibzugriff und kein
+Audit-Eintrag, auch wenn in der Anfrage die Mandanten-ID fehlt. Actions der Leitung prüft derselbe Aufbau auf die Rolle. Ob fibu und Tax-CMS
+eigene IDs fremder Mandanten abweisen, prüfen nur diese Dienste; Portal-Actions sind nicht
+enthalten.
+
+`regelgleichstand-db.test.ts` beurteilt 288 Kombinationen aus Modus, Vertraulichkeit, Rolle,
+Kontoart und Zuständigkeit mit den TypeScript-Fassungen und der Datenbankfunktion.
+`bedingungen.test.ts` prüft, dass Abfragen mit einer Bedingung ohne Wert (`undefined`)
+abgewiesen werden, statt ohne diese Bedingung zu laufen.

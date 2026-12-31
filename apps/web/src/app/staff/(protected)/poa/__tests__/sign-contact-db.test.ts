@@ -7,7 +7,8 @@
 // Kanzlei liegen in einer Transaktion. Ersetzt sind nur Session, Modulschalter,
 // Ratenbegrenzung, Mailversand und Object Store.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import type { CommitDocumentResult, PreparedBytesCommit } from '@taxtronik/storage';
@@ -93,15 +94,10 @@ import { notify } from '@/server/notifications/service';
 import { createPoaRecord, preparePoaCreate, type PoaCreateInput } from '@/server/poa/create-poa';
 import { revokePoaTx } from '@/server/poa/revoke-poa';
 import { sendPoaForSignature } from '@/server/poa/send-for-signature';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 import { requestSigningOtpAction, signPoaAction } from '../sign-actions';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Signaturweg der Vollmacht gegen PostgreSQL', () => {
+dbSuite('Signaturweg der Vollmacht gegen PostgreSQL', () => {
   let owner!: PrismaClient;
   let app!: PrismaClient;
   let tenantId = '';

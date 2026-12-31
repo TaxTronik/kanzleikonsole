@@ -5,7 +5,8 @@
 // Aggregation und die Audit-Hash-Chain. Ersetzt werden nur ENV, die DNS-basierte
 // SSRF-Prüfung, die BullMQ-Queue und die Verbindungsgrenze.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TenantContext, TxClient } from '@taxtronik/db';
@@ -78,37 +79,9 @@ import { deleteN8nEndpoint, saveN8nEndpoint } from '../endpoints';
 import { n8nRouteRevision } from '@/server/n8n/status';
 import type { N8nEndpointInput } from '../validation';
 
-// Der normale Qualitätsjob hat keine Datenbank; der db-Job schaltet die Suite
-// ausdrücklich zu. Dann gelten nur lokale PostgreSQL-Ziele.
-// B-02: lokal per N8N_SETTINGS_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env.N8N_SETTINGS_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'N8N_SETTINGS_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    let url: URL;
-    try {
-      url = new URL(process.env[name] ?? '');
-    } catch {
-      throw new Error(`N8N_SETTINGS_DB_TEST requires a valid ${name}.`);
-    }
-    if (
-      !['postgres:', 'postgresql:'].includes(url.protocol) ||
-      url.pathname.length < 2 ||
-      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-    ) {
-      throw new Error(`N8N_SETTINGS_DB_TEST requires a loopback PostgreSQL ${name}.`);
-    }
-  }
-}
-
 const SETTINGS_PAGES = ['/staff/admin/settings/n8n', '/staff/admin/settings/integrations'];
 
-(enabled ? describe : describe.skip)('K-03 n8n-Einstellungs-Services gegen PostgreSQL', () => {
+dbSuite('K-03 n8n-Einstellungs-Services gegen PostgreSQL', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
   });

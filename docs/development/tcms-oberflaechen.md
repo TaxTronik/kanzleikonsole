@@ -381,20 +381,20 @@ mindestens zwei Bereiche sie brauchen.
   Argument (auch wenn das Formular einen anderen sendet), `keinRecht`,
   `vorbereiten` mit den Prüfungen der kanzleikonsole, Body des Aufrufs.
 - **DB-Tests** gegen PostgreSQL (App-Rolle unter RLS, Owner nur für
-  Fixtures; `DB_TESTS=1` bzw. das genannte Opt-in, `prismaOwner`/`prisma` aus
+  Fixtures; nur mit `DB_TESTS=1`, `prismaOwner`/`prisma` aus
   `@taxtronik/db`, kein eigener `PrismaClient`):
 
-  | Suite                                                         | Inhalt                                                                                        | Opt-in                   |
-  | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------ |
-  | `server/tcms/__tests__/akteur-db.test.ts`                     | Akteursabbildung (Stufe 2)                                                                    | `TCMS_AKTEUR_DB_TEST`    |
-  | `server/tcms/__tests__/namen-personen-db.test.ts`             | Personenprüfung und Namen (Fundament)                                                         | `TCMS_SEITE_DB_TEST`     |
-  | `server/tcms/programm/__tests__/zustaendigkeit-db.test.ts`    | Zuständigkeiten und Freigabe-Empfänger (Bereich A)                                            | `TCMS_SEITE_DB_TEST`     |
-  | `server/tcms/bereich-b/__tests__/personen-auswahl-db.test.ts` | Auswahllisten der Zuständigkeiten (Bereich B)                                                 | `TCMS_SEITE_DB_TEST`     |
-  | `server/tcms/__tests__/nachweis-verweis-db.test.ts`           | Verknüpfung, Lösch- und Versionssperre der Nachweise und Meldungsanlagen (Bereich C, TCMS s7) | `TCMS_SEITE_DB_TEST`     |
-  | `server/tcms/__tests__/nachweis-freigabe-db.test.ts`          | Freigabe nach verlorener Antwort auf Entfernen bzw. Verwerfen (Bereich C und D)               | `TCMS_SEITE_DB_TEST`     |
-  | `server/tcms/__tests__/bereich-d-db.test.ts`                  | Auslieferung, Portal-Anlagen (Nachweis, Meldung), Ansprechpersonen (Bereich D)                | `TCMS_BEREICH_D_DB_TEST` |
-  | `server/tcms/__tests__/meldevorgang-db.test.ts`               | Idempotente Portal-Meldung: Wiederholung, Fenster, ungeklärte Anlagen (TCMS s10)              | `TCMS_BEREICH_D_DB_TEST` |
-  | `server/tcms/__tests__/meldevorgang-wettlauf-db.test.ts`      | Meldevorgang: Wettläufe und Lease-Besitz, getaktet über Zeilensperren (RT3C-K-01)             | `TCMS_BEREICH_D_DB_TEST` |
+  | Suite                                                         | Inhalt                                                                                        |
+  | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+  | `server/tcms/__tests__/akteur-db.test.ts`                     | Akteursabbildung (Stufe 2)                                                                    |
+  | `server/tcms/__tests__/namen-personen-db.test.ts`             | Personenprüfung und Namen (Fundament)                                                         |
+  | `server/tcms/programm/__tests__/zustaendigkeit-db.test.ts`    | Zuständigkeiten und Freigabe-Empfänger (Bereich A)                                            |
+  | `server/tcms/bereich-b/__tests__/personen-auswahl-db.test.ts` | Auswahllisten der Zuständigkeiten (Bereich B)                                                 |
+  | `server/tcms/__tests__/nachweis-verweis-db.test.ts`           | Verknüpfung, Lösch- und Versionssperre der Nachweise und Meldungsanlagen (Bereich C, TCMS s7) |
+  | `server/tcms/__tests__/nachweis-freigabe-db.test.ts`          | Freigabe nach verlorener Antwort auf Entfernen bzw. Verwerfen (Bereich C und D)               |
+  | `server/tcms/__tests__/bereich-d-db.test.ts`                  | Auslieferung, Portal-Anlagen (Nachweis, Meldung), Ansprechpersonen (Bereich D)                |
+  | `server/tcms/__tests__/meldevorgang-db.test.ts`               | Idempotente Portal-Meldung: Wiederholung, Fenster, ungeklärte Anlagen (TCMS s10)              |
+  | `server/tcms/__tests__/meldevorgang-wettlauf-db.test.ts`      | Meldevorgang: Wettläufe und Lease-Besitz, getaktet über Zeilensperren (RT3C-K-01)             |
 
   Die Schutzregeln der TCMS-Tabellen in PostgreSQL (Trigger, CHECK, RLS,
   Rechte auf `tcms_document_reference`, `tcms_systemakteur`,

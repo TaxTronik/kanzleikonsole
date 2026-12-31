@@ -13,12 +13,12 @@
 // Status werden übernommen, ein überholtes Formular überschreibt nichts.
 import { randomUUID } from 'node:crypto';
 import { cleanup, render, screen } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 
 const m = vi.hoisted(() => ({ session: null as unknown }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -33,19 +33,12 @@ vi.mock('next/navigation', async (original) => ({
 import { updateStatusAction } from '../actions';
 import DsgvoDetailPage from '../[id]/page';
 
-const enabled = process.env['DSGVO_REQUEST_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'DSGVO_REQUEST_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
 const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
 const REVIEWED_AT = new Date('2026-12-10T09:00:00.000Z');
 // 21.12.2026, 00:30 Uhr in Berlin, noch 20.12.2026 in UTC.
 const NOW = new Date('2026-12-20T23:30:00.000Z');
 
-(enabled ? describe : describe.skip)('Status einer DSGVO-Anfrage (PostgreSQL)', () => {
+dbSuite('Status einer DSGVO-Anfrage (PostgreSQL)', () => {
   let db!: typeof import('@taxtronik/db');
   let owner!: PrismaClient;
   let tenantId = '';

@@ -1,6 +1,5 @@
 // Fachkatalog: PAYROLL-INTAKE-001
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-vi.mock('server-only', () => ({}));
 const mocks = vi.hoisted(() => ({
   withContext: vi.fn(),
   query: vi.fn(),

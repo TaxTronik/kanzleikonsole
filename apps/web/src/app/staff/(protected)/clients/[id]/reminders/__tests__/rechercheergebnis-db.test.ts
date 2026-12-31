@@ -2,11 +2,11 @@
 //
 // Einreichen eines Rechercheergebnisses gegen PostgreSQL mit der App-Rolle:
 // Zuständigkeit, Erledigt-Stand des Tickets und Archivstand der Subsumtion.
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { RiskDbFixture } from '@/server/risk/__tests__/risk-db-fixture';
 
 const m = vi.hoisted(() => ({ session: null as unknown }));
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => m.session }));
 vi.mock('@/server/jobs/reminder-done-queue', () => ({
   scheduleReminderDoneNotification: vi.fn(),
@@ -18,12 +18,7 @@ import { riskDbFixture } from '@/server/risk/__tests__/risk-db-fixture';
 import { GET } from '@/app/api/staff/clients/[id]/reminders/route';
 import { submitResearchResultAction } from '../actions';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-describe.skipIf(!enabled)('Rechercheergebnis zur Wiedervorlage', () => {
+dbSuite('Rechercheergebnis zur Wiedervorlage', () => {
   let f!: RiskDbFixture;
   let analysisId = '';
   let markingId = '';

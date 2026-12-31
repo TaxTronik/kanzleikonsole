@@ -8,14 +8,14 @@
 // zuvor, keiner für eine zurückgeholte Wiedervorlage, und eine Wiedervorlage
 // eines fremden Tenants bleibt unsichtbar, auch wenn ihre ID im Auftrag steht.
 //
-// Nur mit ausdrücklichem Opt-in im db-Job (WORKER_DB_TEST=1); eigene Tenants,
+// Nur mit ausdrücklichem Opt-in im db-Job (DB_TESTS=1); eigene Tenants,
 // die am Ende samt Kaskade gelöscht werden.
 // =============================================================================
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
   assertAppRoleConnection,
-  assertLoopbackDatabases,
   createClientFixture,
   createStaffFixture,
   createTenantFixture,
@@ -24,16 +24,6 @@ import {
   resetOwnerAccess,
   type Owner,
 } from '../../__tests__/app-role-db';
-
-// B-02: lokal per WORKER_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
 
 vi.mock('bullmq', () => import('./mocks/bullmq'));
 vi.mock('../../queues', () => ({ connection: {} }));
@@ -51,9 +41,7 @@ import { JOB_QUEUES } from '@taxtronik/config/job-queues';
 import { processors } from './mocks/bullmq';
 import '../reminder-done-notify';
 
-const describeDb = enabled ? describe : describe.skip;
-
-describeDb('S-01 reminder-done-notify via the app role', () => {
+dbSuite('S-01 reminder-done-notify via the app role', () => {
   let owner: Owner;
   const a = { tenant: '', admin: '', delegator: '', client: '', done: '', reopened: '' };
   const b = { tenant: '', admin: '', delegator: '', client: '', done: '' };

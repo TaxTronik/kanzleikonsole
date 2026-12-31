@@ -18,7 +18,6 @@ const m = vi.hoisted(() => ({
   tx: { marker: 'tx' },
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({ log: m.log }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
@@ -200,7 +199,7 @@ describe('tcmsKanzleiAktion', () => {
       },
     });
     expect(m.guardOptionen).toEqual([{ module: 'tcms', requireAdmin: true }]);
-    expect(m.kanzleiAkteurTx).toHaveBeenCalledWith(m.tx, STAFF_SESSION, {});
+    expect(m.kanzleiAkteurTx).toHaveBeenCalledWith(m.tx, STAFF_SESSION, { mandantId: null });
     expect(m.revalidate).toHaveBeenCalledWith('/staff/tcms', 'layout');
     const falsch = await tcmsKanzleiAktion({
       mandantId: null,

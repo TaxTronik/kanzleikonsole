@@ -12,11 +12,11 @@
 //     mit dem Hash der alten Fassung wird abgewiesen;
 //   - genau ein Audit-Ereignis je neuer Bestätigung, keines bei Wiederholung.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient, TenantContext } from '@taxtronik/db';
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
@@ -30,18 +30,13 @@ import {
   type ElsterPrivacyNoticeState,
 } from '../privacy-notice';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 /** Hinweis in einer Fassung und deren SHA-256, wie ihn der Dialog anzeigt. */
 function fassung(text: string): { state: ElsterPrivacyNoticeState; hash: string } {
   const hash = noticeSha256(text);
   return { state: { kind: 'READY', notice: { text, sha256: hash } }, hash };
 }
 
-(enabled ? describe : describe.skip)('ELSTER-Kenntnisnahme gegen PostgreSQL', () => {
+dbSuite('ELSTER-Kenntnisnahme gegen PostgreSQL', () => {
   // Freigegebene Clients aus @taxtronik/db (prisma-client-guard): Owner nur für
   // Fixtures und das Nachlesen des Audits, alle Prüfungen über die App-Rolle.
   let owner!: PrismaClient;

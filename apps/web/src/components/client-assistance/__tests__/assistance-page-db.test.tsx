@@ -4,9 +4,9 @@
 // Liste wie Fassungsverlauf lassen sich vollständig durchblättern.
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
-  assertLoopbackDatabase,
   createInboxClient,
   createInboxDbFixture,
   portalSessionOf,
@@ -16,7 +16,6 @@ import {
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 
 const h = vi.hoisted(() => ({ staff: null as unknown, portal: null as unknown }));
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.staff }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => h.portal }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
@@ -31,18 +30,9 @@ import { CASE_DEFINITIONS } from '@/server/client-assistance/definitions';
 import { saveAssistance } from '@/server/client-assistance/service';
 import { AssistancePage } from '../assistance-page';
 
-// B-02: lokal per ASSISTANCE_PAGE_DB_TEST=1, im db-CI-Job per DB_TESTS=1.
-const enabled = process.env.ASSISTANCE_PAGE_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'ASSISTANCE_PAGE_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabase('ASSISTANCE_PAGE_DB_TEST');
-
 const CASES = 101;
 
-(enabled ? describe : describe.skip)('CLIENT-ASSISTANCE-001 Vorgangsliste', () => {
+dbSuite('CLIENT-ASSISTANCE-001 Vorgangsliste', () => {
   let f: InboxDbFixture;
   let oldest: string;
   let revised: string;

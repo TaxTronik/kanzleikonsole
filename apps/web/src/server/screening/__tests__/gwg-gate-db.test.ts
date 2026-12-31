@@ -7,7 +7,8 @@
 // Quellenstände sind unveränderlich; die beiden Test-Tenants bleiben deshalb in
 // der Wegwerf-Datenbank stehen.
 import { randomUUID } from 'node:crypto';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 
@@ -22,25 +23,9 @@ import {
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { assertGwgScreeningReadyTx } from '../gwg-gate';
 
-// B-02: lokal per GWG_SCREENING_GATE_DB_TEST=1, im db-CI-Job per DB_TESTS=1.
-const enabled = process.env.GWG_SCREENING_GATE_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'GWG_SCREENING_GATE_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    const { hostname } = new URL(process.env[name] ?? '');
-    if (!['localhost', '127.0.0.1', '[::1]'].includes(hostname)) {
-      throw new Error(`GWG_SCREENING_GATE_DB_TEST verlangt eine lokale Adresse in ${name}.`);
-    }
-  }
-}
-
 type Check = Parameters<typeof assertGwgScreeningReadyTx>[2];
 
-(enabled ? describe : describe.skip)('GwG-Freigabesperre: Quellenstand bleibt gesperrt', () => {
+dbSuite('GwG-Freigabesperre: Quellenstand bleibt gesperrt', () => {
   let tenantId: string;
   let otherTenantId: string;
   const staff = {} as Record<'EMPLOYEE' | 'ADMIN' | 'inactive', string>;

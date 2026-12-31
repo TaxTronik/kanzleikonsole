@@ -33,7 +33,11 @@ export default async function DependenciesPage({
     ...new Map(data.items.map((item) => [item.instanceId, item.instance])).entries(),
   ];
   const targets = [
-    ...new Set([...data.dependencies.map((d) => d.successorItemId), ...data.blockedTargets]),
+    ...new Set(
+      [...data.dependencies, ...data.hiddenDependencies].map(
+        (dependency) => dependency.successorItemId,
+      ),
+    ),
   ];
   return (
     <div className="p-6 space-y-6">
@@ -146,7 +150,7 @@ export default async function DependenciesPage({
       ) : (
         targets.map((id) => {
           const dependencies = data.dependencies.filter((d) => d.successorItemId === id);
-          const hidden = data.blockedTargets.has(id);
+          const hidden = data.hiddenDependencies.filter((d) => d.successorItemId === id);
           const target = items.get(id)!;
           const sameYear =
             target.instance.assessmentYear !== null &&
@@ -154,7 +158,7 @@ export default async function DependenciesPage({
               (d) => d.predecessor.instance.assessmentYear === target.instance.assessmentYear,
             );
           const ready =
-            !hidden &&
+            hidden.length === 0 &&
             sameYear &&
             dependencyReady(
               dependencies.map((d) => ({
@@ -166,7 +170,7 @@ export default async function DependenciesPage({
             <section className="card border rounded-lg p-5 space-y-3" key={id}>
               <h3 className="font-semibold">{label(id)}</h3>
               <p className={ready ? 'text-green-700' : 'text-amber-800'}>
-                {hidden
+                {hidden.length > 0
                   ? 'Bereitschaft nicht feststellbar: nicht alle Voraussetzungen sind verfügbar.'
                   : !sameYear
                     ? 'Bereitschaft nicht feststellbar: Veranlagungsjahre prüfen.'
@@ -180,6 +184,11 @@ export default async function DependenciesPage({
               >
                 Workflow öffnen
               </a>
+              {hidden.map((d) => (
+                <p className="border-t pt-3" key={d.id}>
+                  {d.label} · nicht einsehbar
+                </p>
+              ))}
               {dependencies.map((d) => (
                 <div className="border-t pt-3" key={d.id}>
                   <p>

@@ -61,6 +61,7 @@ const DOC: ManagedDoc = {
   folderId: null,
   deletedAt: null,
   shared: false,
+  vertraulich: false,
 };
 
 function deletedIds(): string[] {
@@ -79,7 +80,7 @@ describe('Explorer: Löschen nur über den gemeinsamen Dialog', () => {
         variant="browser"
         crumbs={[{ label: 'Dokumente', href: '/staff/documents' }]}
         entries={[{ kind: 'file', ...DOC } as Entry]}
-        scope={{ clientId: null, typeParam: 'INTERNAL' }}
+        scope={{ clientId: null, typeParam: 'INTERNAL', canMarkConfidential: false }}
         folders={[]}
         currentFolderId={null}
         deleted={false}

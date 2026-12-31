@@ -1,6 +1,6 @@
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { berlinYmd } from '@/lib/fmt';
-import type { ClientAccessWhere } from '@/server/auth/client-access-filter';
+import { clientAccessFilter, type ClientAccessWhere } from '@/server/auth/client-access-filter';
 import { ueberfaelligVor } from '@/server/requests/ueberfaellig';
 
 const TOP_CLIENTS = 5;
@@ -125,6 +125,11 @@ async function loadBillingReports(
   };
 }
 
+/**
+ * Fachkatalog: ACCESS-CLIENT-MODE-001
+ * Alle Zahlen zählen nur Mandanten, die der Aufrufer sehen darf. Kanzleiweite Zahlen
+ * bekommen damit nur Admin und Partner (Regel `{}`).
+ */
 export async function loadReports(
   tx: Prisma.TransactionClient,
   includeBilling: boolean,
@@ -132,6 +137,13 @@ export async function loadReports(
 ) {
   const now = new Date();
   const ninetyDaysAgo = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000);
+  const visibleClient = clientAccessFilter(clientAccess);
+  // Das SQL der Antwortzeit kennt den Prisma-Filter nicht; es bekommt die Mandanten als ein Array.
+  let visibleSql = Prisma.empty;
+  if (visibleClient.client) {
+    const clients = await tx.client.findMany({ where: clientAccess, select: { id: true } });
+    visibleSql = Prisma.sql`AND r.client_id = ANY(${clients.map((c) => c.id)}::uuid[])`;
+  }
 
   const [
     requestStatusCounts,
@@ -142,13 +154,18 @@ export async function loadReports(
   ] = await Promise.all([
     tx.request.groupBy({
       by: ['status'],
+      where: visibleClient,
       _count: { _all: true },
     }),
     // Antwortrate: derselbe Zeitraum wie die Antwortzeit; abgebrochene
     // Anforderungen erwarten keine Antwort mehr und zählen nicht mit.
     tx.request.groupBy({
       by: ['status'],
-      where: { createdAt: { gte: ninetyDaysAgo }, status: { not: 'CANCELLED' } },
+      where: {
+        createdAt: { gte: ninetyDaysAgo },
+        status: { not: 'CANCELLED' },
+        ...visibleClient,
+      },
       _count: { _all: true },
     }),
     tx.request.count({
@@ -156,6 +173,7 @@ export async function loadReports(
         status: { in: ['OPEN', 'IN_PROGRESS'] },
         // Berliner Kalendertag wie im Fristenkontrollbuch (TAX-CONTROL-STATUS-001).
         dueAt: { not: null, lt: ueberfaelligVor(now) },
+        ...visibleClient,
       },
     }),
     tx.$queryRaw<Array<{ avg_seconds: number | null }>>`
@@ -168,6 +186,7 @@ export async function loadReports(
       ) AS first_response ON true
       WHERE r.tenant_id = app.current_tenant_id()
         AND r.created_at >= ${ninetyDaysAgo}
+        ${visibleSql}
     `,
     loadTopClientsByHours(tx, ninetyDaysAgo, clientAccess),
   ]);

@@ -119,6 +119,28 @@ das Dokument freigegeben und seine Virenprüfung abgeschlossen ist. Geben Sie
 eine Erklärung frei, deren PDF im Portal nicht abrufbar ist, nennt die Konsole
 den Grund.
 
+### Vertrauliche Dokumente der Kanzlei
+
+Dokumente unter „Kanzlei-intern“ sehen und bestätigen alle Mitarbeitenden. Admin und
+Partner können einzelne als **vertraulich** kennzeichnen: beim Hochladen über
+„Vertraulich“ oder später über das Schloss in der Dokumentzeile. Danach sehen das
+Dokument nur noch Admin und Partner, auch in Suche und Download.
+
+- Beim Aufheben fragt TaxTronik nach, weil danach wieder alle das Dokument sehen.
+- Dokumente, die schon vorhanden sind, tragen kein Kennzeichen. Das gilt auch für den
+  Datei-Typ „Personal“; prüfen Sie Ihren Bestand einmal.
+- Ordner lassen sich nicht kennzeichnen. Den Namen eines Ordners sehen alle.
+- Bei Mandantendokumenten gibt es das Kennzeichen nicht. Dort entscheidet, wer den
+  Mandanten sehen darf.
+- Auch Anhänge einer Wiedervorlage lassen sich nicht kennzeichnen; die Beteiligten
+  fänden sie sonst nicht mehr.
+- Dateien aus Wissensartikeln lassen sich erst kennzeichnen, wenn der Artikel gelöscht
+  ist, denn den Artikel lesen alle.
+- Löschen macht ein Dokument nicht vertraulich: Aus dem Papierkorb können es alle
+  wiederherstellen. Kennzeichnen Sie es vorher.
+- Dateien, die Sie in die Liste ziehen, sind zunächst nicht vertraulich. Nutzen Sie
+  „Hochladen“, wenn die anderen sie gar nicht erst sehen sollen.
+
 ### Löschen und Papierkorb
 
 „Löschen" blendet ein Dokument aus (Papierkorb-Ansicht über den Filter

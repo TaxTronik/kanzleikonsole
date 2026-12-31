@@ -22,7 +22,6 @@ const m = vi.hoisted(() => ({
   reihenfolge: [] as string[],
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/password-hash-pool', async (original) => ({
   ...(await original<typeof import('@/server/auth/password-hash-pool')>()),
   hashPassword: async (wert: string, kosten: number) => {

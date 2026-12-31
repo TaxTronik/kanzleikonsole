@@ -7,6 +7,8 @@
 
 import Link from 'next/link';
 import { Workflow, Plus, FileText, ArrowLeft } from 'lucide-react';
+import { clientAccessFilter } from '@/server/auth/client-access-filter';
+import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
@@ -32,7 +34,13 @@ export default async function WorkflowsPage() {
       const where = { templateId: { in: idsOf(templates) } };
       const [steps, instances] = await Promise.all([
         tx.workflowStep.groupBy({ by: ['templateId'], where, _count: { _all: true } }),
-        tx.workflowInstance.groupBy({ by: ['templateId'], where, _count: { _all: true } }),
+        // Nur Vorgänge zugänglicher Mandanten; kanzleiweit zählen Admin und Partner
+        // (ACCESS-CLIENT-MODE-001).
+        tx.workflowInstance.groupBy({
+          by: ['templateId'],
+          where: { ...where, ...clientAccessFilter(await accessibleClientsWhereFor(tx, session)) },
+          _count: { _all: true },
+        }),
       ]);
       return {
         templates,

@@ -41,8 +41,10 @@ test_refs:
   - apps/web/src/server/invoicing/__tests__/storno.test.ts
   - apps/web/src/server/invoicing/__tests__/invoice-actions.test.ts
   - apps/web/src/server/invoicing/__tests__/invoice-concurrency-db.test.ts
-  - apps/web/src/server/invoicing/__tests__/invoice-concurrency-ci.test.ts
+  - scripts/tests/db-suites-ci.test.mjs
   - apps/web/src/server/invoicing/__tests__/rechnungsversand-db.test.tsx
+  - packages/db/src/__tests__/festschreibung-spalten.test.ts
+  - apps/web/src/__tests__/regelgleichstand-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/anwenderdoku/rechnungen.md
@@ -154,8 +156,10 @@ Deaktivieren. Entwürfe verlieren den Typ beim Löschen.
 
 ## Bekannte Abweichungen und Grenzen
 
-Innerhalb des beschriebenen Festschreibungs-Scopes sind keine technischen
-Abweichungen bekannt. Die aktuelle Oberfläche bietet auch bei Entwürfen keine
+Nach dem Versand lassen sich in der Datenbank noch `id`, `document_id`,
+`xrechnung_document_id` und `sent_at` ändern (Befund SP-02). Die Anwendung ändert
+Kennung und Versandzeitpunkt nicht; die Verweise auf PDF und XRechnung setzt sie bei der
+Archivierung. Die aktuelle Oberfläche bietet auch bei Entwürfen keine
 freie nachträgliche Bearbeitung oder Löschung an, obwohl die Datenbank dies bis
 zum Statuswechsel grundsätzlich zulässt. Die fachliche Ausgestaltung einzelner
 Storno- und Rückzahlungsfälle ist noch nicht berufsträgerlich freigegeben.
@@ -190,7 +194,7 @@ konkurrierenden Reihenfolgen aus. `pg_blocking_pids` weist das tatsächliche
 Warten nach; Endstatus, Zahlungsdatum, Rückzahlungskennzeichen und Auditkette
 werden anschließend geprüft. Authentifizierung, Archivrenderer und ausgehende
 Benachrichtigungen sind isoliert. Der Test läuft im DB-CI-Job verpflichtend mit
-`DB_TESTS=1` (lokal `INVOICE_CONCURRENCY_DB_TEST=1`); der Web-Unit-Lauf
+`DB_TESTS=1`; der Web-Unit-Lauf
 schließt die Datei aus und löst keine Datenbankzugriffe aus, und mit `CI=true`
 scheitert sie ohne Opt-in.
 
@@ -202,3 +206,7 @@ gelaufen sind die Unit-Tests von Rechnungs-Actions, Nummern, Storno und
 Archiv sowie `invoice-festschreibung.test.ts` und
 `invoice-concurrency-db.test.ts` gegen eine frisch migrierte Wegwerf-Datenbank
 (`docs/reviews/2026-12-16-konsole-erechnung-elster-namen.md`).
+
+`festschreibung-spalten.test.ts` versucht im jeweiligen Zustand jede Spalte zu ändern und
+vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Eine neue Spalte ohne
+Schutz macht den Test rot.

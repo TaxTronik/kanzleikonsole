@@ -41,6 +41,9 @@ vor dem Versand eine editierbare Anonymisierungsvorschau; das Mapping von
 Platzhaltern zu Originalwerten bleibt in der Kanzlei. Ergebnisse werden über
 gescopte, tenantgebundene Callback-Zugänge zurückgeführt.
 
+Prompt-Vorlagen gelten kanzleiweit und lassen sich im Recherche-Dialog anlegen.
+Löschen kann eine Vorlage, wer sie angelegt hat, sonst Admin oder Partner.
+
 Ersetzt werden die zum Mandanten erfassten Personen, Adressen und Kennnummern,
 auch gebeugt oder anders gruppiert. Einzeln stehende Namensteile sowie erkannte
 Beträge, Datumsangaben, Telefon- und Kennnummern Dritter hebt die Vorschau zur

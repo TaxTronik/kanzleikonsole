@@ -3,11 +3,11 @@
 // Der Hinweis auf ein abgegebenes Formular hängt am Formular. Wer die zugehörige
 // Anforderung schließt, erledigt ihn mit; gegen PostgreSQL mit der App-Rolle.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { WorkflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
 const m = vi.hoisted(() => ({ session: null as unknown }));
-vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => m.session }));
 
@@ -15,12 +15,7 @@ import { closeRequestAction } from '@/app/staff/(protected)/clients/[id]/request
 import { bulkCloseRequestsAction } from '@/app/staff/(protected)/requests/bulk-actions';
 import { workflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Hinweis auf ein abgegebenes Formular', () => {
+dbSuite('Hinweis auf ein abgegebenes Formular', () => {
   let f!: WorkflowDbFixture;
 
   beforeAll(async () => {

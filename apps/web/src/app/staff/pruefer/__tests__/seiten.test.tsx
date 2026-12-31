@@ -10,7 +10,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { renderServerMarkup } from '@/__tests__/render-helpers';
 
-vi.mock('server-only', () => ({}));
 // Nur die Sitzungsmodule (Auth.js) ersetzen; Zustandstexte bleiben echt.
 vi.mock('@/server/auth/staff', () => ({
   staffAuth: async () => null,

@@ -20,7 +20,12 @@ export interface BrowserProps {
   variant: 'browser';
   crumbs: Crumb[];
   entries: Entry[];
-  scope: { clientId: string | null; typeParam: string } | null;
+  scope: {
+    clientId: string | null;
+    typeParam: string;
+    /** Kanzlei-intern für Admin und Partner: Dokumente vertraulich ablegen und kennzeichnen. */
+    canMarkConfidential: boolean;
+  } | null;
   folders: FolderNode[];
   currentFolderId: string | null;
   deleted: boolean;

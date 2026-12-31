@@ -16,7 +16,7 @@
 //   6. n8n-Webhook `document.uploaded` (fire-and-forget)
 //
 // FormData-Felder: file (Blob), classification, title, mimeType?,
-//                   clientId? (UUID), workflowItemId? (UUID)
+//                   clientId? (UUID), workflowItemId? (UUID), vertraulich? ('1')
 // =============================================================================
 
 import { NextResponse, type NextRequest } from 'next/server';
@@ -24,7 +24,7 @@ import { env } from '@taxtronik/config';
 import { getClientIp } from '@/server/rate-limit';
 import { z } from 'zod';
 import { staffAuth, type StaffSession } from '@/server/auth/staff';
-import { canAccessClientTx } from '@/server/auth/rbac';
+import { canAccessClientTx, isStaffAdmin } from '@/server/auth/rbac';
 import { assertSameOrigin } from '@/server/http/assert-same-origin';
 import {
   classificationToTier,
@@ -77,6 +77,7 @@ const FieldsSchema = z
     workflowItemId: z.string().uuid().optional(),
     reminderId: z.string().uuid().optional(),
     analysisId: z.string().uuid().optional(),
+    vertraulich: z.literal('1').optional(),
   })
   .refine((d) => d.classification || d.documentTypeId, {
     message: 'classification oder documentTypeId erforderlich',
@@ -107,7 +108,9 @@ type UploadValidationCode =
   | 'ANALYSIS_ARCHIVED'
   | 'ANALYSIS_FORBIDDEN'
   | 'WORKFLOW_ITEM_NOT_FOUND'
-  | 'WORKFLOW_ITEM_CLIENT_MISMATCH';
+  | 'WORKFLOW_ITEM_CLIENT_MISMATCH'
+  | 'CONFIDENTIAL_FORBIDDEN'
+  | 'CONFIDENTIAL_NOT_INTERNAL';
 
 /**
  * Bekannte Ablehnung der Upload-Prüfung. F-03: eingeordnet über die Klasse statt
@@ -211,6 +214,28 @@ async function assertAnalysisUploadTx(
 }
 
 /**
+ * Fachkatalog: ACCESS-INTERNAL-DOCUMENT-001
+ * Vertraulich ablegen nur Admin und Partner, und nur in „Kanzlei-intern“ ohne
+ * Vorgang: Einen Anhang sehen dessen Beteiligte sonst nicht, obwohl der Vorgang
+ * ihn nennt. Die Datenbank setzt beides ebenfalls durch.
+ */
+function assertConfidentialUpload(session: StaffSession, fields: UploadFields): void {
+  if (!fields.vertraulich) return;
+  if (!isStaffAdmin(session)) {
+    throw new UploadValidationError(
+      'CONFIDENTIAL_FORBIDDEN',
+      'Vertraulich ablegen können nur Admin und Partner.',
+    );
+  }
+  if (fields.clientId || fields.analysisId || fields.workflowItemId || fields.reminderId) {
+    throw new UploadValidationError(
+      'CONFIDENTIAL_NOT_INTERNAL',
+      'Vertraulich lassen sich nur Dokumente in „Kanzlei-intern“ ablegen.',
+    );
+  }
+}
+
+/**
  * Gemeinsame Vor- und Nachprüfung (K-06). Befund 1a: Die Referenzen werden vor
  * dem Store-Write geprüft — ein object-locked Objekt ist nicht mehr löschbar.
  * Dieselbe Prüfung läuft erneut in der Commit-Transaktion; dort muss die
@@ -224,6 +249,7 @@ async function checkStaffUploadTx(
 ): Promise<StaffUploadCheck> {
   const tenantId = session.user.tenantId;
   const { clientId, analysisId, workflowItemId, reminderId, folderId } = fields;
+  assertConfidentialUpload(session, fields);
   const resolved = await resolveUploadTypeTx(tx, tenantId, fields);
   if (
     pre &&
@@ -319,6 +345,7 @@ export async function POST(req: NextRequest) {
     workflowItemId: form.get('workflowItemId') ?? undefined,
     reminderId: form.get('reminderId') ?? undefined,
     analysisId: form.get('analysisId') ?? undefined,
+    vertraulich: form.get('vertraulich') ?? undefined,
   });
   if (!parsed.success) {
     return NextResponse.json({ error: 'validation', issues: parsed.error.issues }, { status: 400 });
@@ -373,6 +400,7 @@ export async function POST(req: NextRequest) {
             analysisId: analysisId ?? null,
             reminderId: reminderId ?? null,
             folderId: checked.folderId,
+            vertraulich: fields.vertraulich !== undefined,
             // E3 (K-T02): Eingangsweg, unveränderlich ab dem Anlegen.
             origin: 'STAFF_UPLOAD',
           },
@@ -404,6 +432,7 @@ export async function POST(req: NextRequest) {
             clientId: clientId ?? null,
             sha256: commit.sha256.toString('hex'),
             immutable: commit.immutable,
+            ...(fields.vertraulich ? { vertraulich: true } : {}),
           },
           ip: getClientIp(req.headers),
           userAgent: req.headers.get('user-agent'),

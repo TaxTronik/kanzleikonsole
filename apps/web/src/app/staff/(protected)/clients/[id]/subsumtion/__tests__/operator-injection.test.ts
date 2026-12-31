@@ -9,7 +9,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   guard: vi.fn(),
-  guardWrite: vi.fn(),
   deletePromptTemplate: vi.fn(),
   getLlmStatus: vi.fn(),
   findFirst: vi.fn(),
@@ -50,7 +49,7 @@ vi.mock('../doc-text', () => ({ jsonDocToText: vi.fn() }));
 vi.mock('@/lib/risk-llm', () => ({ canStartLlm: vi.fn(), llmCapabilityError: vi.fn() }));
 vi.mock('@/server/settings/modules', () => ({ readModules: vi.fn() }));
 vi.mock('@/server/actions/audit', () => ({ audit: vi.fn() }));
-vi.mock('../_guards', () => ({ guard: h.guard, guardWrite: h.guardWrite }));
+vi.mock('../_guards', () => ({ guard: h.guard }));
 
 import { llmStatusAction } from '../actions';
 import { deletePromptTemplateAction } from '../research-actions';
@@ -59,14 +58,14 @@ const CLIENT_ID = '11111111-1111-4111-8111-111111111111';
 const TEMPLATE_ID = '22222222-2222-4222-8222-222222222222';
 const ANALYSIS_ID = '33333333-3333-4333-8333-333333333333';
 const CTX = { tenantId: 'tenant-1', actorId: 'staff-1', actorType: 'STAFF' };
+const ACTOR = { ctx: CTX, staffId: 'staff-1', isAdmin: false };
 
 // Typisierte Aufrufer können das nicht senden — ein manipulierter POST schon.
 const OPERATOR = { not: '00000000-0000-0000-0000-000000000000' } as unknown as string;
 
 beforeEach(() => {
   vi.clearAllMocks();
-  h.guard.mockResolvedValue({ ctx: CTX, staffId: 'staff-1' });
-  h.guardWrite.mockResolvedValue({ ctx: CTX, staffId: 'staff-1' });
+  h.guard.mockResolvedValue(ACTOR);
   h.deletePromptTemplate.mockResolvedValue(undefined);
   h.getLlmStatus.mockResolvedValue(null);
   h.findFirst.mockResolvedValue(null);
@@ -78,8 +77,8 @@ describe('deletePromptTemplateAction', () => {
     await expect(
       deletePromptTemplateAction({ clientId: CLIENT_ID, id: TEMPLATE_ID }),
     ).resolves.toEqual({ ok: true });
-    expect(h.guardWrite).toHaveBeenCalledWith(CLIENT_ID);
-    expect(h.deletePromptTemplate).toHaveBeenCalledWith(CTX, TEMPLATE_ID);
+    expect(h.guard).toHaveBeenCalledWith(CLIENT_ID);
+    expect(h.deletePromptTemplate).toHaveBeenCalledWith(ACTOR, TEMPLATE_ID);
   });
 
   it.each([
@@ -91,7 +90,7 @@ describe('deletePromptTemplateAction', () => {
       ok: false,
       errorCode: 'VALIDATION_ERROR',
     });
-    expect(h.guardWrite).not.toHaveBeenCalled();
+    expect(h.guard).not.toHaveBeenCalled();
     expect(h.deletePromptTemplate).not.toHaveBeenCalled();
   });
 });

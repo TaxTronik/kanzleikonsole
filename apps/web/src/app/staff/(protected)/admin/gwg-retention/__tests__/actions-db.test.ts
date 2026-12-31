@@ -42,9 +42,10 @@
 // Fachkatalog: GWG-RETENTION-DESTRUCTION-001, TCMS-NACHWEIS-001
 // =============================================================================
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient, TxClient } from '@taxtronik/db';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 interface Beobachtung {
   key: string;
@@ -68,7 +69,6 @@ const m = vi.hoisted(() => ({
   eingeordnet: [] as unknown[],
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -113,16 +113,9 @@ import { gobdRetentionYears, retentionUntilForYears } from '@taxtronik/storage';
 import { confirmGwgCheckDeletionAction, confirmGwgDeletionAction } from '../actions';
 import { erwarteDbFehler } from '@taxtronik/db/testing/db-fehler';
 
-const enabled = process.env.GWG_RETENTION_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'GWG_RETENTION_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
 const DURCHF = 'cmvfgwgfix30000000001';
 
-(enabled ? describe : describe.skip)('GwG-Pflichtvernichtung gegen PostgreSQL', () => {
+dbSuite('GwG-Pflichtvernichtung gegen PostgreSQL', () => {
   let owner!: PrismaClient;
   let app!: PrismaClient;
   let tenantId = '';

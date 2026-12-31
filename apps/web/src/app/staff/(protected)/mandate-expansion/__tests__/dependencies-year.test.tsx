@@ -24,7 +24,7 @@ vi.mock('@/server/mandate-expansion/service', () => ({
     successorOptions: [],
     truncated: false,
     dependencies: [],
-    blockedTargets: new Set(),
+    hiddenDependencies: [],
   }),
 }));
 vi.mock('../common', () => ({

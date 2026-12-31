@@ -9,13 +9,9 @@
 // war leer; damit scheiterte jede Fortsetzung mit „kann sicher fortgesetzt
 // werden“, ohne den Grund zu nennen.
 import { randomUUID } from 'node:crypto';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  assertLoopbackDatabase,
-  createInboxDbFixture,
-  staffSessionOf,
-  type InboxDbFixture,
-} from './inbox-db-fixture';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { createInboxDbFixture, staffSessionOf, type InboxDbFixture } from './inbox-db-fixture';
 import { memoryStorage } from './inbox-memory-storage';
 
 const h = vi.hoisted(() => ({ session: null as unknown }));
@@ -37,15 +33,6 @@ import { createPortalInboxThreadTx, createPortalInboxUploadBatchTx } from '../po
 import { getPortalInboxThreadTx, getStaffInboxThreadTx } from '../queries';
 import { stageInboxAttachment } from '../staging-upload';
 
-// B-02: lokal per PORTAL_INBOX_ACCEPT_DB_TEST=1, im db-CI-Job per DB_TESTS=1.
-const enabled = process.env.PORTAL_INBOX_ACCEPT_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'PORTAL_INBOX_ACCEPT_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabase('PORTAL_INBOX_ACCEPT_DB_TEST');
-
 const CONTINUABLE = 'Die Übernahme wurde unterbrochen und kann sicher fortgesetzt werden.';
 
 function form(values: Record<string, string>): FormData {
@@ -54,7 +41,7 @@ function form(values: Record<string, string>): FormData {
   return data;
 }
 
-(enabled ? describe : describe.skip)('Mandantenpost: unterbrochene Übernahme', () => {
+dbSuite('Mandantenpost: unterbrochene Übernahme', () => {
   let f: InboxDbFixture;
   const types = { statement: '', other: '' };
 

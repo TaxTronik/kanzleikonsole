@@ -17,15 +17,15 @@
 // Mailhinweisen, deren Versand ohne Ergebnis abbrach.
 //
 // Die Entwürfe legt der Kontakt selbst über die App-Rolle an (wie im Portal).
-// Nur mit ausdrücklichem Opt-in im db-Job (WORKER_DB_TEST=1); Tenants mit
+// Nur mit ausdrücklichem Opt-in im db-Job (DB_TESTS=1); Tenants mit
 // Posteingangszeilen bleiben in der Wegwerf-Datenbank (keine Löschkaskade).
 // =============================================================================
 
 import { randomUUID } from 'node:crypto';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
   assertAppRoleConnection,
-  assertLoopbackDatabases,
   createActiveClientFixture,
   createStaffFixture,
   createTenantFixture,
@@ -33,16 +33,6 @@ import {
   resetOwnerAccess,
   type Owner,
 } from '../../__tests__/app-role-db';
-
-// B-02: lokal per WORKER_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
 
 const scope = vi.hoisted(() => ({ tenants: [] as string[] }));
 
@@ -68,10 +58,9 @@ import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
 import { processors } from './mocks/bullmq';
 import { runPortalInboxCleanup } from '../portal-inbox-cleanup';
 
-const describeDb = enabled ? describe : describe.skip;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-describeDb('S-01 portal-inbox-cleanup via the app role', () => {
+dbSuite('S-01 portal-inbox-cleanup via the app role', () => {
   let owner: Owner;
   const a = { tenant: '', client: '', contact: '', batch: '', attachment: '' };
   const b = { tenant: '', client: '', contact: '', batch: '', attachment: '' };

@@ -14,7 +14,6 @@ import { ENDPUNKTE, type Endpunkt } from '@taxtronik/fibu-contract';
 import { renderServerMarkup } from '@/__tests__/render-helpers';
 import aufzeichnung from '../../../../../../../packages/fibu-client/src/testing/pruefer-antworten.json';
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({
   staffAuth: async () => null,
   fibuAuditorAuth: async () => null,

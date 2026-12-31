@@ -106,6 +106,7 @@ export const renameFolderAction=action('renameFolder');
 export const softDeleteDocumentsAction=bulkAction('softDeleteDocuments');
 export const restoreDocumentAction=action('restoreDocument');
 export const setDocumentShareAction=action('setDocumentShare');
+export const setDocumentConfidentialAction=action('setDocumentConfidential');
 export const setDocumentsShareAction=bulkAction('setDocumentsShare');
 export const retagDocumentsAction=bulkAction('retagDocuments');`,
               '@/components/document-upload-button': `import React from 'react';

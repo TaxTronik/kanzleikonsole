@@ -12,10 +12,12 @@
 //   3. Prüfungen ohne `await` und verworfene Ja/Nein-Ergebnisse fallen auf.
 //   4. Routen außerhalb von api/staff und api/portal: Der Bestand nennt auch ihr
 //      Gate (Callback-Token, Signatur, Sitzung) und die Abbrüche des Handlers.
+//   5. Jeder Einstieg der Kanzlei, der den Zugriff einer Person prüft, hat einen Fall in
+//      zugriffsfaelle/: Dort ruft ihn gegen PostgreSQL eine nicht zuständige Person auf.
 //
 // Grenzen: Der Test sieht nicht, ob der richtige Mandant geprüft wird, ob die
 // Prüfung vor dem Zugriff steht und ob ihr Ergebnis richtig wirkt. Das prüfen die
-// Datenbanktests je Action. Für Regel 2 genügt irgendeine Prüfung auf dem Weg, auch
+// Zugriffsfälle (Regel 5). Für Regel 2 genügt irgendeine Prüfung auf dem Weg, auch
 // die eines Bausteins zu einem anderen Zweck oder `requireAdmin`, im Portal schon die
 // Sitzung. Er sieht auch nicht: Seiten ohne Prüfung, rohes SQL, Mandantendaten über
 // `include` eines anderen Modells, Namensraum- und dynamische Importe, `'use server'`
@@ -23,10 +25,17 @@
 // heißt als HELFER, und Pakete außer db, gwg und tax.
 // =============================================================================
 
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import * as ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { aus, OHNE_ANMELDUNG, OHNE_PRUEFUNG, type Ausnahme } from './mandantenzugriff.ausnahmen';
+import {
+  aus,
+  OHNE_ANMELDUNG,
+  OHNE_FALL,
+  OHNE_PRUEFUNG,
+  type Ausnahme,
+} from './mandantenzugriff.ausnahmen';
 import {
   Auswertung,
   einstiege,
@@ -99,6 +108,12 @@ Je Zeile Datei::Funktion und Prüfung; "-" ist entfallen, "+" ist neu.
   Beabsichtigt: Bestand mit "pnpm --filter @taxtronik/web exec vitest run mandantenzugriff -u"
   aktualisieren. Eine entfallene Prüfung braucht eine Begründung im PR.
 `;
+
+/**
+ * Einstiege ohne Kanzleiperson: Im Portal und bei den Links an Mandanten und
+ * Arbeitnehmer bestimmt die Sitzung oder der Token den Mandanten; n8n ist ein Dienst.
+ */
+const OHNE_PERSON = /^app\/(?:api\/)?(?:portal|payroll|poa|gwg-onboarding|integrations|n8n)\//;
 
 const nameVon = (id: string): string => id.slice(id.indexOf('::') + 2);
 /** Route außerhalb von api/staff und api/portal. */
@@ -201,6 +216,14 @@ function werteAus(projekt: Projekt, dateien: readonly Datei[]) {
         (trifft(funde, PORTAL) && !/^app\/(?:api\/)?staff\//.test(id))
       );
     }),
+    /** Einstiege der Kanzlei mit Prüfung einer Person: id → Deklaration. */
+    mitPruefung: new Map(
+      alle
+        .filter(
+          ({ id, ziel }) => !!ziel && !OHNE_PERSON.test(id) && trifft(erreicht(ziel), ...ZUGRIFF),
+        )
+        .map(({ id, ziel }) => [id, ziel!.id]),
+    ),
     ohneAnmeldung: ohne((id, funde) => {
       if (!/\/route\.tsx?::/.test(id)) return true;
       if (istSonstigeRoute(id)) return trifft(funde, ...GATES);
@@ -217,6 +240,20 @@ function vergleiche(ist: string[], ausnahmen: readonly Ausnahme[], hinweis: stri
   expect(unnoetig, 'Ausnahme nicht mehr nötig: Eintrag streichen').toEqual([]);
 }
 
+/** Deklarationen, für die ein `fall(<aktion>)` in `datei` steht. */
+function faelleIn(projekt: Projekt, datei: Datei): string[] {
+  const ids: string[] = [];
+  const lies = (n: ts.Node): void => {
+    const aktion = ts.isCallExpression(n) && rufname(n) === 'fall' ? n.arguments[0] : undefined;
+    const ziel = aktion && ts.isIdentifier(aktion) && projekt.lokal(datei, aktion.text);
+    if (ziel) ids.push(ziel.id);
+    ts.forEachChild(n, lies);
+  };
+  lies(datei.quelle);
+  return ids;
+}
+
+const FAELLE_DIR = join(SRC_DIR, '__tests__', 'zugriffsfaelle');
 const projekt = new Projekt();
 const ergebnis = werteAus(projekt, projekt.quellen());
 
@@ -232,6 +269,34 @@ describe('Mandantenzugriff in Server Actions, Route-Handlern und Bausteinen', ()
       OHNE_PRUEFUNG,
       'Mandantenzugriff prüfen (assertClientAccessTx, accessibleClientsWhereFor); nur wenn es keinen gibt: mit Grund in mandantenzugriff.ausnahmen.ts',
     );
+  });
+
+  it('jeder Einstieg der Kanzlei mit Prüfung einer Person hat einen Zugriffsfall', () => {
+    const faelle = new Set(
+      readdirSync(FAELLE_DIR)
+        .filter((name) => name.endsWith('-db.test.ts'))
+        .flatMap((name) => faelleIn(projekt, projekt.datei(join(FAELLE_DIR, name))!)),
+    );
+    vergleiche(
+      [...ergebnis.mitPruefung].filter(([, ziel]) => !faelle.has(ziel)).map(([id]) => id),
+      OHNE_FALL,
+      'Zugriffsfall in __tests__/zugriffsfaelle ergänzen (Aufbau: pruefe.ts)',
+    );
+  });
+
+  it('jede Datei mit Zugriffsfällen lädt die ersetzte Umgebung zuerst', () => {
+    // Ein früher geladenes Modul behielte den echten Object Store oder Virenscan.
+    const zuSpaet = readdirSync(FAELLE_DIR)
+      .filter((name) => name.endsWith('-db.test.ts'))
+      .filter((name) => {
+        const importe = projekt
+          .datei(join(FAELLE_DIR, name))!
+          .quelle.statements.filter(ts.isImportDeclaration)
+          .filter((i) => i.importClause?.phaseModifier !== ts.SyntaxKind.TypeKeyword)
+          .map((i) => (i.moduleSpecifier as ts.StringLiteral).text);
+        return importe.find((quelle) => !/^(node:|vitest$)/.test(quelle)) !== './pruefe';
+      });
+    expect(zuSpaet).toEqual([]);
   });
 
   it('jeder Route-Handler erreicht das Gate seines Bereichs', () => {

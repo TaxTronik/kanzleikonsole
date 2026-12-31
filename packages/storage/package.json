@@ -18,7 +18,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "verify:deploy": "tsx --env-file-if-exists=../../.env scripts/deploy-readiness.ts"
+    "verify:deploy": "tsx --env-file-if-exists=../../.env scripts/deploy-readiness.ts",
+    "verify:s3-zugaenge": "tsx --env-file-if-exists=../../.env scripts/s3-zugaenge.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1168.0",

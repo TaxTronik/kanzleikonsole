@@ -30,14 +30,17 @@ export function ChangeRequestRow({ requestId, clientId }: { requestId: string; c
 
   return (
     <div className="border-t border-subtle pt-3 mt-3 space-y-2">
-      <input
-        type="text"
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        maxLength={500}
-        placeholder="Optionale Notiz (bei Ablehnung erforderlich)"
-        className="input text-sm"
-      />
+      <label className="label">
+        Notiz an den Mandanten, im Portal sichtbar
+        <input
+          type="text"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          maxLength={500}
+          placeholder="Bei Ablehnung erforderlich"
+          className="input text-sm"
+        />
+      </label>
       {error && <div className="text-xs text-red-700">{error}</div>}
       <div className="flex items-center gap-2">
         <button

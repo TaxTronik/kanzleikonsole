@@ -11,13 +11,13 @@
 // Tenant, kein weiterer Owner-Zugriff, und Feeds und Hinweise des anderen
 // Tenants bleiben im Kontext von Tenant A unsichtbar.
 //
-// Nur mit ausdrücklichem Opt-in im db-Job (WORKER_DB_TEST=1).
+// Nur mit ausdrücklichem Opt-in im db-Job (DB_TESTS=1).
 // =============================================================================
 
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
   assertAppRoleConnection,
-  assertLoopbackDatabases,
   createStaffFixture,
   createTenantFixture,
   deleteTenantFixtures,
@@ -25,16 +25,6 @@ import {
   resetOwnerAccess,
   type Owner,
 } from '../../__tests__/app-role-db';
-
-// B-02: lokal per WORKER_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
 
 // Eindeutige Feed-Daten je Lauf: tax_news_item ist ein globaler Cache.
 const h = vi.hoisted(() => ({
@@ -88,9 +78,7 @@ import { prisma, withSystemContext } from '@taxtronik/db';
 import { processors } from './mocks/bullmq';
 import '../tax-news-fetch';
 
-const describeDb = enabled ? describe : describe.skip;
-
-describeDb('S-01 tax-news-fetch via the app role', () => {
+dbSuite('S-01 tax-news-fetch via the app role', () => {
   let owner: Owner;
   const a = { tenant: '', staff: '', feed: '' };
   const b = { tenant: '', staff: '', feed: '' };

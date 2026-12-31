@@ -18,7 +18,6 @@ const h = vi.hoisted(() => ({
   refresh: vi.fn(),
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('next/navigation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('next/navigation')>()),
   useRouter: () => ({ refresh: h.refresh, push: vi.fn() }),

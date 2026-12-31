@@ -10,12 +10,12 @@
 // Status und Zugang geändert, Prüfeinträge geschrieben. Konten der Kanzlei
 // sind für die Verwaltung „nicht gefunden“ (Gegenprobe).
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient, TenantContext } from '@taxtronik/db';
 import { anwendungAbgewiesen, dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 
 const revoke = vi.hoisted(() => vi.fn());
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/revocation', () => ({ revokeAllSessions: revoke }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 
@@ -26,19 +26,12 @@ import {
   prueferkontoZugangNeu,
 } from '../prueferkonto-verwaltung';
 
-const enabled = process.env.PRUEFERKONTO_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'PRUEFERKONTO_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
 const ABGEWIESEN = {
   sqlState: '42501',
   meldung: 'auditor accounts require FIBU_AUDITOR_MANAGE',
 } as const;
 
-(enabled ? describe : describe.skip)('E18: Prüferkonten nur mit FIBU_AUDITOR_MANAGE', () => {
+dbSuite('E18: Prüferkonten nur mit FIBU_AUDITOR_MANAGE', () => {
   let owner!: PrismaClient;
   let tenantId = '';
   const k: Record<string, string> = {};

@@ -45,3 +45,41 @@ export async function assignWorkflowYearTx(
     after: { assessmentYear: year },
   });
 }
+
+/**
+ * Schritt mit Mandant, Vorgang und Ansprechpartnern, auch bei gesperrten Mandanten:
+ * Wer auf einen Schritt wartet oder an ihm scheitert, muss ihn kennen und jemanden
+ * fragen können (WORKFLOW-DEPENDENCY-001, Entscheidung der Kanzlei). Die Datenbank
+ * bildet den Text, damit der Hinweis zu einer wieder geöffneten Vorleistung gleich
+ * lautet. Aufrufer übergeben nur Schritte, die mit zugänglichen verbunden sind.
+ */
+export async function describeWorkflowStepsTx(
+  tx: TxClient,
+  itemIds: readonly string[],
+): Promise<Map<string, string>> {
+  if (itemIds.length === 0) return new Map();
+  const rows = await tx.$queryRaw<Array<{ id: string; label: string }>>`
+    SELECT id::text AS id, label
+      FROM unnest(${[...new Set(itemIds)]}::uuid[]) AS id
+     CROSS JOIN LATERAL app.workflow_step_label(id) AS label
+     WHERE label IS NOT NULL`;
+  return new Map(rows.map((row) => [row.id, row.label]));
+}
+
+/**
+ * Meldung zu einem Kreis mit den Schritten dazwischen. Den Zugriff auf die beiden
+ * gewählten Schritte prüft vorher `changeDependencyTx`.
+ */
+export async function describeDependencyCycleTx(
+  tx: TxClient,
+  between: readonly string[],
+): Promise<string> {
+  const intro =
+    'Die Abhängigkeit würde einen Kreis schließen: Die gewählte Vorleistung hängt selbst schon vom abhängigen Schritt ab';
+  if (between.length === 0) return `${intro}.`;
+  const labels = await describeWorkflowStepsTx(tx, between);
+  // Das Löschen eines Vorgangs nimmt die Sperre der Abhängigkeiten nicht.
+  if (labels.size !== between.length)
+    return 'Die Abhängigkeiten haben sich gerade geändert. Bitte erneut versuchen.';
+  return `${intro}, und zwar über ${between.map((id) => labels.get(id)).join('; ')}.`;
+}

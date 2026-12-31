@@ -33,7 +33,7 @@ import {
   serializeDsgvoExport,
 } from '../dsgvo-contact-export';
 import { readPrivacyConfigTx, renderPrivacyNotice } from '../privacy-notice';
-import { createVerifiedLegalEntityGwgFixture } from './gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '../testing/gwg-fixture';
 import { dbAbgewiesen } from '../testing/db-fehler';
 
 const hasDatabase = Boolean(process.env['DATABASE_URL'] && process.env['DATABASE_APP_URL']);

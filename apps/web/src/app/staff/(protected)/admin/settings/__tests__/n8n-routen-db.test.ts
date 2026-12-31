@@ -6,11 +6,7 @@
 // Ersetzt sind Sitzung, Cache, Log, BullMQ-Queue und der Netzaufruf an n8n.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 const h = vi.hoisted(() => {
   // Außerhalb der Produktion ginge jede Zustellung an die Test-URL.
@@ -51,7 +47,7 @@ import {
 import { routeDraftFormData, routeDraftFromEndpoint } from '../n8n-form-state';
 import type { RouteDraft } from '../n8n-form-types';
 
-(enabled ? describe : describe.skip)('n8n-Routen der Einstellungen (PostgreSQL)', () => {
+dbSuite('n8n-Routen der Einstellungen (PostgreSQL)', () => {
   let tenantId = '';
   let staffId = '';
   let connectionId = '';

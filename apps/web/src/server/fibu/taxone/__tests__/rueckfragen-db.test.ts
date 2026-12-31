@@ -9,10 +9,10 @@
 // einem Verlauf nicht antworten konnte (Zeilensperre unter RLS, Migration
 // 20261222103001); davon hängen hier Anlage und Rücknahme ab.
 import { randomUUID } from 'node:crypto';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PortalSession } from '@/server/auth/portal';
 import {
-  assertLoopbackDatabase,
   createInboxClient,
   createInboxDbFixture,
   portalSessionOf,
@@ -26,7 +26,6 @@ const h = vi.hoisted(() => ({
   sent: [] as Array<{ to: string; text: string }>,
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => h.session }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
@@ -67,16 +66,9 @@ import {
   RUECKFRAGE_TEXTE,
 } from '../rueckfragen';
 
-// Quality hat Platzhalter-URLs, aber keine Datenbank: im db-CI-Job DB_TESTS=1.
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-if (enabled) assertLoopbackDatabase('DB_TESTS');
-
 const FRAGE = 'Gehört das Futter zum Betrieb?';
 
-(enabled ? describe : describe.skip)('K-T01: Rückfragen über das Postfach', () => {
+dbSuite('K-T01: Rückfragen über das Postfach', () => {
   let f: InboxDbFixture;
 
   beforeAll(async () => {

@@ -239,6 +239,10 @@ so wie umgesetzt; keine fachliche Freigabe, die Regel bleibt ungeprüft:
   Zustell-Worker); sie prüft das vor jedem Senden, bei der Einrichtung auch
   unmittelbar vor dem Anlegen von Version 1.
 
+Ungeprüfter Entwurf (28. Dezember 2026): Ein Akteur ohne Mandantenbezug entsteht nur mit
+ausdrücklichem `mandantId: null`. Fehlt der Wert, wird er wie ein fremder Mandant behandelt
+und abgewiesen.
+
 ## Bekannte Abweichungen und Grenzen
 
 Die Abbildungstabelle ist fachlich nicht freigegeben. Der Zustell-Worker ruft

@@ -9,14 +9,15 @@
 // weitere, Keyset-Blättern ohne Lücken und Doppelte, nie vertrauliche oder
 // fremde Threads. Echtes PostgreSQL über die App-Rolle (RLS).
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TxClient } from '@taxtronik/db';
 import { analysiere } from '@taxtronik/db/testing/admin-verbindung';
 import { mitZugriffen } from '@taxtronik/db/testing/zugriffe';
 import type { StaffSession } from '@/server/auth/staff';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
@@ -24,14 +25,6 @@ vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: 
 import { listStaffInboxThreadsTx, type InboxListResult } from '../queries';
 import { STAFF_INBOX_SEARCH_CANDIDATE_LIMIT } from '../search';
 import { INBOX_STAFF_PAGE_SIZE } from '../constants';
-
-// B-02: lokal per STAFF_INBOX_SEARCH_DB_TEST=1, im db-CI-Job per DB_TESTS=1.
-const enabled = process.env.STAFF_INBOX_SEARCH_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'STAFF_INBOX_SEARCH_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
 
 /** Threads im Tenant; jeder fünfte passt nicht, 12.000 passen (über der früheren Grenze 10.000). */
 const TOTAL = 15_000;
@@ -43,7 +36,7 @@ const TOTAL = 15_000;
  */
 const MAX_ZUGRIFFE = TOTAL / 5;
 
-(enabled ? describe : describe.skip)('P-10: Staff-Posteingangssuche mit vielen Treffern', () => {
+dbSuite('P-10: Staff-Posteingangssuche mit vielen Treffern', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
   });

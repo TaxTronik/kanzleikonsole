@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import type { TxClient } from '@taxtronik/db';
 import { assertClientAccessTx } from '@/server/auth/rbac';
 import {
+  parseActionInput,
   staffActionGuard,
   withStaff,
   ActionError,
@@ -207,6 +208,7 @@ export async function restoreDocumentAction(
   return withStaff(
     async (tx, { tenantId, session, ctx }) => {
       const doc = await lockDocumentVisibility(tx, documentId, tenantId);
+      if (doc?.clientId) await assertClientAccessTx(tx, session, doc.clientId);
       if (!doc || !doc.deletedAt) {
         throw new ActionError('Dokument nicht gefunden oder nicht gelöscht.');
       }
@@ -215,7 +217,6 @@ export async function restoreDocumentAction(
           'Ein endgültig vernichteter GwG-Beleg darf nicht wiederhergestellt werden.',
         );
       }
-      if (doc.clientId) await assertClientAccessTx(tx, session, doc.clientId);
       const restored = await tx.document.updateMany({
         where: { id: documentId, deletedAt: { not: null }, gwgDestroyedAt: null },
         data: { deletedAt: null, deletedByStaff: null, deleteReason: null },
@@ -332,6 +333,71 @@ export async function setDocumentShareAction(
   revalidatePath('/staff/documents');
   if (r.clientId) revalidatePath(`/staff/clients/${r.clientId}`);
   return { ok: true };
+}
+
+const ConfidentialSchema = z.object({
+  documentId: z.string().uuid(),
+  vertraulich: z.boolean(),
+});
+
+/**
+ * Fachkatalog: ACCESS-INTERNAL-DOCUMENT-001
+ * Kennzeichen „vertraulich“ eines Dokuments ohne Mandant setzen oder aufheben.
+ * Danach sehen und quittieren es nur Admin und Partner; das setzt die RLS-Policy
+ * document_internal_confidential_scope durch, auch für diese Änderung selbst.
+ */
+export async function setDocumentConfidentialAction(
+  input: z.infer<typeof ConfidentialSchema>,
+): Promise<DocActionResult> {
+  const parsed = parseActionInput(ConfidentialSchema, input);
+  if (!parsed.ok) return parsed;
+  const { documentId, vertraulich } = parsed.data;
+
+  return withStaff(
+    async (tx, { tenantId, ctx }) => {
+      const doc = await tx.document.findFirst({
+        where: { id: documentId, tenantId, deletedAt: null },
+        select: {
+          clientId: true,
+          reminderId: true,
+          workflowItemId: true,
+          analysisId: true,
+          vertraulich: true,
+          knowledgeAttachment: { select: { id: true } },
+        },
+      });
+      if (!doc) throw new ActionError('Dokument nicht gefunden.');
+      if (doc.clientId) {
+        throw new ActionError(
+          'Bei einem Mandantendokument entscheidet der Zugriff auf den Mandanten.',
+        );
+      }
+      if (doc.reminderId || doc.workflowItemId || doc.analysisId) {
+        throw new ActionError(
+          'Das Dokument hängt an einem Vorgang. Dessen Beteiligte fänden es sonst nicht mehr.',
+        );
+      }
+      if (vertraulich && doc.knowledgeAttachment) {
+        throw new ActionError(
+          'Die Datei gehört zu einem Wissensartikel oder einem Entwurf dafür. Kennzeichnen lässt sie sich erst, wenn der Artikel gelöscht ist.',
+        );
+      }
+      if (doc.vertraulich === vertraulich) return;
+      await tx.document.update({ where: { id: documentId }, data: { vertraulich } });
+      await audit(tx, ctx, {
+        action: vertraulich ? 'document.vertraulich.gesetzt' : 'document.vertraulich.aufgehoben',
+        resourceType: 'document',
+        resourceId: documentId,
+        before: { vertraulich: doc.vertraulich },
+        after: { vertraulich },
+      });
+    },
+    {
+      requireAdmin: true,
+      deniedMessage: 'Vertraulichkeit ändern können nur Admin und Partner.',
+      revalidate: '/staff/documents',
+    },
+  );
 }
 
 const BulkShareSchema = z.object({

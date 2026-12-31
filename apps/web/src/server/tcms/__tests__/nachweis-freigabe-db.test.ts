@@ -22,8 +22,9 @@ import { randomUUID } from 'node:crypto';
 import { TcmsNichtGefunden, TcmsNichtVerfuegbar } from '@taxtronik/tcms-client';
 import type { PrismaClient, TxClient } from '@taxtronik/db';
 import { erwarteDbFehler } from '@taxtronik/db/testing/db-fehler';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 interface DienstNachweis {
   id: string;
@@ -43,7 +44,6 @@ const m = vi.hoisted(() => ({
   gelesen: [] as string[],
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -84,16 +84,9 @@ import {
   nachweisVerknuepfungBestaetigen,
 } from '../durchfuehrung/verweis';
 
-const enabled = process.env.TCMS_SEITE_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'TCMS_SEITE_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
 const neueDurchfuehrung = () => `cmvf${randomUUID().replaceAll('-', '').slice(0, 20)}`;
 
-(enabled ? describe : describe.skip)('Freigabe nach verlorener Antwort (M73)', () => {
+dbSuite('Freigabe nach verlorener Antwort (M73)', () => {
   let owner!: PrismaClient;
   let app!: PrismaClient;
   let tenantId = '';

@@ -8,10 +8,10 @@ import { randomUUID } from 'node:crypto';
 import { strToU8, zipSync } from 'fflate';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 
 const m = vi.hoisted(() => ({ staff: null as unknown, portal: null as unknown }));
-vi.mock('server-only', () => ({}));
 vi.mock('node:worker_threads', async (original) =>
   (await import('@/__tests__/worker-aus-quelle')).mitTsx(await original()),
 );
@@ -37,11 +37,6 @@ import StaffNewPlanPage from '../plans/new/page';
 import { createStaffPlanAction } from '../plans/actions';
 import { importAddisonCsvAction, importDatevXlsxAction } from '../actions';
 import { leseCsvDatei } from '@/lib/csv-text';
-
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
 
 const langform = (zeitraum: string, ergebnis: string, afa: string, erloese = '900.000,00') =>
   [
@@ -85,7 +80,7 @@ function datevDatei(zeilen: Array<[string, string, string]>): FormData {
   return upload;
 }
 
-(enabled ? describe : describe.skip)('BWA-Import und Auswertung (PostgreSQL)', () => {
+dbSuite('BWA-Import und Auswertung (PostgreSQL)', () => {
   let owner!: PrismaClient;
   let app!: PrismaClient;
   let tenantId = '';

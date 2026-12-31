@@ -8,7 +8,8 @@
 import { randomUUID } from 'node:crypto';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import type { TxClient } from '@taxtronik/db';
 import type { StaffSession } from '@/server/auth/staff';
@@ -47,11 +48,6 @@ import { loadScopeDocumentsTx } from '@/server/documents/title-search';
 import { listPortalInboxThreadsTx, listStaffInboxThreadsTx } from '@/server/inbox/queries';
 import { loadReminderOverview } from '@/server/reminders/queries';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 /** Suchbegriff, wörtlicher Treffer, Treffer nur des unmaskierten Musters. */
 const BEGRIFFE = [
   ['50%G', 'Rabatt 50%GmbH', 'Rabatt 500 GmbH'],
@@ -71,7 +67,7 @@ async function namen(element: Promise<ReactElement>): Promise<string[]> {
   return TITEL.filter((titel) => text.includes(titel));
 }
 
-(enabled ? describe : describe.skip)('Suchbegriffe gelten in jeder Liste wörtlich', () => {
+dbSuite('Suchbegriffe gelten in jeder Liste wörtlich', () => {
   let db: typeof import('@taxtronik/db');
   let tenantId = '';
   let staffId = '';

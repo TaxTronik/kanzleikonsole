@@ -77,9 +77,12 @@ code_refs:
   - apps/web/src/server/actions/audit.ts
   - packages/db/src/tenant-context.ts
   - packages/db/prisma/migrations/20261201120000_audit_chain_linear_unique/migration.sql
+  - packages/db/src/testing/prozess-datenbanken.ts
+  - apps/web/src/server/risk/prompt-templates.ts
+  - apps/web/src/server/audit/labels.ts
 test_refs:
   - apps/web/src/server/settings/__tests__/settings-atomicity-db.test.ts
-  - apps/web/src/server/settings/__tests__/settings-atomicity-ci.test.ts
+  - scripts/tests/db-suites-ci.test.mjs
   - apps/web/src/app/staff/(protected)/admin/settings/__tests__/smtp-passwort-db.test.ts
   - apps/web/src/app/staff/(protected)/admin/settings/__tests__/n8n-unlesbar-db.test.ts
   - apps/web/src/server/backup/__tests__/restore-security.test.ts
@@ -108,6 +111,7 @@ test_refs:
   - apps/web/src/server/auth/__tests__/webauthn.test.ts
   - apps/web/src/server/auth/__tests__/admin-break-glass.test.ts
   - apps/web/src/server/actions/__tests__/audit.test.ts
+  - apps/web/src/server/risk/__tests__/prompt-templates-db.test.ts
 feature_refs:
   - docs/development/module/audit-protokollierung.md
   - docs/adr/0004-evidence-chain-mit-rfc3161.md
@@ -461,3 +465,10 @@ beide Blätterrichtungen mit BigInt-IDs, Berliner Datumsgrenzen und den
 cursorfreien Zähler/Export. Der Hash-Spaltentest rendert die vollständigen
 32 Hashbytes. Diese Tests simulieren die Persistenzgrenze; sie ersetzen keinen
 RLS-Datenbanktest und keine Lastmessung großer produktiver Audit-Bestände.
+
+DB-Suiten laufen je Prozess auf einer eigenen Kopie der Datenbank. Vor dem Löschen rechnet
+`prozess-datenbanken.ts` in jeder Kopie mit der CLI hinter `pnpm verify:chain` die Ketten
+nach; eine gebrochene Kette lässt den Lauf scheitern.
+
+`prompt-templates-db.test.ts` belegt die Audit-Einträge beim Anlegen und Löschen einer
+Prompt-Vorlage.

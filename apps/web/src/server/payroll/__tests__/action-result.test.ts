@@ -20,7 +20,7 @@ vi.mock('@/server/documents/pdf-fonts', () => ({
   UnsupportedPdfTextError: class UnsupportedPdfTextError extends Error {},
 }));
 
-import { ActionError } from '@/server/actions/action-error';
+import { ActionError, ForbiddenError } from '@/server/actions/action-error';
 import { payrollAction, payrollActionError } from '../action-result';
 import { PayrollUploadError } from '../storage';
 
@@ -51,6 +51,11 @@ describe('F-05 payrollActionError', () => {
     expect(payrollActionError(new ActionError('Anlage nicht verfügbar.'))).toEqual({
       ok: false,
       error: 'Anlage nicht verfügbar.',
+    });
+    const verweigert = 'Kein Zugriff auf diesen Mandanten.';
+    expect(payrollActionError(new ForbiddenError(verweigert))).toEqual({
+      ok: false,
+      error: verweigert,
     });
     expect(payrollActionError(new z.ZodError([]))).toEqual({
       ok: false,

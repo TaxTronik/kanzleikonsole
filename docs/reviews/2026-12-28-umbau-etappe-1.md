@@ -65,8 +65,8 @@ Alle Schritte sind umgesetzt und lokal geprüft. **Offen bleibt, was Docker, Pos
 
 - [x] **SO-1 (mittel): Die Workflow-Auswertung nannte Schritttitel gesperrter Mandanten.** Ursache: `/staff/workflows/stats` filterte nur nach Kanzlei, und „Engpass-Schritt“ zeigt den Titel aus dem einzelnen Vorgang, auch frei eingegebenen Text. Behebung: Anzahl, Durchlaufzeit und Engpass zählen nur zugängliche Mandanten. Nachweis: `workflows/stats/__tests__/page-db.test.tsx`, vorher rot, jetzt grün für OPEN und RESTRICTED.
 - [x] **PA-1/PS-1 (niedrig): Eine Portalantwort nahm auch interne oder gelöschte Dokumente des eigenen Mandanten an, und die Seite zeigte deren Titel.** Voraussetzung war die Dokument-ID; der Inhalt blieb gesperrt. Weiterer Einstieg derselben Ursache: Nach entzogener Freigabe blieb der Titel sichtbar. Beide prüfen jetzt Freigabe und Löschung. Nachweis: `requests/[id]/__tests__/antwort-dokument-db.test.tsx`, vorher rot, jetzt grün.
-- [ ] **SO-2/S2-1/S2-2 (niedrig): Drei Seiten zählen kanzleiweit**, auch Vorgänge gesperrter Mandanten: Anforderungen unter „Auswertungen“ sowie Vorgänge je Workflow-Vorlage und Anfragen je Formularvorlage. Namen und Titel erscheinen nicht. Die Dashboard-Kacheln filtern seit N74. Ob diese Zahlen kanzleiweit gewollt sind, muss die Kanzlei entscheiden; der Punkt steht in ACCESS-CLIENT-MODE-001.
-- [ ] **PS-2 (niedrig): Die Notiz zu einem Stammdaten-Antrag steht im Portal**, das Eingabefeld der Kanzlei sagt das nicht. Zu entscheiden: Feld beschriften oder die Notiz nur bei Ablehnung zeigen.
+- [ ] **SO-2/S2-1/S2-2 (niedrig): Drei Seiten zählen kanzleiweit**, auch Vorgänge gesperrter Mandanten: Anforderungen unter „Auswertungen“ sowie Vorgänge je Workflow-Vorlage und Anfragen je Formularvorlage. Namen und Titel erscheinen nicht. Die Dashboard-Kacheln filtern seit N74. Ob diese Zahlen kanzleiweit gewollt sind, muss die Kanzlei entscheiden; der Punkt steht in ACCESS-CLIENT-MODE-001. **Nachtrag 28. Dezember 2026:** entschieden (nur Admin und Partner) und in [Etappe 2](2026-12-28-umbau-etappe-2.md#entscheidungen-der-kanzlei) umgesetzt.
+- [ ] **PS-2 (niedrig): Die Notiz zu einem Stammdaten-Antrag steht im Portal**, das Eingabefeld der Kanzlei sagt das nicht. Zu entscheiden: Feld beschriften oder die Notiz nur bei Ablehnung zeigen. **Nachtrag 28. Dezember 2026:** entschieden (Feld beschriften) und in [Etappe 2](2026-12-28-umbau-etappe-2.md#entscheidungen-der-kanzlei) umgesetzt.
 - [ ] Nicht geprüft: ob die Dienste fibu und Tax-CMS fremde Beleg-, Vorgangs- und Aufgaben-IDs selbst abweisen, und die Portal-Actions ohne erkanntes Modell (Teile von taxone, Lohnvorgang, Hilfestellungen). Reine Darstellungsteile großer Seiten und einzelne Dashboard-Kacheln wurden nicht vollständig gelesen.
 
 ### 1.4 und 1.5 Leistung (S4, L4, L5, S6)
@@ -143,3 +143,11 @@ Unter PGlite scheitern 111, 108, 27, 19 und 0 Tests auch ohne die Änderungen, v
 
 - `@pdf-lib/fontkit` bricht bei seltenen Folgen von Akzentzeichen mit einem `TypeError` ab (etwa U+0301 vor U+031B). Eine Rechnung mit solchem Text scheitert.
 - `scripts/tests/ci-apt.test.sh` kann auf einem Entwicklerrechner über `sudo` das echte `apt-get` aufrufen.
+
+## Nachtrag vom 28. Dezember 2026: Läufe mit Docker
+
+Die oben offenen Läufe sind mit den Befehlen aus `ci.yml` lokal nachgeholt, Stand `e293d456`:
+
+- [x] Datenbanktests auf PostgreSQL 18, Image-Bau, Jobs `restore`, `upgrade-path`, `tcms-vertrag` und `e2e-paranoid` (320 bestanden), Layout-Test der eric-bridge mit `koffi`, Ops-Tests und shellcheck.
+- [x] Release-Smoke, Start des Workers mit dem neuen Mount, Update einer bestehenden Installation und der S3-Zugang des Webdienstes (S1): mit dem Stand der [Etappe 2](2026-12-28-umbau-etappe-2.md#prüfläufe).
+- [ ] Offen bleiben ein Lauf in Forgejo, die Bedienprobe der neuen Tax-CMS-Anzeigen und die übrigen Punkte oben.

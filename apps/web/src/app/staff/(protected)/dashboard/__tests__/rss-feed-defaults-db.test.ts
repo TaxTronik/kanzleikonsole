@@ -1,6 +1,7 @@
 // „Standard wiederherstellen“ für RSS-Feeds gegen PostgreSQL mit der App-Rolle:
 // Fehlende Vorgaben kommen dazu, vorhandene und eigene Feeds bleiben unverändert.
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { StaffSession } from '@/server/auth/staff';
 import type { WorkflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
@@ -16,12 +17,7 @@ import { DEFAULT_RSS_FEEDS } from '@/server/rss/defaults';
 import { workflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 import { resetRssFeedDefaultsAction } from '../rss-feed-actions';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('RSS-Vorgaben wiederherstellen gegen PostgreSQL', () => {
+dbSuite('RSS-Vorgaben wiederherstellen gegen PostgreSQL', () => {
   let f!: WorkflowDbFixture;
   const urls = DEFAULT_RSS_FEEDS.map((feed) => feed.url).sort();
   const feeds = () =>

@@ -14,12 +14,13 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { X, Share2, EyeOff } from 'lucide-react';
+import { X, Share2, EyeOff, Lock } from 'lucide-react';
 import { DocumentPreviewModal } from '@/components/document-preview';
 import { RetagDialog } from '@/components/document-dialogs';
 import { ConfirmModal, InputModal } from '@/components/ui/modal';
 import {
   restoreDocumentAction,
+  setDocumentConfidentialAction,
   setDocumentShareAction,
 } from '@/app/staff/(protected)/documents/actions';
 import {
@@ -70,6 +71,25 @@ export function useDocumentOps() {
       if (!r.ok) setOpError(r.error ?? 'Fehler.');
     });
   }
+  /** Das Aufheben macht das Dokument für alle sichtbar und fragt deshalb nach. */
+  function toggleConfidential(id: string, title: string, vertraulich: boolean) {
+    const action = () =>
+      callAction(() => setDocumentConfidentialAction({ documentId: id, vertraulich }));
+    if (!vertraulich) {
+      setConfirmState({
+        title: 'Vertraulichkeit aufheben?',
+        message: `Danach sehen alle Personen der Kanzlei „${title}“.`,
+        confirmLabel: 'Aufheben',
+        action,
+      });
+      return;
+    }
+    start(async () => {
+      setOpError(null);
+      const r = await action();
+      if (!r.ok) setOpError(r.error ?? 'Fehler.');
+    });
+  }
   function restoreDoc(id: string) {
     start(async () => {
       setOpError(null);
@@ -95,6 +115,7 @@ export function useDocumentOps() {
     confirmState,
     setConfirmState,
     toggleShare,
+    toggleConfidential,
     restoreDoc,
   };
 }
@@ -129,6 +150,19 @@ export function ShareBadge({ shared }: { shared: boolean }) {
     >
       {shared ? <Share2 className="h-2.5 w-2.5" /> : <EyeOff className="h-2.5 w-2.5" />}
       {shared ? 'geteilt' : 'privat'}
+    </span>
+  );
+}
+
+/** Badge „vertraulich“ an Dokumenten ohne Mandant. */
+export function ConfidentialBadge() {
+  return (
+    <span
+      className="text-[10px] px-1.5 py-0.5 rounded border inline-flex items-center gap-0.5 bg-red-50 text-red-700 border-red-200"
+      title="Nur Admin und Partner sehen dieses Dokument"
+    >
+      <Lock className="h-2.5 w-2.5" />
+      vertraulich
     </span>
   );
 }

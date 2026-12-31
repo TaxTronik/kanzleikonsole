@@ -5,23 +5,15 @@
 // verbirgt: Auch diese Dokumente wandern in den übergeordneten Ordner. Die Action
 // läuft als taxtronik_app; ersetzt werden nur Sitzung, Cache und Log.
 import { randomUUID } from 'node:crypto';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
-  assertLoopbackDatabase,
   createInboxClient,
   createInboxDbFixture,
   createInboxStaff,
   staffSessionOf,
   type InboxDbFixture,
 } from '@/server/inbox/__tests__/inbox-db-fixture';
-
-const enabled = process.env.DOCUMENT_FOLDER_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'DOCUMENT_FOLDER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabase('DOCUMENT_FOLDER_DB_TEST');
 
 const h = vi.hoisted(() => ({ session: null as unknown }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
@@ -44,7 +36,7 @@ const VERBORGEN = [
 ] as const;
 type Verborgen = (typeof VERBORGEN)[number];
 
-(enabled ? describe : describe.skip)('Ordner mit verborgenen Dokumenten löschen', () => {
+dbSuite('Ordner mit verborgenen Dokumenten löschen', () => {
   let f: InboxDbFixture;
   let mitarbeiterId: string;
   let offboardingId: string;

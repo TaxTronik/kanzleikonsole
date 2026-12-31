@@ -11,14 +11,14 @@
 // unsichtbar.
 //
 // Ein Stichtag im Jahr 2000 begrenzt den Lauf auf die Instanzen dieser Suite.
-// Nur mit ausdrücklichem Opt-in im db-Job (WORKER_DB_TEST=1). Tenants mit
+// Nur mit ausdrücklichem Opt-in im db-Job (DB_TESTS=1). Tenants mit
 // append-only Audit-Zeilen bleiben in der Wegwerf-Datenbank.
 // =============================================================================
 
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
   assertAppRoleConnection,
-  assertLoopbackDatabases,
   createClientFixture,
   createStaffFixture,
   createTenantFixture,
@@ -27,16 +27,6 @@ import {
   resetOwnerAccess,
   type Owner,
 } from '../../__tests__/app-role-db';
-
-// B-02: lokal per WORKER_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
 
 vi.mock('bullmq', () => import('./mocks/bullmq'));
 vi.mock('../../queues', () => ({ connection: {} }));
@@ -55,11 +45,10 @@ vi.mock('@taxtronik/db', async (importOriginal) => {
 import { prisma, withSystemContext } from '@taxtronik/db';
 import { runWorkflowAutoResume } from '../workflow-auto-resume';
 
-const describeDb = enabled ? describe : describe.skip;
 const PAUSED_UNTIL = new Date('2000-01-01T00:00:00.000Z');
 const NOW = new Date('2000-01-02T00:00:00.000Z');
 
-describeDb('S-01 workflow-auto-resume via the app role', () => {
+dbSuite('S-01 workflow-auto-resume via the app role', () => {
   let owner: Owner;
   const tenants = { a: '', b: '', off: '' };
   const instances = { aDue: '', aLater: '', bDue: '', offDue: '' };

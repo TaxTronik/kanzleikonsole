@@ -6,14 +6,8 @@
 // die Rechteprüfung, die App-Rolle mit RLS und Trigger, die Verschlüsselung und
 // das Audit; ersetzt sind nur Sitzung, Cache und Log.
 import { randomUUID } from 'node:crypto';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-
-const enabled = process.env.MAILBOX_SECRET_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'MAILBOX_SECRET_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 const h = vi.hoisted(() => ({ session: null as unknown }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
@@ -24,15 +18,13 @@ import { prismaOwner as owner } from '@taxtronik/db';
 import { decryptSecret, SECRET_SLOTS, secretSlotContext } from '@taxtronik/crypto';
 import { replaceMailboxSecret, saveMailbox, setMailboxEnabled } from '../actions';
 
-const describeDb = enabled ? describe : describe.skip;
-
 function form(fields: Record<string, string>): FormData {
   const data = new FormData();
   for (const [name, value] of Object.entries(fields)) data.set(name, value);
   return data;
 }
 
-describeDb('Zugangsdaten eines Postfachs ersetzen (PostgreSQL)', () => {
+dbSuite('Zugangsdaten eines Postfachs ersetzen (PostgreSQL)', () => {
   const kanzlei = { tenantId: '', staffId: '' };
   const fremd = { tenantId: '', staffId: '' };
   let mailboxId: string;

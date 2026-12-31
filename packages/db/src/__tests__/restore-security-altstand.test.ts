@@ -23,6 +23,7 @@ import {
   RESTORE_GATE_LATER_TABLES,
 } from '../restore-security';
 import { anwendungAbgewiesen } from '../testing/db-fehler';
+import { mitRollensperre } from '../testing/rollensperre';
 
 const PRISMA = fileURLToPath(new URL('../../prisma/', import.meta.url));
 const OWNER_ROLE_MIGRATION = '20261006160000_owner_role_least_privilege';
@@ -65,7 +66,10 @@ async function migrate(name: string): Promise<void> {
     'INSERT INTO _prisma_migrations (id, checksum, migration_name) VALUES (gen_random_uuid()::text, $1, $2)',
     [createHash('sha256').update(text).digest('hex'), name],
   );
-  for (const teil of teile) await db.query(teil);
+  const anwenden = async () => {
+    for (const teil of teile) await db.query(teil);
+  };
+  await (/\b(?:ALTER|CREATE) ROLE\b/.test(text) ? mitRollensperre(anwenden) : anwenden());
   await db.query(
     'UPDATE _prisma_migrations SET finished_at = now(), applied_steps_count = 1 WHERE migration_name = $1',
     [name],
@@ -92,7 +96,7 @@ beforeAll(async () => {
   db = new Client({ connectionString: scratchUrl });
   await db.connect();
   await db.query("SET client_min_messages = 'warning'");
-  await db.query(sql('init', '01_bootstrap.sql'));
+  await mitRollensperre(() => db.query(sql('init', '01_bootstrap.sql')));
   await db.query(`CREATE TABLE _prisma_migrations (
     id varchar(36) PRIMARY KEY, checksum varchar(64) NOT NULL, finished_at timestamptz,
     migration_name varchar(255) NOT NULL, logs text, rolled_back_at timestamptz,

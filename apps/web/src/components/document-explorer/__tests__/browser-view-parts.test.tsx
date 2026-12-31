@@ -10,6 +10,7 @@ import type { Entry, FolderNode } from '@/components/document-browser-utils';
 import type { DocumentBulkResult } from '@/server/documents/document-bulk';
 import { UPLOAD_BUSY } from '@/lib/upload-error';
 import type { DocumentOps } from '../ops';
+import type { BrowserProps } from '../types';
 import {
   dragPayload,
   idsOfKind,
@@ -53,6 +54,7 @@ function file(id: string, overrides: Record<string, unknown> = {}): Entry {
     folderId: null,
     deletedAt: null,
     shared: false,
+    vertraulich: false,
     ...overrides,
   } as Entry;
 }
@@ -277,7 +279,7 @@ function fakeOps() {
 
 function probeOperations(options: {
   actions?: Partial<BrowserActions>;
-  scope?: { clientId: string | null; typeParam: string } | null;
+  scope?: BrowserProps['scope'];
   deleted?: boolean;
 }) {
   const { ops, settle } = fakeOps();
@@ -297,7 +299,7 @@ function probeOperations(options: {
       folders: FOLDERS,
       scope:
         options.scope === undefined
-          ? { clientId: 'client-1', typeParam: 'business' }
+          ? { clientId: 'client-1', typeParam: 'business', canMarkConfidential: false }
           : options.scope,
       deleted: options.deleted ?? false,
       currentFolderId: 'b',

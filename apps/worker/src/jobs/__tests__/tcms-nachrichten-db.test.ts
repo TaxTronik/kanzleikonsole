@@ -25,14 +25,8 @@ import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
+import { afterAll, beforeAll, beforeEach, expect, it, vi, type Mock } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -71,8 +65,6 @@ import {
 } from '../tcms-nachrichten';
 import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { mailOutboxSkipVermerk, TCMS_VERWORFEN_TEXTE } from '@taxtronik/mail/outbox';
-
-const describeDb = enabled ? describe : describe.skip;
 
 const vorlagenMigration = readFileSync(
   new URL(
@@ -154,7 +146,7 @@ class Postausgang implements TcmsPostausgang {
   );
 }
 
-describeDb('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
+dbSuite('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
   let tenantId = '';
   let mandantId = '';
   let andererMandantId = '';

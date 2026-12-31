@@ -72,6 +72,7 @@ test_refs:
   - apps/web/src/app/staff/(protected)/payroll/__tests__/page-switch.test.tsx
   - apps/web/src/app/portal/(protected)/payroll/__tests__/page-forms.test.tsx
   - apps/web/src/app/payroll/employee/__tests__/page-switch.test.tsx
+  - packages/db/src/__tests__/festschreibung-spalten.test.ts
 feature_refs:
   - docs/development/module/payroll-intake.md
 related_rules:
@@ -184,6 +185,8 @@ Die Oberflächen liegen unter `/staff/payroll`, `/portal/payroll` und `/payroll/
 
 Der DATEV-Import ist bewusst nicht implementiert. Die Anwendung ersetzt keine Lohnabrechnung, rechtliche Beschäftigungsbeurteilung, Sofortmeldung oder weitere elektronische Meldungen. Steuer-ID erhält nur eine ausgewiesene Formatprüfung; IBAN- und Versicherungsnummer-Prüfziffern beweisen keine Vergabe oder Kontoinhaberschaft. Die IBAN-Prüfung ist keine vollständige länderspezifische Registerprüfung. Fachliche Freigabe, Datenschutz-/Aufbewahrungsorganisation und produktionsnahe Bedienabnahme bleiben offen.
 
+Die Angaben der beschäftigten Person (`payroll_employee_data.answers`) lassen sich nach der Kanzleiprüfung in der Datenbank mit der Lohn-Rolle noch ändern (Befund SP-09). Die Anwendung bietet das nicht an.
+
 ## Fachliche Prüffragen
 
 Welche Felder und Nachweise sind für den konkreten Beschäftigungsfall erforderlich und zulässig? Wer bestätigt Arbeitgeberangaben und prüft externe Meldungen? Wie werden Links sicher zugestellt und falsche Adressierungen korrigiert? Welche Aufbewahrungs- und Löschgründe gelten für den gesamten privaten Vorgang? Welche installierte DATEV-Version und reale Importprobe erlauben später eine Formatabnahme?
@@ -196,3 +199,7 @@ akzeptiert und der Folgetag als zukünftig abgewiesen. Am Abend des 1. Juli
 ist der 2. Juli bis zum Tageswechsel noch eine zukünftige Eingabe.
 
 Die referenzierten Tests prüfen Plausibilitätsgrenzen, Revisionsbindung, Arbeitgebertrennung, Gastisolation, einmalige Einlösung, Widerruf und das gesperrte DATEV-Gate. `payroll-part-guards.test.ts` und `payroll-flow-db.test.tsx` belegen als App-Rolle die Ersatzlinksperre, die Portaladresse im Link der Kanzlei, offene, abgeschlossene und verworfene Uploads, Anlagen ohne Objektversion auf allen drei Wegen, die Übersicht bei beendetem Mandat und das Blättern. Die Seitentests `page-switch.test.tsx` und `page-forms.test.tsx` belegen die mitgesendete Revision bei offenen Eingaben. Datenbanktests benötigen getrennte Owner-/App-Verbindungen einer isolierten Testdatenbank; ein übersprungener Test ist kein erfolgreicher Nachweis. Storage- und Bedienabnahme sowie fachliche Freigabe sind davon getrennt zu dokumentieren.
+
+`festschreibung-spalten.test.ts` versucht im jeweiligen Zustand jede Spalte zu ändern und
+vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Eine neue Spalte ohne
+Schutz macht den Test rot.

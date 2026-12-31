@@ -10,7 +10,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ antworten: new Map<unknown, unknown>() }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/fibu/seite', () => ({
   fibuMandantSeite: async () => ({
     ok: true,

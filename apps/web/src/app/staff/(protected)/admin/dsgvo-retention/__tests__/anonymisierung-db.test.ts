@@ -15,13 +15,13 @@
 //     'src/app/staff/(protected)/admin/dsgvo-retention/__tests__/anonymisierung-db.test.ts'
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import type { PrismaClient, TxClient } from '@taxtronik/db';
 import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 
 const m = vi.hoisted(() => ({ session: null as unknown }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -37,13 +37,6 @@ import {
 } from '@/server/dsgvo/client-retention';
 import { CLIENT_DATA_REGISTER } from '@/server/dsgvo/client-data-register';
 
-const enabled = process.env['DSGVO_RETENTION_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'DSGVO_RETENTION_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
 const ANONYMIZED = { anonymized: true };
 /** Hashes, Netzadressen und Kennziffern nehmen keinen Namen auf; belegt in den Unit-Tests nebenan. */
 const CANNOT_HOLD_NAME = new Set([
@@ -58,7 +51,7 @@ const CANNOT_HOLD_NAME = new Set([
 ]);
 const SCHEMA = { version: 1, name: 'Steuererklärung', fields: [] };
 
-(enabled ? describe : describe.skip)('Mandanten-Anonymisierung (PostgreSQL)', () => {
+dbSuite('Mandanten-Anonymisierung (PostgreSQL)', () => {
   let db!: typeof import('@taxtronik/db');
   let owner!: PrismaClient;
   let tenantId = '';

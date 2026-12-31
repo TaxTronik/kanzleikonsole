@@ -4,26 +4,18 @@
 // der Datenbank fertig, der Worker sieht aber einen Fehler. Das Paketobjekt
 // darf dann nicht gelöscht werden: Der Antrag ist an seinen Hash gebunden, der
 // Download fände es sonst nicht mehr. Gegen PostgreSQL (App-Rolle), der Object
-// Store ist eine Attrappe. Nur mit WORKER_DB_TEST=1 bzw. DB_TESTS=1.
+// Store ist eine Attrappe. Nur mit DB_TESTS=1.
 
 import { createHash, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
   assertAppRoleConnection,
-  assertLoopbackDatabases,
   createClientFixture,
   createStaffFixture,
   createTenantFixture,
   deleteTenantFixtures,
 } from '../../__tests__/app-role-db';
-
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
 
 vi.mock('bullmq', () => import('./mocks/bullmq'));
 vi.mock('../../queues', () => ({ connection: {} }));
@@ -39,7 +31,7 @@ import { dsgvoExportDeps, processDsgvoExport, type DsgvoExportDeps } from '../ds
 const FINISH = 4;
 const FAIL = 5;
 
-(enabled ? describe : describe.skip)('dsgvo-export: Verbindungsabbruch am Abschluss', () => {
+dbSuite('dsgvo-export: Verbindungsabbruch am Abschluss', () => {
   let tenantId = '';
   let staffId = '';
   let contactId = '';
@@ -130,7 +122,7 @@ const FAIL = 5;
   });
 
   afterAll(async () => {
-    if (enabled) await deleteTenantFixtures(prismaOwner, [tenantId]);
+    await deleteTenantFixtures(prismaOwner, [tenantId]);
   });
 
   it('behält das Paket, wenn nur die Bestätigung des Abschlusses verloren geht', async () => {

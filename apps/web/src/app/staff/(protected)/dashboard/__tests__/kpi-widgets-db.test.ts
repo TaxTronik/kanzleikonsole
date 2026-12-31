@@ -6,7 +6,8 @@
 // läuft nur mit DB_TESTS=1.
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import type { StaffSession } from '@/server/auth/staff';
 import type { WidgetType } from '@/server/dashboard/widgets';
@@ -14,12 +15,7 @@ import type { RenderCtx } from '../widgets/_shared';
 
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Dashboard-Kennzahlen gegen PostgreSQL', () => {
+dbSuite('Dashboard-Kennzahlen gegen PostgreSQL', () => {
   let db: typeof import('@taxtronik/db');
   let tenantId = '';
   let adminId = '';

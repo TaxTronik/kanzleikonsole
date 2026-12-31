@@ -17,7 +17,8 @@
 // =============================================================================
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import { isSnapshotConflict, withTenantContext } from '@taxtronik/db/tenant-context';
@@ -25,18 +26,9 @@ import type { Prisma } from '@prisma/client';
 import { EvidenceService } from '../service';
 import { LocalTimestampAdapter } from '../ports/timestamp';
 
-// B-02: lokal per EVIDENCE_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['EVIDENCE_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'EVIDENCE_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
 type Level = Prisma.TransactionIsolationLevel;
 
-(enabled ? describe : describe.skip)('record() mit festem Snapshot (PostgreSQL)', () => {
+dbSuite('record() mit festem Snapshot (PostgreSQL)', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env['DATABASE_URL'])),
   });

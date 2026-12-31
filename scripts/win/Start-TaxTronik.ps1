@@ -99,6 +99,9 @@ Ensure-Secret 'TAXTRONIK_OWNER_PASSWORD' 24
 Ensure-Secret 'TAXTRONIK_DRILL_PASSWORD' 24
 Ensure-Secret 'S3_ACCESS_KEY'         16
 Ensure-Secret 'S3_SECRET_KEY'         32
+Ensure-Secret 'S3_SECRET_KEY_WEB'     32
+Ensure-Secret 'S3_SECRET_KEY_WORKER'  32
+Ensure-Secret 'S3_SECRET_KEY_INIT'    32
 Ensure-Secret 'N8N_DB_PASSWORD'       24
 # DB-URLs für Host-Werkzeuge (die Container bekommen ihre URLs aus der Compose).
 $pgpw = Get-EnvVal 'POSTGRES_PASSWORD'

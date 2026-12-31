@@ -5,21 +5,16 @@
 // möglich, eine neue Zuweisung an sie nicht. Dazu zwei Personen an derselben
 // Bewertung: keine überschreibt still die Eingaben der anderen.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import type { RiskDbFixture } from './risk-db-fixture';
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 
 import { updateMarking } from '../markings';
 import { riskDbFixture } from './risk-db-fixture';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-describe.skipIf(!enabled)('Markierung mit deaktivierter verantwortlicher Person', () => {
+dbSuite('Markierung mit deaktivierter verantwortlicher Person', () => {
   let f!: RiskDbFixture;
   let analysisId = '';
   beforeAll(async () => {

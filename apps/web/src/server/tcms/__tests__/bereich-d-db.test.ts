@@ -17,11 +17,12 @@
 // Ersetzt werden nur Sitzung, Object Store und die Verbindungsgrenze.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient, TenantContext, TxClient } from '@taxtronik/db';
 import { EvidenceService, LocalTimestampAdapter, type AuditEventInput } from '@taxtronik/evidence';
 import type { PortalSession } from '@/server/auth/portal';
 import type { StaffSession } from '@/server/auth/staff';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const fixture = vi.hoisted(() => ({
   run: async (_ctx: TenantContext, _run: (tx: TxClient) => unknown): Promise<unknown> => undefined,
@@ -29,7 +30,6 @@ const fixture = vi.hoisted(() => ({
   ausgeliefert: vi.fn(),
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
@@ -78,33 +78,9 @@ import { triageKanzleiAuswahlTx } from '../ereignisse/personen';
 import { zustaendigePersonenTx } from '../kanzlei-personen';
 import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 
-const enabled = process.env.TCMS_BEREICH_D_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'TCMS_BEREICH_D_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    let url: URL;
-    try {
-      url = new URL(process.env[name] ?? '');
-    } catch {
-      throw new Error(`TCMS_BEREICH_D_DB_TEST requires a valid ${name}.`);
-    }
-    if (
-      !['postgres:', 'postgresql:'].includes(url.protocol) ||
-      url.pathname.length < 2 ||
-      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-    ) {
-      throw new Error(`TCMS_BEREICH_D_DB_TEST requires a loopback PostgreSQL ${name}.`);
-    }
-  }
-}
-
 const REQ = { headers: new Headers(), nextUrl: new URL('http://localhost/x') } as never;
 
-(enabled ? describe : describe.skip)('TCMS Bereich D gegen PostgreSQL', () => {
+dbSuite('TCMS Bereich D gegen PostgreSQL', () => {
   // Freigegebene Clients aus @taxtronik/db (prisma-client-guard): Owner nur für
   // Fixtures, die App-Rolle (DATABASE_APP_URL, RLS) für alle Prüfungen. Erst im
   // beforeAll geladen, damit eine übersprungene Suite keine Verbindung braucht.

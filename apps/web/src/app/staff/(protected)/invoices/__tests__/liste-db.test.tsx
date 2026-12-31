@@ -5,9 +5,10 @@
 // Fälligkeit.
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const h = vi.hoisted(() => ({ session: vi.fn() }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: h.session }));
@@ -19,12 +20,7 @@ vi.mock('@/server/auth/staff', () => ({
 
 import InvoicesPage from '../page';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Rechnungsliste (PostgreSQL)', () => {
+dbSuite('Rechnungsliste (PostgreSQL)', () => {
   let owner!: PrismaClient;
   let app!: PrismaClient;
   /** Sollreihenfolge: Rechnungsdatum absteigend, am selben Tag nach ID absteigend. */

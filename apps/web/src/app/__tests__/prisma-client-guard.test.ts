@@ -59,6 +59,9 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // Vertrauliche Subsumtionen: Owner legt Fixtures an, die App-Rolle prüft die
   // Dokument-Policy je Rolle und Zuweisung.
   'packages/db/src/__tests__/risk-confidential-documents.test.ts',
+  // ACCESS-INTERNAL-DOCUMENT-001: Der Owner legt Personen und Dokumente an, die
+  // App-Rolle prüft die Policy vertraulicher Kanzleidokumente je Rolle.
+  'packages/db/src/__tests__/document-internal-confidential.test.ts',
   // DOC-UPLOAD-JOURNAL-001 (K-06): owner journals synthetic upload intents; app
   // transactions settle them per actor context and race a worker-style claim.
   'packages/db/src/__tests__/storage-upload-intent.test.ts',
@@ -616,6 +619,8 @@ const ALLOWED_PRISMA_OWNER_IMPORTS = new Set<string>([
   'apps/web/src/app/api/staff/clients/[id]/datev-belege-export/__tests__/route-db.test.ts <- @taxtronik/db',
   'apps/web/src/app/staff/(protected)/documents/__tests__/folder-concurrency-db.test.ts <- @taxtronik/db',
   'apps/web/src/app/staff/(protected)/documents/__tests__/folder-hidden-documents-db.test.ts <- @taxtronik/db',
+  // ACCESS-INTERNAL-DOCUMENT-001: ebenso für vertrauliche Dokumente ohne Mandant.
+  'apps/web/src/app/staff/(protected)/documents/__tests__/vertraulich-db.test.ts <- @taxtronik/db',
   'apps/web/src/app/staff/(protected)/mailbox/__tests__/import-db.test.ts <- @taxtronik/db',
   'apps/web/src/app/staff/(protected)/mailbox/__tests__/page-db.test.tsx <- @taxtronik/db',
   'apps/web/src/server/documents/__tests__/version-mime-db.test.ts <- @taxtronik/db',
@@ -635,6 +640,9 @@ const ALLOWED_PRISMA_OWNER_IMPORTS = new Set<string>([
   // Prüfungen her; die App-Rolle beginnt unter RLS und Triggern eine neue.
   'apps/web/src/server/gwg/__tests__/vernichtete-pruefung-db.test.ts <- @taxtronik/db',
   'apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/erfolgsmeldung-db.test.tsx <- @taxtronik/db',
+  // WORKFLOW-DEPENDENCY-001: Owner legt Mandanten, Schritte und Verbindungen an; Seite und
+  // Action laufen als App-Rolle.
+  'apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/abhaengigkeit-gesperrt-db.test.tsx <- @taxtronik/db',
   // Installationsbindung der Lizenz: Slug des aeltesten Tenants, sonst nichts.
   'apps/web/src/server/license/state.ts <- @/server/db/prisma-owner',
   // Externe n8n-Callbacks haben vor der Credential-Pruefung noch keinen
@@ -656,6 +664,16 @@ const ALLOWED_PRISMA_OWNER_IMPORTS = new Set<string>([
   // Anzeige-Name/Akzentfarbe/Logo-Data-URLs des per Slug adressierten Tenants
   // (Muster: readLegalForSlug in legal.ts).
   'apps/web/src/server/settings/branding.ts <- @/server/db/prisma-owner',
+  // Zugriffsfälle (Testcode): legen Kanzlei und Mandanten an, lesen das
+  // Schreibprotokoll aller Tabellen und schließen beide Clients am Ende.
+  ...[
+    'kanzlei.ts',
+    'pruefe.ts',
+    'gwg-export-db.test.ts',
+    'subsumtion-dashboard-db.test.ts',
+    'uebergreifend-mandantenexport-db.test.ts',
+    'workflows-exporte-db.test.ts',
+  ].map((name) => `apps/web/src/__tests__/zugriffsfaelle/${name} <- @taxtronik/db`),
 ]);
 
 describe('prismaOwner-Guard - BYPASSRLS-Importe bleiben explizit', () => {

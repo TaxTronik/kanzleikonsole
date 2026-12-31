@@ -12,6 +12,7 @@ DECLARE
   v_limit INTEGER := LEAST(GREATEST(COALESCE(p_limit, 1), 1), 1000);
   v_pattern TEXT;
   v_payroll BOOLEAN;
+  v_confidential BOOLEAN;
   v_treffer UUID[];
 BEGIN
   -- Nur aktive Kanzleipersonen des Tenants aus dem Kontext; Tenant und Akteur
@@ -38,6 +39,8 @@ BEGIN
   -- RESTRICTIVE-Policy document_payroll_restriction für Kanzleipersonen: einmal
   -- je Aufruf statt je Zeile.
   v_payroll := app.expansion_staff_permission(v_tenant_id, v_actor_id, 'PAYROLL_MANAGE');
+  -- Ebenso document_internal_confidential_scope.
+  v_confidential := app.confidential_document_access(v_tenant_id);
   -- Teilstringsuche wie die Listenabfrage (containsIgnoringCase): LIKE-Metazeichen
   -- gelten wörtlich.
   v_pattern := '%' || replace(replace(replace(p_query, '\', '\\'), '%', '\%'), '_', '\_') || '%';
@@ -53,8 +56,10 @@ BEGIN
          AND ((p_deleted AND doc.deleted_at IS NOT NULL) OR (NOT p_deleted AND doc.deleted_at IS NULL))
          AND doc.title ILIKE v_pattern
          -- Teilbedingungen der RESTRICTIVE-Policies document_payroll_restriction,
-         -- document_confidential_analysis_scope und document_mandate_artifact_scope.
+         -- document_internal_confidential_scope, document_confidential_analysis_scope
+         -- und document_mandate_artifact_scope.
          AND (NOT doc.requires_payroll_access OR v_payroll)
+         AND (NOT doc.vertraulich OR v_confidential)
          AND (doc.analysis_id IS NULL
            OR app.risk_analysis_documents_visible(doc.tenant_id, doc.analysis_id))
          AND (NOT doc.has_mandate_artifact

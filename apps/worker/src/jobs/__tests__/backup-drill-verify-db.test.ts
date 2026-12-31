@@ -8,22 +8,9 @@
 // Die Prüfung öffnet eigene Transaktionen, die Fixtures müssen deshalb
 // committen. Die Suite entfernt sie am Ende (auditFixturesEntfernen).
 import { createHash } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import {
-  assertLoopbackDatabases,
-  createTenantFixture,
-  type Owner,
-} from '../../__tests__/app-role-db';
-
-// Lokal per WORKER_DB_TEST=1, im db-CI-Job per DB_TESTS=1. In CI scheitert die
-// Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { createTenantFixture, type Owner } from '../../__tests__/app-role-db';
 
 vi.mock('bullmq', () => import('./mocks/bullmq'));
 vi.mock('../../queues', () => ({ connection: {} }));
@@ -62,7 +49,7 @@ class CountingTsa implements TimestampPort {
   }
 }
 
-(enabled ? describe : describe.skip)('Restore-Drill prüft eine Kette mit vielen Ankern', () => {
+dbSuite('Restore-Drill prüft eine Kette mit vielen Ankern', () => {
   const tsa = new CountingTsa();
   const service = new EvidenceService(tsa);
   let tenantId: string;

@@ -5,12 +5,8 @@ import type { StaffSession } from '@/server/auth/staff';
 import { ActionError, assertClientAccessTx } from '@/server/auth/rbac';
 import { clientPickerWhereTx, loadClientPickerOptionTx } from '@/server/clients/picker';
 import { evidenceService } from '@/server/container';
-import {
-  StructureSchema,
-  structureHash,
-  type StructureInput,
-  wouldCreateDependencyCycle,
-} from './model';
+import { StructureSchema, structureHash, type StructureInput, dependencyCyclePath } from './model';
+import { describeDependencyCycleTx, describeWorkflowStepsTx } from './dependencies';
 
 /** So viele Schritte bietet die Abhängigkeitsübersicht je Auswahlfeld an. */
 export const DEPENDENCY_ITEM_LIMIT = 1000;
@@ -268,14 +264,12 @@ export async function changeDependencyTx(
       where: { tenantId: session.user.tenantId },
       select: { predecessorItemId: true, successorItemId: true },
     });
-    if (
-      wouldCreateDependencyCycle(
-        existing.map((e) => ({ from: e.predecessorItemId, to: e.successorItemId })),
-        from,
-        to,
-      )
-    )
-      throw new ActionError('Die Abhängigkeit würde einen Zyklus erzeugen.');
+    const between = dependencyCyclePath(
+      existing.map((e) => ({ from: e.predecessorItemId, to: e.successorItemId })),
+      from,
+      to,
+    );
+    if (between) throw new ActionError(await describeDependencyCycleTx(tx, between));
     await tx.workflowDependency.createMany({
       data: {
         tenantId: session.user.tenantId,
@@ -335,6 +329,7 @@ function dependencyStepSearch(search: string): Prisma.WorkflowItemWhereInput[] {
 /**
  * WORKFLOW-DEPENDENCY-001: alle Verbindungen, deren abhängigen Schritt die Person
  * sieht, dazu je Auswahlfeld die neuesten Schritte, die zu seiner Suche passen.
+ * Nicht zugängliche Vorleistungen kommen nur mit ihrer Bezeichnung.
  */
 export async function loadDependenciesTx(
   tx: TxClient,
@@ -379,6 +374,14 @@ export async function loadDependenciesTx(
     select: DEPENDENCY_STEP_SELECT,
   });
   const visiblePredecessors = new Map(predecessors.map((step) => [step.id, step]));
+  const hidden = connections.filter((c) => !visiblePredecessors.has(c.predecessorItemId));
+  // Ist der abhängige Vorgang abgebrochen, wartet niemand mehr: Vorleistung ohne Namen.
+  const waiting = hidden.filter((c) => c.successor.instance.status !== 'CANCELLED');
+  const labels = await describeWorkflowStepsTx(
+    tx,
+    waiting.map((c) => c.predecessorItemId),
+  );
+  const hiddenLabels = new Map(waiting.map((c) => [c.id, labels.get(c.predecessorItemId)]));
 
   const steps = new Map(
     [...from.rows, ...to.rows, ...connections.map((c) => c.successor), ...predecessors].map(
@@ -404,10 +407,10 @@ export async function loadDependenciesTx(
       return predecessor ? [{ id, predecessorItemId, successorItemId, predecessor }] : [];
     }),
     // Never infer readiness by silently dropping a hidden prerequisite.
-    blockedTargets: new Set(
-      connections
-        .filter((c) => !visiblePredecessors.has(c.predecessorItemId))
-        .map((c) => c.successorItemId),
-    ),
+    hiddenDependencies: hidden.map(({ id, successorItemId }) => ({
+      id,
+      successorItemId,
+      label: hiddenLabels.get(id) ?? 'Vorleistung',
+    })),
   };
 }

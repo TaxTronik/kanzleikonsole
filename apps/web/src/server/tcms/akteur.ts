@@ -165,17 +165,19 @@ function kanzleiAngaben(person: Person): TcmsAkteurAngaben {
 /**
  * Akteur einer Kanzleiperson, mit `cli` genau dann, wenn `mandantId` angegeben
  * ist und die Person nach den Regeln der kanzleikonsole auf diesen Mandanten
- * zugreifen darf; sonst `TcmsAkteurVerweigert` (kein Aufruf). Ohne `mandantId`
- * entsteht ein Akteur ohne Mandantenbezug (z. B. Audit des Tenants).
+ * zugreifen darf; sonst `TcmsAkteurVerweigert` (kein Aufruf). Nur mit
+ * `mandantId: null` entsteht ein Akteur ohne Mandantenbezug (z. B. Audit des
+ * Tenants). Jeder andere Wert, auch `undefined` aus einer Server-Action, wird
+ * geprüft und abgewiesen.
  */
 export async function kanzleiAkteurTx(
   tx: TxClient,
   session: StaffSession,
-  opts: AbbildungsOptionen & { mandantId?: string } = {},
+  opts: AbbildungsOptionen & { mandantId: string | null },
 ): Promise<TcmsAkteurAngaben> {
   const person = await ladePerson(tx, session, opts.jetzt ?? new Date());
   const angaben = kanzleiAngaben(person);
-  if (opts.mandantId === undefined) return angaben;
+  if (opts.mandantId === null) return angaben;
 
   const mandantId = opts.mandantId;
   if (

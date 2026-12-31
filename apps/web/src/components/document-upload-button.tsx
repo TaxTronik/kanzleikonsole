@@ -18,6 +18,8 @@ interface Props {
   analysisId?: string;
   /** Optionaler Wiedervorlage-Bezug — der Upload setzt reminder_id (Anhang). */
   reminderId?: string;
+  /** Kanzlei-intern für Admin und Partner: Wahl „Vertraulich“ anbieten. */
+  canMarkConfidential?: boolean;
   defaultClassification?: string;
   buttonLabel?: string;
   buttonClassName?: string;
@@ -53,11 +55,35 @@ function defaultDocumentType(types: DocType[], classification: string): string {
   );
 }
 
+function ConfidentialChoice({
+  offered,
+  checked,
+  onChange,
+}: {
+  offered: boolean | undefined;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  if (!offered) return null;
+  return (
+    <label className="flex items-start gap-2 text-sm text-secondary">
+      <input
+        type="checkbox"
+        className="mt-0.5"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      Vertraulich: nur Admin und Partner sehen das Dokument
+    </label>
+  );
+}
+
 export function DocumentUploadButton({
   clientId,
   folderId,
   analysisId,
   reminderId,
+  canMarkConfidential,
   defaultClassification = 'GENERAL',
   buttonLabel = 'Hochladen',
   buttonClassName = 'btn-primary text-xs py-1.5',
@@ -72,6 +98,7 @@ export function DocumentUploadButton({
   const [types, setTypes] = useState<DocType[]>([]);
   const [selectedTypeId, setTypeId] = useState<string>('');
   const typeId = selectedTypeId || defaultDocumentType(types, defaultClassification);
+  const [vertraulich, setVertraulich] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<'idle' | 'presign' | 'upload' | 'commit'>('idle');
   const [isPending, startTransition] = useTransition();
@@ -106,6 +133,7 @@ export function DocumentUploadButton({
     setFile(null);
     setTitle('');
     setTypeId('');
+    setVertraulich(false);
     setError(null);
     setProgress('idle');
     uploaded.current = null;
@@ -132,6 +160,7 @@ export function DocumentUploadButton({
     if (folderId) fd.set('folderId', folderId);
     if (analysisId) fd.set('analysisId', analysisId);
     if (reminderId) fd.set('reminderId', reminderId);
+    if (canMarkConfidential && vertraulich) fd.set('vertraulich', '1');
 
     setProgress('commit');
     const { documentId } = await commitDocument(fd);
@@ -260,6 +289,12 @@ export function DocumentUploadButton({
             ) : null;
           })()}
         </div>
+
+        <ConfidentialChoice
+          offered={canMarkConfidential}
+          checked={vertraulich}
+          onChange={setVertraulich}
+        />
 
         {error && <div className="alert-error-sm">{error}</div>}
 

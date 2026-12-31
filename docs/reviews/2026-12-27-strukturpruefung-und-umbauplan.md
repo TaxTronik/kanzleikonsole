@@ -62,7 +62,11 @@ Diese Punkte wurden zusätzlich direkt am Code nachgelesen.
       Der Dateikopf sagt „alphabetisch sortiert“. Tatsächlich stehen ganzzahlige Schlüssel zuerst und numerisch: `9` kommt vor `10`. Die Hashes sind in sich stimmig, ein Nachbau nach dieser Beschreibung wäre es nicht. Behebung: 1.6, umgesetzt am 28. Dezember ([Nachweis](2026-12-28-umbau-etappe-1.md#16-format-der-prüfkette-sp-03)).
 - [ ] **SP-04: fibu prüft Zeitstempel ohne die Korrektur N95** (vorläufig). 7 von 33 Prüfertests der Konsole scheitern mit der fibu-Fassung. Behebung: 6.1.
 - [ ] **SP-05: Vertragskopie von tcms veraltet.** tcms ist 141 Commits weiter, 24 davon ändern den Vertrag. Sechs Antworten passen nicht mehr zum strikten Lesen. Behebung: 1.9, umgesetzt am 28. Dezember ([Nachweis](2026-12-28-umbau-etappe-1.md#19-vertrag-und-domain-von-tcms-sp-05)); offen sind der CI-Job mit Docker und das gemeinsame Ausrollen.
-- [ ] **SP-06: Webprozess hat Admin-Rechte am Objektspeicher und Schreibzugriff auf das Sicherungsverzeichnis** (`infra/scripts/seaweedfs-s3.template.json`, `infra/compose/docker-compose.app.yml:199`). Im Anfragepfad braucht er beides nicht. Behebung: 1.2 und 2.4. Der Schreibzugriff entfällt mit 1.2 ([Nachweis](2026-12-28-umbau-etappe-1.md#12-sicherungsverzeichnis-s1-sp-06)), die Admin-Rechte bleiben bis 2.4.
+- [x] **SP-06: Webprozess hat Admin-Rechte am Objektspeicher und Schreibzugriff auf das Sicherungsverzeichnis** (`infra/scripts/seaweedfs-s3.template.json`, `infra/compose/docker-compose.app.yml:199`). Im Anfragepfad braucht er beides nicht. Behebung: 1.2 und 2.4. Der Schreibzugriff entfiel mit 1.2 ([Nachweis](2026-12-28-umbau-etappe-1.md#12-sicherungsverzeichnis-s1-sp-06)), die Admin-Rechte mit 2.4 ([Nachweis](2026-12-28-umbau-etappe-2.md#24-zugänge-zum-objektspeicher-s1-sp-06)).
+- [x] **SP-07: Die App-Rolle hat alle Rechte am Migrationsprotokoll** (`_prisma_migrations`). Ergänzt am 28. Dezember, behoben mit 2.3 ([Nachweis](2026-12-28-umbau-etappe-2.md#23-schutzklassen-b8-b6-b4)).
+- [ ] **SP-08: Freigegebene GwG-Prüfung in der Datenbank weitgehend änderbar.** Ergänzt am 28. Dezember ([Befund](2026-12-28-umbau-etappe-2.md#23-schutzklassen-b8-b6-b4)). Behebung: 3.6.
+- [ ] **SP-09: Angaben der beschäftigten Person nach der Kanzleiprüfung in der Datenbank änderbar.** Ergänzt am 28. Dezember ([Befund](2026-12-28-umbau-etappe-2.md#23-schutzklassen-b8-b6-b4)). Behebung: 3.6.
+- [x] **SP-10: Drei fibu-Aktionen schrieben ohne Mandantenprüfung, wenn die Mandanten-ID fehlte.** Ergänzt am 28. Dezember, behoben mit 2.2 ([Nachweis](2026-12-28-umbau-etappe-2.md#22-zugriffstest-je-action-t1)).
 
 ## Umbauplan
 
@@ -75,24 +79,26 @@ Für jeden Schritt gilt:
 
 ### Etappe 1: Sofort, ohne Migration
 
-Nachtrag vom 28. Dezember 2026: Die Schritte 1.1 bis 1.7 und 1.9 sind umgesetzt und lokal geprüft. Sie bleiben hier offen, bis die Läufe mit Docker, PostgreSQL 18 und Browser vorliegen. Nachweise, Abweichungen vom Plan und offene Punkte stehen in der [Checkliste](2026-12-28-umbau-etappe-1.md#checkliste). Abweichungen: Der `.tsbuildinfo`-Stand wird in der CI nicht gesichert (1.1), und der Guard ist eine Bestandsprüfung statt einer Datenfluss-Auswertung (1.3).
+Nachtrag vom 28. Dezember 2026: Die Schritte 1.1 bis 1.7 und 1.9 sind umgesetzt und lokal geprüft. Die Läufe mit Docker, PostgreSQL 18 und Browser sind am selben Tag [nachgeholt](2026-12-28-umbau-etappe-1.md#nachtrag-vom-28-dezember-2026-läufe-mit-docker). Das Update einer bestehenden Installation ist mit Etappe 2 geprobt. 1.9 bleibt offen, bis die neuen Anzeigen bedient sind. Nachweise, Abweichungen vom Plan und offene Punkte stehen in der [Checkliste](2026-12-28-umbau-etappe-1.md#checkliste). Abweichungen: Der `.tsbuildinfo`-Stand wird in der CI nicht gesichert (1.1), und der Guard ist eine Bestandsprüfung statt einer Datenfluss-Auswertung (1.3).
 
-- [ ] **1.1 Typlast von Prisma senken (L1).** Patch [prisma-client-typ.patch](2026-12-27-strukturpruefung-nachweise/prisma-client-typ.patch), Nachweis unten. Dazu im CI-Job `typecheck` die `.tsbuildinfo`-Dateien sichern; eine Änderung an `turbo.json` allein genügt nicht.
-- [ ] **1.2 Sicherungsverzeichnis aus dem Webdienst nehmen (S1).** Mount, `BACKUP_LOCAL_DIR` und PostgreSQL-Client entfallen. Der Worker bekommt nur `restore-drill`. Regel: BACKUP-DRILL-INTEGRITY-001.
-- [ ] **1.3 Guard für Actions um den Mandantenbezug erweitern (T1, W3, S5).** Heute bemerken die Tests 15 von 95 entfernten Zugriffsprüfungen, danach rund 86 % der direkten Aufrufe. Regel: ACCESS-CLIENT-MODE-001.
-- [ ] **1.4 BWA-Import aus dem Hauptthread nehmen (S4).** Eine zulässige Mappe mit 4,5 MiB hält den Webprozess 3 bis 4 s an. `parseDatevBwaXlsx` läuft ganz im Thread und gibt nur das Ergebnis zurück, denn schon die Übergabe aller Zellen kostet rund 0,2 s. Regel: BWA-IMPORT-MAPPING-001.
-- [ ] **1.5 Kleine Punkte (L4, L5, S6).** Setup-Status am Dashboard früher abbrechen, Wortbreiten in ZUGFeRD zwischenspeichern (200 Positionen: 1.217 auf 441 ms), `images.unoptimized` setzen. Regel: INV-ARCHIVE-EINVOICE-001.
-- [ ] **1.6 Format der Prüfkette festschreiben (SP-03).** Testvektoren und ein kleines Python-Skript in der CI. Code und bestehende Hashes bleiben unverändert. Regeln: AUDIT-HASH-CHAIN-001, AUDIT-ARCHIVE-001.
-- [ ] **1.7 eric-bridge und tcms (D8, D6).** Layout-Test, `npm ci` und Basisimage mit Digest in der eric-bridge; Renovate für tcms.
+- [x] **1.1 Typlast von Prisma senken (L1).** Patch [prisma-client-typ.patch](2026-12-27-strukturpruefung-nachweise/prisma-client-typ.patch), Nachweis unten. Dazu im CI-Job `typecheck` die `.tsbuildinfo`-Dateien sichern; eine Änderung an `turbo.json` allein genügt nicht.
+- [x] **1.2 Sicherungsverzeichnis aus dem Webdienst nehmen (S1).** Mount, `BACKUP_LOCAL_DIR` und PostgreSQL-Client entfallen. Der Worker bekommt nur `restore-drill`. Regel: BACKUP-DRILL-INTEGRITY-001.
+- [x] **1.3 Guard für Actions um den Mandantenbezug erweitern (T1, W3, S5).** Heute bemerken die Tests 15 von 95 entfernten Zugriffsprüfungen, danach rund 86 % der direkten Aufrufe. Regel: ACCESS-CLIENT-MODE-001.
+- [x] **1.4 BWA-Import aus dem Hauptthread nehmen (S4).** Eine zulässige Mappe mit 4,5 MiB hält den Webprozess 3 bis 4 s an. `parseDatevBwaXlsx` läuft ganz im Thread und gibt nur das Ergebnis zurück, denn schon die Übergabe aller Zellen kostet rund 0,2 s. Regel: BWA-IMPORT-MAPPING-001.
+- [x] **1.5 Kleine Punkte (L4, L5, S6).** Setup-Status am Dashboard früher abbrechen, Wortbreiten in ZUGFeRD zwischenspeichern (200 Positionen: 1.217 auf 441 ms), `images.unoptimized` setzen. Regel: INV-ARCHIVE-EINVOICE-001.
+- [x] **1.6 Format der Prüfkette festschreiben (SP-03).** Testvektoren und ein kleines Python-Skript in der CI. Code und bestehende Hashes bleiben unverändert. Regeln: AUDIT-HASH-CHAIN-001, AUDIT-ARCHIVE-001.
+- [x] **1.7 eric-bridge und tcms (D8, D6).** Layout-Test, `npm ci` und Basisimage mit Digest in der eric-bridge; Renovate für tcms.
 - [x] **1.8 taxone-Kopien auf den Stand von fibu heben.** Auf `main` mit `80f09fed` erledigt, siehe oben.
 - [ ] **1.9 Vertrag und Domain von tcms neu übernehmen (SP-05)**, mit Vertragstest gegen den echten Dienst.
 
 ### Etappe 2: Fundament
 
-- [ ] **2.1 Gemeinsamer Aufbau für DB-Tests (T2).** Je Vitest-Worker eine Datenbank aus einer migrierten Vorlage auf PostgreSQL 18. Rolleneinstellungen je Kopie neu setzen; Suiten, die Rollen ändern, bleiben seriell. PGlite wird kein weiterer Testweg.
-- [ ] **2.2 Zugriffstest je mandantenbezogener Action (T1).** Vertraulicher Mandant, nicht zuständige Person, App-Rolle; erwartet werden Ablehnung, kein Schreibzugriff und kein Audit-Eintrag. 193 von 411 lokalen Actions haben heute keinen DB-Test. Zuerst screening, workflows, requests, handovers, binders und poa.
-- [ ] **2.3 Schutzklasse je Tabelle (B8), Einordnung der Spalten (B6), gemeinsame Fälle für Regeln in TypeScript und SQL (B4).** Je Tabelle Ist und Ziel führen; die Liste der Abweichungen darf nur kürzer werden.
-- [ ] **2.4 Vier S3-Zugänge (S1):** `web`, `worker`, `init` und `betrieb` für die CLI auf dem Host. Vorher prüfen, ob SeaweedFS Rechte je Bucket und den GOVERNANCE-Bypass durchsetzt. Dumps im Bucket bleiben unverschlüsselt, weil der Restore-Drill im Worker sie liest. Verschlüsselt wird die Kopie, die der Host oder ein externer Speicher abholt. Regeln: BACKUP-DRILL-INTEGRITY-001, DOC-OBJECT-LOCK-001.
+Umgesetzt am 28. Dezember 2026, Nachweise und offene Punkte in der [Checkliste](2026-12-28-umbau-etappe-2.md). Ein Lauf in Forgejo steht aus.
+
+- [x] **2.1 Gemeinsamer Aufbau für DB-Tests (T2).** Je Vitest-Worker eine Datenbank aus einer migrierten Vorlage auf PostgreSQL 18. Rolleneinstellungen je Kopie neu setzen; Suiten, die Rollen ändern, bleiben seriell (umgesetzt über eine gemeinsame Sperre). PGlite wird kein weiterer Testweg.
+- [x] **2.2 Zugriffstest je mandantenbezogener Action (T1).** Vertraulicher Mandant, nicht zuständige Person, App-Rolle; erwartet werden Ablehnung, kein Schreibzugriff und kein Audit-Eintrag. 193 von 411 lokalen Actions haben heute keinen DB-Test. Zuerst screening, workflows, requests, handovers, binders und poa.
+- [x] **2.3 Schutzklasse je Tabelle (B8), Einordnung der Spalten (B6), gemeinsame Fälle für Regeln in TypeScript und SQL (B4).** Je Tabelle Ist und Ziel führen; die Liste der Abweichungen darf nur kürzer werden.
+- [x] **2.4 Vier S3-Zugänge (S1):** `web`, `worker`, `init` und `betrieb` für die CLI auf dem Host. Vorher prüfen, ob SeaweedFS Rechte je Bucket und den GOVERNANCE-Bypass durchsetzt. Dumps im Bucket bleiben unverschlüsselt, weil der Restore-Drill im Worker sie liest. Verschlüsselt wird die Kopie, die der Host oder ein externer Speicher abholt. Regeln: BACKUP-DRILL-INTEGRITY-001, DOC-OBJECT-LOCK-001.
 
 ### Etappe 3: Mandantengrenze in PostgreSQL
 
@@ -101,10 +107,10 @@ Beim Update laufen die Migrationen vor dem Start der neuen App (`_deploy_core`).
 - [ ] **3.0 Release vom heutigen Stand.** Das letzte Tag ist `v0.2.1` mit 159 Migrationen, heute sind es 353.
 - [ ] **3.1 Schnelle Policies (B2) und SP-01.** Zuerst `portal_inbox_thread` und `client_interaction`, danach die übrigen. Ein Gate meldet Zugriffsfunktionen, die je Zeile laufen. Braucht nur 3.0. Regeln: ACCESS-CLIENT-MODE-001, ACCESS-NOTIFICATION-RECIPIENT-001. Dieselbe Ursache wie M104 der Vollprüfung; deren Regressionstest erneut ausführen.
 - [ ] **3.2 Paar-Trigger durch zusammengesetzte Fremdschlüssel ersetzen (B5).** `time_entry.client_id` hat noch keinen Fremdschlüssel: verwaiste Zeilen zählen und die Löschregel entscheiden. Regel: ACCESS-TENANT-RLS-001.
-- [ ] **3.3 Portalseite sperren (S3, B1), in zwei Releases.** 34 von 56 Tabellen zeigen einem Kontakt in der Datenbank heute auch fremde Mandanten. Der Anwendungscode filtert sie.
+- [ ] **3.3 Portalseite sperren (S3, B1), in zwei Releases.** 34 von 56 Tabellen zeigen einem Kontakt in der Datenbank heute auch fremde Mandanten. Der Anwendungscode filtert sie. Nach der Messung aus 2.3 sind es 100 von 162 Tabellen; je geschlossener Tabelle den Eintrag in `schutzklassen.ts` streichen.
 - [ ] **3.4 Kanzleiseite vorbereiten.** Ausnahmen als benannte Funktionen; der geprüfte Mandant steht in der Transaktion. Alte und neue Sicht je Person in der Installation selbst vergleichen, Ausgabe nur in Zahlen und Kennungen.
 - [ ] **3.5 Kanzleiseite sperren**, ein Release später, je Tabelle eine Migration. Risiko hoch: Fristen könnten still fehlen. In der Probe wurden 37 von 1.209 Tests rot; sie sind nicht alle einzeln bewertet.
-- [ ] **3.6 Festschreibung schließen (SP-02)** und die anderen Funktionen aus B6 gleich behandeln.
+- [ ] **3.6 Festschreibung schließen (SP-02, SP-08, SP-09)** und die anderen Funktionen aus B6 gleich behandeln. Je geschlossene Lücke den Eintrag in `festschreibungsfaelle.ts` streichen.
 
 **Abbruch:** PostgreSQL 18 zeigt keinen klaren Gewinn, im Vergleich fehlt eine Frist, oder die Datenbankzeit der Mandantenakte steigt um mehr als 20 % (gesetzte Schwelle).
 

@@ -25,6 +25,7 @@
 // Host-Werkzeuge der Operator-CLI verbinden über diese Variable als Superuser.
 // =============================================================================
 
+import { mitBedingungspruefung } from './bedingungen';
 import { PrismaClient as PrismaClientCtor, type PrismaClientInstance } from './prisma-client';
 import { createPostgresAdapter, requireDatabaseUrl } from './prisma-adapter';
 
@@ -37,14 +38,16 @@ declare global {
 }
 
 function buildOwnerClient(): PrismaClient {
-  return new PrismaClientCtor({
-    adapter: createPostgresAdapter(
-      requireDatabaseUrl(process.env['DATABASE_URL'], 'DATABASE_URL'),
-      {},
-      'owner',
-    ),
-    log: ['warn', 'error'],
-  });
+  return mitBedingungspruefung(
+    new PrismaClientCtor({
+      adapter: createPostgresAdapter(
+        requireDatabaseUrl(process.env['DATABASE_URL'], 'DATABASE_URL'),
+        {},
+        'owner',
+      ),
+      log: ['warn', 'error'],
+    }),
+  );
 }
 
 export const prismaOwner: PrismaClient = globalThis.__taxtronikPrismaOwner ?? buildOwnerClient();

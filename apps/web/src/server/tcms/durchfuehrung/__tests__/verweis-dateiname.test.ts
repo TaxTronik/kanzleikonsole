@@ -3,9 +3,7 @@
 // Ergebnis besteht immer die Regel des Vertrags, sonst „Nachweis“.
 // Fachkatalog: TCMS-NACHWEIS-001
 import { gueltigerNachweisDateiname } from '@taxtronik/tcms-contract';
-import { describe, expect, it, vi } from 'vitest';
-
-vi.mock('server-only', () => ({}));
+import { describe, expect, it } from 'vitest';
 
 import { nachweisDateiname } from '../verweis';
 

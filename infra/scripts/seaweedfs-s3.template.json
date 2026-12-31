@@ -1,7 +1,75 @@
 {
   "identities": [
     {
-      "name": "taxtronik",
+      "name": "init",
+      "credentials": [
+        {
+          "accessKey": "__S3_ACCESS_KEY__-init",
+          "secretKey": "__S3_SECRET_KEY_INIT__"
+        }
+      ],
+      "actions": ["Admin"]
+    },
+    {
+      "name": "web",
+      "credentials": [
+        {
+          "accessKey": "__S3_ACCESS_KEY__-web",
+          "secretKey": "__S3_SECRET_KEY_WEB__"
+        }
+      ],
+      "actions": [
+        "Read:gobd",
+        "Write:gobd",
+        "List:gobd",
+        "Read:gwg",
+        "Write:gwg",
+        "List:gwg",
+        "Read:general",
+        "Write:general",
+        "List:general",
+        "Read:staff-private",
+        "Write:staff-private",
+        "List:staff-private",
+        "GetObjectRetention:gobd",
+        "PutObjectRetention:gobd",
+        "GetObjectRetention:gwg",
+        "PutObjectRetention:gwg",
+        "BypassGovernanceRetention:gwg"
+      ]
+    },
+    {
+      "name": "worker",
+      "credentials": [
+        {
+          "accessKey": "__S3_ACCESS_KEY__-worker",
+          "secretKey": "__S3_SECRET_KEY_WORKER__"
+        }
+      ],
+      "actions": [
+        "Read:gobd",
+        "Write:gobd",
+        "List:gobd",
+        "Read:gwg",
+        "Write:gwg",
+        "List:gwg",
+        "Read:general",
+        "Write:general",
+        "List:general",
+        "Read:staff-private",
+        "Write:staff-private",
+        "List:staff-private",
+        "Read:backups",
+        "Write:backups",
+        "List:backups",
+        "GetObjectRetention:gobd",
+        "PutObjectRetention:gobd",
+        "GetObjectRetention:gwg",
+        "PutObjectRetention:gwg"
+      ]
+    },
+    {
+      "name": "betrieb",
       "credentials": [
         {
           "accessKey": "__S3_ACCESS_KEY__",
@@ -9,23 +77,28 @@
         }
       ],
       "actions": [
-        "Admin",
-        "Read",
-        "Write",
-        "List",
-        "Tagging",
-        "GetBucketAcl",
-        "PutBucketAcl",
-        "GetObjectAcl",
-        "PutObjectAcl",
-        "GetObjectRetention",
-        "PutObjectRetention",
-        "GetObjectLegalHold",
-        "PutObjectLegalHold",
-        "GetBucketObjectLockConfiguration",
-        "PutBucketObjectLockConfiguration",
-        "GetBucketVersioning",
-        "PutBucketVersioning"
+        "Read:gobd",
+        "Write:gobd",
+        "List:gobd",
+        "Read:gwg",
+        "Write:gwg",
+        "List:gwg",
+        "Read:general",
+        "Write:general",
+        "List:general",
+        "Read:staff-private",
+        "Write:staff-private",
+        "List:staff-private",
+        "Read:backups",
+        "Write:backups",
+        "List:backups",
+        "GetObjectRetention:gobd",
+        "PutObjectRetention:gobd",
+        "GetObjectRetention:gwg",
+        "PutObjectRetention:gwg",
+        "BypassGovernanceRetention:gwg",
+        "GetBucketObjectLockConfiguration:gobd",
+        "GetBucketObjectLockConfiguration:gwg"
       ]
     }
   ]

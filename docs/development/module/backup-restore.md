@@ -132,8 +132,9 @@ Full-Backups. Vollen Zugriff hat nur die Operator-CLI auf dem Host.
 | `backup-dir-init` | ganzes Verzeichnis, einmalig root | (Worker-Image)    | legt `restore-drill/` an und setzt Eigentümer und Modus |
 
 `scripts/tests/backup-rechte-compose.test.mjs` hält diese Aufteilung über alle
-Compose-Dateien und beide Dockerfiles fest. Den Bucket `backups` trennt sie
-nicht: App und Worker nutzen denselben S3-Zugang.
+Compose-Dateien und beide Dockerfiles fest. Am Bucket `backups` hat der S3-Zugang
+der App kein Recht, nur der des Workers und der des Betriebs; das prüft
+`packages/storage/scripts/s3-zugaenge.ts`.
 
 ## Traceability
 

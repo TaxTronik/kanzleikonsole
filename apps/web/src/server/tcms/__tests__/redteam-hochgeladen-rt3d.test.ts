@@ -10,7 +10,6 @@
 // =============================================================================
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('server-only', () => ({}));
 const emit = vi.hoisted(() =>
   vi.fn<
     (

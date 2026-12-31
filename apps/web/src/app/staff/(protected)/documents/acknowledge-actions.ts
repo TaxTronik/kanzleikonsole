@@ -30,7 +30,7 @@ export async function acknowledgeDocumentAction(input: {
 
   const r = await withStaff(async (tx, { staffId, session, ctx }) => {
     const doc = await tx.document.findUnique({
-      where: { id: parsed.data.documentId },
+      where: { id: parsed.data.documentId, deletedAt: null },
       select: { id: true, title: true, clientId: true },
     });
     if (!doc) throw new ActionError('Dokument nicht gefunden.');

@@ -10,7 +10,8 @@
 import { randomUUID } from 'node:crypto';
 import type { ReactElement } from 'react';
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { WorkflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
 const m = vi.hoisted(() => {
@@ -19,7 +20,6 @@ const m = vi.hoisted(() => {
   return { session: null as unknown, portal: null as unknown };
 });
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -54,11 +54,6 @@ import ContextPage from '../knowledge/context/page';
 import ReminderDetailPage from '../reminders/[id]/page';
 import TemplateEditorPage from '../workflows/templates/[id]/page';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 type Ansicht = ReturnType<typeof within>;
 type Transaktion = Parameters<Parameters<WorkflowDbFixture['owner']['$transaction']>[0]>[0];
 
@@ -89,7 +84,7 @@ const zeile = (tabelle: string) => (tx: Transaktion, id: string) =>
   tx.$queryRawUnsafe(`SELECT id FROM ${tabelle} WHERE id = $1::uuid FOR NO KEY UPDATE`, id);
 const params = <T,>(werte: T) => ({ params: Promise.resolve(werte) });
 
-(enabled ? describe : describe.skip)('Veraltete Bearbeitungsformulare (PostgreSQL)', () => {
+dbSuite('Veraltete Bearbeitungsformulare (PostgreSQL)', () => {
   let f!: WorkflowDbFixture;
   /** Rollen und Rechte ändern beide Aktionen unter der Kontosperre des Tenants. */
   const kontosperre = async (tx: Transaktion, id: string) => {

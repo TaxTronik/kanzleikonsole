@@ -4,12 +4,13 @@
   "scope": {
     "manifest_version": 1,
     "definition_path": "docs/fachkatalog/SCOPE.md",
-    "definition_sha256": "sha256:e5e7c4468ee75ff648052957c1c4109542799b45b165d838c95ecbe25a2b22bc",
-    "expected_active_rule_count": 97,
+    "definition_sha256": "sha256:7437422e520c2a0c18e1f808cd481a5929a61b9658d5de4bda847081f23527da",
+    "expected_active_rule_count": 98,
     "expected_reserved_rule_count": 8,
     "active_rule_ids": [
       "ABSENCE-CALENDAR-001",
       "ACCESS-CLIENT-MODE-001",
+      "ACCESS-INTERNAL-DOCUMENT-001",
       "ACCESS-NOTIFICATION-RECIPIENT-001",
       "ACCESS-SEARCH-SCOPE-001",
       "ACCESS-STAFF-PERMISSION-001",
@@ -118,8 +119,8 @@
     ],
     "completeness": "Vollständig nur für die als aktiv bezeichnete Produktlogik; keine Vollständigkeit eines Rechtsgebiets und keine fachliche Freigabe."
   },
-  "rule_count": 97,
-  "active_rule_count": 97,
+  "rule_count": 98,
+  "active_rule_count": 98,
   "historical_rule_count": 0,
   "warning": "Fachliche Freigabe und technischer Umsetzungsstand sind getrennt. approved authentifiziert ohne Repository-Governance oder signierte Attestation keine Person; KI darf keine fachliche Freigabe erteilen.",
   "rules": [
@@ -247,6 +248,8 @@
         "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/[analysisId]/page.tsx",
         "apps/web/src/server/absences/coverage.ts",
         "apps/web/src/app/staff/(protected)/reports/data.ts",
+        "apps/web/src/app/staff/(protected)/forms/page.tsx",
+        "apps/web/src/app/staff/(protected)/workflows/templates/page.tsx",
         "apps/web/src/app/staff/(protected)/workflows/stats/page.tsx",
         "apps/web/src/server/db/assert-tenant.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/_data.ts",
@@ -276,17 +279,25 @@
         "apps/web/src/server/settings/form-lock.ts",
         "apps/web/src/server/audit/client-scope.ts",
         "apps/web/src/server/dashboard/document-count.ts",
-        "apps/web/src/app/staff/(protected)/dashboard/widgets/list-widgets.tsx"
+        "apps/web/src/app/staff/(protected)/dashboard/widgets/list-widgets.tsx",
+        "packages/db/src/bedingungen.ts",
+        "apps/web/src/app/staff/(protected)/documents/acknowledge-actions.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/_guards.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/change-requests/actions.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/actions.ts",
+        "apps/web/src/app/staff/(protected)/documents/folder-actions.ts"
       ],
       "test_refs": [
+        "apps/web/src/__tests__/zugriffsfaelle/dokumente-routen-db.test.ts",
+        "apps/web/src/__tests__/zugriffsfaelle/gwg-akte-db.test.ts",
+        "apps/web/src/__tests__/zugriffsfaelle/workflows-ablauf-db.test.ts",
         "apps/web/src/server/settings/__tests__/settings-atomicity-db.test.ts",
-        "apps/web/src/server/settings/__tests__/settings-atomicity-ci.test.ts",
+        "scripts/tests/db-suites-ci.test.mjs",
         "apps/web/src/server/settings/__tests__/access-policy.test.ts",
         "apps/web/src/server/settings/__tests__/access-policy.property.test.ts",
         "apps/web/src/server/auth/__tests__/rbac.test.ts",
         "apps/web/src/app/staff/(protected)/invoices/new/__tests__/page.test.tsx",
         "apps/web/src/server/auth/__tests__/invoice-selection-db.test.tsx",
-        "apps/web/src/server/auth/__tests__/invoice-selection-ci.test.ts",
         "apps/web/src/app/staff/(protected)/dashboard/__tests__/my-work-basket.test.tsx",
         "apps/web/src/app/staff/(protected)/clients/change-requests/__tests__/page.test.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/change-requests/__tests__/selected-request.test.tsx",
@@ -298,6 +309,7 @@
         "apps/web/src/server/absences/__tests__/coverage.test.ts",
         "apps/web/src/app/staff/(protected)/reports/__tests__/top-clients-access.test.ts",
         "apps/web/src/app/staff/(protected)/reports/__tests__/top-clients-db.test.ts",
+        "apps/web/src/app/staff/(protected)/reports/__tests__/kanzleiweite-zahlen-db.test.tsx",
         "apps/web/src/app/staff/(protected)/workflows/stats/__tests__/page-db.test.tsx",
         "apps/web/src/__tests__/personenlisten-nur-personal.test.ts",
         "apps/web/src/server/db/__tests__/nur-personal-db.test.ts",
@@ -316,7 +328,10 @@
         "apps/web/src/__tests__/audit-client-scope-coverage.test.ts",
         "apps/web/src/server/dashboard/__tests__/document-count.test.ts",
         "apps/web/src/server/db/__tests__/listenzaehler-db.test.tsx",
-        "apps/web/src/__tests__/mandantenzugriff-authz.test.ts"
+        "apps/web/src/__tests__/mandantenzugriff-authz.test.ts",
+        "packages/db/src/__tests__/bedingungen.test.ts",
+        "apps/web/src/__tests__/regelgleichstand-db.test.ts",
+        "packages/db/src/__tests__/schutzklassen.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/development/module/zugriffsschutz.md"],
       "related_rules": [
@@ -328,6 +343,76 @@
       "tags": ["mandantenzugriff", "vertraulichkeit", "zuständigkeit"],
       "path": "docs/fachkatalog/regeln/mandat-und-zugriff/access-client-mode-001-zugriffsmodus.md",
       "summary": "TaxTronik trennt organisatorische Zuständigkeit vom technischen Lesezugriff. Im Modus OPEN dürfen aktive Mitarbeiter an allen nicht vertraulichen Mandanten der Kanzlei mitarbeiten. RESTRICTED und ein gesetztes Vertraulichkeitsflag beschränken Nicht-Admins auf zugeordnete Berufsträger oder Hauptbearbeiter; ADMIN und PARTNER sind immer zugelassen."
+    },
+    {
+      "id": "ACCESS-INTERNAL-DOCUMENT-001",
+      "title": "Kanzleiinterne Dokumente allen Mitarbeitenden zeigen, vertrauliche nur Admin und Partner",
+      "domain": "mandat-und-zugriff",
+      "rule_type": "product_rule",
+      "jurisdiction": "DE",
+      "validity": { "valid_from": null, "valid_until": null },
+      "professional_owner_role": "Berufsträger Datenschutz und Kanzleiorganisation",
+      "professional_review": {
+        "status": "unreviewed",
+        "reviewer": null,
+        "reviewed_at": null,
+        "reviewed_content_hash": null
+      },
+      "implementation": {
+        "status": "implemented",
+        "summary": "Dokumente ohne Mandant lesen und quittieren alle Mitarbeitenden der Kanzlei. Tragen sie das Kennzeichen „vertraulich“, sehen, quittieren und ändern sie nur Admin und Partner. Die Datenbank setzt das durch; kennzeichnen können ebenfalls nur Admin und Partner."
+      },
+      "sources": [
+        {
+          "kind": "product_documentation",
+          "citation": "Anwenderdokumentation Dokumente und Archiv, Vertrauliche Dokumente der Kanzlei",
+          "path": "docs/anwenderdoku/dokumente.md",
+          "checked_at": "2026-12-28",
+          "primary": true
+        },
+        {
+          "kind": "product_documentation",
+          "citation": "Bericht Umbau Etappe 2, Entscheidungen der Kanzlei",
+          "path": "docs/reviews/2026-12-28-umbau-etappe-2.md",
+          "checked_at": "2026-12-28",
+          "primary": false
+        }
+      ],
+      "code_refs": [
+        "packages/db/prisma/migrations/20261228110000_vertrauliche_kanzleidokumente/migration.sql",
+        "packages/db/prisma/schema.prisma",
+        "apps/web/src/app/api/staff/documents/commit/route.ts",
+        "apps/web/src/app/staff/(protected)/documents/actions.ts",
+        "apps/web/src/app/staff/(protected)/documents/acknowledge-actions.ts",
+        "apps/web/src/app/staff/(protected)/documents/page.tsx",
+        "apps/web/src/app/staff/(protected)/documents/[id]/page.tsx",
+        "apps/web/src/server/documents/managed-docs.ts",
+        "apps/web/src/components/document-explorer/browser-entry-list.tsx",
+        "apps/web/src/components/document-upload-button.tsx"
+      ],
+      "test_refs": [
+        "packages/db/src/__tests__/document-internal-confidential.test.ts",
+        "packages/db/src/__tests__/document-title-search-candidates.test.ts",
+        "apps/web/src/app/staff/(protected)/documents/__tests__/vertraulich-db.test.ts",
+        "apps/web/src/components/document-explorer/__tests__/confidential-marking.test.tsx",
+        "apps/web/src/server/documents/__tests__/managed-docs.test.ts",
+        "apps/e2e/tests/31-vertrauliche-dokumente.spec.ts"
+      ],
+      "feature_refs": [
+        "FEATURES.md",
+        "docs/anwenderdoku/dokumente.md",
+        "docs/development/module/zugriffsschutz.md"
+      ],
+      "related_rules": [
+        "ACCESS-CLIENT-MODE-001",
+        "ACCESS-SEARCH-SCOPE-001",
+        "ACCESS-TENANT-RLS-001",
+        "KNOWLEDGE-CONTEXT-001",
+        "RISK-CONFIDENTIAL-ANALYSIS-001"
+      ],
+      "tags": ["vertraulichkeit", "dokumente", "kanzlei-intern", "kenntnisnahme", "zugriffsschutz"],
+      "path": "docs/fachkatalog/regeln/mandat-und-zugriff/access-internal-document-001-vertrauliche-kanzleidokumente.md",
+      "summary": "Unter „Kanzlei-intern“ liegen Dokumente ohne Mandant. Alle Mitarbeitenden dürfen sie lesen und zur Kenntnis nehmen. Ist ein Dokument als vertraulich gekennzeichnet, gilt das nur noch für Admin und Partner; für alle anderen gibt es das Dokument nicht."
     },
     {
       "id": "ACCESS-NOTIFICATION-RECIPIENT-001",
@@ -413,6 +498,7 @@
         "packages/db/prisma/migrations/20261222114001_form_submission_portal_notification/migration.sql",
         "packages/db/prisma/migrations/20261222114003_poa_signed_recipient_fallback/migration.sql",
         "packages/db/prisma/migrations/20261222127000_notification_read_per_person/migration.sql",
+        "packages/db/prisma/migrations/20261228120000_workflow_vorleistung_benennen/migration.sql",
         "apps/web/src/server/inbox/client-notification.ts",
         "packages/mail/src/dispatch.ts",
         "packages/mail/src/markdown.ts",
@@ -437,6 +523,7 @@
         "packages/mail/src/outbox-hint.ts"
       ],
       "test_refs": [
+        "apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/abhaengigkeit-gesperrt-db.test.tsx",
         "apps/web/src/server/n8n/__tests__/research-result-db.test.ts",
         "apps/web/src/server/n8n/__tests__/research-callback-idempotency.test.ts",
         "apps/worker/src/jobs/__tests__/poa-expiry-check.test.ts",
@@ -473,7 +560,8 @@
         "apps/web/src/server/db/__tests__/nur-personal-db.test.ts",
         "apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts",
         "apps/web/src/server/fibu/taxone/__tests__/rueckfragen-db.test.ts",
-        "packages/mail/src/__tests__/outbox-relevance.test.ts"
+        "packages/mail/src/__tests__/outbox-relevance.test.ts",
+        "packages/mail/src/__tests__/outbox-hint-db.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/development/module/zugriffsschutz.md"],
       "related_rules": [
@@ -642,7 +730,10 @@
         "apps/web/src/server/actions/action-runner.ts",
         "packages/db/prisma/migrations/20261218150000_fibu_auditor_manage_permission/migration.sql",
         "apps/web/src/app/staff/(protected)/prueferkonten/actions.ts",
-        "apps/web/src/server/clients/create.ts"
+        "apps/web/src/server/clients/create.ts",
+        "apps/web/src/server/risk/prompt-templates.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-actions.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-composer.tsx"
       ],
       "test_refs": [
         "apps/web/src/server/documents/__tests__/delivery.test.ts",
@@ -657,7 +748,11 @@
         "apps/web/src/server/actions/__tests__/action-runner.test.ts",
         "apps/web/src/app/staff/(protected)/prueferkonten/__tests__/actions.test.ts",
         "apps/web/src/lib/__tests__/staff-permissions.test.ts",
-        "apps/web/src/app/staff/(protected)/clients/__tests__/mandantenanlage-db.test.ts"
+        "apps/web/src/app/staff/(protected)/clients/__tests__/mandantenanlage-db.test.ts",
+        "apps/web/src/server/risk/__tests__/prompt-templates-db.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/prompt-vorlagen-db.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/operator-injection.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/eingabegrenzen.test.tsx"
       ],
       "feature_refs": ["FEATURES.md", "docs/development/module/zugriffsschutz.md"],
       "related_rules": [
@@ -825,7 +920,9 @@
         "apps/web/src/server/auth/lockout.ts",
         "packages/db/prisma/migrations/20261222123000_appointment_request_contact_visibility/migration.sql",
         "apps/web/src/server/clients/contacts.ts",
-        "apps/web/src/lib/login-link-delivery.ts"
+        "apps/web/src/lib/login-link-delivery.ts",
+        "packages/db/src/testing/schutzklassen.ts",
+        "packages/db/prisma/migrations/20261228100000_migrationsprotokoll_ohne_app_rechte/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/server/backup/__tests__/restore-security.test.ts",
@@ -939,7 +1036,8 @@
         "apps/web/src/server/auth/__tests__/magic-link.test.ts",
         "apps/web/src/server/auth/__tests__/lockout.test.ts",
         "packages/db/src/__tests__/appointment-request-contact-rls.test.ts",
-        "apps/web/src/app/staff/(protected)/clients/[id]/contacts/__tests__/einladung-db.test.ts"
+        "apps/web/src/app/staff/(protected)/clients/[id]/contacts/__tests__/einladung-db.test.ts",
+        "packages/db/src/__tests__/schutzklassen.test.ts"
       ],
       "feature_refs": [
         "docs/compliance/cookie-config.md",
@@ -1369,11 +1467,14 @@
         "packages/db/prisma/migrations/20260903010000_staff_security_reset_credential_revocation/migration.sql",
         "apps/web/src/server/actions/audit.ts",
         "packages/db/src/tenant-context.ts",
-        "packages/db/prisma/migrations/20261201120000_audit_chain_linear_unique/migration.sql"
+        "packages/db/prisma/migrations/20261201120000_audit_chain_linear_unique/migration.sql",
+        "packages/db/src/testing/prozess-datenbanken.ts",
+        "apps/web/src/server/risk/prompt-templates.ts",
+        "apps/web/src/server/audit/labels.ts"
       ],
       "test_refs": [
         "apps/web/src/server/settings/__tests__/settings-atomicity-db.test.ts",
-        "apps/web/src/server/settings/__tests__/settings-atomicity-ci.test.ts",
+        "scripts/tests/db-suites-ci.test.mjs",
         "apps/web/src/app/staff/(protected)/admin/settings/__tests__/smtp-passwort-db.test.ts",
         "apps/web/src/app/staff/(protected)/admin/settings/__tests__/n8n-unlesbar-db.test.ts",
         "apps/web/src/server/backup/__tests__/restore-security.test.ts",
@@ -1401,7 +1502,8 @@
         "apps/web/src/app/staff/(protected)/admin/users/__tests__/account-actions.test.ts",
         "apps/web/src/server/auth/__tests__/webauthn.test.ts",
         "apps/web/src/server/auth/__tests__/admin-break-glass.test.ts",
-        "apps/web/src/server/actions/__tests__/audit.test.ts"
+        "apps/web/src/server/actions/__tests__/audit.test.ts",
+        "apps/web/src/server/risk/__tests__/prompt-templates-db.test.ts"
       ],
       "feature_refs": [
         "docs/development/module/audit-protokollierung.md",
@@ -1494,7 +1596,7 @@
         "packages/evidence/src/__tests__/service-seal-trust.test.ts",
         "packages/evidence/src/__tests__/service-anchor.test.ts",
         "packages/evidence/src/__tests__/anchor-schedule-db.test.ts",
-        "packages/evidence/src/__tests__/evidence-db-ci.test.ts",
+        "scripts/tests/db-suites-ci.test.mjs",
         "packages/evidence/src/__tests__/verify-checkpoint-db.test.ts",
         "apps/worker/src/jobs/__tests__/evidence-seal.test.ts",
         "apps/worker/src/jobs/__tests__/evidence-seal-db.test.ts",
@@ -1572,7 +1674,7 @@
         "apps/web/src/server/audit/__tests__/status.test.ts",
         "packages/evidence/src/__tests__/verify-checkpoint.test.ts",
         "packages/evidence/src/__tests__/verify-checkpoint-db.test.ts",
-        "packages/evidence/src/__tests__/evidence-db-ci.test.ts",
+        "scripts/tests/db-suites-ci.test.mjs",
         "packages/evidence/src/__tests__/chain-tampering-db.test.ts",
         "packages/evidence/src/__tests__/cli-verify-db.test.ts",
         "packages/evidence/src/__tests__/chain-walk.test.ts",
@@ -1637,7 +1739,8 @@
         "apps/worker/src/jobs/__tests__/backup-drill-file.test.ts",
         "apps/worker/src/jobs/__tests__/backup-drill-integrity.test.ts",
         "apps/worker/src/jobs/__tests__/backup-drill-verify-db.test.ts",
-        "scripts/tests/backup-rechte-compose.test.mjs"
+        "scripts/tests/backup-rechte-compose.test.mjs",
+        "scripts/tests/s3-zugaenge-compose.test.mjs"
       ],
       "feature_refs": ["docs/development/module/backup-restore.md"],
       "related_rules": ["AUDIT-HASH-CHAIN-001", "ACCESS-TENANT-RLS-001"],
@@ -2305,16 +2408,20 @@
       "code_refs": [
         "scripts/release/smoke-release-images.sh",
         "scripts/release/check-release-gates.mjs",
+        "packages/storage/scripts/s3-zugaenge.ts",
         "packages/config/src/retention-calendar.ts",
         "packages/storage/src/service.ts",
         "packages/storage/src/object-lock-policy.ts",
         "apps/web/src/server/documents/upload-helpers.ts",
         "packages/db/src/journaled-upload.ts",
         "packages/storage/src/object-lock-extension.ts",
-        "apps/web/src/server/documents/retag.ts"
+        "apps/web/src/server/documents/retag.ts",
+        "packages/storage/src/client.ts",
+        "packages/storage/src/deploy-readiness.ts"
       ],
       "test_refs": [
         "scripts/release/tests/check-release-gates.test.mjs",
+        "scripts/tests/s3-zugaenge-compose.test.mjs",
         "apps/worker/src/jobs/__tests__/storage-orphan-cleanup-db.test.ts",
         "packages/storage/src/__tests__/retention.test.ts",
         "packages/storage/src/__tests__/object-lock-policy.test.ts",
@@ -2322,7 +2429,8 @@
         "packages/storage/src/__tests__/s3-xml-compat.test.ts",
         "apps/web/src/server/documents/__tests__/upload-helpers.test.ts",
         "packages/db/src/__tests__/journaled-upload-core.test.ts",
-        "apps/web/src/server/documents/__tests__/retag-db.test.ts"
+        "apps/web/src/server/documents/__tests__/retag-db.test.ts",
+        "packages/storage/src/__tests__/deploy-readiness.test.ts"
       ],
       "feature_refs": ["docs/development/module/dokumentenarchiv.md", "docs/compliance/gobd.md"],
       "related_rules": [
@@ -2733,7 +2841,8 @@
         "apps/worker/src/jobs/__tests__/document-version-mime-backfill-db.test.ts",
         "apps/web/src/lib/__tests__/document-file-name.test.ts",
         "packages/db/src/__tests__/journaled-upload-core.test.ts",
-        "apps/web/src/server/workflows/__tests__/year-end-db.test.ts"
+        "apps/web/src/server/workflows/__tests__/year-end-db.test.ts",
+        "packages/db/src/__tests__/festschreibung-spalten.test.ts"
       ],
       "feature_refs": [
         "docs/anwenderdoku/dokumente.md",
@@ -3142,7 +3251,9 @@
         "apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-speichern.test.tsx",
         "apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-db.test.tsx",
         "packages/db/src/__tests__/dsgvo-evidence.test.ts",
-        "apps/worker/src/jobs/__tests__/dsgvo-export.test.ts"
+        "apps/worker/src/jobs/__tests__/dsgvo-export.test.ts",
+        "packages/db/src/__tests__/festschreibung-spalten.test.ts",
+        "apps/web/src/__tests__/regelgleichstand-db.test.ts"
       ],
       "feature_refs": ["docs/compliance/dsgvo-konzept.md"],
       "related_rules": ["DSGVO-REQUEST-DEADLINE-001", "DSGVO-CONTACT-EXPORT-001"],
@@ -4090,7 +4201,8 @@
         "packages/db/src/__tests__/gwg-allow-active.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts",
         "apps/web/src/server/gwg/__tests__/services-db.test.ts",
-        "apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts"
+        "apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts",
+        "apps/worker/src/__tests__/fibu-mandat-gleichstand-db.test.ts"
       ],
       "feature_refs": [
         "FEATURES.md",
@@ -5025,7 +5137,8 @@
         "packages/db/src/__tests__/gwg-professional-lock.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts",
         "apps/web/src/server/gwg/__tests__/services-db.test.ts",
-        "packages/gwg/src/__tests__/check-lifecycle.test.ts"
+        "packages/gwg/src/__tests__/check-lifecycle.test.ts",
+        "packages/db/src/__tests__/festschreibung-spalten.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/compliance/gwg.md"],
       "related_rules": [
@@ -5467,8 +5580,10 @@
         "apps/web/src/server/invoicing/__tests__/storno.test.ts",
         "apps/web/src/server/invoicing/__tests__/invoice-actions.test.ts",
         "apps/web/src/server/invoicing/__tests__/invoice-concurrency-db.test.ts",
-        "apps/web/src/server/invoicing/__tests__/invoice-concurrency-ci.test.ts",
-        "apps/web/src/server/invoicing/__tests__/rechnungsversand-db.test.tsx"
+        "scripts/tests/db-suites-ci.test.mjs",
+        "apps/web/src/server/invoicing/__tests__/rechnungsversand-db.test.tsx",
+        "packages/db/src/__tests__/festschreibung-spalten.test.ts",
+        "apps/web/src/__tests__/regelgleichstand-db.test.ts"
       ],
       "feature_refs": [
         "FEATURES.md",
@@ -5893,7 +6008,8 @@
         "apps/web/src/app/staff/(protected)/knowledge/__tests__/article-links-db.test.ts",
         "apps/web/src/app/staff/(protected)/knowledge/__tests__/article-links-ui.test.tsx",
         "apps/web/src/server/workflows/__tests__/execute-step.test.ts",
-        "apps/web/src/app/staff/(protected)/__tests__/veraltete-formulare-db.test.tsx"
+        "apps/web/src/app/staff/(protected)/__tests__/veraltete-formulare-db.test.tsx",
+        "apps/web/src/__tests__/regelgleichstand-db.test.ts"
       ],
       "feature_refs": ["docs/development/module/workflow-expansion.md"],
       "related_rules": ["ACCESS-CLIENT-MODE-001", "REQ-INTERNAL-COMMENT-001"],
@@ -6283,7 +6399,8 @@
         "apps/web/src/server/payroll/__tests__/action-surfaces.test.ts",
         "apps/web/src/app/staff/(protected)/payroll/__tests__/page-switch.test.tsx",
         "apps/web/src/app/portal/(protected)/payroll/__tests__/page-forms.test.tsx",
-        "apps/web/src/app/payroll/employee/__tests__/page-switch.test.tsx"
+        "apps/web/src/app/payroll/employee/__tests__/page-switch.test.tsx",
+        "packages/db/src/__tests__/festschreibung-spalten.test.ts"
       ],
       "feature_refs": ["docs/development/module/payroll-intake.md"],
       "related_rules": [
@@ -6367,7 +6484,8 @@
         "apps/worker/src/jobs/__tests__/poa-expiry-check-db.test.ts",
         "packages/db/src/__tests__/poa-signing-integrity.test.ts",
         "apps/web/src/server/poa/__tests__/poa-services-db.test.ts",
-        "apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts"
+        "apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts",
+        "packages/db/src/__tests__/festschreibung-spalten.test.ts"
       ],
       "feature_refs": [
         "docs/development/module/vollmachten-ablauf.md",
@@ -6618,7 +6736,8 @@
         "apps/web/src/app/poa/sign/document/__tests__/route-snapshot.test.ts",
         "packages/db/src/__tests__/poa-signing-integrity.test.ts",
         "apps/web/src/server/poa/__tests__/poa-services-db.test.ts",
-        "apps/web/src/server/poa/__tests__/poa-resend-db.test.ts"
+        "apps/web/src/server/poa/__tests__/poa-resend-db.test.ts",
+        "packages/db/src/__tests__/festschreibung-spalten.test.ts"
       ],
       "feature_refs": [
         "FEATURES.md",
@@ -9092,16 +9211,20 @@
         "packages/db/prisma/migrations/20260906170251_workflow_lifecycle/migration.sql",
         "apps/web/src/server/mandate-expansion/service.ts",
         "apps/web/src/server/mandate-expansion/dependencies.ts",
+        "apps/web/src/server/mandate-expansion/model.ts",
         "apps/web/src/app/staff/(protected)/mandate-expansion/dependencies/page.tsx",
         "packages/db/prisma/migrations/20260831120000_mandate_expansion/migration.sql",
-        "packages/db/prisma/migrations/20260831270000_workflow_dependency_period/migration.sql"
+        "packages/db/prisma/migrations/20260831270000_workflow_dependency_period/migration.sql",
+        "packages/db/prisma/migrations/20261228120000_workflow_vorleistung_benennen/migration.sql"
       ],
       "test_refs": [
         "packages/db/src/__tests__/workflow-lifecycle.test.ts",
         "apps/web/src/server/mandate-expansion/__tests__/model.test.ts",
         "packages/db/src/__tests__/workflow-dependencies.test.ts",
         "apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/dependencies-year.test.tsx",
-        "apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx"
+        "apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/abhaengigkeit-gesperrt-db.test.tsx",
+        "apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx",
+        "apps/web/src/server/auth/__tests__/client-access-filter-db.test.ts"
       ],
       "feature_refs": ["docs/development/module/mandate-expansion.md"],
       "related_rules": ["WORKFLOW-LIFECYCLE-001", "ACCESS-CLIENT-MODE-001", "REQ-LIFECYCLE-001"],

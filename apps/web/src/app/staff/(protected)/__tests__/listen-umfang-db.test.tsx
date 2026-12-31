@@ -10,10 +10,10 @@ import { randomUUID } from 'node:crypto';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { WorkflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
 const h = vi.hoisted(() => ({ session: null as unknown }));
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: async () => h.session }));
@@ -74,11 +74,6 @@ import VdbPage from '../mandate-expansion/vdb/page';
 import PhoneNotesPage from '../phone-notes/page';
 import PoaPage from '../poa/page';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 type Suche = Record<string, string | undefined>;
 type Seite = (props: {
   params: Promise<{ id: string }>;
@@ -94,7 +89,7 @@ const namen = (html: string, wort: string) => [
   ...new Set(html.match(new RegExp(`${wort} \\d{3}`, 'g')) ?? []),
 ];
 
-(enabled ? describe : describe.skip)('Umfang der Listen im Personalbereich', () => {
+dbSuite('Umfang der Listen im Personalbereich', () => {
   let f!: WorkflowDbFixture;
   let basis!: { tenantId: string; clientId: string };
   let contactId = '';

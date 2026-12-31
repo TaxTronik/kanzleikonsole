@@ -5,10 +5,10 @@
 // Zettel an eine inzwischen deaktivierte Person.
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { WorkflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
 const m = vi.hoisted(() => ({ session: null as unknown }));
-vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/navigation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('next/navigation')>()),
@@ -32,12 +32,7 @@ import { GET as ladeWiedervorlagen } from '@/app/api/staff/clients/[id]/reminder
 import { phoneNoteToReminderAction } from '../actions';
 import PhoneNotesPage from '../page';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Telefonzettel gegen PostgreSQL', () => {
+dbSuite('Telefonzettel gegen PostgreSQL', () => {
   let f!: WorkflowDbFixture;
 
   beforeAll(async () => {

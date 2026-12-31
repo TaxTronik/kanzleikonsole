@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
-import { ActionError } from '@/server/actions/action-error';
+import { ActionError, ForbiddenError } from '@/server/actions/action-error';
 import { PayrollUploadError } from './storage';
 import type { PayrollActionResult } from '@/components/payroll-action-form';
 import { UnsupportedPdfTextError } from '@/server/documents/pdf-fonts';
@@ -45,7 +45,9 @@ export function payrollActionError(error: unknown): PayrollActionResult & {
       logPayrollError(error.cause, 'payroll: Upload abgebrochen');
     return { ok: false, error: error.message, pendingId: error.pendingId };
   }
-  if (error instanceof ActionError) return { ok: false, error: error.message };
+  // Fehlender Zugriff ist eine Auskunft an die Person, keine Störung im Log.
+  if (error instanceof ActionError || error instanceof ForbiddenError)
+    return { ok: false, error: error.message };
   if (error instanceof UnsupportedPdfTextError) return { ok: false, error: error.message };
   if (error instanceof z.ZodError)
     return { ok: false, error: 'Eingaben und Pflichtfelder prüfen.' };

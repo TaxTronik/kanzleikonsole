@@ -186,7 +186,7 @@ test('der TCMS-Vertragstest räumt vorher und nachher auf und nennt keine Geheim
       const befehle = readFileSync(protokoll, 'utf8');
       assert.match(befehle, new RegExp(`^${rest}build `));
       assert.match(befehle, new RegExp(`\n${rest}$`));
-      assert.match(befehle, /^run .*-p 127\.0\.0\.1:33290:3200 .*tcms-vertrag-ci-api:/m);
+      assert.match(befehle, /^run .*-p 127\.0\.0\.1:23290:3200 .*tcms-vertrag-ci-api:/m);
       const werte = /^WERTE (\S+) (\S+)$/m.exec(befehle);
       assert.ok(werte && werte[1].length >= 32 && werte[2].length >= 32);
       for (const wert of werte.slice(1)) assert.equal(befehle.split(wert).length, 2);
@@ -194,4 +194,14 @@ test('der TCMS-Vertragstest räumt vorher und nachher auf und nennt keine Geheim
       rmSync(protokoll);
     }
   });
+});
+
+test('feste Ports der Vertragstests liegen unter dem Bereich für ausgehende Verbindungen', () => {
+  // Linux vergibt 32768 bis 60999 als Quellports. Traf eine Verbindung den festen
+  // Port, scheiterte docker run mit „address already in use“ (CI-Exit 125).
+  for (const dienst of ['tcms', 'fibu']) {
+    const skript = readFileSync(join(ROOT, `scripts/${dienst}/vertragstest.sh`), 'utf8');
+    const port = Number(/^PORT=\$\{[A-Z_]+:-(\d+)\}$/m.exec(skript)?.[1]);
+    assert.ok(port >= 1024 && port < 32768, `${dienst}: Port ${port}`);
+  }
 });

@@ -6,7 +6,8 @@
 // interaktiven Teile der Seite.
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 
 const m = vi.hoisted(() => ({ session: null as unknown }));
@@ -24,12 +25,7 @@ vi.mock('../ical-subscribe', () => ({ IcalSubscribe: () => null }));
 import { underPortalLayout } from '@/__tests__/portal-layout';
 import PortalAppointmentsPage from '../page';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Portal-Termine je Terminart', () => {
+dbSuite('Portal-Termine je Terminart', () => {
   let owner!: PrismaClient;
   let app!: PrismaClient;
   let tenantId = '';

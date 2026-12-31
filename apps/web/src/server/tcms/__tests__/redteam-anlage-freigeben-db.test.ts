@@ -27,11 +27,11 @@
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 const m = vi.hoisted(() => ({ staff: null as unknown }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -41,14 +41,7 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
 import type { PrismaClient, TenantContext, TxClient } from '@taxtronik/db';
 import { dbAbgewiesen } from '../../../../../../packages/db/src/testing/db-fehler';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
-
-const enabled = process.env.TCMS_BEREICH_D_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'TCMS_BEREICH_D_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 // Kalter Import der Aktion und Helfer dauert unter Last länger als das Standardlimit.
 vi.setConfig({ testTimeout: 30_000 });
@@ -64,7 +57,7 @@ interface Antwort {
   body: unknown;
 }
 
-(enabled ? describe : describe.skip)('Ungeklärte Anlage freigeben (kk-tcms-s11)', () => {
+dbSuite('Ungeklärte Anlage freigeben (kk-tcms-s11)', () => {
   let owner!: PrismaClient;
   let server!: Server;
   /** Antwort des Dienstes je Anfrage (setzt jeder Test; darf vorher etwas tun). */

@@ -479,7 +479,7 @@ die Teilabhilfe das Paar aus Bekanntgabetag und dokumentierender Person, die
 Ereignisreihenfolge und den Erhalt beider Werte im Folgestatus. Den Berliner
 Kalendertag gespeicherter Verfahrenszeitpunkte prüfen die Transitionstests
 (Fristgerechtigkeit, Altbestandsabgleich, Ereignisreihenfolge) und der
-Datenbanktest `bescheid-vorab-db.test.ts` (`FRISTEN_DB_TEST=1`) für
+Datenbanktest `bescheid-vorab-db.test.ts` (`DB_TESTS=1`) für
 Statusübergangs-Trigger und Constraints, jeweils im Sommer und Winter, um
 22:30/23:30 Uhr und 00:00 Uhr UTC und an beiden Umstellungstagen. Der Audit-Test
 prüft die Positivliste gegen Namen, Orts-/Falldaten und Begründungsfreitext. Der

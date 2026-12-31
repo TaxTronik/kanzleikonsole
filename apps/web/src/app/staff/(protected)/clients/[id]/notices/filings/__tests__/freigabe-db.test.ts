@@ -13,12 +13,12 @@ import { Children, isValidElement, type ComponentProps, type ReactNode } from 'r
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextRequest } from 'next/server';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const m = vi.hoisted(() => ({ staff: null as unknown, portal: null as unknown }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -58,17 +58,9 @@ import { FilingsSection } from '../filings-section';
 type Formularstand = ComponentProps<typeof FilingsSection>['filings'][number];
 type Eingabe = Parameters<typeof saveTaxFilingAction>[0];
 
-// B-02: lokal per FILING_SHARE_DB_TEST=1, im db-CI-Job per DB_TESTS=1.
-const enabled = process.env['FILING_SHARE_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'FILING_SHARE_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
 const HINWEIS = /Berechnungs-PDF ist noch nicht freigegeben/;
 
-(enabled ? describe : describe.skip)('Steuererklärung im Portal (PostgreSQL)', () => {
+dbSuite('Steuererklärung im Portal (PostgreSQL)', () => {
   let db!: typeof import('@taxtronik/db');
   let owner!: PrismaClient;
   let tenantId = '';

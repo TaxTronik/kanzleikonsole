@@ -7,11 +7,11 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextRequest } from 'next/server';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { StaffSession } from '@/server/auth/staff';
 import type { WorkflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
 const m = vi.hoisted(() => ({ session: null as StaffSession | null, ziel: '' }));
-vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/navigation', async (original) => ({
   ...(await original<typeof import('next/navigation')>()),
@@ -41,18 +41,13 @@ import KnowledgePage from '../page';
 import KbArticlePage from '../[id]/page';
 import EditArticlePage from '../[id]/edit/page';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const formular = (felder: Record<string, string>) => {
   const fd = new FormData();
   for (const [name, wert] of Object.entries(felder)) fd.set(name, wert);
   return fd;
 };
 
-(enabled ? describe : describe.skip)('Wissensartikel gegen PostgreSQL', () => {
+dbSuite('Wissensartikel gegen PostgreSQL', () => {
   let f!: WorkflowDbFixture;
 
   /** Legt einen Artikel über die Action an und liefert ihn aus der Datenbank. */

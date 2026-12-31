@@ -4,22 +4,18 @@
 // gleiche Zeilen und Gruppennummern. Dass eine Seite nur ihre eigenen Ausweise
 // liest, prüft control-list.test.ts. Läuft nur mit DB_TESTS=1.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { StaffSession } from '@/server/auth/staff';
 
 vi.mock('@/server/auth/staff', () => ({ staffAuth: vi.fn() }));
 
 import { loadGwgControlListTx, loadGwgControlPageTx } from '../control-list';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const MANDANTEN = 60;
 const alle = { query: '', state: 'ALL' as const, clientId: '' };
 
-(enabled ? describe : describe.skip)('GwG-Kontrollliste gegen PostgreSQL', () => {
+dbSuite('GwG-Kontrollliste gegen PostgreSQL', () => {
   let db: typeof import('@taxtronik/db');
   let tenantId = '';
   let session: StaffSession;

@@ -6,10 +6,11 @@
 // (auch bei parallelen Speicherungen konsistent), ein Trigger verwirft ihn bei
 // Antwortänderungen ohne Neuberechnung, und der Backfill der Migration
 // entspricht formAnswerProgress.
-// Opt-in (YEAR_END_DB_TEST=1) wie die übrigen Web-DB-Tests.
+// Opt-in (DB_TESTS=1) wie die übrigen Web-DB-Tests.
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TenantContext, TxClient } from '@taxtronik/db';
@@ -55,23 +56,6 @@ import { freezeFormSchema } from '@/server/forms/schema-snapshot';
 import { campaignSubmissionPhase, formAnswerProgress } from '../dashboard-policy';
 import { ENTRIES_PER_PAGE, loadYearEndOverviewTx } from '../year-end-overview';
 import { anwendungAbgewiesen, dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
-
-// B-02: lokal per YEAR_END_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env.YEAR_END_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'YEAR_END_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    const url = new URL(process.env[name] ?? '');
-    if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || url.pathname.length < 2) {
-      throw new Error(`YEAR_END_DB_TEST requires a loopback PostgreSQL ${name}.`);
-    }
-  }
-}
 
 const CLIENTS = ENTRIES_PER_PAGE + 5;
 
@@ -121,7 +105,7 @@ const PROGRESS_SNAPSHOT = frozen([
   ['c', 'CHECKBOX', true],
 ]);
 
-(enabled ? describe : describe.skip)('YEAR-END-CAMPAIGN-001 gegen PostgreSQL (P-19)', () => {
+dbSuite('YEAR-END-CAMPAIGN-001 gegen PostgreSQL (P-19)', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
   });
@@ -176,7 +160,7 @@ const PROGRESS_SNAPSHOT = frozen([
 
   beforeAll(async () => {
     const { createVerifiedLegalEntityGwgFixture } =
-      await import('../../../../../../packages/db/src/__tests__/gwg-test-fixture');
+      await import('@taxtronik/db/testing/gwg-fixture');
     const suffix = randomUUID();
     tenantId = (
       await owner.tenant.create({

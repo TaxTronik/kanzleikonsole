@@ -11,28 +11,20 @@
 // - Eine vernichtete Prüfung ist unveränderlich und wird übergangen
 //   (GWG-RETENTION-DESTRUCTION-001).
 //
-// Nur mit ausdrücklichem Opt-in im db-Job (WORKER_DB_TEST=1 oder DB_TESTS=1).
+// Nur mit ausdrücklichem Opt-in im db-Job (DB_TESTS=1).
 // Redis (Portal-Widerruf) ist eine Attrappe.
 // =============================================================================
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
   assertAppRoleConnection,
-  assertLoopbackDatabases,
   createActiveClientFixture,
   createStaffFixture,
   createTenantFixture,
   deleteTenantFixtures,
   type Owner,
 } from '../../__tests__/app-role-db';
-
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
 
 const h = vi.hoisted(() => ({ failNotice: null as string | null }));
 
@@ -63,10 +55,9 @@ import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { processors } from './mocks/bullmq';
 import '../gwg-expiry-check';
 
-const describeDb = enabled ? describe : describe.skip;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-describeDb('gwg-expiry-check: Mandatsende und Hinweis der Stufe 3', () => {
+dbSuite('gwg-expiry-check: Mandatsende und Hinweis der Stufe 3', () => {
   const owner: Owner = prismaOwner;
   const tenants: string[] = [];
   // Im Fenster der Stufe 1.

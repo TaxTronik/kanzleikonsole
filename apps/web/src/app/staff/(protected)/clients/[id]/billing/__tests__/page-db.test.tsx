@@ -6,7 +6,8 @@
 // gegen PostgreSQL unter der App-Rolle; ersetzt sind Anmeldung und Modulschalter.
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 
 const m = vi.hoisted(() => ({ staff: null as unknown }));
@@ -23,12 +24,7 @@ vi.mock('@/server/settings/module-page', () => ({ requireModulePage: async () =>
 
 import ClientBillingPage from '../page';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Stunden abrechnen (PostgreSQL)', () => {
+dbSuite('Stunden abrechnen (PostgreSQL)', () => {
   let owner!: PrismaClient;
   let app!: PrismaClient;
   let clientId = '';

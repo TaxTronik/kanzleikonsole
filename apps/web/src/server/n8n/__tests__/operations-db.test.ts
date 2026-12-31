@@ -11,40 +11,15 @@
 // von Tenant B bleiben für Tenant A unsichtbar, auch bei bekannter ID.
 //
 // Wie CI: DATABASE_URL ist die Owner-Rolle (nur Fixtures), DATABASE_APP_URL
-// die App-Rolle. Nur mit ausdrücklichem Opt-in (N8N_OPERATIONS_DB_TEST=1); die
+// die App-Rolle. Nur mit ausdrücklichem Opt-in (DB_TESTS=1); die
 // Tenants behalten ihre aufbewahrungspflichtigen GwG-Prüfungen in der
 // Wegwerf-Datenbank.
 // =============================================================================
 
 import { createHash, randomUUID } from 'node:crypto';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
-
-// B-02: lokal per N8N_OPERATIONS_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['N8N_OPERATIONS_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'N8N_OPERATIONS_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    let url: URL;
-    try {
-      url = new URL(process.env[name] ?? '');
-    } catch {
-      throw new Error(`N8N_OPERATIONS_DB_TEST requires a valid ${name}.`);
-    }
-    if (
-      !['postgres:', 'postgresql:'].includes(url.protocol) ||
-      url.pathname.length < 2 ||
-      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-    ) {
-      throw new Error(`N8N_OPERATIONS_DB_TEST requires a loopback PostgreSQL ${name}.`);
-    }
-  }
-}
+import { beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const owner = vi.hoisted(() => ({ calls: [] as string[] }));
 
@@ -93,9 +68,7 @@ const { withSystemContext } = db;
 const fixtures = db.prismaOwner;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const describeDb = enabled ? describe : describe.skip;
-
-describeDb('S-01 n8n callback reads via the app role', () => {
+dbSuite('S-01 n8n callback reads via the app role', () => {
   type Fixture = {
     tenant: string;
     client: string;

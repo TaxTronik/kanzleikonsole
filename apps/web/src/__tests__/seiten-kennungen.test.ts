@@ -55,7 +55,6 @@ const h = vi.hoisted(() => {
   return { session, withTenantContext };
 });
 
-vi.mock('server-only', () => ({}));
 vi.mock('@taxtronik/db', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@taxtronik/db')>()),
   withTenantContext: h.withTenantContext,

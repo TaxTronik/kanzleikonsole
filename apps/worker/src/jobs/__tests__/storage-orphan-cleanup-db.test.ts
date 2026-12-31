@@ -26,37 +26,14 @@
 //
 // Der Object Store ist eine Attrappe; Auswahl, Claims, Constraints (ABSENT nur
 // für Absichten) und Statusübergänge laufen gegen die migrierte Datenbank.
-// Nur mit ausdrücklichem Opt-in (WORKER_DB_TEST=1). Die Zeilen tragen ein
+// Nur mit ausdrücklichem Opt-in (DB_TESTS=1). Die Zeilen tragen ein
 // Erstellungsdatum im Jahr 2001, der Lauf ein `now` kurz danach: Fremde
 // Zeilen derselben Datenbank sind dadurch nicht fällig.
 // =============================================================================
 
 import { createHash, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-
-// B-02: lokal per WORKER_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  let url: URL;
-  try {
-    url = new URL(process.env['DATABASE_URL'] ?? '');
-  } catch {
-    throw new Error('WORKER_DB_TEST requires a valid DATABASE_URL.');
-  }
-  if (
-    !['postgres:', 'postgresql:'].includes(url.protocol) ||
-    url.pathname.length < 2 ||
-    !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-  ) {
-    throw new Error('WORKER_DB_TEST requires a loopback PostgreSQL DATABASE_URL.');
-  }
-}
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 interface FakeObject {
   /** null: Bucket ohne Versionierung (`general`). */
@@ -107,9 +84,7 @@ const CREATED_AT = new Date('2001-01-01T00:00:00.000Z');
 const NOW = new Date('2001-01-01T01:00:00.000Z');
 const LATER = new Date('2001-06-01T00:00:00.000Z');
 
-const describeDb = enabled ? describe : describe.skip;
-
-describeDb('K-06 storage-orphan-cleanup resolves journaled upload intents (PostgreSQL)', () => {
+dbSuite('K-06 storage-orphan-cleanup resolves journaled upload intents (PostgreSQL)', () => {
   let tenantId = '';
   let staffId = '';
   let documentId = '';

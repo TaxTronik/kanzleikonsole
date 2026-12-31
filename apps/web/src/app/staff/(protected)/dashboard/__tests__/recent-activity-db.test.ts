@@ -6,7 +6,8 @@
 // über die App-Rolle; läuft nur mit DB_TESTS=1.
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { AuditEventInput } from '@taxtronik/evidence';
 import type { StaffSession } from '@/server/auth/staff';
 import type { RenderCtx } from '../widgets/_shared';
@@ -14,15 +15,10 @@ import type { RenderCtx } from '../widgets/_shared';
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('../phone-note-check', () => ({ PhoneNoteRow: () => null }));
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const VERTRAULICH = 'Vera Beispiel';
 const OFFEN = 'Otto Beispiel';
 
-(enabled ? describe : describe.skip)('Widget „Letzte Aktivitäten“ gegen PostgreSQL', () => {
+dbSuite('Widget „Letzte Aktivitäten“ gegen PostgreSQL', () => {
   let db: typeof import('@taxtronik/db');
   let evidenceService: (typeof import('@/server/container'))['evidenceService'];
   let tenantId = '';

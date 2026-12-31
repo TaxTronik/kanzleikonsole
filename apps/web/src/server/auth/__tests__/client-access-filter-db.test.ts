@@ -8,7 +8,8 @@
 // P-02: die Abhängigkeitsübersicht der Mandatsorganisation filtert sichtbare
 // Mandanten ebenso als Relationsfilter statt über die ersten 1.000 IDs.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { Prisma } from '@prisma/client';
@@ -24,30 +25,6 @@ import { accessibleClientsWhereFor, isStaffAdmin } from '@/server/auth/rbac';
 import { clientAccessFilter, optionalClientAccessFilter } from '@/server/auth/client-access-filter';
 import { decideClientAccess, readAccessPolicyTx } from '@/server/settings/access-policy';
 import { loadDependenciesTx } from '@/server/mandate-expansion/service';
-
-// Quality hat Platzhalter-URLs, aber keine Datenbank. Der db-Job schaltet den
-// Test ausdrücklich ein; fehlende/ungültige URLs müssen dann scheitern.
-// B-02: lokal per CLIENT_ACCESS_FILTER_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env.CLIENT_ACCESS_FILTER_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'CLIENT_ACCESS_FILTER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    let url: URL;
-    try {
-      url = new URL(process.env[name] ?? '');
-    } catch {
-      throw new Error(`CLIENT_ACCESS_FILTER_DB_TEST requires a valid ${name}.`);
-    }
-    if (!['postgres:', 'postgresql:'].includes(url.protocol) || url.pathname.length < 2) {
-      throw new Error(`CLIENT_ACCESS_FILTER_DB_TEST requires a PostgreSQL ${name}.`);
-    }
-  }
-}
 
 const QUALIFYING = ['BERUFSTRAEGER', 'HAUPTBEARBEITER'] as const;
 type Role = 'BERUFSTRAEGER' | 'HAUPTBEARBEITER' | 'VERTRETER' | 'FACHLICH';
@@ -69,7 +46,7 @@ const CLIENTS: ReadonlyArray<{
 ];
 const INTERNAL_NOTE = 'note:internal';
 
-(enabled ? describe : describe.skip)('P-09 Relationsfilter = frühere NOT-IN-Liste', () => {
+dbSuite('P-09 Relationsfilter = frühere NOT-IN-Liste', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
   });
@@ -303,7 +280,7 @@ const LEGACY_MANDATE_CAP = 1000;
 const PUBLIC_MANDATES = LEGACY_MANDATE_CAP + 3;
 const mandateName = (n: number) => `m-${String(n).padStart(4, '0')}`;
 
-(enabled ? describe : describe.skip)('P-02 Mandats-Abhängigkeiten ohne 1.000er-Deckel', () => {
+dbSuite('P-02 Mandats-Abhängigkeiten ohne 1.000er-Deckel', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
   });
@@ -517,7 +494,7 @@ const mandateName = (n: number) => `m-${String(n).padStart(4, '0')}`;
     },
   );
 
-  it('bewertet Vorgänger jenseits des früheren Deckels und hält verborgene zurück', async () => {
+  it('bewertet Vorgänger jenseits des früheren Deckels und wertet verborgene nicht als bereit', async () => {
     const first = stepOf.get(mandateName(1))!;
     const beyond = stepOf.get(mandateName(LEGACY_MANDATE_CAP + 1))!;
     const employee = await asStaff(employeeId, (tx) =>
@@ -528,12 +505,17 @@ const mandateName = (n: number) => `m-${String(n).padStart(4, '0')}`;
     expect(employee.dependencies.map((d) => [d.predecessorItemId, d.successorItemId])).toEqual([
       [stepOf.get(mandateName(PUBLIC_MANDATES)), first],
     ]);
-    expect(employee.blockedTargets.has(first)).toBe(false);
     // Vertraulicher Vorgänger ohne Zuordnung: keine positive Bereitschaft.
-    expect([...employee.blockedTargets]).toEqual([beyond]);
+    expect(employee.hiddenDependencies).toEqual([
+      {
+        id: expect.any(String),
+        successorItemId: beyond,
+        label: expect.stringContaining('z-vertraulich'),
+      },
+    ]);
 
     const admin = await asStaff(adminId, (tx) => loadDependenciesTx(tx, session(adminId, 'ADMIN')));
     expect(admin.dependencies).toHaveLength(2);
-    expect(admin.blockedTargets.size).toBe(0);
+    expect(admin.hiddenDependencies).toEqual([]);
   });
 });

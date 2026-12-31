@@ -2,22 +2,11 @@
 // NUL-Zeichen in der Antwort eines Ziels wird nicht gespeichert (PostgreSQL
 // lehnt es mit 22021 ab), und ein Fehler an einer Route hält die Ergebnisse der
 // übrigen nicht auf. Echte Funktionen, nur die HTTP-Antwort ist ersetzt.
-// Läuft nur mit WORKER_DB_TEST=1 bzw. DB_TESTS=1.
+// Läuft nur mit DB_TESTS=1.
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  assertLoopbackDatabases,
-  createTenantFixture,
-  deleteTenantFixtures,
-} from '../../__tests__/app-role-db';
-
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { createTenantFixture, deleteTenantFixtures } from '../../__tests__/app-role-db';
 
 vi.mock('bullmq', () => import('./mocks/bullmq'));
 vi.mock('../../queues', () => ({ connection: {} }));
@@ -38,7 +27,7 @@ import {
 } from '../n8n-connection-probe';
 import { checkN8nEndToEnd } from '../health-alert';
 
-(enabled ? describe : describe.skip)('n8n-connection-probe gegen PostgreSQL', () => {
+dbSuite('n8n-connection-probe gegen PostgreSQL', () => {
   const tenants: string[] = [];
   const endpoints: string[] = [];
 
@@ -101,7 +90,7 @@ import { checkN8nEndToEnd } from '../health-alert';
   });
 
   afterAll(async () => {
-    if (enabled) await deleteTenantFixtures(prismaOwner, tenants);
+    await deleteTenantFixtures(prismaOwner, tenants);
   });
 
   it('wählt nur aktive Routen selbst betriebener Verbindungen, ebenso der Betriebsalarm', async () => {

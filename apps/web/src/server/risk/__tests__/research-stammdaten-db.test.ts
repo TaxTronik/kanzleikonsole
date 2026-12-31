@@ -3,18 +3,12 @@
 // Rechercheauftrag gegen PostgreSQL mit der App-Rolle: Alle zum Mandanten
 // strukturiert erfassten Personen und Kennnummern gelten als bekannt, auch wenn
 // der Kontakt oder die Steuerverbindung nicht mehr aktiv ist.
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { RiskDbFixture } from './risk-db-fixture';
-
-vi.mock('server-only', () => ({}));
 
 import { riskDbFixture } from './risk-db-fixture';
 import { previewResearch } from '../research';
-
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
 
 const TEXT = [
   'Frau Musterfrau schied aus. Ihr Nachfolger Mustermann hält 40 % der Anteile, Beispielfrau den Rest.',
@@ -23,7 +17,7 @@ const TEXT = [
   'Eingetragen beim Amtsgericht unter HRB 98765.',
 ].join('\n');
 
-describe.skipIf(!enabled)('Bekannte Stammdaten im Rechercheauftrag', () => {
+dbSuite('Bekannte Stammdaten im Rechercheauftrag', () => {
   let f!: RiskDbFixture;
   beforeAll(async () => {
     f = await riskDbFixture();

@@ -452,6 +452,24 @@ _doctor_n8n_hmac_secret() {
   fi
 }
 
+# Vier S3-Zugaenge (ADR 0005, Nachtrag 2026-12-28). Mit einem gemeinsamen
+# Schluessel koennte sich der Webdienst als Betrieb oder Init anmelden, denn die
+# Zugangsnamen sind ableitbar.
+_doctor_s3_secrets() {
+  local key other
+  local keys=(S3_SECRET_KEY S3_SECRET_KEY_WEB S3_SECRET_KEY_WORKER S3_SECRET_KEY_INIT)
+  for key in "${keys[@]}"; do _dr_secret "$key" 32 FEHLT; done
+  for key in "${keys[@]}"; do
+    [[ -n "${!key:-}" ]] || continue
+    for other in "${keys[@]}"; do
+      [[ "$other" != "$key" && "${!key}" == "${!other:-}" ]] || continue
+      _dr_row "FEHLT" "S3_SECRET_KEYS" "$key ist identisch mit $other; jeder Zugang braucht einen eigenen Schluessel"
+      _DOCTOR_ERRS=$((_DOCTOR_ERRS+1))
+      return 0
+    done
+  done
+}
+
 # B4: Die App verlangt in Produktion HTTPS fuer NEXTAUTH_URL und eine gesetzte
 # PORTAL_PUBLIC_URL. Ein leeres NEXTAUTH_URL ersetzt Compose durch
 # http://localhost:3000.
@@ -767,6 +785,11 @@ doctor() {
     ensure_secret TAXTRONIK_OWNER_PASSWORD 24
     ensure_secret TAXTRONIK_DRILL_PASSWORD 24
     ensure_secret S3_SECRET_KEY 32
+    # Eigene S3-Zugaenge von Webdienst, Worker und Bucket-Init; bestehende
+    # Installationen erhalten sie beim naechsten deploy/update.
+    ensure_secret S3_SECRET_KEY_WEB 32
+    ensure_secret S3_SECRET_KEY_WORKER 32
+    ensure_secret S3_SECRET_KEY_INIT 32
     ensure_secret N8N_DB_PASSWORD 24
   fi
 
@@ -789,7 +812,7 @@ doctor() {
   _dr_secret TAXTRONIK_APP_PASSWORD 24
   _dr_secret TAXTRONIK_OWNER_PASSWORD 24
   _dr_secret TAXTRONIK_DRILL_PASSWORD 24
-  _dr_secret S3_SECRET_KEY 32 FEHLT
+  _doctor_s3_secrets
   _dr_secret N8N_DB_PASSWORD 24
   if [[ -z "${S3_ACCESS_KEY:-}" ]]; then _dr_row "FEHLT" "S3_ACCESS_KEY" "leer"; _DOCTOR_ERRS=$((_DOCTOR_ERRS+1)); else _dr_row "OK" "S3_ACCESS_KEY" "$S3_ACCESS_KEY"; fi
 

@@ -5,7 +5,8 @@
 // Datenbank unveränderlich. Jeder Weg zu einer neuen Prüfung muss an ihr vorbeikommen;
 // früher scheiterte er am Schutztrigger, und der Mandant kam nie wieder zu einer Prüfung.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { StaffSession } from '@/server/auth/staff';
 
 const audit = vi.hoisted(() => ({ record: vi.fn() }));
@@ -30,24 +31,9 @@ import { DEFAULT_FACTORS } from '../risk-score';
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 
-const enabled = process.env.GWG_DESTROYED_CHECK_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'GWG_DESTROYED_CHECK_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    const { hostname } = new URL(process.env[name] ?? '');
-    if (!['localhost', '127.0.0.1', '[::1]'].includes(hostname)) {
-      throw new Error(`GWG_DESTROYED_CHECK_DB_TEST verlangt eine lokale Adresse in ${name}.`);
-    }
-  }
-}
-
 const OLD = new Date('2010-03-01T12:00:00.000Z');
 
-(enabled ? describe : describe.skip)('GWG-RETENTION-DESTRUCTION-001: vernichtete Prüfung', () => {
+dbSuite('GWG-RETENTION-DESTRUCTION-001: vernichtete Prüfung', () => {
   let tenantId = '';
   let staffId = '';
   let session: StaffSession;

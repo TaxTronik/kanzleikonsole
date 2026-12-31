@@ -12,7 +12,12 @@
 // Jede Transaktion kostet BEGIN + set_config + COMMIT — reine Verwaltung.
 // =============================================================================
 
-import { ForbiddenError, assertClientAccessTx, requireStaffSession } from '@/server/auth/rbac';
+import {
+  ForbiddenError,
+  assertClientAccessTx,
+  isStaffAdmin,
+  requireStaffSession,
+} from '@/server/auth/rbac';
 import type { ActionErrorResult } from '@/server/auth/rbac';
 import type { StaffSession } from '@/server/auth/staff';
 import { withTenantContext, type TenantContext, type TxClient } from '@taxtronik/db';
@@ -79,10 +84,12 @@ async function requireRightsTx(
 // Gemeinsamer Guard: Zugang (Admin/Partner oder zuständig für DIESEN Mandanten) +
 // aktives Modul. Nur für Aktionen, deren Subjekt der clientId selbst ist (z. B.
 // „neue Analyse anlegen") — die clientId IST hier das autorisierte Ziel.
-export async function guard(clientId: string): Promise<{ ctx: TenantContext; staffId: string }> {
+export async function guard(
+  clientId: string,
+): Promise<{ ctx: TenantContext; staffId: string; isAdmin: boolean }> {
   const { session, ctx, staffId } = await sessionCtx();
   await withTenantContext(ctx, (tx) => assertClientAccessTx(tx, session, clientId));
-  return { ctx, staffId };
+  return { ctx, staffId, isAdmin: isStaffAdmin(session) };
 }
 
 /** Wie `guard`, aber verlangt Schreibrecht am Mandanten — in derselben Tx. */
@@ -110,9 +117,10 @@ export async function guardAnalysisWrite(analysisId: string): Promise<GuardResul
     });
     if (!analysis?.clientId)
       throw new ForbiddenError('Analyse nicht gefunden oder ohne Mandantenbezug.');
+    // Erst der Mandantenzugriff, dann jede Auskunft über den Stand der Analyse.
+    await assertClientAccessTx(tx, session, analysis.clientId);
     if (analysis.archivedAt)
       throw new ForbiddenError('Diese Subsumtion ist archiviert (schreibgeschützt).');
-    await assertClientAccessTx(tx, session, analysis.clientId);
     await requireRightsTx(tx, session, analysis.clientId, analysisId, 'schreiben');
     return analysis.clientId;
   });
@@ -132,9 +140,9 @@ export async function guardMarkingWrite(
     });
     const clientId = marking?.analysis.clientId;
     if (!clientId) throw new ForbiddenError('Markierung nicht gefunden oder ohne Mandantenbezug.');
+    await assertClientAccessTx(tx, session, clientId);
     if (marking!.analysis.archivedAt)
       throw new ForbiddenError('Diese Subsumtion ist archiviert (schreibgeschützt).');
-    await assertClientAccessTx(tx, session, clientId);
     await requireRightsTx(tx, session, clientId, marking!.analysis.id, 'schreiben');
     return { clientId, analysisId: marking!.analysis.id };
   });
@@ -297,9 +305,10 @@ export async function guardResearch(input: {
     });
     if (!analysis?.clientId)
       throw new ForbiddenError('Analyse nicht gefunden oder ohne Mandantenbezug.');
+    // Erst der Mandantenzugriff, dann jede Auskunft über den Stand der Analyse.
+    await assertClientAccessTx(tx, session, analysis.clientId);
     if (analysis.archivedAt)
       throw new ForbiddenError('Diese Subsumtion ist archiviert (schreibgeschützt).');
-    await assertClientAccessTx(tx, session, analysis.clientId);
 
     const rights = await loadSubsumtionRights(tx, session, {
       clientId: analysis.clientId,

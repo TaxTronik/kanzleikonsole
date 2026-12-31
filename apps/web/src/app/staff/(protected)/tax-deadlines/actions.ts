@@ -6,6 +6,7 @@ import type { TxClient } from '@taxtronik/db';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import { enqueueTaxDeadlineMaterialize } from '@/server/jobs/tax-deadline-materialize-queue';
 import { assertClientAccessTx } from '@/server/auth/rbac';
+import type { StaffSession } from '@/server/auth/staff';
 import { formList, parseFormData } from '@/server/actions/form-data';
 import {
   staffAction,
@@ -58,6 +59,24 @@ function noBlockingAutoRequestWhere() {
 async function sperreTermineTx(tx: TxClient, ids: string[]): Promise<void> {
   await tx.$queryRaw`
     SELECT id FROM tax_deadline WHERE id = ANY(${ids}::uuid[]) ORDER BY id FOR UPDATE`;
+}
+
+/**
+ * Vertraulich-/RESTRICTED-Ventil für alle ausgewählten Termine, unabhängig von
+ * ihrem Stand. Prüfte die Sammelaktion nur die noch offenen, verriete ihr Erfolg,
+ * dass ein Termin eines gesperrten Mandanten schon erledigt ist.
+ */
+async function assertTerminZugriffTx(
+  tx: TxClient,
+  session: StaffSession,
+  ids: string[],
+): Promise<void> {
+  const mandanten = await tx.taxDeadline.findMany({
+    where: { id: { in: ids } },
+    distinct: ['clientId'],
+    select: { clientId: true },
+  });
+  for (const { clientId } of mandanten) await assertClientAccessTx(tx, session, clientId);
 }
 
 export async function markDeadlineDoneAction(
@@ -128,22 +147,14 @@ export async function markDeadlinesDoneAction(
   return withTaxNoticesStaff(
     async (tx, { tenantId, staffId, session, ctx }) => {
       await sperreTermineTx(tx, ids);
+      await assertTerminZugriffTx(tx, session, ids);
       // Nur offene Termine schließen — bereits erledigte/übersprungene nicht
       // anfassen (kein doppelter Audit-Eintrag, idempotent bei Mehrfachklick).
       const toClose = await tx.taxDeadline.findMany({
         where: { id: { in: ids }, status: { notIn: ['DONE', 'SKIPPED'] } },
-        select: {
-          id: true,
-          status: true,
-          clientId: true,
-          request: { select: { status: true } },
-        },
+        select: { id: true, status: true, request: { select: { status: true } } },
       });
       if (toClose.length === 0) return;
-      // Vertraulich-/RESTRICTED-Ventil pro betroffenem Mandanten.
-      for (const clientId of new Set(toClose.map((t) => t.clientId))) {
-        await assertClientAccessTx(tx, session, clientId);
-      }
       if (toClose.some((deadline) => hasBlockingAutoRequest(deadline.request))) {
         throw new ActionError(
           'Mindestens eine offene Mandantenanforderung muss vor dem Erledigen abgeschlossen werden.',
@@ -193,6 +204,7 @@ async function suppressDeadlines(ids: string[]): Promise<ActionResult> {
   if (ids.length === 0) return NO_SELECTION;
   return withTaxNoticesStaff(
     async (tx, { tenantId, staffId, session, ctx }) => {
+      await assertTerminZugriffTx(tx, session, ids);
       const toSuppress = await tx.taxDeadline.findMany({
         where: {
           id: { in: ids },
@@ -200,13 +212,9 @@ async function suppressDeadlines(ids: string[]): Promise<ActionResult> {
           requestId: null,
           autoRequestSuppressedAt: null,
         },
-        select: { id: true, clientId: true, kind: true, period: true },
+        select: { id: true, kind: true, period: true },
       });
       if (toSuppress.length === 0) return;
-      // Vertraulich-/RESTRICTED-Ventil pro betroffenem Mandanten.
-      for (const clientId of new Set(toSuppress.map((t) => t.clientId))) {
-        await assertClientAccessTx(tx, session, clientId);
-      }
       // Guard pro Zeile erneut anwenden (Race gegen den Materialize-Lauf:
       // dessen Tx-Re-Check respektiert einen gesetzten Stopp, umgekehrt darf
       // ein inzwischen versendeter Termin nicht nachträglich gestoppt werden).
@@ -284,9 +292,9 @@ export async function unsuppressAutoRequestAction(
         },
       });
       if (!before) throw new ActionError('Termin nicht gefunden.');
+      await assertClientAccessTx(tx, session, before.clientId);
       // Bereits aufgehoben: idempotent, wie bisher kein zweites Audit.
       if (before.autoRequestSuppressedAt === null) return;
-      await assertClientAccessTx(tx, session, before.clientId);
       const changed = await tx.taxDeadline.updateMany({
         // Exakter Snapshot-CAS: Ein paralleles Entsperren und erneutes Stoppen
         // darf durch diesen stale Aufruf nicht wieder aufgehoben werden.

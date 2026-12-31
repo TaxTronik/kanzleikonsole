@@ -24,22 +24,8 @@
 
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type * as Imapflow from 'imapflow';
-
-const enabled = process.env['MAIL_IMAP_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'MAIL_IMAP_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    const url = new URL(process.env[name] ?? '');
-    if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
-      throw new Error(`MAIL_IMAP_DB_TEST requires a loopback PostgreSQL ${name}.`);
-    }
-  }
-}
 
 const h = vi.hoisted(() => ({
   port: 0,
@@ -91,8 +77,6 @@ import { encryptSecret, SECRET_SLOTS, secretSlotContext } from '@taxtronik/crypt
 import { pollMailbox } from '../imap';
 import { starteImapAttrappe, type ImapAttrappe } from './imap-attrappe';
 
-const describeDb = enabled ? describe : describe.skip;
-
 const NUL = String.fromCharCode(0);
 /** Steuerzeichen außer Tabulator und Zeilenumbrüchen. */
 const NICHT_DRUCKBAR = /[^\P{Cc}\t\n\r]/u;
@@ -135,7 +119,7 @@ function mail(
   };
 }
 
-describeDb('Postfachabruf gegen IMAP-Attrappe und PostgreSQL (MAIL-INBOX-001)', () => {
+dbSuite('Postfachabruf gegen IMAP-Attrappe und PostgreSQL (MAIL-INBOX-001)', () => {
   let server: ImapAttrappe;
   let tenantId: string;
 

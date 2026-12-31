@@ -20,6 +20,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { Prisma } from '@prisma/client';
@@ -40,38 +41,6 @@ import {
   type TimestampPort,
   type TimestampResult,
 } from '../ports/timestamp';
-
-// Der Quality-Job hat Platzhalter-URLs, aber keine Datenbank. Der db-Job
-// schaltet die Suite ausdrücklich ein; ungültige Ziele scheitern dann sofort.
-// S-01: Dort ist DATABASE_URL die Owner-Rolle der Container (taxtronik_owner),
-// der keine Tabelle gehört. Die Manipulations-Fixtures schalten Schutz-Trigger
-// ab und laufen deshalb über EVIDENCE_DB_ADMIN_URL (Tabellen-Owner).
-// B-02: lokal per EVIDENCE_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['EVIDENCE_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'EVIDENCE_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'EVIDENCE_DB_ADMIN_URL']) {
-    if (name === 'EVIDENCE_DB_ADMIN_URL' && !process.env[name]) continue;
-    let url: URL;
-    try {
-      url = new URL(process.env[name] ?? '');
-    } catch {
-      throw new Error(`EVIDENCE_DB_TEST requires a valid ${name}.`);
-    }
-    if (
-      !['postgres:', 'postgresql:'].includes(url.protocol) ||
-      url.pathname.length < 2 ||
-      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-    ) {
-      throw new Error(`EVIDENCE_DB_TEST requires a loopback PostgreSQL ${name}.`);
-    }
-  }
-}
 
 /** Rolle aus DATABASE_URL, wenn die Fixture-Sitzung eine andere Rolle ist. */
 function serviceRoleBehindAdmin(): string | null {
@@ -121,7 +90,7 @@ const SMALL_FULL = { ...SMALL, maxSeals: 1 };
 const KEY = Buffer.alloc(32, 7);
 const DAY = 24 * 60 * 60 * 1000;
 
-(enabled ? describe : describe.skip)('P-04: checkpointgestützte Kettenprüfung (PostgreSQL)', () => {
+dbSuite('P-04: checkpointgestützte Kettenprüfung (PostgreSQL)', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env['DATABASE_URL'])),
   });

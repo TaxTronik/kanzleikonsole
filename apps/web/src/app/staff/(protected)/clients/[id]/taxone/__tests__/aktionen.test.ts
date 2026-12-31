@@ -23,7 +23,6 @@ const m = vi.hoisted(() => ({
   kontaktMail: vi.fn(),
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({ log: m.log }));
 vi.mock('@/server/actions/audit', () => ({ audit: vi.fn() }));
 vi.mock('@/server/auth/staff', () => ({

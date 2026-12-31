@@ -95,9 +95,10 @@ services:
       # Object-Store nur intern erreichbar — App streamt Up-/Downloads selbst.
       S3_ENDPOINT: http://seaweedfs:8333
       S3_REGION: us-east-1
-      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
-      S3_SECRET_KEY: ${S3_SECRET_KEY}
-      S3_BUCKET_BACKUPS: backups
+      # Eigener Zugang des Webdienstes: Dokumentenablage, keine Sicherungen und
+      # keine Verwaltung der Buckets (infra/scripts/seaweedfs-s3.template.json).
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}-web
+      S3_SECRET_KEY: ${S3_SECRET_KEY_WEB:?S3_SECRET_KEY_WEB nicht gesetzt - ./taxtronik doctor --fix}
       # B-1: gwg-Bucket explizit setzen — Default-Zod-Wert ist 'gwg', aber
       # für Doku/Override-Transparenz besser hier sichtbar.
       S3_BUCKET_GWG: gwg
@@ -289,8 +290,10 @@ services:
       # Object-Store nur intern erreichbar — App streamt Up-/Downloads selbst.
       S3_ENDPOINT: http://seaweedfs:8333
       S3_REGION: us-east-1
-      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
-      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      # Eigener Zugang des Workers: Dokumentenablage und Sicherungen, keine
+      # Verwaltung der Buckets, keine vorzeitige Löschung gesperrter Fassungen.
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}-worker
+      S3_SECRET_KEY: ${S3_SECRET_KEY_WORKER:?S3_SECRET_KEY_WORKER nicht gesetzt - ./taxtronik doctor --fix}
       S3_BUCKET_GOBD: gobd
       S3_BUCKET_GWG: gwg
       S3_BUCKET_GENERAL: general

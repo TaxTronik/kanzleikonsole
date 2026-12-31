@@ -168,6 +168,7 @@ function SearchBar({
             <DocumentUploadButton
               clientId={scope.clientId ?? undefined}
               folderId={currentFolderId ?? undefined}
+              canMarkConfidential={scope.canMarkConfidential}
               buttonLabel="Hochladen"
               buttonClassName="btn-primary text-xs py-1.5"
             />

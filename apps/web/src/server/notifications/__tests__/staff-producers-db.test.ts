@@ -8,6 +8,7 @@
 // Ersetzt sind nur Session, Logger, Cache, Warteschlangen und Mailversand.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 import type { StaffSession } from '@/server/auth/staff';
 
@@ -74,12 +75,7 @@ import {
   phoneNoteToReminderAction,
 } from '@/app/staff/(protected)/phone-notes/actions';
 import { notifyReminderAttachmentTx } from '@/server/reminders/service';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
-
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 type Person = 'admin' | 'partner' | 'mitarbeit' | 'kollegium' | 'betreuung' | 'personal';
 type HintWhere = NonNullable<Parameters<PrismaClient['notification']['findMany']>[0]>['where'];
@@ -102,7 +98,7 @@ const NAMES: Record<Person, string> = {
 };
 const PERMISSIONS: Partial<Record<Person, string[]>> = { personal: ['ABSENCE_DECIDE'] };
 
-(enabled ? describe : describe.skip)('Hinweise an andere Personen aus der Oberfläche', () => {
+dbSuite('Hinweise an andere Personen aus der Oberfläche', () => {
   let owner!: PrismaClient;
   let app!: PrismaClient;
   let tenantId = '';

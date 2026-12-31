@@ -6,7 +6,8 @@
 // accessibleClientsWhereFor. Mehr gesperrte Mandanten als ein Rang-Stapel
 // liegen vor den sichtbaren, damit auch das Auffüllen über LIMIT/OFFSET läuft.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TxClient } from '@taxtronik/db';
@@ -18,17 +19,9 @@ vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn() } }));
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { loadReports } from '../data';
 
-// B-02: lokal per REPORTS_TOP_CLIENTS_DB_TEST=1, im db-CI-Job per DB_TESTS=1.
-const enabled = process.env.REPORTS_TOP_CLIENTS_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'REPORTS_TOP_CLIENTS_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
 const HIDDEN = 55;
 
-(enabled ? describe : describe.skip)('Auswertungen: Top-Mandanten nach Stunden', () => {
+dbSuite('Auswertungen: Top-Mandanten nach Stunden', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
   });

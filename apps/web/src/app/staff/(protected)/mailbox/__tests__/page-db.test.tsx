@@ -4,22 +4,15 @@
 // der ersten Seite bleiben erreichbar, und Anhänge ohne Zuordnung lassen sich
 // gezielt aufrufen.
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
-  assertLoopbackDatabase,
   createInboxDbFixture,
   staffSessionOf,
   type InboxDbFixture,
 } from '@/server/inbox/__tests__/inbox-db-fixture';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-if (enabled) assertLoopbackDatabase('DB_TESTS');
-
 const h = vi.hoisted(() => ({ session: null as unknown }));
-vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/navigation', async (original) => ({
   ...(await original<typeof import('next/navigation')>()),
@@ -34,7 +27,7 @@ import MailboxPage from '../page';
 
 const ANZAHL = 101;
 
-(enabled ? describe : describe.skip)('Interner Posteingang (PostgreSQL)', () => {
+dbSuite('Interner Posteingang (PostgreSQL)', () => {
   let f!: InboxDbFixture;
 
   beforeAll(async () => {

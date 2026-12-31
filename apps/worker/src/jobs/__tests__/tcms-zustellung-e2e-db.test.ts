@@ -21,7 +21,7 @@
 //     erhält nichts, gemeldet wird „unzustellbar“ (KEIN_PORTALZUGANG).
 //   - Logs ohne Code, Adresse und Personen-IDs.
 //
-// Läuft mit der Worker-DB-Suite (DB_TESTS=1 bzw. WORKER_DB_TEST=1). Die Senke
+// Läuft mit der Worker-DB-Suite (DB_TESTS=1). Die Senke
 // lauscht auf einem freien Port von 127.0.0.1, nicht auf 1025: Im Host-Netz des
 // CI-Runners belegt der MailHog des parallel laufenden E2E-Jobs 1025 (Lauf
 // 3894). Abseits von 1025 verlangt @taxtronik/mail STARTTLS (requireTLS); die
@@ -34,14 +34,15 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { AddressInfo, Server, Socket } from 'node:net';
 import { TLSSocket, createSecureContext } from 'node:tls';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi, type Mock } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 const senkeBasis = await vi.hoisted(async () => {
   // Vor dem ersten Import der Konfiguration: Versand an die Senke dieses Tests.
   process.env['SMTP_HOST'] = '127.0.0.1';
   process.env['SMTP_FROM'] = 'kanzlei@example.test';
   process.env['SMTP_PORT'] = '1025';
-  if (process.env['WORKER_DB_TEST'] !== '1' && process.env['DB_TESTS'] !== '1') return null;
+  if (process.env['DB_TESTS'] !== '1') return null;
   const { execFileSync } = await import('node:child_process');
   const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
@@ -100,13 +101,6 @@ const senkeBasis = await vi.hoisted(async () => {
   return { server, schluessel, zertifikat };
 });
 
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
 vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -133,8 +127,6 @@ import {
   type MailOutboxDeliveryDeps,
 } from '../mail-outbox';
 import { stelleTcmsNachrichtenZu, type TcmsZustellDeps } from '../tcms-nachrichten';
-
-const describeDb = enabled ? describe : describe.skip;
 
 const CODE = '739128';
 const TITEL = 'Beschreibung Seestern 2026';
@@ -279,7 +271,7 @@ class Postausgang implements TcmsPostausgang {
   );
 }
 
-describeDb('kk-tcms-s11: Zustellung Ende zu Ende mit SMTP-Senke', () => {
+dbSuite('kk-tcms-s11: Zustellung Ende zu Ende mit SMTP-Senke', () => {
   const senke = new SmtpSenke(senkeBasis);
   let tenantId = '';
   let mandantId = '';

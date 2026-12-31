@@ -6,11 +6,11 @@
 import { randomUUID } from 'node:crypto';
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { WorkflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 
 const m = vi.hoisted(() => ({ session: null as unknown }));
-vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }));
 vi.mock('next/navigation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('next/navigation')>()),
@@ -47,11 +47,6 @@ import { loadGwgPageData } from '../gwg/gwg-page-data';
 import SubsumtionListPage from '../subsumtion/page';
 import ClientWorkflowsPage from '../workflows/page';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const TAG = 24 * 60 * 60 * 1000;
 const nummer = (i: number) => String(i + 1).padStart(3, '0');
 const minute = (i: number) => new Date(Date.UTC(2026, 0, 1, 0, i));
@@ -60,7 +55,7 @@ const namen = (html: string, wort: string) => [
   ...new Set(html.match(new RegExp(`${wort} \\d{3}`, 'g')) ?? []),
 ];
 
-(enabled ? describe : describe.skip)('Umfang der Listen eines Mandats', () => {
+dbSuite('Umfang der Listen eines Mandats', () => {
   let f!: WorkflowDbFixture;
   let basis!: { tenantId: string; clientId: string };
   let ctx!: TenantContext;

@@ -282,11 +282,7 @@ export function fibuKanzleiAktion<
       const stpAktion = stpAktionVon(spec.erneuteAnmeldung, data);
       const { akteur, stp, vorbereitet } = await withTenantContext(g.ctx, async (tx) => {
         await assertFibuAktivTx(tx, g.tenantId);
-        const basis = await kanzleiAkteurTx(
-          tx,
-          g.session,
-          spec.mandantId === null ? {} : { mandantId: spec.mandantId },
-        );
+        const basis = await kanzleiAkteurTx(tx, g.session, { mandantId: spec.mandantId });
         const mitStp = stpAktion ? await erneuteAnmeldungTx(tx, g, basis, stpAktion) : null;
         const kontext: FibuKanzleiKontext = {
           g,

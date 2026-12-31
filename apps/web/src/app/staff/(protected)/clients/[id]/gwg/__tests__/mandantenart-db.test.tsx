@@ -12,9 +12,9 @@
 import { randomUUID } from 'node:crypto';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { withTenantContext } from '@taxtronik/db';
 import {
-  assertLoopbackDatabase,
   createInboxDbFixture,
   staffSessionOf,
   type InboxDbFixture,
@@ -29,7 +29,6 @@ const h = vi.hoisted(() => {
     confirm: vi.fn(async (_text: string) => true),
   };
 });
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/auth/client-page-access', () => ({
@@ -62,12 +61,6 @@ import * as personenActions from '../owner-actions';
 import type { ActionResult } from '../actions';
 import GwgPage from '../page';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-if (enabled) assertLoopbackDatabase('DB_TESTS');
-
 const GEWECHSELT =
   /^Die Mandantenart wurde zwischenzeitlich geändert\. Es wurde nichts gespeichert/;
 const { saveRiskAnswersAction, submitCheckForReviewAction } = pruefungsActions;
@@ -75,7 +68,7 @@ const { removeBeneficialOwnerAction } = personenActions;
 type Mandantenart = 'NATPERS' | 'JURPERS' | 'PERSGES';
 type FormAction = (previous: null, data: FormData) => Promise<ActionResult>;
 
-(enabled ? describe : describe.skip)('GwG-Seite nach Wechsel der Mandantenart (PostgreSQL)', () => {
+dbSuite('GwG-Seite nach Wechsel der Mandantenart (PostgreSQL)', () => {
   let f: InboxDbFixture;
   let clientId: string;
   let checkId: string;

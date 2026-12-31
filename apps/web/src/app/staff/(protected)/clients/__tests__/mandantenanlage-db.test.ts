@@ -5,11 +5,11 @@
 // Sitzung, next/navigation und Logger. Vollprüfung 2026-12-21 (M105, N1, N37).
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 
 const m = vi.hoisted(() => ({ session: null as unknown, ziel: null as string | null }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -25,14 +25,9 @@ vi.mock('next/navigation', () => ({
 import { createClientAction } from '../new/actions';
 import { createOnboardingClientAction } from '../onboarding/new/actions';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const EMAIL = 'rechnung@example.test';
 
-(enabled ? describe : describe.skip)('Mandantenanlage (PostgreSQL)', () => {
+dbSuite('Mandantenanlage (PostgreSQL)', () => {
   let db!: typeof import('@taxtronik/db');
   let owner!: PrismaClient;
   let tenantId = '';

@@ -401,6 +401,12 @@ Kontexts) und die Titelsuche der Dokumentenseite
 (`app.document_title_search_candidates`, eine Ebene: Mandant oder
 Kanzlei-intern, ein Ordner, aktiv oder gelöscht).
 
+Dokumente ohne Mandant lesen alle Mitarbeitenden. `document.vertraulich` begrenzt sie
+auf Admin und Partner (ACCESS-INTERNAL-DOCUMENT-001, RESTRICTIVE-Policy
+`document_internal_confidential_scope`). Wer Dokumente ohne RLS liest und Titel oder ID
+an Personen weitergibt, muss `app.confidential_document_access` selbst prüfen, wie die
+Titelsuche und `app.document_payroll_scope_allowed` (Hinweise).
+
 Prisma maskiert `%`, `_` und den umgekehrten Schrägstrich in `contains` nicht.
 Textfilter deshalb nur mit `containsIgnoringCase` oder `equalsIgnoringCase` aus
 `@taxtronik/db/like-pattern` bauen; `suchbegriffe-guard.test.ts` meldet andere.

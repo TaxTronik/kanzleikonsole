@@ -59,7 +59,8 @@ bleibt organisatorische Pflicht der Kanzlei.
 - Warum GOVERNANCE statt COMPLIANCE: Der gesetzliche Fristbeginn hängt unter
   anderem vom Ende der Geschäftsbeziehung ab. GOVERNANCE schützt vor regulärer
   Löschung, erlaubt aber die kontrollierte Löschung am von der Review-Queue
-  ermittelten Fristende (`s3:BypassGovernanceRetention`). GoBD-Belege bleiben
+  ermittelten Fristende (`s3:BypassGovernanceRetention`). Das Recht haben nur die
+  Zugänge des Webdienstes und des Betriebs, nicht der Worker. GoBD-Belege bleiben
   davon unberührt (COMPLIANCE, je Datei-Typ 6/8/10 Jahre).
 - Ein GwG-Beleg mit Verweis des Tax-CMS (zugleich steuerliche Unterlage,
   TCMS-NACHWEIS-001) bekommt einen längeren Lock: Der Worker-Job

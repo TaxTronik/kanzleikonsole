@@ -180,3 +180,38 @@ Nachweisen lässt sich ein solcher Eingriff über die SHA-256-Werte der
 Dokumentversionen, die Audit-Kette mit externen Zeitankern
 ([ADR 0004](0004-evidence-chain-mit-rfc3161.md)) und den Vergleich mit den
 Offsite-Kopien des Backups.
+
+## Addendum (2026-12-28): Vier Zugänge mit eigenen Rechten
+
+**Befund.** Webdienst, Worker, Bucket-Einrichtung und Betrieb teilten sich einen
+S3-Zugang mit Admin-Recht (SP-06). Wer den Webprozess übernahm, konnte die
+Sicherungen der Datenbank lesen und löschen und die Sperrvorgabe der Buckets
+ändern.
+
+**Entscheidung.** `infra/scripts/seaweedfs-s3.template.json` legt vier Zugänge
+an. Jeder hat einen eigenen Schlüssel; der Name des Zugangs ist `S3_ACCESS_KEY`
+mit Zusatz.
+
+| Zugang                 | Verwendet von                           | Rechte                                                                              |
+| ---------------------- | --------------------------------------- | ----------------------------------------------------------------------------------- |
+| `S3_ACCESS_KEY-web`    | Webdienst                               | Dokument-Buckets lesen und schreiben, Fristen setzen, GwG-Sperre aufheben           |
+| `S3_ACCESS_KEY-worker` | Worker                                  | Dokument-Buckets und `backups` lesen und schreiben, Fristen setzen                  |
+| `S3_ACCESS_KEY-init`   | `seaweedfs-init`, einmal je Deploy      | Admin: Buckets, Versionierung, Sperrvorgaben                                        |
+| `S3_ACCESS_KEY`        | Betriebswerkzeuge auf dem Host, Restore | alle Buckets lesen und schreiben, Fristen, GwG-Sperre aufheben, Sperrvorgaben lesen |
+
+Kein Zugang eines dauerhaft laufenden Dienstes hat Admin-Recht. Der Webdienst hat
+kein Recht am Bucket `backups`.
+
+**Geprüft.** `packages/storage/scripts/s3-zugaenge.ts` versucht am laufenden
+SeaweedFS die dort aufgeführten Vorgänge mit jedem Zugang (CI-Job `deploy-readiness`);
+`scripts/tests/s3-zugaenge-compose.test.mjs` prüft Vorlage und Compose-Dateien.
+
+**Was bleibt.**
+
+- Der Webdienst darf die GwG-Sperre aufheben, weil die Vernichtung nach
+  Fristablauf in seinem Prozess läuft.
+- Der Worker darf Sicherungen löschen, weil er alte entfernt. Dagegen schützt nur
+  eine Kopie außerhalb des Hosts mit Object-Lock (`BACKUP_OFFSITE_*`,
+  [Disaster Recovery](../operations/disaster-recovery.md)).
+- Rechte gelten je Bucket, nicht je Kanzlei. Kanzleien trennt weiter die
+  Anwendung über das Präfix des Schlüssels.

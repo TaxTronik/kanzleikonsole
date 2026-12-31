@@ -191,3 +191,6 @@ export const OHNE_ANMELDUNG: readonly Ausnahme[] = [
     ],
   },
 ];
+
+/** Ohne Fall in zugriffsfaelle/ (Regel 5), obwohl der Einstieg eine Person prüft. */
+export const OHNE_FALL: readonly Ausnahme[] = [];

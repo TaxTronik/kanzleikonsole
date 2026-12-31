@@ -7,9 +7,10 @@
 // das Ergebnis nicht verändern.
 import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const h = vi.hoisted(() => ({ session: vi.fn() }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
@@ -17,11 +18,6 @@ vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: h.session }));
 vi.mock('@/server/settings/module-page', () => ({ requireModulePage: async () => ({}) }));
 
 import ReportsPage from '../page';
-
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
 
 const PROZESS_TZ = process.env['TZ'];
 
@@ -41,7 +37,7 @@ function kennzahl(document: Document, label: string): [string?, string?] {
   return [texte[1]?.replace(/\u00a0/g, ' '), texte[2]];
 }
 
-(enabled ? describe : describe.skip)('Auswertungen: Umsatz und Antwortrate (PostgreSQL)', () => {
+dbSuite('Auswertungen: Umsatz und Antwortrate (PostgreSQL)', () => {
   let db!: typeof import('@taxtronik/db');
   let owner!: PrismaClient;
 

@@ -7,12 +7,8 @@
 // Speicher mit den Feldern der Public API 3.7 (Liste mit `updatedAt`).
 import { randomUUID } from 'node:crypto';
 import { NextRequest } from 'next/server';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 const h = vi.hoisted(() => ({ fetch: vi.fn() }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
@@ -38,7 +34,7 @@ interface Credential {
   data: { name: string; value: string };
 }
 
-(enabled ? describe : describe.skip)('Rückkanal-Token nach einer Rotation (PostgreSQL)', () => {
+dbSuite('Rückkanal-Token nach einer Rotation (PostgreSQL)', () => {
   const ctx = { tenantId: '', actorId: '', actorType: 'STAFF' as const };
   const n8n = {
     credentials: [] as Credential[],

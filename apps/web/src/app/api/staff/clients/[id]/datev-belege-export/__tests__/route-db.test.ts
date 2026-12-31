@@ -6,9 +6,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { unzipSync } from 'fflate';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
-  assertLoopbackDatabase,
   createInboxDbFixture,
   staffSessionOf,
   type InboxDbFixture,
@@ -34,17 +34,9 @@ vi.mock('@taxtronik/storage', async (importOriginal) =>
 import { prisma, prismaOwner as owner } from '@taxtronik/db';
 import { GET } from '../route';
 
-const enabled = process.env.DATEV_EXPORT_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'DATEV_EXPORT_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabase('DATEV_EXPORT_DB_TEST');
-
 const BYTES = Buffer.from('%PDF-1.7\nBeleg');
 
-(enabled ? describe : describe.skip)('DATEV-Belegexport gegen PostgreSQL', () => {
+dbSuite('DATEV-Belegexport gegen PostgreSQL', () => {
   let f: InboxDbFixture;
 
   beforeAll(async () => {

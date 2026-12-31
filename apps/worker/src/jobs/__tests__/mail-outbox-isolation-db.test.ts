@@ -5,25 +5,17 @@
 // Notification-Trigger den Kanzlei-Hinweis ab; der Hinweis hängt dann am
 // Mandanten. Jeder andere Fehler wird je Auftrag protokolliert, die übrigen
 // gehen hinaus, und der Lauf endet als Fehler. Gegen PostgreSQL, Versand als
-// Attrappe; nur mit WORKER_DB_TEST=1 bzw. DB_TESTS=1.
+// Attrappe; nur mit DB_TESTS=1.
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { enqueueDirectMailTx } from '@taxtronik/mail/outbox';
 import {
-  assertLoopbackDatabases,
   createStaffFixture,
   createTenantFixture,
   deleteTenantFixtures,
 } from '../../__tests__/app-role-db';
-
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
 
 vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -41,7 +33,7 @@ import {
   type MailOutboxDeliveryDeps,
 } from '../mail-outbox';
 
-(enabled ? describe : describe.skip)('mail-outbox: defekter Auftrag neben gesunden', () => {
+dbSuite('mail-outbox: defekter Auftrag neben gesunden', () => {
   let tenantId = '';
   let clientId = '';
   let handoverId = '';
@@ -128,7 +120,7 @@ import {
   });
 
   afterAll(async () => {
-    if (enabled) await deleteTenantFixtures(prismaOwner, [tenantId]);
+    await deleteTenantFixtures(prismaOwner, [tenantId]);
   });
 
   it('eskaliert einen hängenden Auftrag ohne Vorgang am Mandanten und versendet den nächsten', async () => {

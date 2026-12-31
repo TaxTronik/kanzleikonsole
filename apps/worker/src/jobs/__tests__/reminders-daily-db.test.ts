@@ -13,36 +13,13 @@
 // (ADMIN/PARTNER sind stets berechtigt); interne Wiedervorlagen haben keinen
 // Rückfall.
 //
-// Nur mit ausdrücklichem Opt-in im db-Job (WORKER_DB_TEST=1); eigener Tenant,
+// Nur mit ausdrücklichem Opt-in im db-Job (DB_TESTS=1); eigener Tenant,
 // der am Ende samt Kaskade gelöscht wird.
 // =============================================================================
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-
-// B-02: lokal per WORKER_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  let url: URL;
-  try {
-    url = new URL(process.env['DATABASE_URL'] ?? '');
-  } catch {
-    throw new Error('WORKER_DB_TEST requires a valid DATABASE_URL.');
-  }
-  if (
-    !['postgres:', 'postgresql:'].includes(url.protocol) ||
-    url.pathname.length < 2 ||
-    !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-  ) {
-    throw new Error('WORKER_DB_TEST requires a loopback PostgreSQL DATABASE_URL.');
-  }
-}
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 vi.mock('bullmq', () => import('./mocks/bullmq'));
 vi.mock('../../queues', () => ({ connection: {}, queues: {} }));
@@ -57,9 +34,8 @@ import '../reminders-daily';
 
 const CLIENTS = 230;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const describeDb = enabled ? describe : describe.skip;
 
-describeDb('P-15 reminders-daily against PostgreSQL', () => {
+dbSuite('P-15 reminders-daily against PostgreSQL', () => {
   let tenantId = '';
   const staff = { admin: '', plain: '', hb: '', inactive: '' };
   const expected = new Set<string>();

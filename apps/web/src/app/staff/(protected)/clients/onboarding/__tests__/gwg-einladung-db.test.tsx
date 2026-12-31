@@ -7,10 +7,10 @@
 // next/cache, Weiterleitung, Mailanstoß und n8n.
 import { randomUUID } from 'node:crypto';
 import { act, cleanup, fireEvent, screen } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { renderServer } from '@/__tests__/render-helpers';
 import {
-  assertLoopbackDatabase,
   createInboxDbFixture,
   staffSessionOf,
   type InboxDbFixture,
@@ -26,7 +26,6 @@ const h = vi.hoisted(() => {
   }
   return { session: null as unknown, router: { refresh: vi.fn(), push: vi.fn() }, Weiterleitung };
 });
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/logger', () => ({
@@ -56,17 +55,11 @@ import OnboardingStepPage from '../[id]/page';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-if (enabled) assertLoopbackDatabase('DB_TESTS');
-
 const OLD = new Date('2010-03-01T12:00:00.000Z');
 const STATUS = ['DRAFT', 'IN_REVIEW', 'VERIFIED', 'REJECTED', 'EXPIRED'] as const;
 type Status = (typeof STATUS)[number];
 
-(enabled ? describe : describe.skip)('GwG-Einladung in der Mandatsanlage (PostgreSQL)', () => {
+dbSuite('GwG-Einladung in der Mandatsanlage (PostgreSQL)', () => {
   let f: InboxDbFixture;
 
   beforeAll(async () => {

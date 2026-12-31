@@ -4,17 +4,18 @@
 // Jede Datei `*-db.test.ts(x)` unter `src/` eines Pakets ist eine DB-Suite. Der
 // db-Job findet sie je Paket per Glob (`pnpm --filter <paket> run test:db` mit
 // vitest.db.config.ts) statt ueber eine gepflegte Dateiliste; die Unit-Laeufe
-// (`test`, Quality-Job) schliessen dieselben Dateien aus. Lokal schaltet weiter
-// das eigene Flag einer Suite sie ein (z. B. YEAR_END_DB_TEST=1), im db-Job
-// DB_TESTS=1 alle. Mit CI=true scheitert eine Suite ohne Opt-in, statt still
-// uebersprungen zu werden.
+// (`test`, Quality-Job) schliessen dieselben Dateien aus. DB_TESTS=1 schaltet
+// sie ein. Mit CI=true scheitert eine Suite ohne den Schalter, statt still
+// uebersprungen zu werden (packages/db/src/testing/db-suite.ts).
 //
 // Einzige Quelle fuer die Vitest-Konfigurationen der Pakete und die
 // Strukturpruefung (scripts/tests/db-suites-ci.test.mjs, Quality-Job).
 // =============================================================================
 
 import { existsSync, globSync, readFileSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { availableParallelism } from 'node:os';
+import { dirname, join, sep } from 'node:path';
+import { fileURLToPath, URL } from 'node:url';
 
 /** Glob der DB-Suiten relativ zum Paketverzeichnis. */
 export const DB_SUITE_GLOB = 'src/**/*-db.test.{ts,tsx}';
@@ -22,7 +23,7 @@ export const DB_SUITE_GLOB = 'src/**/*-db.test.{ts,tsx}';
 /** Ausschluss derselben Dateien in den Unit-Laeufen (`test`-Skript der Pakete). */
 export const UNIT_EXCLUDE_ARGUMENT = '--exclude "**/*-db.test.{ts,tsx}"';
 
-/** Opt-in des db-Jobs fuer alle DB-Suiten; lokal gilt zusaetzlich das Flag der Suite. */
+/** Schaltet die DB-Suiten ein, im db-Job wie lokal. */
 export const DB_SUITES_SWITCH = 'DB_TESTS';
 
 /**
@@ -40,16 +41,6 @@ export const DB_SUITE_PACKAGES = [
 
 /** Paket, dessen gesamte Suite der db-Job ausfuehrt. */
 export const DB_PACKAGE = { name: '@taxtronik/db', dir: 'packages/db', log: 'testbericht-db.log' };
-
-/**
- * Suiten mit eigener Datenbank: nicht im Glob-Lauf ihres Pakets, sondern in
- * genau einem eigenen Schritt des db-Jobs, der diese Datenbank anlegt.
- * Schluessel: Pfad relativ zum Repository; Wert: Begruendung.
- */
-export const ISOLATED_DB_SUITES = {
-  'apps/web/src/server/mandate-expansion/__tests__/service-db.test.ts':
-    'braucht eine frisch migrierte, isolierte Datenbank (taxtronik_expansion_*), die die Suite nicht selbst abraeumt',
-};
 
 /**
  * Node mit libuv vor 1.52 (gemessen an 24.15.0 mit libuv 1.51.0) beendet unter
@@ -72,15 +63,41 @@ export function warnUnstableNode() {
   if (warning) console.warn(warning);
 }
 
-const posix = (path) => path.split(sep).join('/');
+/** Prozesse je Lauf der DB-Suiten; 1 = nacheinander direkt auf der angegebenen Datenbank. */
+export const DB_WORKERS_VARIABLE = 'DB_TEST_WORKERS';
 
-/** Isolierte Suiten eines Pakets relativ zum Paketverzeichnis (Vitest-`exclude`). */
-export function isolatedDbSuitesOf(dir) {
-  const prefix = `${dir}/`;
-  return Object.keys(ISOLATED_DB_SUITES)
-    .filter((file) => file.startsWith(prefix))
-    .map((file) => file.slice(prefix.length));
+/**
+ * Vorgabe: ein Viertel der Kerne, zwei bis acht. Jeder Prozess hat zwei Pools zu je
+ * zehn Verbindungen; mehr als acht passen nicht in die 100 Verbindungen der
+ * PostgreSQL-Vorgabe, und auf dem Runner laufen andere Jobs mit.
+ */
+export function dbWorkerCount(env = process.env, cores = availableParallelism()) {
+  const value = env[DB_WORKERS_VARIABLE];
+  if (value === undefined || value === '') return Math.min(8, Math.max(2, Math.floor(cores / 4)));
+  if (!/^[1-9][0-9]?$/.test(value)) {
+    throw new Error(`${DB_WORKERS_VARIABLE} muss eine Zahl von 1 bis 99 sein: ${value}`);
+  }
+  return Number(value);
 }
+
+/**
+ * Vitest-Einstellungen eines DB-Laufs: je Prozess eine eigene Kopie der Datenbank.
+ * Ohne DB_TESTS=1 ueberspringen sich die Suiten; dann entsteht auch keine Kopie.
+ * packages/db hat den Schalter nicht; seine Konfiguration verlangt DATABASE_URL.
+ */
+export function dbSuiteLauf(env = process.env, aktiv = env[DB_SUITES_SWITCH] === '1') {
+  const maxWorkers = dbWorkerCount(env);
+  if (maxWorkers === 1 || !aktiv) return { fileParallelism: false };
+  const testing = (file) =>
+    fileURLToPath(new URL(`../../packages/db/src/testing/${file}`, import.meta.url));
+  return {
+    maxWorkers,
+    globalSetup: [testing('prozess-datenbanken.ts')],
+    setupFiles: [testing('prozess-datenbank.setup.ts')],
+  };
+}
+
+const posix = (path) => path.split(sep).join('/');
 
 /** Alle DB-Suiten unter apps/* und packages/* (Pfade relativ zum Repository, sortiert). */
 export function findDbSuites(root) {
@@ -113,19 +130,14 @@ export function globRunOf(pkg) {
 }
 
 /**
- * Der Schritt des db-Jobs, der `file` ausfuehrt: der Glob-Lauf seines Pakets
- * oder, fuer eine isolierte Suite, deren eigener Schritt. `null`, wenn keiner
- * (oder mehr als einer) passt.
+ * Der Schritt des db-Jobs, der `file` ausfuehrt: der Glob-Lauf seines Pakets.
+ * `null`, wenn keiner (oder mehr als einer) passt.
  */
 export function dbJobStepFor(workflow, file) {
   const db = workflow?.jobs?.db;
   const dir = packageDirOf(file);
   if (dir === DB_PACKAGE.dir) {
     const steps = stepsRunning(db, DB_PACKAGE_RUN);
-    return steps.length === 1 ? steps[0] : null;
-  }
-  if (file in ISOLATED_DB_SUITES) {
-    const steps = stepsRunning(db, file.slice(dir.length + 1));
     return steps.length === 1 ? steps[0] : null;
   }
   const pkg = DB_SUITE_PACKAGES.find((candidate) => candidate.dir === dir);
@@ -148,9 +160,30 @@ export function uploadedDbLogs(workflow) {
     .filter(Boolean);
 }
 
-const OPT_IN = /process\.env(?:\.DB_TESTS|\['DB_TESTS'\]) === '1'/;
-/** Fail-closed-Wache der App- und Paket-Suiten: in CI ohne Opt-in werfen. */
-const ENABLED_GUARD = /if \(!enabled && process\.env(?:\.CI|\['CI'\]) === 'true'\)/;
+/** Eine Suite der Apps und Pakete beginnt mit dbSuite(); der Helfer wirft in CI ohne Opt-in. */
+const DB_SUITE_IMPORT =
+  /^import \{ dbSuite \} from '(?:@taxtronik\/db\/testing\/db-suite|\.\.\/testing\/db-suite)';$/m;
+const DB_SUITE_CALL = /^dbSuite(?:\.each)?\(/m;
+/** Zugriffsfälle: pruefeZugriff() legt die dbSuite() an; pruefe.ts prüft der Aufruf mit. */
+const ACCESS_CASES = {
+  dir: 'apps/web/src/__tests__/zugriffsfaelle',
+  import: /^import \{[^}]*\bpruefeZugriff\b[^}]*\} from '\.\/pruefe';$/m,
+  call: /^pruefeZugriff\(/m,
+  wrapper: /^export function pruefeZugriff\([^)]*\): void \{\n {2}dbSuite\(/m,
+};
+
+function startsWithDbSuite(file, read) {
+  const source = read(file) ?? '';
+  if (DB_SUITE_IMPORT.test(source) && DB_SUITE_CALL.test(source)) return true;
+  if (dirname(file) !== ACCESS_CASES.dir) return false;
+  const wrapper = read(`${ACCESS_CASES.dir}/pruefe.ts`) ?? '';
+  return (
+    ACCESS_CASES.import.test(source) &&
+    ACCESS_CASES.call.test(source) &&
+    DB_SUITE_IMPORT.test(wrapper) &&
+    ACCESS_CASES.wrapper.test(wrapper)
+  );
+}
 /** @taxtronik/db: ohne Datenbank in CI werfen (Muster rls-resource-uuid-lookup.test.ts). */
 const DATABASE_GUARD = /process\.env\['CI'\] === 'true' && !hasDatabase/;
 
@@ -197,19 +230,15 @@ export function checkDbSuiteFile({ workflow, file, read }) {
       `${file}: Paket ${dir} hat keinen Glob-Lauf im db-Job (DB_SUITE_PACKAGES in scripts/ci/db-suites.mjs)`,
     ];
   }
-  const source = read(file) ?? '';
   if (dir === DB_PACKAGE.dir) {
-    if (!DATABASE_GUARD.test(source)) {
+    if (!DATABASE_GUARD.test(read(file) ?? '')) {
       problems.push(`${file}: scheitert in CI ohne Datenbank nicht (hasDatabase-Wache)`);
     }
   } else {
-    if (!ENABLED_GUARD.test(source)) {
+    if (!startsWithDbSuite(file, read)) {
       problems.push(
-        `${file}: scheitert in CI ohne Opt-in nicht (if (!enabled && process.env['CI'] === 'true'))`,
+        `${file}: beginnt nicht mit dbSuite() aus @taxtronik/db/testing/db-suite und liefe ohne ${DB_SUITES_SWITCH}=1 ungeprüft oder ohne Datenbank`,
       );
-    }
-    if (!OPT_IN.test(source)) {
-      problems.push(`${file}: wird nicht per ${DB_SUITES_SWITCH}=1 eingeschaltet`);
     }
   }
   const step = dbJobStepFor(workflow, file);
@@ -229,8 +258,7 @@ export function checkDbSuiteFile({ workflow, file, read }) {
   } else if (!uploadedDbLogs(workflow).includes(log)) {
     problems.push(`${file}: Protokoll ${log} fehlt im Artefakt testbericht-db`);
   }
-  const glob = !(file in ISOLATED_DB_SUITES) && dir !== DB_PACKAGE.dir;
-  if (glob && step.env?.[DB_SUITES_SWITCH] !== '1') {
+  if (dir !== DB_PACKAGE.dir && step.env?.[DB_SUITES_SWITCH] !== '1') {
     problems.push(`${file}: Glob-Schritt "${step.name}" setzt ${DB_SUITES_SWITCH}=1 nicht`);
   }
   return problems;
@@ -255,8 +283,8 @@ export function dbSwitchOutsideDbJob(workflow) {
 
 /**
  * Prueft die Verdrahtung aller DB-Suiten (`files`, z. B. aus findDbSuites) im
- * geparsten Workflow: je Datei checkDbSuiteFile, dazu Job, Glob-Schritte,
- * Artefakt und isolierte Suiten. Rueckgabe: Befunde (leer = in Ordnung).
+ * geparsten Workflow: je Datei checkDbSuiteFile, dazu Job, Glob-Schritte
+ * und Artefakt. Rueckgabe: Befunde (leer = in Ordnung).
  */
 export function checkDbSuiteWiring({ workflow, files, read }) {
   const problems = [];
@@ -280,13 +308,6 @@ export function checkDbSuiteWiring({ workflow, files, read }) {
     problems.push(`ci.yml: ${DB_SUITES_SWITCH} gehoert nur in den db-Job, in keinen anderen Job`);
   }
   for (const file of files) problems.push(...checkDbSuiteFile({ workflow, file, read }));
-  for (const isolated of Object.keys(ISOLATED_DB_SUITES)) {
-    if (!files.includes(isolated)) {
-      problems.push(
-        `${isolated}: isolierte Suite existiert nicht (mehr) oder passt nicht zum Glob`,
-      );
-    }
-  }
   for (const pkg of DB_SUITE_PACKAGES) {
     if (!files.some((file) => packageDirOf(file) === pkg.dir)) {
       problems.push(`${pkg.dir}: keine DB-Suite mehr, Eintrag in DB_SUITE_PACKAGES entfernen`);
@@ -305,6 +326,11 @@ export function checkDbSuiteWiring({ workflow, files, read }) {
  */
 export function checkDbSuitePackages({ read }) {
   const problems = [];
+  // Auch packages/db laeuft je Prozess auf einer eigenen Kopie der Datenbank.
+  const dbLauf = '...dbSuiteLauf(process.env, true)';
+  if (!(read(`${DB_PACKAGE.dir}/vitest.config.ts`) ?? '').includes(dbLauf)) {
+    problems.push(`${DB_PACKAGE.dir}/vitest.config.ts: "${dbLauf}" fehlt`);
+  }
   for (const pkg of DB_SUITE_PACKAGES) {
     const scripts = JSON.parse(read(`${pkg.dir}/package.json`) ?? '{}').scripts ?? {};
     if (scripts.test !== `vitest run ${UNIT_EXCLUDE_ARGUMENT}`) {
@@ -321,8 +347,7 @@ export function checkDbSuitePackages({ read }) {
     for (const fragment of [
       "from '../../scripts/ci/db-suites.mjs'",
       'include: [DB_SUITE_GLOB]',
-      `isolatedDbSuitesOf('${pkg.dir}')`,
-      'fileParallelism: false',
+      '...dbSuiteLauf()',
     ]) {
       if (!config.includes(fragment)) {
         problems.push(`${pkg.dir}/vitest.db.config.ts: "${fragment}" fehlt`);

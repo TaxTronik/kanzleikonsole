@@ -5,7 +5,6 @@
 // gehen als JSON (ohne `undefined`) und nur als Objekt durch.
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({ log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 vi.mock('@/server/auth/staff', () => ({
   staffAuth: async () => null,

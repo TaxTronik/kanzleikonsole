@@ -9,7 +9,8 @@
 // und die Audit-Hash-Chain. Ersetzt werden nur Session, Modulschalter, Mail,
 // Object Store (Fake mit fester Speicheridentität) und die Verbindungsgrenze.
 import { createHash, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TenantContext, TxClient } from '@taxtronik/db';
@@ -18,7 +19,7 @@ import type { CommitDocumentResult, PreparedBytesCommit } from '@taxtronik/stora
 import type { StaffCtx } from '@/server/actions/staff-action';
 import type { StaffSession } from '@/server/auth/staff';
 import { readPoaSigningSnapshot } from '@/server/poa/signing-snapshot';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const fixture = vi.hoisted(() => ({
   inTransaction: false,
@@ -107,41 +108,13 @@ import { sendPoaForSignature } from '../send-for-signature';
 import { revokePoaTx } from '../revoke-poa';
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 
-// Der normale Qualitätsjob hat keine Datenbank; der db-Job schaltet die Suite
-// ausdrücklich zu. Dann gelten nur lokale PostgreSQL-Ziele.
-// B-02: lokal per POA_SERVICE_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env.POA_SERVICE_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'POA_SERVICE_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    let url: URL;
-    try {
-      url = new URL(process.env[name] ?? '');
-    } catch {
-      throw new Error(`POA_SERVICE_DB_TEST requires a valid ${name}.`);
-    }
-    if (
-      !['postgres:', 'postgresql:'].includes(url.protocol) ||
-      url.pathname.length < 2 ||
-      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-    ) {
-      throw new Error(`POA_SERVICE_DB_TEST requires a loopback PostgreSQL ${name}.`);
-    }
-  }
-}
-
 const noPdf = async (): Promise<Buffer> => {
   throw new Error('Im In-App-Modus wird kein PDF gelesen.');
 };
 const pdfBytes = async () => Buffer.from('%PDF-1.7\nK-03 Vollmacht\n');
 const sha256Hex = (value: string) => createHash('sha256').update(value).digest('hex');
 
-(enabled ? describe : describe.skip)('K-03 Vollmachten-Services gegen PostgreSQL', () => {
+dbSuite('K-03 Vollmachten-Services gegen PostgreSQL', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
   });

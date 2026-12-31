@@ -173,7 +173,7 @@ describe('Bestandskraft-Begründung (TAX-CONTROL-STATUS-001)', () => {
 // (2026-10-07): Einlegungstag ist der Berliner Kalendertag des gespeicherten
 // Zeitpunkts; die Frist endet mit Ablauf ihres letzten Tages (§ 108 Abs. 1 AO
 // i. V. m. § 188 BGB). Die Datenbank leitet denselben Tag ab
-// (bescheid-vorab-db.test.ts, FRISTEN_DB_TEST=1).
+// (bescheid-vorab-db.test.ts, DB_TESTS=1).
 describe('filingWithinDeadline (Berliner Kalendertag)', () => {
   const tag = (ymd: string) => new Date(`${ymd}T00:00:00.000Z`);
   const faelle: ReadonlyArray<[string, string, string, boolean]> = [

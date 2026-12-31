@@ -8,7 +8,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ route: vi.fn(), lesen: vi.fn(), ausliefern: vi.fn() }));
 
-vi.mock('server-only', () => ({}));
 // Der echte Einstieg wird geladen (feste Antworten); Sitzungen bleiben außen vor.
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));

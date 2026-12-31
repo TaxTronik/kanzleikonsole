@@ -88,6 +88,7 @@ code_refs:
   - packages/db/prisma/migrations/20261222114001_form_submission_portal_notification/migration.sql
   - packages/db/prisma/migrations/20261222114003_poa_signed_recipient_fallback/migration.sql
   - packages/db/prisma/migrations/20261222127000_notification_read_per_person/migration.sql
+  - packages/db/prisma/migrations/20261228120000_workflow_vorleistung_benennen/migration.sql
   - apps/web/src/server/inbox/client-notification.ts
   - packages/mail/src/dispatch.ts
   - packages/mail/src/markdown.ts
@@ -111,6 +112,7 @@ code_refs:
   - packages/mail/src/outbox-relevance.ts
   - packages/mail/src/outbox-hint.ts
 test_refs:
+  - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/abhaengigkeit-gesperrt-db.test.tsx
   - apps/web/src/server/n8n/__tests__/research-result-db.test.ts
   - apps/web/src/server/n8n/__tests__/research-callback-idempotency.test.ts
   - apps/worker/src/jobs/__tests__/poa-expiry-check.test.ts
@@ -148,6 +150,7 @@ test_refs:
   - apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts
   - apps/web/src/server/fibu/taxone/__tests__/rueckfragen-db.test.ts
   - packages/mail/src/__tests__/outbox-relevance.test.ts
+  - packages/mail/src/__tests__/outbox-hint-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/development/module/zugriffsschutz.md
@@ -446,12 +449,15 @@ sein Link in das Postfach führt (`benachrichtigung.test.ts`, `rueckfragen-db.te
 ## Bekannte Abweichungen und Grenzen
 
 Wiedergeöffnete Workflow-Vorleistungen erzeugen bei aktivem Abhängigkeitsmodul
-einen generischen Hinweis an den aktiven, aktuell zugänglichen Bearbeiter des
-Nachfolgers, hilfsweise dessen Ersteller. Der nicht öffentlich ausführbare
-DB-Trigger prüft Empfängerrechte erneut und bindet die Nachricht ausschließlich
-an den Nachfolgermandanten. Verdeckte Vorgängernamen und Kennungen werden nicht
-in Titel oder Text aufgenommen. Die vorhandene Notification-RLS schützt den
-späteren Abruf auch nach einem Rechteentzug.
+einen Hinweis an den aktiven, aktuell zugänglichen Bearbeiter des Nachfolgers,
+hilfsweise dessen Ersteller. Der nicht öffentlich ausführbare DB-Trigger prüft
+Empfängerrechte erneut und bindet die Nachricht ausschließlich an den
+Nachfolgermandanten. Der Text nennt Mandant, Vorgang, Schritt und Ansprechpartner
+der Vorleistung, auch wenn die empfangende Person deren Mandanten nicht öffnen darf
+(`WORKFLOW-DEPENDENCY-001`; Entscheidung der Kanzlei vom 28. Dezember 2026,
+ungeprüfter Entwurf). Ist der Vorgang des Nachfolgers abgebrochen, bleibt der Hinweis
+ohne Namen (Auslegung der Umsetzung, von der Kanzlei noch zu bestätigen). Die
+Notification-RLS prüft beim Abruf nur den Zugriff auf den Nachfolger.
 
 Persönliche Bescheidantworten und Feedback mit ein bis zwei Sternen verwenden
 den bestehenden write-only Typ REQUEST_RESPONDED mit der gebundenen Anforderung.
@@ -546,3 +552,6 @@ internen Wiedervorlagen; `nur-personal-db.test.ts` belegt gegen PostgreSQL,
 dass die Sammelprüfung der Worker-Empfänger ein Prüferkonto wie die
 Einzelprüfung ausschließt, und `personenlisten-nur-personal.test.ts` führt die
 Empfänger-Einstiege im Struktur-Guard.
+
+`outbox-hint-db.test.ts` prüft, dass die Datenbank jede Ressourcenart kennt, die der
+Mailversand an eine Benachrichtigung schreibt.

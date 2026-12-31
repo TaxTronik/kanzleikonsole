@@ -4,7 +4,8 @@
 // Ein Begleittext, den eine frühere Fassung in den Modul-Einstellungen gespeichert
 // hat, wirkt nicht. Vorlage und Einstellung liegen in PostgreSQL; ersetzt ist SMTP.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 import type { StaffSession } from '@/server/auth/staff';
 
@@ -24,12 +25,7 @@ import { saveEmailTemplateAction } from '@/app/staff/(protected)/admin/email-tem
 import { SYSTEM_STANDARD } from '@/app/staff/(protected)/admin/email-templates/system-vorlagen';
 import { dispatchPoaSigningMail } from '../send-for-signature';
 
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
-(enabled ? describe : describe.skip)('Einladung zur Unterzeichnung (PostgreSQL)', () => {
+dbSuite('Einladung zur Unterzeichnung (PostgreSQL)', () => {
   let db!: typeof import('@taxtronik/db');
   let owner!: PrismaClient;
   let tenantId = '';

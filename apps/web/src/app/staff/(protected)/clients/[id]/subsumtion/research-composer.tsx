@@ -365,7 +365,7 @@ export function ResearchComposer(props: {
               </option>
             ))}
           </select>
-          {selectedTpl && (
+          {templates.some((t) => t.id === selectedTpl && t.canDelete) && (
             <button
               type="button"
               onClick={deleteTemplate}

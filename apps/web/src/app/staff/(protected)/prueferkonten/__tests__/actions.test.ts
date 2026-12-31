@@ -15,7 +15,6 @@ const m = vi.hoisted(() => ({
   revalidate: vi.fn(),
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ revalidatePath: m.revalidate }));
 vi.mock('@/server/auth/staff', () => ({
   staffAuth: async () => m.session,

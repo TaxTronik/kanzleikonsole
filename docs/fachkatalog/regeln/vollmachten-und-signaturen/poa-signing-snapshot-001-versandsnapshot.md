@@ -59,6 +59,7 @@ test_refs:
   - packages/db/src/__tests__/poa-signing-integrity.test.ts
   - apps/web/src/server/poa/__tests__/poa-services-db.test.ts
   - apps/web/src/server/poa/__tests__/poa-resend-db.test.ts
+  - packages/db/src/__tests__/festschreibung-spalten.test.ts
 feature_refs:
   - FEATURES.md
   - docs/adr/0009-eidas-aes-via-token-und-otp.md
@@ -190,3 +191,7 @@ PENDING-, Fehler-/Infektions- sowie CLEAN-Versionen ohne Abschlusszeitpunkt
 vor dem Storagezugriff.
 `poa-resend-db.test.ts` versendet nach einer Umklassierung erneut, sowohl nach
 zugestellter als auch nach fehlgeschlagener Einladung.
+
+`festschreibung-spalten.test.ts` versucht im jeweiligen Zustand jede Spalte zu ändern und
+vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Eine neue Spalte ohne
+Schutz macht den Test rot.

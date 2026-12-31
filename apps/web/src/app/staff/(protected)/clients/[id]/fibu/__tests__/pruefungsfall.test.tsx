@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ daten: {} as Record<string, unknown> }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('@/components/step-up-dialog', () => ({
   withStepUp: (_action: string, run: () => Promise<unknown>) => run(),

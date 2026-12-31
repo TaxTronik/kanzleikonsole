@@ -6,21 +6,13 @@
 // zweite, bis sie auf eine Sperre der ersten wartet, und lässt dann beide zu Ende
 // laufen. Ersetzt werden nur Sitzung, Cache und Log.
 import { createHash, randomUUID } from 'node:crypto';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
-  assertLoopbackDatabase,
   createInboxDbFixture,
   staffSessionOf,
   type InboxDbFixture,
 } from '@/server/inbox/__tests__/inbox-db-fixture';
-
-const enabled = process.env.DOCUMENT_FOLDER_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'DOCUMENT_FOLDER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabase('DOCUMENT_FOLDER_DB_TEST');
 
 const h = vi.hoisted(() => ({
   session: null as unknown,
@@ -62,7 +54,7 @@ function gate<T = void>() {
   return { promise, open };
 }
 
-(enabled ? describe : describe.skip)('Gleichzeitige Änderungen am Ordnerbaum', () => {
+dbSuite('Gleichzeitige Änderungen am Ordnerbaum', () => {
   let f: InboxDbFixture;
 
   beforeAll(async () => {

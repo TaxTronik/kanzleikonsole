@@ -11,11 +11,11 @@
 // Fachkatalog: TCMS-NACHWEIS-001
 // =============================================================================
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 const h = vi.hoisted(() => ({ add: vi.fn(async () => ({ id: 'job' })) }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -23,14 +23,7 @@ vi.mock('@/server/n8n/queue', () => ({ getN8nDeliverQueue: () => ({ add: h.add }
 
 import type { PrismaClient } from '@taxtronik/db';
 
-const enabled = process.env.TCMS_BEREICH_D_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'TCMS_BEREICH_D_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
-(enabled ? describe : describe.skip)('document.uploaded aus dem Tax-CMS-Kontext', () => {
+dbSuite('document.uploaded aus dem Tax-CMS-Kontext', () => {
   let owner!: PrismaClient;
   let tenantId = '';
   const mandantId = randomUUID();

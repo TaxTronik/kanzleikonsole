@@ -5,6 +5,7 @@
 // sonst DATABASE_URL (Owner). In Produktion immer DATABASE_APP_URL.
 // =============================================================================
 
+import { mitBedingungspruefung } from './bedingungen';
 import { PrismaClient as PrismaClientCtor, type PrismaClientInstance } from './prisma-client';
 import { APP_SESSION_LIMITS, createPostgresAdapter, optionalDatabaseUrl } from './prisma-adapter';
 
@@ -48,13 +49,15 @@ export function resolveAppDatasourceUrl(env: AppDatasourceEnv): string | undefin
 function buildClient(): PrismaClient {
   const datasourceUrl = resolveAppDatasourceUrl(process.env);
 
-  return new PrismaClientCtor({
-    adapter: createPostgresAdapter(optionalDatabaseUrl(datasourceUrl), APP_SESSION_LIMITS, 'app'),
-    log:
-      process.env['NODE_ENV'] === 'development'
-        ? [{ emit: 'event', level: 'query' }, 'warn', 'error']
-        : ['warn', 'error'],
-  });
+  return mitBedingungspruefung(
+    new PrismaClientCtor({
+      adapter: createPostgresAdapter(optionalDatabaseUrl(datasourceUrl), APP_SESSION_LIMITS, 'app'),
+      log:
+        process.env['NODE_ENV'] === 'development'
+          ? [{ emit: 'event', level: 'query' }, 'warn', 'error']
+          : ['warn', 'error'],
+    }),
+  );
 }
 
 // Hot-Reload-sicherer Singleton in Dev.

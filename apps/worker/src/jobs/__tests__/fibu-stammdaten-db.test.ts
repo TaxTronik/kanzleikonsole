@@ -37,13 +37,7 @@ import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
-
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -74,8 +68,6 @@ import {
   type FibuStammdatenDeps,
   type GesendeteStaende,
 } from '../fibu-stammdaten';
-
-const describeDb = enabled ? describe : describe.skip;
 
 /** Lokaler fibu-Dienst: nimmt PUT /v1/mandanten/:id an und prüft jede Bestätigung. */
 class FakeFibu {
@@ -216,7 +208,7 @@ class FakeFibu {
   }
 }
 
-describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => {
+dbSuite('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => {
   const fibu = new FakeFibu();
   let mitEinstellung = '';
   let ohneEinstellung = '';

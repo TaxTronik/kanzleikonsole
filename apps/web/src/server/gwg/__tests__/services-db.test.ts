@@ -7,10 +7,11 @@
 // wirtschaftlich Berechtigte, Übergabe und Verifikation) laufen unverändert
 // gegen echtes PostgreSQL mit der App-Rolle: RLS, GwG-Trigger, Lifecycle-
 // Advisory-Lock und Status-CAS. Nur die Audit-Kette ist eine Attrappe; ihre
-// Ereignisse werden aufgezeichnet und geprüft. Opt-in (GWG_SERVICES_DB_TEST=1)
+// Ereignisse werden aufgezeichnet und geprüft. Opt-in (DB_TESTS=1)
 // wie die übrigen Web-DB-Tests.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TxClient } from '@taxtronik/db';
@@ -21,7 +22,7 @@ vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/db/prisma-owner', () => ({ prismaOwner: {} }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: audit.record } }));
 
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 import { toActionError } from '@/server/actions/to-action-error';
 import {
   addBeneficialOwnerRoleTx,
@@ -56,23 +57,6 @@ import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 // Echte Transaktionen auf einer geteilten Test-Instanz: großzügige Grenzen.
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 
-// B-02: lokal per GWG_SERVICES_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env.GWG_SERVICES_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'GWG_SERVICES_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    const url = new URL(process.env[name] ?? '');
-    if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || url.pathname.length < 2) {
-      throw new Error(`GWG_SERVICES_DB_TEST requires a loopback PostgreSQL ${name}.`);
-    }
-  }
-}
-
 const NOT_EDITABLE = 'bereits abgeschlossen (verifiziert/abgelehnt/abgelaufen)';
 const PARALLEL_CHANGE = 'Der Prüfstatus wurde parallel geändert';
 const ID_CARD = {
@@ -105,7 +89,7 @@ const IDENTITY_SET_REVISION_SELECT = {
   supersededByDocumentSetId: true,
 } as const;
 
-(enabled ? describe : describe.skip)('GwG-Services gegen PostgreSQL (K-03)', () => {
+dbSuite('GwG-Services gegen PostgreSQL (K-03)', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
   });
@@ -143,7 +127,7 @@ const IDENTITY_SET_REVISION_SELECT = {
     return checkId;
   }
 
-  /** Sauber gescannter GwG-Aktenbeleg (wie gwg-test-fixture). */
+  /** Sauber gescannter GwG-Aktenbeleg (wie gwg-fixture). */
   async function evidenceDocument(clientId: string, title: string): Promise<string> {
     return owner.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${tenantId},true), set_config('app.current_actor_id',${staffId},true), set_config('app.current_actor_type','STAFF',true)`;

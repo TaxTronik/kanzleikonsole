@@ -10,10 +10,11 @@
 // Zuständigkeiten oder GwG-relevante Angaben.
 import { randomUUID } from 'node:crypto';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 import type { StaffSession } from '@/server/auth/staff';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const m = vi.hoisted(() => {
   // jsdom bringt ein eigenes Uint8Array mit; Prisma prüft Bytes gegen das von Node.
@@ -21,7 +22,6 @@ const m = vi.hoisted(() => {
   return { session: null as unknown };
 });
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -40,14 +40,9 @@ import { CLIENT_TEXT_LIMITS as LIMITS } from '@/lib/text-limits';
 import { saveAdminFieldsAction, saveGwgFieldsAction, setResponsibilitiesAction } from '../actions';
 import ClientEditPage from '../page';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const VERALTET = { ok: false, errorCode: 'CONFLICT', error: expect.stringMatching(/neu laden/) };
 
-(enabled ? describe : describe.skip)('Stammdaten bearbeiten (PostgreSQL)', () => {
+dbSuite('Stammdaten bearbeiten (PostgreSQL)', () => {
   let db!: typeof import('@taxtronik/db');
   let owner!: PrismaClient;
   let tenantId = '';

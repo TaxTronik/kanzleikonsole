@@ -9,7 +9,6 @@ const h = vi.hoisted(() => ({
   returnCampaignSubmissionTx: vi.fn(),
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/actions/staff-action', async () => ({
   ActionError: (await import('@/server/actions/action-error')).ActionError,
   staffActionGuard: h.angenommen,

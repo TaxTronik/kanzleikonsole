@@ -9,37 +9,14 @@
 // zu; zugeordnete GwG-Belege bleiben gesperrt und werden ausgelassen) und die
 // Wiederholbarkeit (ein zweiter Lauf findet nichts mehr). Objektspeicher und
 // Seitenzählung sind Attrappen; die Läufe sind auf die eigenen Tenants
-// begrenzt. Nur mit ausdrücklichem Opt-in (WORKER_DB_TEST=1). Wie die übrigen
+// begrenzt. Nur mit ausdrücklichem Opt-in (DB_TESTS=1). Wie die übrigen
 // DB-Suiten bleiben die synthetischen Tenants mit ihren unveränderlichen
 // Versionen in der Wegwerf-Datenbank.
 // =============================================================================
 
 import { randomUUID } from 'node:crypto';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
-
-// B-02: lokal per WORKER_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  let url: URL;
-  try {
-    url = new URL(process.env['DATABASE_URL'] ?? '');
-  } catch {
-    throw new Error('WORKER_DB_TEST requires a valid DATABASE_URL.');
-  }
-  if (
-    !['postgres:', 'postgresql:'].includes(url.protocol) ||
-    url.pathname.length < 2 ||
-    !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-  ) {
-    throw new Error('WORKER_DB_TEST requires a loopback PostgreSQL DATABASE_URL.');
-  }
-}
+import { beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 
 const h = vi.hoisted(() => {
   class FakeStoredObjectError extends Error {
@@ -83,10 +60,9 @@ import { prismaOwner } from '../../prisma-owner';
 import { runPdfPageCountBackfill } from '../pdf-page-count-backfill';
 import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 
-const describeDb = enabled ? describe : describe.skip;
 const NO_LIMIT = { exhausted: () => false };
 
-describeDb('P-13 pdf-page-count-backfill against PostgreSQL', () => {
+dbSuite('P-13 pdf-page-count-backfill against PostgreSQL', () => {
   // Je Tenant ein Mitarbeiter, ein Mandant und dessen offene GwG-Prüfung: Vor der
   // Freischaltung lässt die GwG-Schranke nur GwG-Belege mit Staff-Kontext zu.
   const tenants = {

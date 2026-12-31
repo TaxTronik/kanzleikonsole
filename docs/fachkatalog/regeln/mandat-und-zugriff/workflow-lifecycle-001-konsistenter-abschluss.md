@@ -190,6 +190,10 @@ Outbox übergeben. Scheitert die Übergabe technisch, holt der Worker sie nach
 angestoßener Schritt über seinen Dedupe-Schlüssel dauerhaft gesperrt, und ein an
 Aufgabe oder Dokument hinterlegtes Event wurde nie gesendet.
 
+Ungeprüfter Entwurf (28. Dezember 2026): Geänderte Fälligkeit und Zuständigkeit eines Schritts stehen
+mit altem und neuem Wert im Audit (`workflow.item.due_date`, `workflow.item.assignee`). Der
+Abbruch nennt dort den tatsächlichen vorherigen Status.
+
 ## Bekannte Abweichungen und Grenzen
 
 Historische Instanzen mit bereits vollständig erledigten Schritten und weiterhin ACTIVE werden durch diese Migration nicht rückwirkend repariert. Ohne eine nachfolgende Schrittänderung oder ein ausdrückliches Fortsetzen bleibt deren bisheriger Status bestehen; eine Bestandsbereinigung und die organisatorische Prüfung dieser Altvorgänge stehen aus.

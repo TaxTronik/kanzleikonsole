@@ -42,6 +42,10 @@ env:
   S3_REGION: us-east-1
   S3_ACCESS_KEY: ci
   S3_SECRET_KEY: ci-secret
+  # Vier Zugaenge wie im Betrieb (infra/scripts/seaweedfs-s3.template.json).
+  S3_SECRET_KEY_WEB: ci-secret-web
+  S3_SECRET_KEY_WORKER: ci-secret-worker
+  S3_SECRET_KEY_INIT: ci-secret-init
   SMTP_HOST: localhost
   SMTP_PORT: '1025'
   SMTP_FROM: ci@example.test
@@ -201,7 +205,9 @@ jobs:
     runs-on: ubuntu-latest
     # Gruen brauchte der Job am 18.12.2026 schon 19,8 Minuten (Laeufe 2239, 2258);
     # 2262 und 2268 brachen mit gruenen Tests am Limit von 20 Minuten ab. Die
-    # Suiten vom 22.12.2026 kosten geschaetzt rund 11 Minuten mehr.
+    # Suiten vom 22.12.2026 kosten geschaetzt rund 11 Minuten mehr. Seit dem
+    # 28.12.2026 laufen sie gleichzeitig (lokal 7 statt 25 Minuten); das Limit
+    # bleibt, bis die Dauer auf dem Runner gemessen ist.
     timeout-minutes: 50
     services:
       postgres:
@@ -229,6 +235,9 @@ jobs:
       DATABASE_URL: postgresql://taxtronik:taxtronik@localhost:15433/taxtronik?schema=public
       DATABASE_APP_URL: postgresql://taxtronik_app:taxtronik_app@localhost:15433/taxtronik?schema=public
       SHADOW_DATABASE_URL: postgresql://taxtronik:taxtronik@localhost:15433/taxtronik_shadow?schema=public
+      # Testprozesse je Schritt, jeder auf einer eigenen Kopie der migrierten
+      # Datenbank (docs/development/testkonzept.md).
+      DB_TEST_WORKERS: '4'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -287,8 +296,8 @@ jobs:
       # vitest.db.config.ts) statt über eine Dateiliste; DB_TESTS=1 schaltet
       # alle ein, und mit CI=true scheitert eine Suite ohne Opt-in, statt still
       # übersprungen zu werden. Quelle: scripts/ci/db-suites.mjs, Prüfung:
-      # scripts/tests/db-suites-ci.test.mjs (Quality-Job). Die Suiten eines
-      # Pakets laufen nacheinander, jede in eigenem Prozess und eigenem Tenant.
+      # scripts/tests/db-suites-ci.test.mjs (Quality-Job). Jeder
+      # Testprozess hat eine eigene Kopie der Datenbank (DB_TEST_WORKERS).
       # Die Fachkatalog-Regeln, die eine Suite belegt, nennt ihr Dateikopf.
       # S-01: Web-, Worker- und Evidence-Suiten verbinden ihren Owner-Client
       # (DATABASE_URL) wie die Container als taxtronik_owner: BYPASSRLS ohne
@@ -341,42 +350,6 @@ jobs:
           set -o pipefail
           pnpm --filter @taxtronik/mail run test:db 2>&1 | tee testbericht-mail-db.log
 
-      # service-db.test.ts ist Nachweis für MANDATE-STRUCTURE-001,
-      # GWG-BENEFICIAL-OWNERS-001, GWG-RISK-REVIEW-001 und
-      # GWG-RETENTION-DESTRUCTION-001. Die Suite verlangt eine ausdrücklich
-      # isolierte Datenbank (Name mit taxtronik_expansion_) und räumt sie nicht
-      # selbst ab; der Schritt legt sie frisch an und entfernt sie danach.
-      - name: Mandate services against an isolated PostgreSQL app role
-        env:
-          MANDATE_SERVICE_DB_TEST: '1'
-          EXPANSION_DATABASE_URL: postgresql://taxtronik:taxtronik@localhost:15433/taxtronik_expansion_ci?schema=public
-          EXPANSION_DATABASE_APP_URL: postgresql://taxtronik_app:taxtronik_app@localhost:15433/taxtronik_expansion_ci?schema=public
-          EXPANSION_DATABASE_OWNER_URL: postgresql://taxtronik_owner:taxtronik_owner@localhost:15433/taxtronik_expansion_ci?schema=public
-        run: |
-          set -euo pipefail
-
-          cleanup_expansion_database() {
-            PGPASSWORD=taxtronik psql -h localhost -U taxtronik -d postgres \
-              -v ON_ERROR_STOP=1 \
-              -c 'DROP DATABASE IF EXISTS taxtronik_expansion_ci WITH (FORCE)' \
-              >/dev/null 2>&1 || true
-          }
-          trap cleanup_expansion_database EXIT
-
-          cleanup_expansion_database
-          PGPASSWORD=taxtronik psql -h localhost -U taxtronik -d postgres \
-            -v ON_ERROR_STOP=1 \
-            -c 'CREATE DATABASE taxtronik_expansion_ci'
-          PGPASSWORD=taxtronik psql -h localhost -U taxtronik -d taxtronik_expansion_ci \
-            -v ON_ERROR_STOP=1 -f packages/db/prisma/init/01_bootstrap.sql
-
-          export DATABASE_URL="$EXPANSION_DATABASE_URL"
-          export DATABASE_APP_URL="$EXPANSION_DATABASE_APP_URL"
-          pnpm --filter @taxtronik/db exec prisma migrate deploy
-          # S-01: die Suite selbst verbindet wie die Container als taxtronik_owner.
-          export DATABASE_URL="$EXPANSION_DATABASE_OWNER_URL"
-          pnpm --filter @taxtronik/web exec vitest run src/server/mandate-expansion/__tests__/service-db.test.ts 2>&1 | tee testbericht-mandate-services.log
-
       - name: Testnachweis hochladen
         if: always()
         uses: actions/upload-artifact@c6a366c94c3e0affe28c06c8df20a878f24da3cf # v3.2.2
@@ -389,7 +362,6 @@ jobs:
             testbericht-evidence-db.log
             testbericht-worker-db.log
             testbericht-mail-db.log
-            testbericht-mandate-services.log
           if-no-files-found: ignore
 
       - name: Schema drift check
@@ -406,9 +378,6 @@ jobs:
       # packages/db/scripts/fk-index-coverage.ts.
       - name: FK index gate
         run: pnpm verify:fk-indexes
-
-      - name: Evidence chain CLI
-        run: pnpm verify:chain
 
       - name: Known pre-release ledger drift upgrade
         env:
@@ -648,6 +617,7 @@ jobs:
       PGDATABASE: taxtronik
       DATABASE_URL: postgresql://taxtronik:taxtronik@localhost:15435/taxtronik?schema=public
       DATABASE_APP_URL: postgresql://taxtronik_app:taxtronik_app@localhost:15435/taxtronik?schema=public
+      DB_TEST_WORKERS: '4'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -862,6 +832,11 @@ jobs:
       # lehnt die Dev-Defaults ci/ci-secret* ab (dev-default-secrets.json).
       S3_ACCESS_KEY: e2e-access-key
       S3_SECRET_KEY: e2e-s3-secret-with-more-than-32-chars
+      # Web-App und Worker starten mit ihren eigenen Zugängen wie im Betrieb:
+      # Ein fehlendes Recht fällt hier auf, nicht erst nach dem Deploy.
+      S3_SECRET_KEY_WEB: e2e-s3-secret-web-with-more-than-32-chars
+      S3_SECRET_KEY_WORKER: e2e-s3-secret-worker-with-more-than-32-chars
+      S3_SECRET_KEY_INIT: e2e-s3-secret-init-with-more-than-32-chars
       S3_BUCKET_GOBD: gobd
       S3_BUCKET_GWG: gwg
       S3_BUCKET_GENERAL: general
@@ -911,40 +886,22 @@ jobs:
 
       - name: Start SeaweedFS (same S3 engine as production)
         run: |
-          # S3-Config aus Template rendern (Zugang aus dem Job-env)
-          cat > /tmp/seaweedfs-s3.json << S3JSON
-          {
-            "identities": [
-              {
-                "name": "taxtronik",
-                "credentials": [
-                  { "accessKey": "${S3_ACCESS_KEY}", "secretKey": "${S3_SECRET_KEY}" }
-                ],
-                "actions": ["Admin","Read","Write","List","Tagging",
-                  "GetBucketAcl","PutBucketAcl","GetObjectAcl","PutObjectAcl",
-                  "GetObjectRetention","PutObjectRetention","GetObjectLegalHold",
-                  "PutObjectLegalHold","GetBucketObjectLockConfiguration",
-                  "PutBucketObjectLockConfiguration","GetBucketVersioning","PutBucketVersioning"]
-              }
-            ]
-          }
-          S3JSON
-
+          # Rechtevorlage und Entrypoint des Betriebs; er rendert die
+          # S3-Config im Container aus den Zugangsdaten des Job-env.
           # Selbstheilung fuer persistente/self-hosted Runner: ein abgebrochener
           # Vorlauf kann den Container liegenlassen und der feste Name wuerde
           # sonst mit "container name already in use" fehlschlagen.
           docker rm -f seaweedfs-ci >/dev/null 2>&1 || true
 
-          # KEIN Host-Bind-Mount fuer die S3-Config: act_runner/Forgejo fuehrt
-          # den Job in einem eigenen Container aus und reicht `docker` an den
-          # Host-Daemon weiter. `-v /tmp/seaweedfs-s3.json:...` wird daher auf
-          # dem Daemon-Host aufgeloest, wo die Datei nicht existiert -> dockerd
-          # legt sie als Verzeichnis an -> SeaweedFS fatal ("s3.json: is a
-          # directory"), das S3-Gateway stirbt. Container also nur `create`n
-          # (laeuft noch nicht), die Config via `docker cp` in die eigene
-          # Container-Schicht schreiben (wandert als tar ueber den Engine-API,
-          # liegt also am Client-FS, nicht am Daemon-Host) und erst dann
-          # `start`en. Topologie-unabhaengig (DinD/Socket/act-runner).
+          # KEIN Host-Bind-Mount fuer Vorlage und Entrypoint: act_runner/Forgejo
+          # fuehrt den Job in einem eigenen Container aus und reicht `docker` an
+          # den Host-Daemon weiter. `-v <datei>:...` wird daher auf dem
+          # Daemon-Host aufgeloest, wo die Datei nicht existiert -> dockerd legt
+          # sie als Verzeichnis an, das S3-Gateway stirbt. Container also nur
+          # `create`n (laeuft noch nicht), die Dateien via `docker cp` in die
+          # eigene Container-Schicht schreiben (wandern als tar ueber den
+          # Engine-API) und erst dann `start`en. Topologie-unabhaengig
+          # (DinD/Socket/act-runner).
           #
           # -volume.max wie in infra/compose/docker-compose.yml: Mit 0 richtet
           # sich die Zahl der Volumes nach dem freien Plattenplatz des Runners.
@@ -952,11 +909,15 @@ jobs:
           # HTTP 500 („Not enough data nodes found“), vermutlich so in Lauf 1837.
           docker create --name seaweedfs-ci \
             -p 8333:8333 -p 9333:9333 \
+            -e S3_ACCESS_KEY -e S3_SECRET_KEY \
+            -e S3_SECRET_KEY_WEB -e S3_SECRET_KEY_WORKER -e S3_SECRET_KEY_INIT \
+            --entrypoint /usr/local/bin/taxtronik-seaweedfs-entrypoint.sh \
             chrislusf/seaweedfs:4.54@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15 \
             server -dir=/data -master.volumeSizeLimitMB=2048 \
-            -volume.max=500 -s3 -s3.config=/etc/seaweedfs/s3.json \
+            -volume.max=500 -s3 -s3.config=/run/seaweedfs/s3.json -s3.iam=false \
             -s3.port=8333 -master.port=9333 -filer
-          docker cp /tmp/seaweedfs-s3.json seaweedfs-ci:/etc/seaweedfs/s3.json
+          docker cp infra/scripts/seaweedfs-s3.template.json seaweedfs-ci:/etc/seaweedfs/s3.template.json
+          docker cp infra/scripts/seaweedfs-entrypoint.sh seaweedfs-ci:/usr/local/bin/taxtronik-seaweedfs-entrypoint.sh
           docker start seaweedfs-ci
 
           # Wait for SeaweedFS health
@@ -1002,8 +963,8 @@ jobs:
             exit 1
           fi
           docker run --rm -i --network host \
-            -e AWS_ACCESS_KEY_ID="$S3_ACCESS_KEY" \
-            -e AWS_SECRET_ACCESS_KEY="$S3_SECRET_KEY" \
+            -e AWS_ACCESS_KEY_ID="$S3_ACCESS_KEY-init" \
+            -e AWS_SECRET_ACCESS_KEY="$S3_SECRET_KEY_INIT" \
             -e AWS_DEFAULT_REGION=us-east-1 \
             -e S3_ENDPOINT=http://localhost:8333 \
             --entrypoint /bin/sh \
@@ -1143,7 +1104,8 @@ jobs:
           # ELSTER-PRIVACY-NOTICE-001: Testfassung des Datenschutzhinweises;
           # absolut, weil der Standalone-Server sein Arbeitsverzeichnis wechselt.
           export ELSTER_PRIVACY_NOTICE_FILE="$PWD/apps/e2e/fixtures/elster-datenschutzhinweis-test.txt"
-          node "$standalone/apps/web/server.js" > web.log 2>&1 &
+          S3_ACCESS_KEY="$S3_ACCESS_KEY-web" S3_SECRET_KEY="$S3_SECRET_KEY_WEB" \
+            node "$standalone/apps/web/server.js" > web.log 2>&1 &
           echo $! > web.pid
 
           for i in {1..60}; do
@@ -1166,7 +1128,8 @@ jobs:
           DATABASE_URL: postgresql://taxtronik_owner:taxtronik_owner@localhost:15436/taxtronik?schema=public
           NEXTAUTH_URL: https://localhost:3000
         run: |
-          pnpm --filter @taxtronik/worker start > worker.log 2>&1 &
+          S3_ACCESS_KEY="$S3_ACCESS_KEY-worker" S3_SECRET_KEY="$S3_SECRET_KEY_WORKER" \
+            pnpm --filter @taxtronik/worker start > worker.log 2>&1 &
           echo $! > worker.pid
           for i in {1..60}; do
             if grep -q 'worker: ready' worker.log; then exit 0; fi
@@ -1395,14 +1358,6 @@ jobs:
       - name: Install dependencies
         run: bash scripts/ci/setup.sh install
 
-      - name: Render SeaweedFS-S3-Config (wie im Deploy)
-        run: |
-          sed -e "s|__S3_ACCESS_KEY__|${S3_ACCESS_KEY}|" \
-              -e "s|__S3_SECRET_KEY__|${S3_SECRET_KEY}|" \
-              infra/scripts/seaweedfs-s3.template.json \
-              > infra/scripts/seaweedfs-s3.generated.json
-          chmod 644 infra/scripts/seaweedfs-s3.generated.json
-
       - name: Start real infra (SeaweedFS + ClamAV)
         run: |
           set -euo pipefail
@@ -1427,6 +1382,14 @@ jobs:
         # Der ECHTE Bucket-Init: gobd mit COMPLIANCE, gwg mit GOVERNANCE
         # (kein || true — bricht der Object-Lock, ist die Retention nicht belastbar).
         run: $COMPOSE run --rm seaweedfs-init
+
+      # Webdienst ohne Sicherungen, Worker ohne Governance-Bypass, Verwaltung
+      # der Buckets nur für die Einrichtung (DOC-OBJECT-LOCK-001). Der Lauf legt
+      # gesperrte Objekte ab; der Speicher dieses Jobs wird danach verworfen.
+      - name: S3-Zugänge dürfen genau das Vorgesehene
+        env:
+          S3_ZUGAENGE_WEGWERFSPEICHER: ja
+        run: pnpm --filter @taxtronik/storage verify:s3-zugaenge
 
       - name: Deploy-Readiness-Check (S3-Buckets/Object-Lock/ClamAV/Roundtrip)
         # Retry: frisches ClamAV lädt die Signaturen (EICAR) ggf. erst per
@@ -1699,7 +1662,7 @@ jobs:
   # startet PostgreSQL, Migrationsläufer und API mit Geheimnissen nur als
   # Dateien und prüft den Transport-Client der Konsole dagegen
   # (scripts/fibu/vertragstest.sh). Die API veröffentlicht nur auf 127.0.0.1
-  # (Port 33390, kein Service-Container). Container, Volume und Netz haben feste
+  # (Port 23390, kein Service-Container). Container, Volume und Netz haben feste
   # Namen, damit der nächste Lauf Reste eines abgebrochenen findet und entfernt;
   # zwei Läufe gleichzeitig gibt es nicht (Kopf dieser Datei). Die volle E2E-Suite mit laufendem fibu
   # folgt mit F6.
@@ -1737,7 +1700,7 @@ jobs:
   # baut tcms-api und tcms-migrate aus genau dem Commit des vendorten Vertrags
   # (packages/tcms-contract/VENDOR.json), spielt die Demodaten des TCMS ein und
   # prüft den Transport-Client der Konsole dagegen
-  # (scripts/tcms/vertragstest.sh; Port 33290 auf 127.0.0.1, feste Namen wie
+  # (scripts/tcms/vertragstest.sh; Port 23290 auf 127.0.0.1, feste Namen wie
   # oben). Dass Vertrag und eingesetztes Dienst-Image denselben Stand haben,
   # belegt der Job nicht.
   # ===========================================================================

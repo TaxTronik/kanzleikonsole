@@ -26,25 +26,6 @@ export function resetOwnerAccess(): void {
   ownerAccess.denied.length = 0;
 }
 
-/** Verlangt lokale PostgreSQL-Ziele für Owner- und App-Verbindung. */
-export function assertLoopbackDatabases(flag: string): void {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    let url: URL;
-    try {
-      url = new URL(process.env[name] ?? '');
-    } catch {
-      throw new Error(`${flag} requires a valid ${name}.`);
-    }
-    if (
-      !['postgres:', 'postgresql:'].includes(url.protocol) ||
-      url.pathname.length < 2 ||
-      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-    ) {
-      throw new Error(`${flag} requires a loopback PostgreSQL ${name}.`);
-    }
-  }
-}
-
 export type AnyFn = (...args: unknown[]) => unknown;
 
 /**
@@ -145,7 +126,7 @@ export async function createClientFixture(
 
 /**
  * Aktiver Mandant (allow_active) hinter der GwG-Schranke: dieselbe fail-closed
- * Folge wie packages/db/src/__tests__/gwg-test-fixture.ts (DRAFT, Vertretung,
+ * Folge wie packages/db/src/testing/gwg-fixture.ts (DRAFT, Vertretung,
  * Nachweis, bestätigte 1:1-Zuordnung, VERIFIED). Der Import der Vorlage ist
  * wegen rootDir des Workers nicht möglich. `validUntil` (Prüfung) und
  * `idExpiryDate` (Ausweis) sind optional; ohne Angabe unbefristet bzw. 2099.

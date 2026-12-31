@@ -20,7 +20,6 @@ const m = vi.hoisted(() => ({
   tx: {},
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({ log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 vi.mock('@/server/auth/staff', () => ({
   staffAuth: async () => null,

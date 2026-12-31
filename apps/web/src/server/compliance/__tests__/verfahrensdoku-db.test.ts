@@ -6,19 +6,13 @@
 // Modulliste. Geprüft wird jeweils das erzeugte Dokument.
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import { BOOLEAN_MODULE_KEYS } from '@taxtronik/db/tenant-modules';
 import { buildVerfahrensdoku, collectVerfahrensdokuData } from '../verfahrensdoku';
 
-// Lokal per VERFAHRENSDOKU_DB_TEST=1, im db-Job per DB_TESTS=1. In CI scheitert
-// die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['VERFAHRENSDOKU_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('VERFAHRENSDOKU_DB_TEST=1 oder DB_TESTS=1 fehlt.');
-}
-
-(enabled ? describe : describe.skip)('Verfahrensdokumentation aus PostgreSQL', () => {
+dbSuite('Verfahrensdokumentation aus PostgreSQL', () => {
   let owner: InstanceType<typeof PrismaClient>;
   let tenantId: string;
 

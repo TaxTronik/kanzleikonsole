@@ -10,8 +10,11 @@
 import type { Prisma } from '@prisma/client';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
 
-/** Ressourcentypen, die app.notification_resource_scope kennt; sonst der Mandant. */
-const NOTIFICATION_RESOURCE_TYPES = [
+/**
+ * Ressourcentypen, die app.notification_resource_scope kennt; sonst der Mandant.
+ * Gleichstand: __tests__/outbox-hint-db.test.ts.
+ */
+export const NOTIFICATION_RESOURCE_TYPES = [
   'invoice',
   'request',
   'gwg_check',

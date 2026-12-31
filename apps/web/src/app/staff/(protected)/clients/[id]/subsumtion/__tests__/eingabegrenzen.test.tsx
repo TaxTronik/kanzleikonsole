@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   updateMarking: vi.fn(),
   runDeterministicAnalysis: vi.fn(),
   createPromptTemplate: vi.fn(),
+  listPromptTemplates: vi.fn(),
   previewResearch: vi.fn(),
   sendResearchToN8n: vi.fn(),
   extractText: vi.fn(),
@@ -47,7 +48,7 @@ vi.mock('@/server/risk', () => ({
   updateMarking: h.updateMarking,
   runDeterministicAnalysis: h.runDeterministicAnalysis,
   createPromptTemplate: h.createPromptTemplate,
-  listPromptTemplates: vi.fn(async () => []),
+  listPromptTemplates: h.listPromptTemplates,
   previewResearch: h.previewResearch,
   sendResearchToN8n: h.sendResearchToN8n,
   extractText: h.extractText,
@@ -127,7 +128,13 @@ function feldmeldung(name: string | RegExp): string {
 beforeEach(() => {
   vi.clearAllMocks();
   h.addManualMarking.mockResolvedValue({ markingId: MARKING_ID });
-  h.createPromptTemplate.mockResolvedValue({ id: 't-1', title: 'Vorlage', body: 'Auftrag' });
+  h.createPromptTemplate.mockResolvedValue({
+    id: 't-1',
+    title: 'Vorlage',
+    body: 'Auftrag',
+    canDelete: true,
+  });
+  h.listPromptTemplates.mockResolvedValue([]);
   h.previewResearch.mockResolvedValue(VORSCHAU);
   h.sendResearchToN8n.mockResolvedValue({
     requestId: 'req-1',
@@ -269,6 +276,25 @@ describe('Rechercheauftrag', () => {
     await klick('Speichern');
     expect(h.createPromptTemplate).not.toHaveBeenCalled();
     expect(feldmeldung('Titel der Vorlage')).toBe('Höchstens 120 Zeichen.');
+  });
+
+  it('bietet das Löschen nur bei Vorlagen an, die die Person löschen darf', async () => {
+    h.listPromptTemplates.mockResolvedValue([
+      { id: 't-eigene', title: 'Eigene', body: 'Prüfe A.', canDelete: true },
+      { id: 't-fremde', title: 'Fremde', body: 'Prüfe B.', canDelete: false },
+    ]);
+    await zeige();
+    const loeschen = () => screen.queryByTitle('Gewählte Vorlage löschen');
+    const waehle = (value: string) =>
+      fireEvent.change(screen.getByTitle('Gespeicherte Prompt-Vorlage wählen'), {
+        target: { value },
+      });
+    expect(loeschen()).toBeNull();
+    waehle('t-eigene');
+    expect(loeschen()).not.toBeNull();
+    waehle('t-fremde');
+    expect(eingabe(/^Rechercheauftrag/).value).toBe('Prüfe B.');
+    expect(loeschen()).toBeNull();
   });
 
   it('nennt den zu langen anonymisierten Text im Dialog', async () => {

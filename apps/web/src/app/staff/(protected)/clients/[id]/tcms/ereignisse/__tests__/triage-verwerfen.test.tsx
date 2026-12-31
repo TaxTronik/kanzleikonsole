@@ -8,7 +8,6 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
 
 const h = vi.hoisted(() => ({ anlegen: vi.fn(), verwerfen: vi.fn() }));
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));

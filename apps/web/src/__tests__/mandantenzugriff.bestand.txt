@@ -343,7 +343,7 @@ app/staff/(protected)/clients/[id]/subsumtion/page.tsx::SubsumtionListPage guard
 app/staff/(protected)/clients/[id]/subsumtion/research-actions.ts::archiveResultAction guardResultWrite
 app/staff/(protected)/clients/[id]/subsumtion/research-actions.ts::assignResultAction guardResultReview('uebernehmen')
 app/staff/(protected)/clients/[id]/subsumtion/research-actions.ts::createPromptTemplateAction guardWrite
-app/staff/(protected)/clients/[id]/subsumtion/research-actions.ts::deletePromptTemplateAction guardWrite
+app/staff/(protected)/clients/[id]/subsumtion/research-actions.ts::deletePromptTemplateAction guard
 app/staff/(protected)/clients/[id]/subsumtion/research-actions.ts::deleteResultAction guardResultWrite
 app/staff/(protected)/clients/[id]/subsumtion/research-actions.ts::listPromptTemplatesAction guard
 app/staff/(protected)/clients/[id]/subsumtion/research-actions.ts::previewResearchAction guardResearch
@@ -427,6 +427,7 @@ app/staff/(protected)/dashboard/widgets/personal.tsx::MyWorkflows clientAccessFi
 app/staff/(protected)/documents/[id]/page.tsx::DocumentDetailPage canAccessClientTx
 app/staff/(protected)/documents/acknowledge-actions.ts::acknowledgeDocumentAction assertClientAccessTx
 app/staff/(protected)/documents/actions.ts::restoreDocumentAction assertClientAccessTx
+app/staff/(protected)/documents/actions.ts::setDocumentConfidentialAction requireAdmin
 app/staff/(protected)/documents/actions.ts::setDocumentShareAction clientAccessCheck
 app/staff/(protected)/documents/folder-actions.ts::createFolderAction assertClientAccessTx
 app/staff/(protected)/documents/folder-actions.ts::deleteFolderAction assertClientAccessTx
@@ -441,6 +442,8 @@ app/staff/(protected)/forms/actions.ts::deleteFormTemplateAction requireAdmin
 app/staff/(protected)/forms/actions.ts::reviewSubmissionAction assertClientAccessTx
 app/staff/(protected)/forms/actions.ts::saveFormTemplateAction requireAdmin
 app/staff/(protected)/forms/actions.ts::setFormActiveAction requireAdmin
+app/staff/(protected)/forms/page.tsx::FormsListPage accessibleClientsWhereFor
+app/staff/(protected)/forms/page.tsx::FormsListPage clientAccessFilter
 app/staff/(protected)/forms/submissions/[id]/page.tsx::SubmissionDetailPage canAccessClientTx
 app/staff/(protected)/fristen/actions.ts::completeDailyReviewAction requireAdmin
 app/staff/(protected)/inbox/actions.ts::retryInboxClientNotificationAction assertStaffInboxClientTx
@@ -493,6 +496,7 @@ app/staff/(protected)/poa/actions.ts::loadPoaSignerContactsAction requireAdmin
 app/staff/(protected)/poa/new/page.tsx::NewPoaPage canAccessClientTx
 app/staff/(protected)/poa/page.tsx::PoaListPage accessibleClientsWhereFor
 app/staff/(protected)/poa/page.tsx::PoaListPage clientAccessFilter
+app/staff/(protected)/reports/data.ts::loadReports clientAccessFilter
 app/staff/(protected)/reports/page.tsx::ReportsPage accessibleClientsWhereFor
 app/staff/(protected)/requests/[id]/page.tsx::RequestDetailPage canAccessClientTx
 app/staff/(protected)/requests/bulk-actions.ts::bulkCloseRequestsAction requireAdmin
@@ -502,9 +506,10 @@ app/staff/(protected)/service-providers/actions.ts::createServiceProviderAction 
 app/staff/(protected)/service-providers/actions.ts::deleteServiceProviderAction requireAdmin
 app/staff/(protected)/stbvv/actions.ts::createStbvvDraftAction assertClientAccessTx
 app/staff/(protected)/stbvv/actions.ts::saveStbvvQuoteAction assertClientAccessTx
+app/staff/(protected)/tax-deadlines/actions.ts::assertTerminZugriffTx assertClientAccessTx
 app/staff/(protected)/tax-deadlines/actions.ts::markDeadlineDoneAction assertClientAccessTx
-app/staff/(protected)/tax-deadlines/actions.ts::markDeadlinesDoneAction assertClientAccessTx
-app/staff/(protected)/tax-deadlines/actions.ts::suppressDeadlines assertClientAccessTx
+app/staff/(protected)/tax-deadlines/actions.ts::markDeadlinesDoneAction assertTerminZugriffTx
+app/staff/(protected)/tax-deadlines/actions.ts::suppressDeadlines assertTerminZugriffTx
 app/staff/(protected)/tax-deadlines/actions.ts::unsuppressAutoRequestAction assertClientAccessTx
 app/staff/(protected)/tax-deadlines/group/page.tsx::TaxDeadlineGroupPage accessibleClientsWhereFor
 app/staff/(protected)/tax-deadlines/group/page.tsx::TaxDeadlineGroupPage clientAccessFilter
@@ -525,6 +530,8 @@ app/staff/(protected)/workflows/page.tsx::ActiveWorkflowsPage accessibleClientsW
 app/staff/(protected)/workflows/page.tsx::ActiveWorkflowsPage clientAccessFilter
 app/staff/(protected)/workflows/stats/page.tsx::WorkflowStatsPage accessibleClientsWhereFor
 app/staff/(protected)/workflows/stats/page.tsx::WorkflowStatsPage clientAccessFilter
+app/staff/(protected)/workflows/templates/page.tsx::WorkflowsPage accessibleClientsWhereFor
+app/staff/(protected)/workflows/templates/page.tsx::WorkflowsPage clientAccessFilter
 app/staff/(protected)/year-end/actions.ts::createCampaignAction requireAdmin
 app/staff/(protected)/year-end/actions.ts::rolloutCampaignAction requireAdmin
 app/staff/pruefer/[grantId]/belege/[dokumentId]/route.ts::GET prueferDateiAntwort

@@ -15,7 +15,8 @@
 import { randomUUID } from 'node:crypto';
 import { Component, type ReactNode } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 import { UNEXPECTED_ACTION_ERROR } from '@/server/actions/to-action-error';
 
@@ -25,7 +26,6 @@ const m = vi.hoisted(() => ({
   fehler: [] as Array<Record<string, unknown>>,
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: {
     info: vi.fn(),
@@ -55,14 +55,6 @@ import { completeDailyReviewAction } from '@/app/staff/(protected)/fristen/actio
 import FristenPage from '@/app/staff/(protected)/fristen/page';
 import { createNoticeAction, updateNoticeStatusAction } from '../actions';
 import NewNoticePage from '../new/page';
-
-// B-02: lokal per NOTICE_CREATE_DB_TEST=1, im db-CI-Job per DB_TESTS=1.
-const enabled = process.env['NOTICE_CREATE_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'NOTICE_CREATE_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
 
 type Angaben = Record<string, string | boolean>;
 
@@ -118,7 +110,7 @@ const DATENABRUF: Angaben = {
   ...BELEGT,
 };
 
-(enabled ? describe : describe.skip)('Bescheiderfassung je Bekanntgabeweg (PostgreSQL)', () => {
+dbSuite('Bescheiderfassung je Bekanntgabeweg (PostgreSQL)', () => {
   let db!: typeof import('@taxtronik/db');
   let owner!: PrismaClient;
   let tenantId = '';

@@ -6,10 +6,11 @@
 // gesperrt, solange die Verknüpfung offen ist; ein paralleles Löschen und
 // Verknüpfen serialisieren sich über die Dokumentzeile.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient, TenantContext, TxClient } from '@taxtronik/db';
 import { NachweisVerweisSchema } from '@taxtronik/tcms-contract';
-import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const fixture = vi.hoisted(() => ({
   run: async (_ctx: TenantContext, _fn: (tx: TxClient) => unknown): Promise<unknown> => undefined,
@@ -38,16 +39,9 @@ import { abgleichEntscheidung, offeneVerknuepfungenTx } from '../durchfuehrung/a
 import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { sitzung, wartetAufSperre } from '@taxtronik/db/testing/sperren';
 
-const enabled = process.env.TCMS_SEITE_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'TCMS_SEITE_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-
 const DURCHF = 'cmvf9pzy3003jfu7d4oo44g6s';
 
-(enabled ? describe : describe.skip)('Nachweis-Verknüpfungen (TCMS-NACHWEIS-001)', () => {
+dbSuite('Nachweis-Verknüpfungen (TCMS-NACHWEIS-001)', () => {
   // Freigegebene Clients aus @taxtronik/db (prisma-client-guard): Owner nur für
   // Fixtures, die App-Rolle (DATABASE_APP_URL, RLS) für alle Prüfungen. Erst im
   // beforeAll geladen, damit eine übersprungene Suite keine Verbindung braucht.

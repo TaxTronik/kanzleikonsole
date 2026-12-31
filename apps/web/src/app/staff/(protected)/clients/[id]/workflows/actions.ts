@@ -457,16 +457,23 @@ export async function setItemDueDateAction(input: {
   if (!parsed.success) return validierungsfehler(parsed.error);
 
   // R-6: P2025-Mapping erledigt withStaff via toActionError.
-  const r = await withWorkflowsStaff(async (tx, { session }) => {
+  const r = await withWorkflowsStaff(async (tx, { session, ctx }) => {
     const existing = await tx.workflowItem.findUnique({
       where: { id: parsed.data.id },
-      select: { instance: { select: { clientId: true } } },
+      select: { dueDate: true, instance: { select: { clientId: true } } },
     });
     if (!existing) throw new ActionError('Schritt nicht gefunden.');
     await assertClientAccessTx(tx, session, existing.instance.clientId);
     await tx.workflowItem.update({
       where: { id: parsed.data.id },
       data: { dueDate: parsed.data.dueDate ? new Date(parsed.data.dueDate) : null },
+    });
+    await audit(tx, ctx, {
+      action: 'workflow.item.due_date',
+      resourceType: 'workflow_item',
+      resourceId: parsed.data.id,
+      before: { dueDate: existing.dueDate?.toISOString().slice(0, 10) ?? null },
+      after: { dueDate: parsed.data.dueDate },
     });
     return { clientId: existing.instance.clientId };
   });
@@ -483,10 +490,10 @@ export async function setItemAssigneeAction(input: { id: string; staffId: string
     .safeParse(input);
   if (!parsed.success) return { ok: false as const, error: 'Validierungsfehler.' };
 
-  const r = await withWorkflowsStaff(async (tx, { tenantId, session }) => {
+  const r = await withWorkflowsStaff(async (tx, { tenantId, session, ctx }) => {
     const existing = await tx.workflowItem.findUnique({
       where: { id: parsed.data.id },
-      select: { instance: { select: { clientId: true } } },
+      select: { assigneeStaffId: true, instance: { select: { clientId: true } } },
     });
     if (!existing) throw new ActionError('Schritt nicht gefunden.');
     await assertClientAccessTx(tx, session, existing.instance.clientId);
@@ -503,6 +510,13 @@ export async function setItemAssigneeAction(input: { id: string; staffId: string
     await tx.workflowItem.update({
       where: { id: parsed.data.id },
       data: { assigneeStaffId: parsed.data.staffId },
+    });
+    await audit(tx, ctx, {
+      action: 'workflow.item.assignee',
+      resourceType: 'workflow_item',
+      resourceId: parsed.data.id,
+      before: { assigneeStaffId: existing.assigneeStaffId },
+      after: { assigneeStaffId: parsed.data.staffId },
     });
     return { clientId: existing.instance.clientId };
   });
@@ -554,7 +568,7 @@ export async function cancelInstanceAction(input: { instanceId: string; reason: 
       action: 'workflow.instance.cancel',
       resourceType: 'workflow_instance',
       resourceId: inst.id,
-      before: { status: 'ACTIVE' },
+      before: { status: inst.status },
       after: { status: 'CANCELLED', reason: parsed.data.reason },
     });
     return { clientId: inst.clientId };

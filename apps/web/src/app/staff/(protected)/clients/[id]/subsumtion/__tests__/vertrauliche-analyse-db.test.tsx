@@ -6,21 +6,16 @@
 // Stufe alles.
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { StaffSession } from '@/server/auth/staff';
 import type { RiskDbFixture } from '@/server/risk/__tests__/risk-db-fixture';
-
-const enabled = process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error('DB_TESTS=1 ist in der Datenbank-CI verpflichtend.');
-}
 
 const h = vi.hoisted(() => ({
   session: null as StaffSession | null,
   notFound: new Error('notFound'),
 }));
 
-vi.mock('server-only', () => ({}));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/navigation', () => ({
   notFound: () => {
@@ -80,7 +75,7 @@ const NEUTRAL = 'Vertrauliche Subsumtion';
 const GEHEIM = /Selbstanzeige|verdeckte|Verdeckte|KStG/;
 const ALLE_DOKUMENTE = { deleted: false, folder: 'all', q: '', page: 1 };
 
-describe.skipIf(!enabled)('RISK-CONFIDENTIAL-ANALYSIS-001: vertrauliche Subsumtion', () => {
+dbSuite('RISK-CONFIDENTIAL-ANALYSIS-001: vertrauliche Subsumtion', () => {
   let f!: RiskDbFixture;
   beforeAll(async () => {
     f = await riskDbFixture();

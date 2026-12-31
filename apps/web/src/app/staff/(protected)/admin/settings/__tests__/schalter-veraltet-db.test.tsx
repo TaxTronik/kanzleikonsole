@@ -8,7 +8,8 @@
 import { randomUUID } from 'node:crypto';
 import type { ReactElement } from 'react';
 import { cleanup, render } from '@testing-library/react';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 
 const m = vi.hoisted(() => {
@@ -17,7 +18,6 @@ const m = vi.hoisted(() => {
   return { session: null as unknown, layout: null as { revision: string } | null };
 });
 
-vi.mock('server-only', () => ({}));
 vi.mock('@/server/logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -43,14 +43,9 @@ import {
 import ModulesSettingsPage from '../modules/page';
 import PortalSettingsPage from '../portal/page';
 
-const enabled = process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error('DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.');
-}
-
 const VERALTET = { ok: false, errorCode: 'CONFLICT', error: expect.stringMatching(/neu laden/) };
 
-(enabled ? describe : describe.skip)('Veraltete Modul- und Portalschalter (PostgreSQL)', () => {
+dbSuite('Veraltete Modul- und Portalschalter (PostgreSQL)', () => {
   let db!: typeof import('@taxtronik/db');
   let owner!: PrismaClient;
   let tenantId = '';

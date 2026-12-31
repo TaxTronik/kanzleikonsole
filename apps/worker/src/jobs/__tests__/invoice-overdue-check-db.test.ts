@@ -9,16 +9,16 @@
 // (überfällig erst ab dem Folgetag, Stornorechnungen ausgenommen) und eine
 // überfällige Rechnung eines fremden Tenants bleibt unsichtbar und unverändert.
 //
-// Nur mit ausdrücklichem Opt-in im db-Job (WORKER_DB_TEST=1). Die Tenants
+// Nur mit ausdrücklichem Opt-in im db-Job (DB_TESTS=1). Die Tenants
 // behalten ihre append-only Audit-Zeilen und GwG-Prüfungen in der
 // Wegwerf-Datenbank.
 // =============================================================================
 
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import {
   assertAppRoleConnection,
-  assertLoopbackDatabases,
   createActiveClientFixture,
   createStaffFixture,
   createTenantFixture,
@@ -27,16 +27,6 @@ import {
   resetOwnerAccess,
   type Owner,
 } from '../../__tests__/app-role-db';
-
-// B-02: lokal per WORKER_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
-if (!enabled && process.env['CI'] === 'true') {
-  throw new Error(
-    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) assertLoopbackDatabases('WORKER_DB_TEST');
 
 vi.mock('bullmq', () => import('./mocks/bullmq'));
 vi.mock('../../queues', () => ({ connection: {} }));
@@ -54,10 +44,9 @@ import { processors } from './mocks/bullmq';
 import { berlinTodayUtcMidnight } from '../../date-util';
 import '../invoice-overdue-check';
 
-const describeDb = enabled ? describe : describe.skip;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-describeDb('S-01 invoice-overdue-check via the app role', () => {
+dbSuite('S-01 invoice-overdue-check via the app role', () => {
   let owner: Owner;
   const a = { tenant: '', creator: '', client: '', overdue: '', dueToday: '', storno: '' };
   const b = { tenant: '', creator: '', client: '', overdue: '' };

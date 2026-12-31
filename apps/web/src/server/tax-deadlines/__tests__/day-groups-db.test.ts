@@ -4,7 +4,8 @@
 // die App-Rolle (RLS) liefern beide Wege mit Sichtbarkeitsregel, „Meine
 // Mandanten" und Suchfilter dieselben Pillen; nur die Request-Auth fehlt.
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { Prisma, TaxDeadlineStatus, TaxScheduleKind } from '@prisma/client';
@@ -18,30 +19,6 @@ vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn() } }));
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { clientAccessFilter } from '@/server/auth/client-access-filter';
 import { loadTaxDeadlineDayGroupsTx } from '../day-groups';
-
-// Quality hat Platzhalter-URLs, aber keine Datenbank. Der db-Job schaltet den
-// Test ausdrücklich ein; fehlende/ungültige URLs müssen dann scheitern.
-// B-02: lokal per TAX_DEADLINE_DAY_GROUPS_DB_TEST=1, im db-CI-Job per DB_TESTS=1 (Glob über alle
-// *-db.test.ts). In CI scheitert die Suite ohne Opt-in, statt still übersprungen zu werden.
-const enabled = process.env.TAX_DEADLINE_DAY_GROUPS_DB_TEST === '1' || process.env.DB_TESTS === '1';
-if (!enabled && process.env.CI === 'true') {
-  throw new Error(
-    'TAX_DEADLINE_DAY_GROUPS_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
-  );
-}
-if (enabled) {
-  for (const name of ['DATABASE_URL', 'DATABASE_APP_URL']) {
-    let url: URL;
-    try {
-      url = new URL(process.env[name] ?? '');
-    } catch {
-      throw new Error(`TAX_DEADLINE_DAY_GROUPS_DB_TEST requires a valid ${name}.`);
-    }
-    if (!['postgres:', 'postgresql:'].includes(url.protocol) || url.pathname.length < 2) {
-      throw new Error(`TAX_DEADLINE_DAY_GROUPS_DB_TEST requires a PostgreSQL ${name}.`);
-    }
-  }
-}
 
 type Role = 'BERUFSTRAEGER' | 'HAUPTBEARBEITER' | 'FACHLICH';
 const CLIENTS: ReadonlyArray<{ name: string; vertraulich: boolean; own?: Role }> = [
@@ -130,7 +107,7 @@ function canonical(byDay: Map<string, Iterable<TaxDeadlineDayGroup>>) {
     .sort((a, b) => a.day.localeCompare(b.day));
 }
 
-(enabled ? describe : describe.skip)('P-20 Monatszähler per groupBy = frühere Zählung', () => {
+dbSuite('P-20 Monatszähler per groupBy = frühere Zählung', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
   });
