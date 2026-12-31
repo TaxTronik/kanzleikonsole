@@ -8,6 +8,7 @@ DECLARE
   new_check_id UUID;
   new_check_kind public."client_kind";
   authorized_check_destruction BOOLEAN := FALSE;
+  verborgen_festgeschrieben BOOLEAN;
   only_releases_references BOOLEAN := FALSE;
 BEGIN
   IF TG_OP <> 'INSERT' THEN
@@ -25,13 +26,16 @@ BEGIN
     new_check_id := NEW."gwg_check_id";
   END IF;
 
+  -- Verborgene Prüfungen zählen mit; ohne Mandantenkontext (Wartung) sind alle Zeilen sichtbar.
+  SELECT pruefung.festgeschrieben INTO verborgen_festgeschrieben
+    FROM app.gwg_check_sperre(old_check_id, new_check_id) pruefung;
   PERFORM gc."id"
     FROM public."gwg_check" gc
    WHERE gc."id" = old_check_id OR gc."id" = new_check_id
    ORDER BY gc."id"
    FOR SHARE;
 
-  IF EXISTS (
+  IF (verborgen_festgeschrieben OR EXISTS (
     SELECT 1
       FROM public."gwg_check" gc
      WHERE gc."id" IN (old_check_id, new_check_id)
@@ -43,7 +47,7 @@ BEGIN
          OR gc."status" = 'VERIFIED'
          OR gc."destroyed_at" IS NOT NULL
        )
-  ) AND NOT authorized_check_destruction THEN
+  )) AND NOT authorized_check_destruction THEN
     RAISE EXCEPTION 'Einmal verifizierter GwG-Vertreter-Snapshot ist unveraenderlich.'
       USING ERRCODE = 'restrict_violation';
   END IF;
@@ -64,6 +68,10 @@ BEGIN
       FROM public."gwg_check" gc
       JOIN public."client" c ON c."id" = gc."client_id"
      WHERE gc."id" = NEW."gwg_check_id";
+    IF new_check_kind IS NULL THEN
+      RAISE EXCEPTION 'GwG-Vertreter verweist auf keine gueltige Pruefung.'
+        USING ERRCODE = 'foreign_key_violation';
+    END IF;
     IF new_check_kind NOT IN ('JURPERS', 'PERSGES') THEN
       RAISE EXCEPTION 'Vertreter-Subjects sind nur fuer juristische Personen und Personengesellschaften zulaessig.'
         USING ERRCODE = 'check_violation';

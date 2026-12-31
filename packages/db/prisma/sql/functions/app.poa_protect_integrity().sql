@@ -460,10 +460,19 @@ BEGIN
           USING ERRCODE = 'check_violation';
       END IF;
 
-      SELECT dv."sha256" INTO version_sha256
-        FROM public."document_version" dv
-       WHERE dv."id" = NEW."signing_document_version_id"
-         AND dv."document_id" = NEW."document_id";
+      IF app.current_actor_type() = 'CLIENT_CONTACT' THEN
+        -- Der Unterzeichner sieht das Dokument der Kanzlei nicht. Dokument und Fassung
+        -- der gespeicherten Zeile sind seit dem Versand unveränderlich (oben geprüft).
+        SELECT fassung.sha256 INTO version_sha256
+          FROM app.poa_signing_version(NEW."id") fassung
+         WHERE fassung.id = NEW."signing_document_version_id"
+           AND fassung.document_id = NEW."document_id";
+      ELSE
+        SELECT dv."sha256" INTO version_sha256
+          FROM public."document_version" dv
+         WHERE dv."id" = NEW."signing_document_version_id"
+           AND dv."document_id" = NEW."document_id";
+      END IF;
       IF NOT FOUND
          OR encode(version_sha256, 'hex') <> snapshot_json#>>'{document,sha256}' THEN
         RAISE EXCEPTION 'PoA-Dokumentversion oder Dokumenthash stimmt nicht mit dem Snapshot überein.'
@@ -509,6 +518,24 @@ BEGIN
       RAISE EXCEPTION 'PoA-signierte Dokumentversion muss der Versandversion entsprechen.'
         USING ERRCODE = 'check_violation';
     END IF;
+  END IF;
+
+  -- POA-LIFECYCLE-001: Die Prüfungen oben nennen gesperrte Spalten einzeln. Was dort
+  -- fehlt, etwa eine später ergänzte Spalte, ist nach dem Versand trotzdem fest.
+  IF TG_OP = 'UPDATE' AND OLD."status" <> 'DRAFT'
+     AND app.festschreibung_abweichungen(
+           to_jsonb(OLD), to_jsonb(NEW),
+           ARRAY['status', 'updated_at', 'sent_at',
+                 'signing_token_hash', 'signing_token_expires_at',
+                 'signing_otp_hash', 'signing_otp_expires_at',
+                 'signing_otp_attempts', 'signing_otp_attempts_total',
+                 'signing_content_snapshot', 'signing_content_sha256', 'signing_document_version_id',
+                 'signed_at', 'signed_by_ip', 'signed_by_user_agent',
+                 'signed_content_sha256', 'signed_document_version_id',
+                 'revoked_at', 'revoked_reason']
+         ) <> '{}' THEN
+    RAISE EXCEPTION 'PoA ist nach dem ersten Versand unveränderlich.'
+      USING ERRCODE = 'restrict_violation';
   END IF;
 
   RETURN NEW;

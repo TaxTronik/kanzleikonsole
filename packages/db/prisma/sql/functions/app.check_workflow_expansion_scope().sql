@@ -17,7 +17,8 @@ BEGIN
     IF NEW.kind='NOTICE' AND NOT EXISTS(SELECT 1 FROM public.tax_notice WHERE id=NEW.source_id AND tenant_id=NEW.tenant_id AND client_id=NEW.client_id) THEN RAISE EXCEPTION 'Notice scope mismatch'; END IF;
     IF NEW.kind='FEEDBACK' AND NOT EXISTS(SELECT 1 FROM public.workflow_instance WHERE id=NEW.source_id AND tenant_id=NEW.tenant_id AND client_id=NEW.client_id AND status='COMPLETED') THEN RAISE EXCEPTION 'Milestone is not complete'; END IF;
    ELSE
-    IF ROW(NEW.tenant_id,NEW.client_id,NEW.contact_id,NEW.kind,NEW.source_id,NEW.request_id,NEW.snapshot,NEW.expires_at,NEW.created_by_staff,NEW.revision) IS DISTINCT FROM ROW(OLD.tenant_id,OLD.client_id,OLD.contact_id,OLD.kind,OLD.source_id,OLD.request_id,OLD.snapshot,OLD.expires_at,OLD.created_by_staff,OLD.revision) THEN RAISE EXCEPTION 'Interaction snapshot is immutable'; END IF;
+    -- Antwort und Sichtung haben unten eigene Regeln; jede andere Spalte steht ab der Anlage fest.
+    IF app.festschreibung_abweichungen(to_jsonb(OLD),to_jsonb(NEW),ARRAY['status','response','message','responded_at','reviewed_at','reviewed_by_staff'])<>'{}' THEN RAISE EXCEPTION 'Interaction snapshot is immutable'; END IF;
     IF app.current_actor_type()<>'CLIENT_CONTACT' AND ROW(NEW.response,NEW.message,NEW.responded_at) IS DISTINCT FROM ROW(OLD.response,OLD.message,OLD.responded_at) THEN RAISE EXCEPTION 'Only designated contact may respond'; END IF;
     IF OLD.status<>'OPEN' AND ROW(NEW.response,NEW.message,NEW.responded_at,NEW.status) IS DISTINCT FROM ROW(OLD.response,OLD.message,OLD.responded_at,OLD.status) THEN RAISE EXCEPTION 'Response is immutable'; END IF;
     IF app.current_actor_type()='CLIENT_CONTACT' THEN

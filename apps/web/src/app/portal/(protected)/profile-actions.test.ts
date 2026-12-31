@@ -18,7 +18,7 @@ vi.mock('next/cache', () => ({ revalidatePath: m.revalidatePath }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: m.withTenantContext }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: m.portalAuth }));
 vi.mock('@/server/auth/portal-profiles', () => ({
-  resolvePortalProfileSwitchTx: m.resolveSwitch,
+  switchPortalProfileTx: m.resolveSwitch,
 }));
 vi.mock('@/server/auth/portal-session', () => ({ writePortalSession: m.writeSession }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.evidenceRecord } }));
@@ -29,7 +29,7 @@ const CURRENT_ID = '11111111-1111-4111-8111-111111111111';
 const TARGET_ID = '22222222-2222-4222-8222-222222222222';
 
 describe('Portal-Profilwechsel', () => {
-  const tx = { clientContact: { update: vi.fn() } };
+  const tx = {};
 
   beforeEach(() => {
     vi.clearAllMocks();

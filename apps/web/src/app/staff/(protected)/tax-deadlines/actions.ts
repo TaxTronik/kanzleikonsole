@@ -64,19 +64,28 @@ async function sperreTermineTx(tx: TxClient, ids: string[]): Promise<void> {
 /**
  * Vertraulich-/RESTRICTED-Ventil für alle ausgewählten Termine, unabhängig von
  * ihrem Stand. Prüfte die Sammelaktion nur die noch offenen, verriete ihr Erfolg,
- * dass ein Termin eines gesperrten Mandanten schon erledigt ist.
+ * dass ein Termin eines gesperrten Mandanten schon erledigt ist. Ein nicht gefundener
+ * Termin lehnt die ganze Auswahl ab: Er kann einem gesperrten Mandanten gehören, und
+ * die Aktion meldete sonst Erfolg für einen Termin, den sie nicht angefasst hat.
  */
 async function assertTerminZugriffTx(
   tx: TxClient,
   session: StaffSession,
   ids: string[],
 ): Promise<void> {
-  const mandanten = await tx.taxDeadline.findMany({
+  const termine = await tx.taxDeadline.findMany({
     where: { id: { in: ids } },
-    distinct: ['clientId'],
     select: { clientId: true },
   });
-  for (const { clientId } of mandanten) await assertClientAccessTx(tx, session, clientId);
+  const mandanten = new Set(termine.map((termin) => termin.clientId));
+  for (const clientId of mandanten) await assertClientAccessTx(tx, session, clientId);
+  if (termine.length !== new Set(ids).size) {
+    throw new ActionError(
+      ids.length === 1
+        ? 'Termin nicht gefunden.'
+        : 'Nicht alle ausgewählten Termine wurden gefunden. Bitte die Seite neu laden.',
+    );
+  }
 }
 
 export async function markDeadlineDoneAction(

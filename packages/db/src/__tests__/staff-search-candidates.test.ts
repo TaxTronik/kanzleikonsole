@@ -1,11 +1,13 @@
 // Fachkatalog: ACCESS-SEARCH-SCOPE-001
 // Fachkatalog: ACCESS-TENANT-RLS-001
+// Fachkatalog: ACCESS-CLIENT-MODE-001
 //
 // Review-Finding P-10: Stufe 1 der Kanzleisuche. app.staff_search_candidates
 // liefert Kandidaten-IDs über die Trigram-Indizes, die unter RLS für ILIKE
 // nicht nutzbar sind. Geprüft werden die enge SECURITY-DEFINER-Grenze (Tenant
-// nur aus dem Kontext, begrenzte Menge, nur App-Rolle), die Suchsemantik wie
-// Prisma `contains` und dass die Kandidatenabfrage den Trigram-Index nutzt.
+// und Person nur aus dem Kontext, nur zugängliche Mandanten, begrenzte Menge,
+// nur App-Rolle), die Suchsemantik wie Prisma `contains` und dass die
+// Kandidatenabfrage den Trigram-Index nutzt.
 import { readFileSync } from 'node:fs';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -59,6 +61,7 @@ const app = new PrismaClient({
 let tenantId: string;
 let foreignTenantId: string;
 let staffId: string;
+let foreignStaffId: string;
 let activeClientId: string;
 let otherClientId: string;
 let requestId: string;
@@ -71,12 +74,13 @@ async function withContext<T>(
   tenant: string | null,
   work: (tx: TxClient) => Promise<T>,
   setting?: string,
+  actor: { id: string; type: string } = { id: staffId, type: 'STAFF' },
 ): Promise<T> {
   return app.$transaction(async (tx) => {
     if (tenant !== null || setting !== undefined) {
       await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${setting ?? tenant}, true),
-        set_config('app.current_actor_id', ${staffId}, true),
-        set_config('app.current_actor_type', 'STAFF', true)`;
+        set_config('app.current_actor_id', ${actor.id}, true),
+        set_config('app.current_actor_type', ${actor.type}, true)`;
     }
     return work(tx as TxClient);
   });
@@ -110,6 +114,17 @@ beforeAll(async () => {
         tenantId,
         email: `search-cand-${seed}@example.test`,
         fullName: 'Suche',
+        passwordHash: 'synthetic',
+        roles: { create: { role: 'ADMIN' } },
+      },
+    })
+  ).id;
+  foreignStaffId = (
+    await owner.staffUser.create({
+      data: {
+        tenantId: foreignTenantId,
+        email: `search-cand-f-${seed}@example.test`,
+        fullName: 'Suche fremd',
         passwordHash: 'synthetic',
         roles: { create: { role: 'ADMIN' } },
       },
@@ -219,7 +234,7 @@ describeWithDatabase('Kandidatensuche: Datenbank', () => {
     expect(rows[0]).toMatchObject({ secdef: true, app: true, publicExec: false });
     expect(rows[0]?.config).toEqual(
       expect.arrayContaining([
-        'search_path=pg_catalog, public, pg_temp',
+        'search_path=pg_catalog, pg_temp',
         'row_security=off',
         'plan_cache_mode=force_custom_plan',
       ]),
@@ -229,10 +244,17 @@ describeWithDatabase('Kandidatensuche: Datenbank', () => {
   it('liefert nur Zeilen des Tenants aus dem Kontext, ohne Kontext nichts', async () => {
     const own = await withContext(tenantId, (tx) => candidates(tx, 'document', 'kunde_1'));
     expect(own).toEqual([docs['underscore']]);
-    const foreign = await withContext(foreignTenantId, (tx) =>
-      candidates(tx, 'document', 'kunde_1'),
+    const foreign = await withContext(
+      foreignTenantId,
+      (tx) => candidates(tx, 'document', 'kunde_1'),
+      undefined,
+      { id: foreignStaffId, type: 'STAFF' },
     );
     expect(foreign).toEqual([docs['foreign']]);
+    // Eine Person einer anderen Kanzlei findet dort nichts.
+    await expect(
+      withContext(foreignTenantId, (tx) => candidates(tx, 'document', 'kunde_1')),
+    ).resolves.toEqual([]);
     await expect(withContext(null, (tx) => candidates(tx, 'document', 'kunde_1'))).resolves.toEqual(
       [],
     );
@@ -282,6 +304,195 @@ describeWithDatabase('Kandidatensuche: Datenbank', () => {
       );
       // Offset ist auf 1.000 begrenzt; dahinter liegt hier nichts mehr.
       expect(await candidates(tx, 'document', 'massenbeleg', 200, 50_000)).toEqual([]);
+    });
+  });
+
+  describe('Mandantenzugriff (ACCESS-CLIENT-MODE-001)', () => {
+    const KATEGORIEN = ['client', 'request', 'document', 'invoice'] as const;
+    const MANDANTEN = ['offen', 'eigen', 'vertraulich', 'vertraulichEigen'] as const;
+    type Treffer = Record<(typeof KATEGORIEN)[number], string[]>;
+    const mandant: Record<string, string> = {};
+    /** Kennung eines Treffers -> Mandant bzw. Art des Kanzleidokuments. */
+    const herkunft = new Map<string, string>();
+    const person: Record<string, string> = {};
+    let zugriffTenant: string;
+    let kontakt: string;
+
+    beforeAll(async () => {
+      const seed = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      const tenant = await owner.tenant.create({
+        data: { name: 'Suche Zugriff', slug: `search-cand-z-${seed}` },
+      });
+      zugriffTenant = tenant.id;
+      for (const [name, rolle, extra] of [
+        ['leitung', 'PARTNER', {}],
+        ['zustaendig', 'EMPLOYEE', {}],
+        ['vertreter', 'EMPLOYEE', {}],
+        ['gesperrt', 'EMPLOYEE', { active: false }],
+        ['pruefer', null, { accountKind: 'FIBU_AUDITOR' }],
+      ] as const) {
+        const { id } = await owner.staffUser.create({
+          data: {
+            tenantId: zugriffTenant,
+            email: `${name}-${seed}@example.test`,
+            fullName: `Probe ${name}`,
+            passwordHash: 'synthetic',
+            ...extra,
+            ...(rolle ? { roles: { create: { role: rolle } } } : {}),
+          },
+        });
+        person[name] = id;
+      }
+      for (const name of MANDANTEN) {
+        const { id } = await owner.client.create({
+          data: {
+            tenantId: zugriffTenant,
+            kind: 'JURPERS',
+            name: `Suchprobe ${name} GmbH`,
+            vertraulich: name.startsWith('vertraulich'),
+          },
+        });
+        mandant[name] = id;
+        herkunft.set(id, name);
+        await createVerifiedLegalEntityGwgFixture(owner, {
+          tenantId: zugriffTenant,
+          clientId: id,
+          verifiedBy: person['leitung']!,
+          registerNumber: `HRB-${name}-${seed}`,
+        });
+        await owner.client.update({ where: { id }, data: { allowActive: true } });
+        const eintraege = [
+          await owner.request.create({
+            data: {
+              tenantId: zugriffTenant,
+              clientId: id,
+              title: 'Suchprobe Anforderung',
+              description: 'Bitte Unterlagen einreichen.',
+              createdByStaff: person['leitung']!,
+            },
+          }),
+          await owner.document.create({
+            data: {
+              tenantId: zugriffTenant,
+              clientId: id,
+              title: 'Suchprobe Dokument',
+              classification: 'GENERAL',
+              mimeType: 'text/plain',
+            },
+          }),
+          await owner.invoice.create({
+            data: {
+              tenantId: zugriffTenant,
+              clientId: id,
+              number: `RE-${name}`,
+              subject: 'Suchprobe Rechnung',
+              issueDate: new Date('2026-06-01'),
+              dueDate: new Date('2026-07-01'),
+              netAmount: 100,
+              vatAmount: 19,
+              totalAmount: 119,
+              createdByStaff: person['leitung']!,
+            },
+          }),
+        ];
+        for (const eintrag of eintraege) herkunft.set(eintrag.id, name);
+      }
+      for (const [art, vertraulich] of [
+        ['kanzlei', false],
+        ['kanzleiVertraulich', true],
+      ] as const) {
+        const { id } = await owner.document.create({
+          data: {
+            tenantId: zugriffTenant,
+            title: 'Suchprobe Kanzleidokument',
+            classification: 'GENERAL',
+            mimeType: 'text/plain',
+            vertraulich,
+          },
+        });
+        herkunft.set(id, art);
+      }
+      await owner.clientResponsibility.createMany({
+        data: [
+          ['eigen', 'zustaendig', 'HAUPTBEARBEITER'],
+          ['vertraulichEigen', 'zustaendig', 'BERUFSTRAEGER'],
+          ['eigen', 'vertreter', 'VERTRETER'],
+          ['vertraulich', 'vertreter', 'VERTRETER'],
+        ].map(([zu, wer, role]) => ({
+          tenantId: zugriffTenant,
+          clientId: mandant[zu!]!,
+          staffId: person[wer!]!,
+          role: role as 'HAUPTBEARBEITER' | 'BERUFSTRAEGER' | 'VERTRETER',
+        })),
+      });
+      kontakt = (
+        await owner.clientContact.create({
+          data: {
+            tenantId: zugriffTenant,
+            clientId: mandant['offen']!,
+            email: `kontakt-${seed}@example.test`,
+            fullName: 'Kontakt Beispiel',
+          },
+        })
+      ).id;
+    });
+
+    afterAll(async () => {
+      if (zugriffTenant) await owner.tenant.delete({ where: { id: zugriffTenant } });
+    });
+
+    const modus = (clientAccessMode: 'OPEN' | 'RESTRICTED') =>
+      owner.tenantSetting.upsert({
+        where: { tenantId_key: { tenantId: zugriffTenant, key: 'access' } },
+        create: { tenantId: zugriffTenant, key: 'access', value: { clientAccessMode } },
+        update: { value: { clientAccessMode } },
+      });
+
+    const suche = (id: string, type: string): Promise<Treffer> =>
+      withContext(
+        zugriffTenant,
+        async (tx) => {
+          const treffer = {} as Treffer;
+          for (const kategorie of KATEGORIEN) {
+            const ids = await candidates(tx, kategorie, 'suchprobe');
+            treffer[kategorie] = ids.map((treffId) => herkunft.get(treffId)!).sort();
+          }
+          return treffer;
+        },
+        undefined,
+        { id, type },
+      );
+
+    const soll = (mandanten: readonly string[], kanzlei: readonly string[]): Treffer => ({
+      client: [...mandanten].sort(),
+      request: [...mandanten].sort(),
+      invoice: [...mandanten].sort(),
+      document: [...mandanten, ...kanzlei].sort(),
+    });
+
+    it.each([
+      ['OPEN', 'leitung', MANDANTEN, ['kanzlei', 'kanzleiVertraulich']],
+      ['OPEN', 'zustaendig', ['offen', 'eigen', 'vertraulichEigen'], ['kanzlei']],
+      ['OPEN', 'vertreter', ['offen', 'eigen'], ['kanzlei']],
+      ['RESTRICTED', 'leitung', MANDANTEN, ['kanzlei', 'kanzleiVertraulich']],
+      ['RESTRICTED', 'zustaendig', ['eigen', 'vertraulichEigen'], ['kanzlei']],
+      ['RESTRICTED', 'vertreter', [], ['kanzlei']],
+    ] as const)(
+      '%s: %s erhält nur Kennungen zugänglicher Mandanten',
+      async (stand, wer, mandanten, kanzlei) => {
+        await modus(stand);
+        expect(await suche(person[wer]!, 'STAFF')).toEqual(soll(mandanten, kanzlei));
+      },
+    );
+
+    it('gesperrte Personen, Prüferkonten und andere Akteurarten erhalten nichts', async () => {
+      await modus('OPEN');
+      const nichts = soll([], []);
+      expect(await suche(person['gesperrt']!, 'STAFF')).toEqual(nichts);
+      expect(await suche(person['pruefer']!, 'STAFF')).toEqual(nichts);
+      expect(await suche(kontakt, 'CLIENT_CONTACT')).toEqual(nichts);
+      expect(await suche(person['leitung']!, 'CLIENT_CONTACT')).toEqual(nichts);
+      expect(await suche(person['leitung']!, 'SYSTEM')).toEqual(nichts);
     });
   });
 

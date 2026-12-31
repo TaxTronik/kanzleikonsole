@@ -27,6 +27,7 @@ import {
 } from '@/lib/tax-calendar';
 import Link from 'next/link';
 import { CalendarDays, ChevronLeft, ChevronRight, Inbox, AlertTriangle } from 'lucide-react';
+import { loadTeamAbsencesTx } from '@/server/absences/team';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
@@ -101,7 +102,6 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         decidedRequests,
         staffList,
         // Keine Mandantenliste mehr: der Termindialog sucht serverseitig.
-        vacations,
         absences,
       ] = await Promise.all([
         // P-20: dieselbe DB-Aggregation wie /staff/tax-deadlines (Monatsansicht).
@@ -166,27 +166,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
               select: { id: true, fullName: true },
             })
           : Promise.resolve([]),
-        // iter87: Abwesenheiten im Kanzleikalender — nur Name + „Urlaub"/„abw.",
-        // ohne Art/Grund (vertraulich, siehe Absence-Modell).
-        tx.vacationRequest.findMany({
-          // Nur aktive Mitarbeiter — sonst tauchen Namen deaktivierter Konten im
-          // Kanzleikalender auf (der Wandkalender filtert über staffList genauso).
-          where: {
-            status: 'APPROVED',
-            staff: { active: true },
-            startDate: { lte: dateEnd },
-            endDate: { gte: dateStart },
-          },
-          select: { startDate: true, endDate: true, staff: { select: { fullName: true } } },
-        }),
-        tx.absence.findMany({
-          where: {
-            staff: { active: true },
-            startDate: { lte: dateEnd },
-            OR: [{ endDate: null }, { endDate: { gte: dateStart } }],
-          },
-          select: { startDate: true, endDate: true, staff: { select: { fullName: true } } },
-        }),
+        // Nur Name und „Urlaub“ oder „abw.“, ohne Art und Grund (vertraulich).
+        loadTeamAbsencesTx(tx, dateStart, dateEnd),
       ]);
       const decisionMail = await loadMailDeliveryTx(tx, {
         resourceType: 'appointment_request',
@@ -269,7 +250,6 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           mail: decisionMail.get(request.id) ?? [],
         })),
         staffList,
-        vacations,
         absences,
       };
     },
@@ -319,12 +299,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     }
   }
   const nowDay = berlinTodayUtcMidnight();
-  for (const v of data.vacations) {
-    addAbsenceRange(v.startDate, v.endDate, `${v.staff.fullName} Urlaub`);
-  }
   for (const a of data.absences) {
     const until = a.endDate ?? (nowDay > a.startDate ? nowDay : a.startDate);
-    addAbsenceRange(a.startDate, until, `${a.staff.fullName} abw.`);
+    addAbsenceRange(a.startDate, until, `${a.fullName} ${a.vacation ? 'Urlaub' : 'abw.'}`);
   }
 
   const prevMonthQs = calendarMonthKey(year, month0 - 1);

@@ -33,6 +33,8 @@ code_refs:
   - packages/db/prisma/migrations/20260831120000_mandate_expansion/migration.sql
   - packages/db/prisma/migrations/20260831270000_workflow_dependency_period/migration.sql
   - packages/db/prisma/migrations/20261228120000_workflow_vorleistung_benennen/migration.sql
+  - packages/db/prisma/migrations/20261228150300_vorgangswaechter_verborgene_zeilen/migration.sql
+  - packages/db/prisma/migrations/20261228160300_workflow_abhaengigkeiten_funktionen/migration.sql
 test_refs:
   - packages/db/src/__tests__/workflow-lifecycle.test.ts
   - apps/web/src/server/mandate-expansion/__tests__/model.test.ts
@@ -51,6 +53,7 @@ tags:
   - mandatsorganisation
   - arbeitsstand
   - menschliche-pruefung
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # WORKFLOW-DEPENDENCY-001 — Mandatsübergreifende Workflow-Bereitschaft aus ausdrücklich verbundenen Vorgängern anzeigen
@@ -104,7 +107,9 @@ Der Arbeitsstand hat sich zwischen Anzeige und Bestätigung geändert oder ein e
 
 WORKFLOW-LIFECYCLE-001 vereinheitlicht die technische Schritterledigung. Parallele letzte Schritte und automatische Abschlüsse stimmen den Elternstatus atomar ab. Pausierte oder abgebrochene Vorgänger behalten ihre organisatorische Entscheidung auch bei einer verspäteten Quellantwort; die Bereitschaft wird dadurch nicht unbeabsichtigt positiv. Eine spätere ausdrückliche Wiederaufnahme bewertet den aktuellen Erledigungsstand erneut.
 
-Eine normalisierte Kante referenziert beide bestehenden WorkflowItem-Datensätze. Tenant-RLS, Scope- und Perioden-Trigger sowie ein serialisierter Zykluscheck schützen die Beziehungen. Jahresbestätigungen werden mit erwartetem Altstand auditiert. Die Übersicht verlinkt auf die vorhandenen Workflow-Akten. Ein nicht öffentlich aufrufbarer DB-Trigger erkennt ausschließlich den Übergang von erledigt zu offen und erstellt einen an den Nachfolgermandanten gebundenen Hinweis. Modulaktivierung und Empfängerzugriff werden vor dem Insert erneut geprüft. Die Bezeichnung eines Schritts mit Ansprechpartnern bildet an allen drei Stellen die Datenbankfunktion `app.workflow_step_label`; für Kontakte im Portal liefert sie nichts.
+Eine normalisierte Kante referenziert beide bestehenden WorkflowItem-Datensätze. Tenant-RLS, Scope- und Perioden-Trigger sowie ein serialisierter Zykluscheck schützen die Beziehungen. Jahresbestätigungen werden mit erwartetem Altstand auditiert. Die Übersicht verlinkt auf die vorhandenen Workflow-Akten. Ein nicht öffentlich aufrufbarer DB-Trigger erkennt ausschließlich den Übergang von erledigt zu offen und erstellt einen an den Nachfolgermandanten gebundenen Hinweis. Modulaktivierung und Empfängerzugriff werden vor dem Insert erneut geprüft. Die Bezeichnung eines Schritts mit Ansprechpartnern bildet an allen drei Stellen derselbe Baustein in der Datenbank.
+
+Kreissuche, Bereitschaft und Bezeichnungen hängen seit dem 28. Dezember 2026 nicht mehr davon ab, welche Schritte die handelnde Person lesen kann. `app.workflow_dependency_list` liefert Verbindungen, deren abhängiger Schritt zugänglich ist, samt Stand der Vorleistung. `app.workflow_dependency_cycle` sucht über alle Verbindungen der Kanzlei und nennt die Schritte dazwischen nur, wenn beide gewählten zugänglich sind. `app.workflow_step_label` antwortet Personen der Kanzlei nur für zugängliche Schritte und deren unmittelbare Vorleistungen, für Kontakte im Portal nie. `app.workflow_instance_linked` sagt nur, ob ein zugänglicher Vorgang verbunden ist; davon hängt ab, ob sein Jahr geändert werden darf.
 
 Die Übersicht zeigt alle Verbindungen, deren abhängigen Schritt die Person sieht, und
 bewertet die Bereitschaft aus sämtlichen Vorgängern. Je Auswahlfeld bietet sie die
@@ -126,4 +131,4 @@ Welcher Vorgängerschritt dokumentiert tatsächlich die erforderliche Vorleistun
 
 ## Technische Nachweise
 
-Tests prüfen Zyklen, mehrere Vorgänger, pausierte/abgebrochene Vorgänge und fehlenden Zugriff auf einen Endpunkt. Echte PostgreSQL-Tests belegen fehlende beziehungsweise unterschiedliche Jahre, gesperrte nachträgliche Jahresänderungen, Wiederöffnungsnachrichten, Modulpausen und aktuellen Empfängerzugriff. Der Test der Meldung bei einem Kreis läuft über Seite und Action gegen PostgreSQL: verborgener Schritt samt Ansprechpartnern, Ersatz durch Admin und Partner, Reihenfolge mehrerer Schritte, keine Nennung unbeteiligter Vorgänge, ausgeschiedener oder nicht berechtigter Personen und nur die allgemeine Ablehnung, wenn ein gewählter Schritt gesperrt ist. Dieselbe Datei prüft die Bereitschaftsanzeige (gesperrter Vorgänger ohne Stand und ohne dessen eigene Vorgänger), die Nachricht (Wortlaut, nur für die adressierte Person) und den abgebrochenen Nachfolger. Sie vergleicht Auswahl und Reihenfolge der Ansprechpartner aus der Datenbankfunktion mit der Empfängerauswahl der übrigen Hinweise und belegt, dass eine andere Kanzlei nichts erhält. Die Tests belegen keine steuerrechtliche Abhängigkeit.
+Tests prüfen Zyklen, mehrere Vorgänger, pausierte/abgebrochene Vorgänge und fehlenden Zugriff auf einen Endpunkt. Echte PostgreSQL-Tests belegen fehlende beziehungsweise unterschiedliche Jahre, gesperrte nachträgliche Jahresänderungen, Wiederöffnungsnachrichten, Modulpausen und aktuellen Empfängerzugriff. Der Test der Meldung bei einem Kreis läuft über Seite und Action gegen PostgreSQL: verborgener Schritt samt Ansprechpartnern, Ersatz durch Admin und Partner, Reihenfolge mehrerer Schritte, keine Nennung unbeteiligter Vorgänge, ausgeschiedener oder nicht berechtigter Personen und nur die allgemeine Ablehnung, wenn ein gewählter Schritt gesperrt ist. Dieselbe Datei läuft auch mit einer Probe, die Schritte und Verbindungen gesperrter Mandanten in der Datenbank verbirgt. Sie prüft die Bereitschaftsanzeige (gesperrter Vorgänger ohne Stand und ohne dessen eigene Vorgänger), die Nachricht (Wortlaut, nur für die adressierte Person) und den abgebrochenen Nachfolger. Sie vergleicht Auswahl und Reihenfolge der Ansprechpartner aus der Datenbankfunktion mit der Empfängerauswahl der übrigen Hinweise und belegt, dass eine andere Kanzlei nichts erhält. Die Tests belegen keine steuerrechtliche Abhängigkeit.

@@ -162,6 +162,10 @@ nicht für andere Datenarten.
   geprüft.
 - Die Anonymisierung eines Mandanten berührt die Momentaufnahme der Steuernummer nicht
   (Aufbewahrung des Übermittlungsnachweises); ob das so bleiben soll, ist fachlich zu prüfen.
+- Verliert die Person den Zugriff auf den Mandanten, während die Übermittlung läuft, stehen Ergebnis
+  mit Transferkennung und Rückmeldung trotzdem im Protokoll. Der Vorgang ist geschehen, der Nachweis
+  darf nicht fehlen. Erfasst sind beide unter der handelnden Person. Lesen, erneut übermitteln oder
+  nachholen kann sie danach nicht (Nachtrag 28. Dezember 2026, ungeprüfter Entwurf).
 
 ## Beispiele
 
@@ -204,6 +208,8 @@ wird die Bestätigung nicht eingelöst. `server/fibu/elster.ts` ordnet den Ablau
 5. Ergebnis ins Protokoll, danach die Meldung an fibu (bei Ausfall einmal wiederholt) und deren
    Antwort ins Protokoll (`ANGENOMMEN`, bei `VORGANG_ABGESCHLOSSEN` `ABGELEHNT`). Bleibt sie aus,
    holt die Person sie über `elsterRueckmeldungNachholenAction` ohne erneute Anmeldung nach.
+   Beide Vermerke schreibt die Anwendung im Systemkontext mit der handelnden Person als Akteur;
+   die Momentaufnahme davor braucht deren Mandantenzugriff.
 
 Die Oberfläche (`steuern/_components/vat-advance-forms.tsx`) bietet die lokale Prüfung an, seit
 F6 auch für einen Arbeitsstand (DRAFT), den fibu inzwischen annimmt; den Testversand bietet sie wie
@@ -250,7 +256,7 @@ Seit F6: `elster.test.ts` prüft ohne Datenbank Reihenfolge, Bridge außerhalb j
 Momentaufnahme, Angaben an die Bridge, Testmerker und PIN nur an die Bridge, Schwärzen der
 Steuernummer, Ausfall und Ablehnung bei der Rückmeldung und den Abbruch ohne Momentaufnahme;
 `elster-db.test.ts` dieselben Wege gegen PostgreSQL unter RLS mit Prüfeinträgen, auch eine
-inzwischen archivierte Steuerverbindung. `abgaben-aktionen.test.ts` prüft die Aktion (erneute
+inzwischen archivierte Steuerverbindung und einen während der Übermittlung entzogenen Zugriff. `abgaben-aktionen.test.ts` prüft die Aktion (erneute
 Anmeldung, Abbruch vor fibu ohne Kenntnisnahme, gedrosselt oder ohne Steuernummer),
 `vat-advance-forms.test.tsx` und `vat-return-state.test.ts` die Oberfläche mit den Sperrgründen,
 auch für eine überholte Fassung, `ustva.test.ts` (packages/elster) den Client der Bridge. `26-fibu-ustva.spec.ts` prüft im Browser Kenntnisnahme und lokale Prüfung gegen die

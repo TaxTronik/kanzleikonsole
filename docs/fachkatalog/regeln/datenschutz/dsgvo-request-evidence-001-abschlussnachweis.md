@@ -36,6 +36,8 @@ code_refs:
   - apps/web/src/app/staff/(protected)/admin/dsgvo/[id]/page.tsx
   - apps/web/src/app/staff/(protected)/admin/dsgvo/[id]/form-version.tsx
   - packages/db/prisma/migrations/20260801003510_dsgvo_request_evidence/migration.sql
+  - packages/db/prisma/migrations/20261228130000_festschreibung_abweichungen/migration.sql
+  - packages/db/prisma/migrations/20261228130300_dsgvo_rueckfrage_festschreibung/migration.sql
   - apps/worker/src/jobs/dsgvo-export.ts
 test_refs:
   - apps/web/src/server/dsgvo/__tests__/workflow.test.ts
@@ -44,6 +46,7 @@ test_refs:
   - packages/db/src/__tests__/dsgvo-evidence.test.ts
   - apps/worker/src/jobs/__tests__/dsgvo-export.test.ts
   - packages/db/src/__tests__/festschreibung-spalten.test.ts
+  - packages/db/src/__tests__/festschreibung-regeln.test.ts
   - apps/web/src/__tests__/regelgleichstand-db.test.ts
 feature_refs:
   - docs/compliance/dsgvo-konzept.md
@@ -93,6 +96,7 @@ als eingefrorener Beweisstand behandelt.
 | Antrag soll abgelehnt werden                          | ausreichend konkrete Begründung, Versandnachweis und bestätigten Hinweis verlangen | Ablehnung darf nicht beweislos terminal werden |
 | Ergebnis wird ausgetauscht                            | bisherigen Prüfvermerk entfernen und neue Prüfung verlangen                        | Vermerk gilt nur für das geprüfte Ergebnis     |
 | Vorgang wird ohne neue Bestätigung gespeichert        | Prüfzeitpunkt und prüfende Person unverändert lassen                               | Speichern ist keine Prüfung                    |
+| Antrag in Bearbeitung soll zurück auf Eingegangen     | ablehnen                                                                           | Bearbeitung hat bereits begonnen               |
 | terminaler Datensatz soll inhaltlich verändert werden | Änderung datenbankseitig blockieren                                                | Abschlussnachweis bleibt unverändert           |
 
 ## Ausnahmen und Grenzfälle
@@ -134,14 +138,15 @@ abgelehnt. Das Kontaktpaket erzeugt seit Welle 15 der Worker
 `dsgvo-export` und bindet seinen Hash wie zuvor die Admin-Action als
 Ergebnis am noch offenen Antrag (DSGVO-CONTACT-EXPORT-001); an einem
 inzwischen abgeschlossenen Antrag ändert er nichts. Check-Constraints sichern Feldpaare, Reihenfolge und
-Hashlänge; ein Trigger blockiert Änderungen an terminalen Nachweisen und prüft
-die Mandantenzugehörigkeit eines Ergebnisdokuments.
+Hashlänge; ein Trigger blockiert jede Änderung an terminalen Nachweisen, lässt nur
+dieselben Statuswechsel zu wie die Anwendung und prüft die Mandantenzugehörigkeit eines
+Ergebnisdokuments. Löschen kann die App-Rolle Anträge nicht.
 
 ## Bekannte Abweichungen und Grenzen
 
-Die Kennung (`id`) eines abgeschlossenen Antrags ist in der Datenbank änderbar (Befund
-SP-02). Außerdem erlaubt sie den Schritt von `IN_PROGRESS` zurück zu `RECEIVED`, den die
-Anwendung ablehnt. Nicht umfasst sind die materielle
+Bis zum 28. Dezember 2026 war die Kennung (`id`) eines abgeschlossenen Antrags in der
+Datenbank änderbar (Befund SP-02), und sie erlaubte den Schritt von `IN_PROGRESS` zurück zu
+`RECEIVED`, den die Anwendung ablehnt. Nicht umfasst sind die materielle
 Entscheidung über den Antrag, eine qualifikationsgebundene Freigabe, die
 Authentizität eines externen Versandbelegs und ein eigener Korrekturworkflow
 für bereits terminale Fälle.
@@ -156,8 +161,9 @@ für bereits terminale Fälle.
 ## Technische Nachweise
 
 Workflow-Tests prüfen Pflichtfelder und Statusübergänge. Der
-Datenbank-Integrationstest belegt Feldpaare, Ergebnisdokument-Tenantgrenze und
-Unveränderlichkeit des terminalen Stands. `status-db.test.tsx` belegt gegen
+Datenbank-Integrationstest belegt Feldpaare, Ergebnisdokument-Tenantgrenze,
+Unveränderlichkeit des terminalen Stands und die abgelehnte Rückkehr auf `RECEIVED`.
+`regelgleichstand-db.test.ts` vergleicht die Statuswechsel von Anwendung und Datenbank. `status-db.test.tsx` belegt gegen
 PostgreSQL mit der gerenderten Seite, dass ein ausgetauschtes Ergebnis den
 Prüfvermerk verliert, wiederholtes Speichern ihn nicht verschiebt und ein
 veralteter Stand abgewiesen wird. `status-speichern.test.tsx` belegt das
@@ -165,5 +171,7 @@ Verhalten des Formulars beim selbsttätigen Neuladen. Diese Tests validieren kei
 Antwortinhalt und keine Rechtsauffassung.
 
 `festschreibung-spalten.test.ts` versucht im jeweiligen Zustand jede Spalte zu ändern und
-vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Eine neue Spalte ohne
-Schutz macht den Test rot.
+vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Die Probe ergänzt jede
+Tabelle um eine Spalte, die keine Schutzfunktion kennt; auch sie muss fest sein.
+`festschreibung-regeln.test.ts` prüft den gemeinsamen Vergleich und jede Spalte, die eine
+Triggerfunktion nennt, gegen die Tabelle.

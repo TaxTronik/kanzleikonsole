@@ -171,10 +171,14 @@ dbSuite('TCMS-Daten der kanzleikonsole (TCMS Stufe 3)', () => {
   }, 60_000);
 
   /** Transaktion der App-Rolle im Tenant-Kontext, wie withTenantContext. */
-  function imTenant<T>(tenant: string, run: (tx: TxClient) => Promise<T>): Promise<T> {
+  function imTenant<T>(
+    tenant: string,
+    run: (tx: TxClient) => Promise<T>,
+    akteur = staff.mitarbeiter!,
+  ): Promise<T> {
     return app.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${tenant}, true),
-        set_config('app.current_actor_id', ${staff.mitarbeiter!}, true),
+        set_config('app.current_actor_id', ${akteur}, true),
         set_config('app.current_actor_type', 'STAFF', true)`;
       return run(tx as TxClient);
     });
@@ -403,7 +407,11 @@ dbSuite('TCMS-Daten der kanzleikonsole (TCMS Stufe 3)', () => {
 
     it('ohne Prüfung die Art des Mandanten; nicht numerische DATEV-Nr. entfällt', async () => {
       expect(
-        await imTenant(tenantId, (tx) => mandantAnkerTx(tx, tenantId, mandant.vertraulich!)),
+        await imTenant(
+          tenantId,
+          (tx) => mandantAnkerTx(tx, tenantId, mandant.vertraulich!),
+          staff.zugeordnet!,
+        ),
       ).toEqual({ name: 'Mandant vertraulich', rechtsform: 'Juristische Person', datevNr: null });
       expect(
         (await imTenant(tenantId, (tx) => mandantAnkerTx(tx, tenantId, mandant.person!)))

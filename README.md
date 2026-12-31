@@ -537,6 +537,9 @@ Hinweise:
 - RLS-Cross-Tenant-Tests skippen lokal ohne DB-URLs, schlagen in CI aber fehl,
   wenn `DATABASE_URL` oder `DATABASE_APP_URL` fehlt.
 - `pnpm verify:chain` prüft die Audit-Hash-Chain.
+- `pnpm verify:client-access` vergleicht je Person, was die Datenbank zeigt, mit der
+  Zugriffsregel der Anwendung (siehe `docs/operations/day-2-operations.md`,
+  Abschnitt „Zugriff je Person prüfen“).
 - Der CI-Job `restore` fährt einen echten Backup→Restore-Roundtrip
   (`runner --out-file` → `restore --file`) und prüft Zeilenzahlen sowie die
   Audit-Hash-Chain auf der wiederhergestellten DB. Lokal:

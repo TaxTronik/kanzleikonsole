@@ -171,7 +171,7 @@ function activeResources() {
         location: null,
       }),
     },
-    // taxone (F6): offene Rückfrage, aktive Betreuung mit Zugriff (OPEN-Modus).
+    // taxone (F6): offene Rückfrage, aktive Betreuung mit Zugriff ($queryRaw unten).
     portalInboxThread: {
       findFirst: vi.fn().mockResolvedValue({
         status: 'OPEN',
@@ -182,10 +182,7 @@ function activeResources() {
       findFirst: vi
         .fn()
         .mockResolvedValue({ active: true, accountKind: 'STAFF', email: 'max@example.test' }),
-      findMany: vi.fn().mockResolvedValue([{ id: BETREUUNG, roles: [{ role: 'EMPLOYEE' }] }]),
     },
-    tenantSetting: { findUnique: vi.fn().mockResolvedValue(null) },
-    clientResponsibility: { findMany: vi.fn().mockResolvedValue([]) },
   };
 }
 
@@ -201,7 +198,11 @@ function harness(rows: Row[], stranded: Row[] = []) {
   const tx = {
     mailOutbox: { updateMany, findFirst: vi.fn().mockResolvedValue(null) },
     notification: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
-    $queryRaw: vi.fn().mockResolvedValue([{ actorType: 'SYSTEM' }]),
+    $queryRaw: vi.fn(async (sql: TemplateStringsArray) =>
+      sql.join('?').includes('app.staff_client_access_pairs(')
+        ? [{ clientId: CLIENT, staffId: BETREUUNG }]
+        : [{ actorType: 'SYSTEM' }],
+    ),
     ...resources,
   };
   const sendTemplateMail = vi

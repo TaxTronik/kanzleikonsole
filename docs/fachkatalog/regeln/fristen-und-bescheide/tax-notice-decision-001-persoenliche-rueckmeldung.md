@@ -37,6 +37,7 @@ code_refs:
   - packages/db/prisma/migrations/20261222114002_inbound_mail_interaction_request/migration.sql
   - apps/web/src/server/n8n/operations.ts
   - apps/web/src/app/staff/(protected)/interactions/source-contact-fields.tsx
+  - packages/db/prisma/sql/functions/app.portal_lock_notice(uuid).sql
 test_refs:
   - apps/web/src/server/requests/__tests__/close-db.test.ts
   - apps/web/src/server/workflows/__tests__/interaction-policy.test.ts
@@ -49,6 +50,7 @@ test_refs:
   - apps/web/src/app/staff/(protected)/interactions/__tests__/umfang-db.test.tsx
   - apps/web/src/app/portal/(protected)/__tests__/listen-umfang-db.test.tsx
   - apps/web/src/app/staff/(protected)/interactions/__tests__/source-contact-fields.test.tsx
+  - apps/web/src/server/notifications/__tests__/portal-producers-db.test.ts
 feature_refs:
   - docs/development/module/workflow-expansion.md
 related_rules:
@@ -114,6 +116,11 @@ Die eingegebene Antwortzeit bezieht sich auf die Berliner Uhr. In der fehlenden
 Frühjahrsstunde muss die Kanzlei eine gültige Zeit wählen. In der doppelten
 Herbststunde gilt für die Eingabe das spätere Vorkommen. Die technische
 Zeitumrechnung ist für beide Uhrenwechsel mit UTC-Vergleichswerten geprüft.
+
+Während ein Kontakt antwortet, hält `app.portal_lock_notice` Bescheid und Dokument gegen eine
+gleichzeitige Änderung (Nachtrag 28. Dezember 2026, ungeprüfter Entwurf). Er darf beide Zeilen
+nicht ändern und kann sie unter RLS deshalb nicht selbst sperren. Der Abgleich mit dem gebundenen
+Stand ist unverändert.
 
 Personenbezogene Fachdaten gehören zum privaten Workflowbestand des bestehenden Löschkonzepts. Verbundene Requests sind gemäß DSGVO-OPERATIONAL-RETENTION-001 vom automatischen Request-Purge ausgenommen, bis der gesamte verbundene Fachvorgang in einem geprüften Löschprozess bewertet wird. Diese Regel begründet keine neue Aufbewahrungsdauer. Unveränderliche Evidenz enthält IDs und knappe Statusmerkmale, keine Nachrichtentexte. Vor einer produktiven Nutzung sind Datenbankmigration, negative Zugriffsprüfungen und organisatorische Zuständigkeiten abzunehmen.
 

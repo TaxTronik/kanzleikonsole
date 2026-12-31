@@ -5,6 +5,7 @@ CREATE OR REPLACE FUNCTION app.guard_gwg_document_invite_and_claim()
 AS $function$
 DECLARE
   authorized_finalization BOOLEAN := FALSE;
+  zuordnung RECORD;
 BEGIN
   IF TG_OP = 'DELETE' THEN
     IF (OLD."gwg_destruction_requested_at" IS NOT NULL OR OLD."gwg_destroyed_at" IS NOT NULL)
@@ -37,7 +38,13 @@ BEGIN
   -- Relation. Ohne diese Rückwärtsprüfung könnte ein bereits verknüpfter
   -- Beleg anschließend umklassifiziert oder in einen anderen Mandanten-/
   -- Tenant-Scope verschoben werden.
-  IF TG_OP = 'UPDATE' AND EXISTS (
+  -- Verborgene Zuordnungen zählen mit; ohne Mandantenkontext (Wartung) sind alle Zeilen sichtbar.
+  SELECT * INTO zuordnung
+    FROM app.gwg_beleg_zuordnung(
+      CASE WHEN TG_OP = 'UPDATE' THEN OLD."id" END, NEW."tenant_id", NEW."client_id"
+    );
+  IF TG_OP = 'UPDATE' AND ((zuordnung.zugeordnet AND NEW."classification" <> 'GWG_EVIDENCE')
+    OR zuordnung.anderer_mandant OR EXISTS (
     SELECT 1
       FROM "gwg_id_document" gid
       JOIN "gwg_check" gc ON gc."id" = gid."gwg_check_id"
@@ -47,7 +54,7 @@ BEGIN
          OR NEW."tenant_id" IS DISTINCT FROM gc."tenant_id"
          OR NEW."client_id" IS DISTINCT FROM gc."client_id"
        )
-  ) THEN
+  )) THEN
     RAISE EXCEPTION 'Verknüpfter GwG-Beleg darf Klassifikation oder Tenant-/Mandanten-Scope nicht verlassen.'
       USING ERRCODE = 'restrict_violation';
   END IF;
@@ -73,11 +80,11 @@ BEGIN
      AND OLD."deleted_at" IS NULL
      AND NEW."deleted_at" IS NOT NULL
      AND NOT authorized_finalization
-     AND EXISTS (
+     AND (zuordnung.zugeordnet OR EXISTS (
        SELECT 1
          FROM public."gwg_id_document" gid
         WHERE gid."document_id" = OLD."id"
-     )
+     ))
   THEN
     RAISE EXCEPTION 'Zugeordneter GwG-Beleg darf nicht ausgeblendet werden; kontrollierte GwG-Vernichtung verwenden.'
       USING ERRCODE = 'restrict_violation';

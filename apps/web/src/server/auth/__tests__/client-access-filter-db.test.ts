@@ -155,12 +155,15 @@ dbSuite('P-09 Relationsfilter = frühere NOT-IN-Liste', () => {
     });
   }
 
-  // Wortgleiche Abfrage des entfernten `inaccessibleClientIdsFor` als Referenz.
-  async function legacyDeniedIds(tx: TxClient, s: StaffSession): Promise<string[]> {
+  // Abfrage des entfernten `inaccessibleClientIdsFor` als Referenz. Sie liest über
+  // den Owner: Unter RLS fehlten gesperrte Mandanten schon in der Liste der
+  // Sperren, und der Vergleich mäße die Policy statt des Filters.
+  async function legacyDeniedIds(s: StaffSession): Promise<string[]> {
     if (isStaffAdmin(s)) return [];
-    const policy = await readAccessPolicyTx(tx, s.user.tenantId);
-    const rows = await tx.client.findMany({
+    const policy = await readAccessPolicyTx(owner as unknown as TxClient, s.user.tenantId);
+    const rows = await owner.client.findMany({
       where: {
+        tenantId: s.user.tenantId,
         ...(policy.clientAccessMode === 'OPEN' ? { vertraulich: true } : {}),
         responsibilities: { none: { staffId: s.user.staffId, role: { in: [...QUALIFYING] } } },
       },
@@ -175,16 +178,21 @@ dbSuite('P-09 Relationsfilter = frühere NOT-IN-Liste', () => {
     phoneNotes: string[];
   }
 
+  /** `kanzlei` nur für den Owner: Die App-Rolle grenzt allein über RLS ab. */
   async function visible(
-    tx: TxClient,
+    tx: Pick<TxClient, 'client' | 'appointmentRequest' | 'phoneNote'>,
     clients: Prisma.ClientWhereInput,
     appointmentRequests: Prisma.AppointmentRequestWhereInput,
     phoneNotes: Prisma.PhoneNoteWhereInput,
+    kanzlei: { tenantId?: string } = {},
   ): Promise<Visible> {
     const [c, ar, pn] = await Promise.all([
-      tx.client.findMany({ where: clients, select: { name: true } }),
-      tx.appointmentRequest.findMany({ where: appointmentRequests, select: { subject: true } }),
-      tx.phoneNote.findMany({ where: phoneNotes, select: { subject: true } }),
+      tx.client.findMany({ where: { AND: [kanzlei, clients] }, select: { name: true } }),
+      tx.appointmentRequest.findMany({
+        where: { AND: [kanzlei, appointmentRequests] },
+        select: { subject: true },
+      }),
+      tx.phoneNote.findMany({ where: { AND: [kanzlei, phoneNotes] }, select: { subject: true } }),
     ]);
     return {
       clients: c.map((row) => row.name).sort(),
@@ -223,28 +231,23 @@ dbSuite('P-09 Relationsfilter = frühere NOT-IN-Liste', () => {
     const staffId = role === 'ADMIN' ? adminId : employeeId;
     const s = session(staffId, role);
 
-    const { legacy, relation, deniedCount } = await asStaff(staffId, async (tx) => {
-      const denied = await legacyDeniedIds(tx, s);
-      const legacyResult = await visible(
-        tx,
-        denied.length ? { id: { notIn: denied } } : {},
-        denied.length ? { clientId: { notIn: denied } } : {},
-        denied.length ? { OR: [{ clientId: null }, { clientId: { notIn: denied } }] } : {},
-      );
+    const denied = await legacyDeniedIds(s);
+    const legacy = await visible(
+      owner as unknown as TxClient,
+      denied.length ? { id: { notIn: denied } } : {},
+      denied.length ? { clientId: { notIn: denied } } : {},
+      denied.length ? { OR: [{ clientId: null }, { clientId: { notIn: denied } }] } : {},
+      { tenantId },
+    );
+    const relation = await asStaff(staffId, async (tx) => {
       const access = await accessibleClientsWhereFor(tx, s);
-      const relationResult = await visible(
-        tx,
-        access,
-        clientAccessFilter(access),
-        optionalClientAccessFilter(access),
-      );
-      return { legacy: legacyResult, relation: relationResult, deniedCount: denied.length };
+      return visible(tx, access, clientAccessFilter(access), optionalClientAccessFilter(access));
     });
 
     expect(relation).toEqual(legacy);
     expect(relation).toEqual(expectedFor(mode, role === 'ADMIN'));
     // Plausibilität der Fixture: RESTRICTED sperrt mehr als OPEN, Admins nichts.
-    expect(deniedCount).toBe(
+    expect(denied.length).toBe(
       role === 'ADMIN' ? 0 : CLIENTS.length - expectedFor(mode, false).clients.length,
     );
     expect(relation.phoneNotes).not.toContain('note:foreign');

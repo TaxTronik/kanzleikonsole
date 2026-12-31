@@ -1,31 +1,22 @@
 CREATE OR REPLACE FUNCTION app.invoice_protect_update()
  RETURNS trigger
  LANGUAGE plpgsql
+ SET search_path TO 'pg_catalog', 'pg_temp'
 AS $function$
+DECLARE
+    abweichungen TEXT[];
 BEGIN
+    -- INV-LIFECYCLE-FREEZE-001: Nach dem Versand ist jede Spalte fest, die hier nicht
+    -- steht. Die Belegverweise trägt das Archiv einmal nach.
     IF OLD.status <> 'DRAFT' THEN
-        IF (NEW.number IS DISTINCT FROM OLD.number
-            OR NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
-            OR NEW.client_id IS DISTINCT FROM OLD.client_id
-            OR NEW.subject IS DISTINCT FROM OLD.subject
-            OR NEW.issue_date IS DISTINCT FROM OLD.issue_date
-            OR NEW.due_date IS DISTINCT FROM OLD.due_date
-            OR NEW.net_amount IS DISTINCT FROM OLD.net_amount
-            OR NEW.vat_amount IS DISTINCT FROM OLD.vat_amount
-            OR NEW.total_amount IS DISTINCT FROM OLD.total_amount
-            OR NEW.vat_rate IS DISTINCT FROM OLD.vat_rate
-            OR NEW.format IS DISTINCT FROM OLD.format
-            OR NEW.notes IS DISTINCT FROM OLD.notes
-            OR NEW.category_id IS DISTINCT FROM OLD.category_id
-            OR NEW.created_by_staff IS DISTINCT FROM OLD.created_by_staff
-            OR NEW.created_at IS DISTINCT FROM OLD.created_at
-            OR NEW.service_period_start IS DISTINCT FROM OLD.service_period_start
-            OR NEW.service_period_end IS DISTINCT FROM OLD.service_period_end
-            OR NEW.vat_exemption_reason IS DISTINCT FROM OLD.vat_exemption_reason
-            OR NEW.storno_of_id IS DISTINCT FROM OLD.storno_of_id
-            OR NEW.reverse_charge IS DISTINCT FROM OLD.reverse_charge) THEN
+        abweichungen := app.festschreibung_abweichungen(
+            to_jsonb(OLD), to_jsonb(NEW),
+            ARRAY['status', 'paid_at', 'updated_at'],
+            ARRAY['document_id', 'xrechnung_document_id']);
+        IF abweichungen <> '{}' THEN
             RAISE EXCEPTION 'Festschreibung: Rechnung % ist nach dem Versand unveränderlich.', OLD.number
-                USING ERRCODE = 'restrict_violation';
+                USING ERRCODE = 'restrict_violation',
+                      DETAIL = 'Spalten: ' || array_to_string(abweichungen, ', ');
         END IF;
     END IF;
 

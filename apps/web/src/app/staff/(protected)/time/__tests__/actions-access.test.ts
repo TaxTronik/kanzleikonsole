@@ -52,34 +52,23 @@ function runWithTx(tx: unknown) {
 describe('Zeiterfassungs-Actions — RESTRICTED-Gate', () => {
   // Entfällt der Zugriff während des Laufs, muss die Person ihren Eintrag weiter
   // beenden können (laufender-timer-db.test.tsx); geschrieben wird nur die Endzeit.
-  it('beendet den eigenen laufenden Timer ohne Mandantenzugriff und schreibt nur die Endzeit', async () => {
+  it('beendet den eigenen laufenden Timer ohne Mandantenzugriff', async () => {
     m.assertClientAccessTx.mockRejectedValue(new Error('Kein Zugriff auf diesen Mandanten.'));
-    const tx = {
-      timeEntry: {
-        findFirst: vi.fn().mockResolvedValue({
-          id: ENTRY_ID,
-          clientId: CLIENT_ID,
-          startedAt: new Date('2026-08-01T08:00:00.000Z'),
-        }),
-        update: vi.fn().mockResolvedValue({
-          id: ENTRY_ID,
-          clientId: CLIENT_ID,
-          startedAt: new Date('2026-08-01T08:00:00.000Z'),
-          endedAt: new Date('2026-08-01T09:00:00.000Z'),
-        }),
-      },
-    };
+    const startedAt = new Date('2026-08-01T08:00:00.000Z');
+    const endedAt = new Date('2026-08-01T09:00:00.000Z');
+    const tx = { $queryRaw: vi.fn().mockResolvedValue([{ id: ENTRY_ID, startedAt, endedAt }]) };
     runWithTx(tx);
 
     await expect(stopTimerAction(null, new FormData())).resolves.toEqual({ ok: true });
 
-    expect(tx.timeEntry.findFirst).toHaveBeenCalledWith({
-      where: { staffId: 'staff-1', endedAt: null },
-    });
-    expect(tx.timeEntry.update).toHaveBeenCalledWith({
-      where: { id: ENTRY_ID },
-      data: { endedAt: expect.any(Date) },
-    });
+    expect(tx.$queryRaw.mock.calls[0]![0].join('')).toContain('app.time_entry_stop_own()');
+    expect(m.evidenceRecord).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        resourceId: ENTRY_ID,
+        after: { startedAt: startedAt.toISOString(), endedAt: endedAt.toISOString() },
+      }),
+    );
   });
 
   it('prüft den Zugriff vor dem Löschen eines mandantenbezogenen Eintrags', async () => {

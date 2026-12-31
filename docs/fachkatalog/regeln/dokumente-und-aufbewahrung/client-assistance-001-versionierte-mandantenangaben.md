@@ -37,6 +37,8 @@ code_refs:
   - packages/db/prisma/migrations/20260831140000_client_assistance/migration.sql
   - packages/db/prisma/migrations/20260831170000_assistance_outputs/migration.sql
   - packages/db/prisma/migrations/20261222113001_dsgvo_contact_export_system_read/migration.sql
+  - packages/db/prisma/migrations/20261228170000_document_origin_portal_assistance/migration.sql
+  - packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql
 test_refs:
   - apps/web/src/server/client-assistance/__tests__/snapshot.test.ts
   - apps/web/src/server/client-assistance/__tests__/service.test.ts
@@ -47,6 +49,8 @@ test_refs:
   - apps/web/src/components/client-assistance/__tests__/assistance-page-switch.test.tsx
   - apps/web/src/components/client-assistance/__tests__/assistance-page-db.test.tsx
   - apps/e2e/tests/17-expansion.spec.ts
+  - apps/web/src/server/client-assistance/__tests__/portal-ablage-db.test.ts
+  - packages/db/src/__tests__/document-origin.test.ts
 feature_refs:
   - docs/development/module/client-assistance.md
 related_rules:
@@ -129,6 +133,13 @@ den Zeitpunkt der Fassung in Kanzleizeit (Generator `client-assistance/2`).
 Früher abgelegte Ausgaben bleiben unverändert abrufbar. Eine unter dem früheren
 Generator begonnene Ausgabe wird neu abgelegt, nicht fortgesetzt.
 
+Eine Ausgabe, die ein Kontakt im Portal ablegt, trägt am Dokument den Vermerk
+`origin = PORTAL_ASSISTANCE`, die der Kanzlei weiterhin `OTHER` (Nachtrag 28. Dezember 2026,
+ungeprüfter Entwurf). Sie ist nicht für den Mandanten freigegeben und auch keinem Formular
+zugeordnet; am Vermerk erkennt die Datenbank, dass der Kontakt Dokument und Fassung anlegen,
+abschließen und nach einem Speicherfehler fortsetzen darf. Eine Freigabe ist er nicht. Bestehende
+Ausgaben von Kontakten trägt die Migration nach.
+
 ## Bekannte Abweichungen und Grenzen
 
 Begrenzte Dokumentationshilfe: fehlende Nachweise, materielle Anerkennung, gelebte Kontrollen, vollständige Verfahren, individuelle Retention und Berufsträgerqualifikation werden nicht automatisch festgestellt. Keine allgemeine Lösch-/Legal-Hold-Engine, automatische Buchung oder Versand.
@@ -139,4 +150,4 @@ Reichen Angaben und Originale im Einzelfall? Welche Kontrollen und Nachweise feh
 
 ## Technische Nachweise
 
-Tests mit `Fachkatalog: CLIENT-ASSISTANCE-001` prüfen gefrorene Vorlagen, vollständige Snapshots, Word-Revisionen, erneute Prüfung, Zugriff, identische PDF-/DOCX-Recoverybytes, konkrete Store-Versionen und Byteintegrität. `assistance-page-db.test.tsx` öffnet als App-Rolle den 101. Vorgang, blättert durch 101 Vorgänge und Fassungen und findet den 201. Beleg über den Titel. `17-expansion.spec.ts` speichert im Browser einen Entwurf und reicht ihn ein; erst danach erscheint die Prüfung. Tests sind keine fachliche Freigabe.
+Tests mit `Fachkatalog: CLIENT-ASSISTANCE-001` prüfen gefrorene Vorlagen, vollständige Snapshots, Word-Revisionen, erneute Prüfung, Zugriff, identische PDF-/DOCX-Recoverybytes, konkrete Store-Versionen und Byteintegrität. `assistance-page-db.test.tsx` öffnet als App-Rolle den 101. Vorgang, blättert durch 101 Vorgänge und Fassungen und findet den 201. Beleg über den Titel. `17-expansion.spec.ts` speichert im Browser einen Entwurf und reicht ihn ein; erst danach erscheint die Prüfung. `portal-ablage-db.test.ts` legt als Kontakt eine Ausgabe ab, setzt sie nach einem Speicherfehler fort und bindet einen Originalbeleg nur, solange er freigegeben ist. Tests sind keine fachliche Freigabe.

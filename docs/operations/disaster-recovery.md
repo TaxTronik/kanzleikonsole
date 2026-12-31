@@ -956,6 +956,27 @@ N−1-Code.
 > verloren. Vorher prüfen, ob ein Fix-Forward (Patch-Release) der bessere Weg
 > ist.
 
+### 9.3 Nur die Policies zurück
+
+Zeigt sich nach dem Update auf Migration `20261228180200_policies_je_anweisung` eine
+falsche Sichtbarkeit oder eine deutlich langsamere Abfrage, stellt eine SQL-Datei die
+vorherigen Policies her. Daten, Funktionen und Anwendung bleiben, wie sie sind; es
+braucht weder Backup noch Rollback der App.
+
+1. App und Worker anhalten: Die Datei sperrt kurz fast alle Tabellen.
+2. Als Migrationsnutzer ausführen (eine Transaktion):
+
+   ```bash
+   docker exec -i taxtronik-postgres psql -U taxtronik -d taxtronik -v ON_ERROR_STOP=1 \
+     < packages/db/prisma/rollback/20261228180200_policies_je_anweisung.sql
+   ```
+
+3. App und Worker starten und den Anlass melden. `pnpm db:sql:check` weicht bis zur
+   nächsten Migration ab.
+
+Wieder vorwärts geht es mit der `migration.sql` derselben Migration. Sobald eine spätere
+Migration eine dieser Policies ändert, gilt die Datei nicht mehr.
+
 ## Volume-Inventar & Backup-Status
 
 | Volume / DB          | Inhalt                                          | Backup                                                           |

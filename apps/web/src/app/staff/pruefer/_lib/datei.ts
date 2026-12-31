@@ -27,12 +27,14 @@ import 'server-only';
 //   4. Die neueste Fassung des Dokuments ist genau die gebundene Fassung mit
 //      dem von fibu genannten SHA-256 (solange die Bindung offen ist, sperrt
 //      die Datenbank neue Fassungen: `guard_fibu_referenced_document_version`).
-//      Eine ältere, gebundene Fassung liefert die Dokumentauslieferung nicht
-//      aus; dann 404.
+//      Eine ältere, gebundene Fassung gibt es nicht; dann 404.
+//
+// 3 und 4 prüft die Datenbank in den Funktionen für Prüferkonten
+// (server/fibu/pruefer-konsole.ts), denn auf Mandanten und Dokumente hat ein
+// Prüferkonto keinen Zugriff. Lohnunterlagen liefern sie nie.
 //
 // Ausgeliefert wird über die Dokumentauslieferung der Konsole
-// (server/documents/delivery.ts): Lohnunterlagen nur mit Recht (ein
-// Prüferkonto hat keins), Audit `document.download` mit dem Prüferkonto als
+// (server/documents/delivery.ts): Audit `document.download` mit dem Prüferkonto als
 // Akteur (STAFF), SHA-256 und Größe beim Streamen geprüft, `no-store`.
 // =============================================================================
 
@@ -42,6 +44,7 @@ import { referenzSchluessel } from '@/app/staff/(protected)/clients/[id]/fibu/be
 import { isUuid } from '@/lib/uuid';
 import { documentDownloadResponse, loadDocumentDelivery } from '@/server/documents/delivery';
 import { lesbarerFehler } from '@/server/fibu/fehlerseite';
+import { prueferFassungTx } from '@/server/fibu/pruefer-konsole';
 import { fibuRouteAntwort } from '@/server/fibu/route';
 import { fibuLesenOptional, fibuPrueferSeite, type FibuPrueferSeite } from '@/server/fibu/seite';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
@@ -139,30 +142,15 @@ async function prueferDatei(
     documentId: gebunden.id,
     action: 'document.download',
     request,
-    where: {
-      id: gebunden.id,
-      tenantId,
-      clientId: freigabe.mandantId,
-      deletedAt: null,
-      fibuReferences: {
-        some: {
-          tenantId,
-          clientId: freigabe.mandantId,
-          releasedAt: null,
-          documentVersionId: gebunden.versionId,
-        },
-      },
-    },
-    authorize: async (tx, kandidat) => {
-      if (kandidat.clientId !== freigabe.mandantId) return false;
-      const neueste = await tx.documentVersion.findFirst({
-        where: { documentId: kandidat.id },
-        orderBy: { versionNo: 'desc' },
-        select: { id: true, sha256: true },
+    load: async (tx) => {
+      const fassung = await prueferFassungTx(tx, {
+        mandantId: freigabe.mandantId,
+        dokumentId: gebunden.id,
+        versionId: gebunden.versionId,
       });
-      if (!neueste) return false;
-      const sha256 = Buffer.from(neueste.sha256).toString('hex');
-      return gebunden.versionId === neueste.id && referenz.sha256.toLowerCase() === sha256;
+      if (!fassung) return null;
+      const sha256 = Buffer.from(fassung.versions[0]!.sha256).toString('hex');
+      return sha256 === referenz.sha256.toLowerCase() ? fassung : null;
     },
   });
   if (!dokument) return fibuRouteAntwort('NICHT_GEFUNDEN');

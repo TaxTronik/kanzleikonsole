@@ -1,7 +1,7 @@
 // =============================================================================
 // Dieselbe Regel in TypeScript und SQL: gemeinsame Fälle (Befund B4)
-// Fachkatalog: ACCESS-CLIENT-MODE-001, INV-LIFECYCLE-FREEZE-001,
-// DSGVO-REQUEST-EVIDENCE-001, KNOWLEDGE-CONTEXT-001
+// Fachkatalog: ACCESS-CLIENT-MODE-001, ACCESS-NOTIFICATION-RECIPIENT-001,
+// INV-LIFECYCLE-FREEZE-001, DSGVO-REQUEST-EVIDENCE-001, KNOWLEDGE-CONTEXT-001
 //
 // Beide Fassungen beurteilen jede Kombination in derselben Transaktion. Bekannte
 // Abweichungen stehen beim Fall mit Befund; eine neue oder verschwundene ist rot.
@@ -13,7 +13,8 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { dbFehler } from '@taxtronik/db/testing/db-fehler';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { festschreibungsprobe } from '@taxtronik/db/testing/festschreibungsprobe';
-import { inProbewelt, uuid } from '@taxtronik/db/testing/probewelt';
+import { inProbewelt, KONTEXT, uuid } from '@taxtronik/db/testing/probewelt';
+import { resolveClientWarningRecipientsTx } from '@taxtronik/db/client-notification-recipients';
 import {
   filterStaffAccessClientsTx,
   filterStaffAccessClientTx,
@@ -66,8 +67,10 @@ dbSuite('Gleichstand von TypeScript und SQL', () => {
       ),
     );
     type Fall = (typeof FAELLE)[number];
-    type Urteil = Record<'sql' | 'einzeln' | 'liste' | 'sitzung' | 'filter', boolean>;
-    let urteile: Array<{ fall: Fall; urteil: Urteil }>;
+    type Urteil = Record<'sql' | 'umfang' | 'einzeln' | 'liste' | 'sitzung' | 'filter', boolean>;
+    /** Empfänger eines Hinweises; `gewuenscht` nennt die Person ausdrücklich. */
+    type Hinweise = Record<'gewuenscht' | 'sql' | 'anwendung', string[]>;
+    let urteile: Array<{ fall: Fall; urteil: Urteil; hinweise: Hinweise }>;
 
     beforeAll(async () => {
       urteile = await inProbewelt(async ({ tx, sql, als }) => {
@@ -87,24 +90,32 @@ dbSuite('Gleichstand von TypeScript und SQL', () => {
               data: { tenantId: kanzlei, key: 'access', value: { clientAccessMode: fall.modus } },
             });
           }
-          // `offen` gehört zum zweiten Mandanten und bleibt unberührt.
+          // Nur die Zuordnung dieser Person; die Probewelt kennt weitere am selben Mandanten.
           await sql(
             `UPDATE client_responsibility SET staff_id = '${
               fall.zuordnung ? PERSON : uuid('vertraulich', 'leitung')
-            }', role = '${fall.zuordnung ?? 'HAUPTBEARBEITER'}' WHERE client_id = '${MANDANT}'`,
+            }', role = '${fall.zuordnung ?? 'HAUPTBEARBEITER'}'
+              WHERE id = '${uuid('vertraulich', 'client_responsibility')}'`,
           );
           const wer = sitzung(kanzlei, fall.rolle, []);
           const urteil = await als('zustaendig', async (): Promise<Urteil> => {
-            const [{ erlaubt }] = await tx.$queryRaw<[{ erlaubt: boolean }]>`
+            // `umfang`: wie die Policies, je Anweisung statt je Mandant.
+            const [datenbank] = await tx.$queryRaw<[Pick<Urteil, 'sql' | 'umfang'>]>`
               SELECT app.notification_staff_can_access_client(${kanzlei}::uuid, ${PERSON}::uuid,
-                                                              ${MANDANT}::uuid) AS erlaubt`;
+                                                              ${MANDANT}::uuid) AS sql,
+                     CASE app.client_scope()
+                       WHEN 'ALL' THEN true
+                       WHEN 'EXCEPT' THEN ${MANDANT}::uuid <> ALL (app.client_scope_list())
+                       WHEN 'ONLY' THEN ${MANDANT}::uuid = ANY (app.client_scope_list())
+                       ELSE false
+                     END AS umfang`;
             const liste = await filterStaffAccessClientsTx(
               tx,
               kanzlei,
               new Map([[MANDANT, [PERSON]]]),
             );
             return {
-              sql: erlaubt,
+              ...datenbank,
               einzeln: (await filterStaffAccessClientTx(tx, kanzlei, [PERSON], MANDANT)).has(
                 PERSON,
               ),
@@ -116,7 +127,28 @@ dbSuite('Gleichstand von TypeScript und SQL', () => {
                 })) === 1,
             };
           });
-          ergebnis.push({ fall, urteil });
+          const hinweise = await als('system', async (): Promise<Hinweise> => {
+            const empfaenger = async (gewuenscht: string | null) =>
+              (
+                await tx.$queryRaw<Array<{ id: string }>>`
+                  SELECT staff_id::text AS id
+                    FROM app.client_event_recipients(${MANDANT}::uuid, ${gewuenscht}::uuid)`
+              ).map(({ id }) => id);
+            const zustaendige = await tx.clientResponsibility.findMany({
+              where: { clientId: MANDANT },
+              select: { staffId: true },
+            });
+            return {
+              gewuenscht: await empfaenger(PERSON),
+              sql: await empfaenger(null),
+              anwendung: await resolveClientWarningRecipientsTx(tx, {
+                tenantId: kanzlei,
+                clientId: MANDANT,
+                staffIds: zustaendige.map(({ staffId }) => staffId),
+              }),
+            };
+          });
+          ergebnis.push({ fall, urteil, hinweise });
         }
         return ergebnis;
       });
@@ -128,12 +160,37 @@ dbSuite('Gleichstand von TypeScript und SQL', () => {
       expect(erlaubt).toBeLessThan(urteile.length / 2);
     });
 
-    it('SQL, Einzelprüfung und Liste urteilen gleich, außer bei Prüferkonten (SP-01)', () => {
-      const abweichend = urteile.filter(({ urteil }) => urteil.sql !== urteil.einzeln);
-      expect(urteile.filter(({ urteil }) => urteil.liste !== urteil.einzeln)).toEqual([]);
-      expect(abweichend.filter(({ fall }) => fall.konto !== 'FIBU_AUDITOR')).toEqual([]);
-      // SP-01: SQL prüft die Kontoart nicht. Mit der Behebung (3.1) entfällt diese Ausnahme.
-      expect(abweichend.length).toBeGreaterThan(0);
+    it('SQL, Umfang der Policies, Einzelprüfung und Liste urteilen gleich', () => {
+      expect(
+        urteile.filter(({ urteil: { sql, umfang, liste, einzeln } }) =>
+          [sql, umfang, liste].some((andere) => andere !== einzeln),
+        ),
+      ).toEqual([]);
+    });
+
+    it('Prüferkonten und gesperrte Personen erreichen keinen Mandanten', () => {
+      const ohneZugriff = urteile.filter(
+        ({ fall }) => !fall.aktiv || fall.konto === 'FIBU_AUDITOR',
+      );
+      expect(
+        ohneZugriff.filter(({ urteil }) => urteil.sql || urteil.umfang || urteil.einzeln),
+      ).toEqual([]);
+    });
+
+    it('Hinweise aus Portal und Mailweg erreichen dieselben Personen wie die der Worker', () => {
+      expect(
+        urteile.filter(
+          ({ urteil, hinweise }) => hinweise.gewuenscht.includes(PERSON) !== urteil.einzeln,
+        ),
+      ).toEqual([]);
+      expect(
+        urteile.filter(
+          ({ hinweise }) => `${sortiert(hinweise.sql)}` !== `${sortiert(hinweise.anwendung)}`,
+        ),
+      ).toEqual([]);
+      const mitPerson = urteile.filter(({ hinweise }) => hinweise.sql.includes(PERSON)).length;
+      expect(mitPerson).toBeGreaterThan(0);
+      expect(mitPerson).toBeLessThan(urteile.length);
     });
 
     it('die Prüfungen der Sitzung urteilen für aktive Personen gleich', () => {
@@ -144,6 +201,42 @@ dbSuite('Gleichstand von TypeScript und SQL', () => {
           ({ urteil }) => urteil.sitzung !== urteil.sql || urteil.filter !== urteil.sql,
         ),
       ).toEqual([]);
+    });
+  });
+
+  it('ohne bestimmbaren Akteur ist der Umfang leer und nie unbestimmt', async () => {
+    const [kanzlei, person] = KONTEXT.leitung;
+    const kontakt = KONTEXT.kontakt[1];
+    const leer = { umfang: null, liste: [], eigene: [], recht: false, mandant: null };
+    const umfang = await inProbewelt(async ({ tx }) => {
+      const je = async (...[k, a, art]: [string, string, string]) => {
+        await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${k}, true),
+          set_config('app.current_actor_id', ${a}, true),
+          set_config('app.current_actor_type', ${art}, true)`;
+        const [zeile] = await tx.$queryRaw<[typeof leer]>`
+          SELECT app.client_scope() AS umfang, app.client_scope_list()::text[] AS liste,
+                 app.own_client_ids()::text[] AS eigene,
+                 app.staff_has_permission('PAYROLL_MANAGE') AS recht,
+                 app.contact_client_id()::text AS mandant`;
+        return zeile;
+      };
+      return {
+        ohneKontext: await je('', '', ''),
+        ohneAkteur: await je(kanzlei, '', 'STAFF'),
+        ohneArt: await je(kanzlei, person, ''),
+        unbekannteArt: await je(kanzlei, person, 'GAST'),
+        fremdePerson: await je(KONTEXT.andereKanzlei[0], person, 'STAFF'),
+        systemOhneKanzlei: await je('', '', 'SYSTEM'),
+        kontaktAlsPerson: await je(kanzlei, kontakt, 'STAFF'),
+        personAlsKontakt: await je(kanzlei, person, 'CLIENT_CONTACT'),
+        kontakt: await je(kanzlei, kontakt, 'CLIENT_CONTACT'),
+        system: await je(kanzlei, '', 'SYSTEM'),
+      };
+    });
+    expect(umfang).toEqual({
+      ...Object.fromEntries(Object.keys(umfang).map((wer) => [wer, leer])),
+      kontakt: { ...leer, mandant: MANDANT },
+      system: { ...leer, umfang: 'ALL' },
     });
   });
 
@@ -231,12 +324,7 @@ dbSuite('Gleichstand von TypeScript und SQL', () => {
         result_document_id: '@document',
         'document.deleted_at': null,
       });
-      // Die Datenbank schützt den Abschluss. Den Rückschritt auf RECEIVED weist nur die
-      // Anwendung ab; er berührt keinen Nachweis.
-      expect(datenbank).toEqual({
-        ...anwendung,
-        IN_PROGRESS: sortiert([...anwendung['IN_PROGRESS']!, 'RECEIVED']),
-      });
+      expect(datenbank).toEqual(anwendung);
     });
   });
 

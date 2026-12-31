@@ -1,11 +1,14 @@
 CREATE OR REPLACE FUNCTION app.assign_gwg_person_anchor()
  RETURNS trigger
  LANGUAGE plpgsql
- SET search_path TO 'pg_catalog', 'public', 'app', 'pg_temp'
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+ SET row_security TO 'off'
 AS $function$
 DECLARE scope_tenant UUID; scope_client UUID; linked_anchor UUID;
 BEGIN
- SELECT tenant_id,client_id INTO scope_tenant,scope_client FROM public.gwg_check WHERE id=NEW.gwg_check_id;
+ SELECT tenant_id,client_id INTO scope_tenant,scope_client FROM public.gwg_check
+  WHERE id=NEW.gwg_check_id AND tenant_id=COALESCE(app.current_tenant_id(),tenant_id);
  IF TG_OP='UPDATE' THEN
   IF NEW.person_anchor_id IS NULL AND OLD.person_anchor_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.gwg_person_anchor WHERE id=OLD.person_anchor_id) THEN
    RETURN NEW;

@@ -78,6 +78,7 @@ import {
   FibuInaktivError,
   hoechstensMs,
 } from './dienst';
+import { prueferMandantenTx } from './pruefer-konsole';
 import { protokolliereFibuFehler, seitenZustandAus, type FibuSeitenZustand } from './zustand';
 
 /**
@@ -258,17 +259,10 @@ async function sichtbareMandanten(
   session: StaffSession,
   mandantIds: readonly string[],
 ): Promise<ReadonlySet<string>> {
-  const zeilen = await withTenantContext(staffKontext(session), (tx) =>
-    tx.client.findMany({
-      where: {
-        tenantId: session.user.tenantId,
-        id: { in: [...new Set(mandantIds)] },
-        anonymizedAt: null,
-      },
-      select: { id: true },
-    }),
+  const namen = await withTenantContext(staffKontext(session), (tx) =>
+    prueferMandantenTx(tx, mandantIds),
   );
-  return new Set(zeilen.map((z) => z.id));
+  return new Set(namen.keys());
 }
 
 /**

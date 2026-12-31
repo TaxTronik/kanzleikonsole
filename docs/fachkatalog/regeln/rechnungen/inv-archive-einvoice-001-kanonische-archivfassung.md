@@ -32,6 +32,7 @@ code_refs:
   - apps/web/src/app/api/staff/invoices/[id]/xrechnung/route.ts
   - packages/storage/src/service.ts
   - apps/web/src/server/invoicing/archive.ts
+  - apps/web/src/server/invoicing/archive-failure.ts
   - apps/web/src/server/invoicing/archive-lock.ts
   - apps/web/src/server/invoicing/draft-archive.ts
   - apps/web/src/server/invoicing/einvoice-gaps.ts
@@ -46,6 +47,7 @@ code_refs:
 test_refs:
   - packages/storage/src/__tests__/object-version.test.ts
   - apps/web/src/server/invoicing/__tests__/archive.test.ts
+  - apps/web/src/server/invoicing/__tests__/archive-failure.test.ts
   - apps/web/src/server/invoicing/__tests__/archive-lock.test.ts
   - apps/web/src/server/invoicing/__tests__/archive-lock-call-sites.test.ts
   - apps/web/src/server/invoicing/__tests__/draft-archive.test.ts
@@ -111,6 +113,9 @@ Extern hochgeladene PDFs werden unverändert als fremdes Original behandelt.
 Altbestände ohne Archiv können beim ersten zulässigen Abruf nachträglich
 materialisiert werden. Existiert bereits eine Hybrid-PDF, ist deren eingebettete
 XML maßgeblich; ein nur gleichnamiges Dokument reicht nicht als Verknüpfung.
+Verweist eine ausgestellte Rechnung auf ein Dokument ohne Version, ist der
+Bestand beschädigt: TaxTronik meldet das und erzeugt keinen Ersatz
+(`INV-LIFECYCLE-FREEZE-001`).
 Parallele Archivierungsversuche werden pro Rechnung serialisiert und verwaiste
 Speicherobjekte nach Fehlern bestmöglich bereinigt.
 

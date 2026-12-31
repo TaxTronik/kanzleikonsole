@@ -1,7 +1,9 @@
 CREATE OR REPLACE FUNCTION public.enforce_tax_deadline_request_link()
  RETURNS trigger
  LANGUAGE plpgsql
- SET search_path TO 'pg_catalog', 'public'
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+ SET row_security TO 'off'
 AS $function$
 DECLARE
   current_deadline public."tax_deadline"%ROWTYPE;

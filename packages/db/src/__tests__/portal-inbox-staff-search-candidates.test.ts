@@ -263,23 +263,27 @@ describeWithDatabase('Posteingangs-Kandidatensuche: Datenbank', () => {
   });
 
   it('entspricht in ihren Teilbedingungen der Staff-Policy des Posteingangs', async () => {
-    const policy = await owner.$queryRaw<Array<{ body: string }>>`
-      SELECT pg_get_functiondef('app.portal_inbox_staff_access(uuid,uuid)'::regprocedure) AS body
+    // Dass client_scope denselben Zugriff beschreibt wie die Funktionen je Mandant, prüft
+    // regelgleichstand-db.test.ts.
+    const recht = await owner.$queryRaw<Array<{ body: string }>>`
+      SELECT pg_get_functiondef('app.staff_has_permission(text)'::regprocedure) AS body
     `;
-    const body = policy[0]!.body.replace(/\s+/g, ' ');
-    expect(body).toContain('p_tenant_id = app.current_tenant_id()');
-    expect(body).toContain("app.current_actor_type() = 'STAFF'");
-    expect(body).toContain(
-      "app.expansion_staff_permission( p_tenant_id, app.current_actor_id(), 'PORTAL_INBOX_MANAGE' )",
-    );
-    expect(body).toContain(
-      'app.notification_staff_can_access_client( p_tenant_id, app.current_actor_id(), p_client_id )',
+    expect(recht[0]!.body).toContain(
+      'app.expansion_staff_permission(app.current_tenant_id(), app.current_actor_id(), p_permission)',
     );
     const policyDef = await owner.$queryRaw<Array<{ qual: string }>>`
       SELECT qual FROM pg_policies
        WHERE tablename = 'portal_inbox_thread' AND policyname = 'portal_inbox_thread_staff_select'
     `;
-    expect(policyDef[0]?.qual).toBe('app.portal_inbox_staff_access(tenant_id, client_id)');
+    expect(policyDef[0]?.qual).toBe(
+      '((tenant_id = ( SELECT app.current_tenant_id() AS current_tenant_id)) AND ' +
+        "( SELECT app.staff_has_permission('PORTAL_INBOX_MANAGE'::text) AS staff_has_permission) AND\n" +
+        'CASE ( SELECT app.client_scope() AS client_scope)\n' +
+        "    WHEN 'ALL'::text THEN true\n" +
+        "    WHEN 'EXCEPT'::text THEN (client_id <> ALL (( SELECT app.client_scope_list() AS client_scope_list)::uuid[]))\n" +
+        "    WHEN 'ONLY'::text THEN (client_id = ANY (( SELECT app.client_scope_list() AS client_scope_list)::uuid[]))\n" +
+        '    ELSE false\nEND)',
+    );
   });
 
   it('liefert nur Kanzleipersonen mit Posteingangsrecht und nur sichtbare Mandanten', async () => {

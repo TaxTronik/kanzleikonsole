@@ -13,7 +13,7 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
-import type { TxClient } from '@taxtronik/db';
+import { prisma, withTenantContext, type TxClient } from '@taxtronik/db';
 import { analysiere } from '@taxtronik/db/testing/admin-verbindung';
 import { mitZugriffen } from '@taxtronik/db/testing/zugriffe';
 import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
@@ -25,20 +25,17 @@ import { listPortalInboxThreadsTx, type InboxListResult } from '../queries';
 import { INBOX_PAGE_SIZE } from '../constants';
 import { inboxMetadataSearch } from '../search';
 
-/** Threads des großen Mandanten; vorher kostete jede Zeile die Kontakt-Policy. */
+/** Threads des großen Mandanten; bis zur Umstellung der Policies kostete jede Zeile ihre Prüfung. */
 const LARGE = 30_000;
 /**
- * Grenze der Kontaktzugriffe je Suchaufruf: Raum für 500 Treffer und ihre Seite, nicht für
- * jeden Thread. Gezählt statt gestoppt, damit das Tempo des Rechners nicht mitentscheidet.
+ * Grenze der Kontaktzugriffe je Suchaufruf: einige je Anweisung, keiner je Thread oder
+ * Treffer. Gezählt statt gestoppt, damit das Tempo des Rechners nicht mitentscheidet.
  */
-const MAX_ZUGRIFFE = LARGE / 10;
+const MAX_ZUGRIFFE = 50;
 
 dbSuite('P-10: Suche im Mandantenportal-Posteingang', () => {
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
-  });
-  const app = new PrismaClient({
-    adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_APP_URL)),
   });
   let tenantId = '';
   let foreignTenantId = '';
@@ -129,11 +126,11 @@ dbSuite('P-10: Suche im Mandantenportal-Posteingang', () => {
         await owner.tenant.delete({ where: { id: tenant } });
       }
     } finally {
-      await Promise.all([owner.$disconnect(), app.$disconnect()]);
+      await Promise.all([owner.$disconnect(), prisma.$disconnect()]);
     }
   });
 
-  /** Die Kontakt-Policy liest je geprüfter Zeile den Kontakt. */
+  /** Jede Zugriffsprüfung eines Kontakts liest den Kontakt. */
   const gezaehlt =
     <T>(work: (tx: TxClient) => Promise<T>) =>
     (tx: TxClient) =>
@@ -145,13 +142,9 @@ dbSuite('P-10: Suche im Mandantenportal-Posteingang', () => {
     tenant: string,
     work: (tx: TxClient) => Promise<T>,
   ): Promise<T> {
-    return app.$transaction(
-      async (tx) => {
-        await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${tenant}, true),
-          set_config('app.current_actor_id', ${contactId}, true),
-          set_config('app.current_actor_type', 'CLIENT_CONTACT', true)`;
-        return work(tx as TxClient);
-      },
+    return withTenantContext(
+      { tenantId: tenant, actorId: contactId, actorType: 'CLIENT_CONTACT' },
+      work,
       // Großzügig, damit der alte Pfad an der Zählung statt am Abbruch scheitert.
       { timeout: 300_000, maxWait: 10_000 },
     );
@@ -181,9 +174,21 @@ dbSuite('P-10: Suche im Mandantenportal-Posteingang', () => {
     return rows.map((row) => row.id);
   }
 
-  it('prüft beim großen Mandanten nur die Treffer', { timeout: 600_000 }, async () => {
-    // Gegenmessung: Die frühere Abfrage liest den Kontakt für jeden Thread des Mandanten.
-    const frueher = await alsKontakt(
+  it('prüft auch beim großen Mandanten nicht je Thread', { timeout: 600_000 }, async () => {
+    // Gegenmessung: Eine Prüfung je Zeile liest den Kontakt für jeden Thread des Mandanten.
+    const jeZeile = await alsKontakt(
+      gross.contactId,
+      tenantId,
+      gezaehlt(
+        (tx) => tx.$queryRaw<[{ n: number }]>`
+          SELECT count(*)::int AS n FROM public.portal_inbox_thread
+           WHERE app.portal_inbox_contact_access(tenant_id, client_id)`,
+      ),
+    );
+    expect(jeZeile.result[0].n).toBe(LARGE);
+    expect(jeZeile.zugriffe).toBeGreaterThanOrEqual(LARGE);
+    // Die Policy prüft einmal je Anweisung, auch wenn die Abfrage alle Threads durchsucht.
+    const ohneVorauswahl = await alsKontakt(
       gross.contactId,
       tenantId,
       gezaehlt((tx) =>
@@ -196,7 +201,8 @@ dbSuite('P-10: Suche im Mandantenportal-Posteingang', () => {
         }),
       ),
     );
-    expect(frueher.zugriffe).toBeGreaterThanOrEqual(LARGE);
+    expect(ohneVorauswahl.result).toBe(3);
+    expect(ohneVorauswahl.zugriffe).toBeLessThan(MAX_ZUGRIFFE);
 
     const zaehle = (filters: Filter) =>
       alsKontakt(gross.contactId, tenantId, gezaehlt(suche(gross, filters)));

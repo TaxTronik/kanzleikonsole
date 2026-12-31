@@ -77,7 +77,8 @@ function openForm(index: number) {
     id: `form-${index}`,
     status: 'PENDING',
     requestId: `form-req-${index}`,
-    template: { name: `Formular ${index}` },
+    name: `Formular ${index}`,
+    schemaSnapshot: null,
     requests: [{ id: `form-req-${index}`, status: 'OPEN' }],
   };
 }

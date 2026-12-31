@@ -10,7 +10,8 @@
 // Version, Bindung, Abholstand, Prüfeintrag) läuft in EINER
 // Tenant-Transaktion (withWorkerTenantContext, SYSTEM), weil der Abholstand
 // Owner-only ist und mit dem Dokument atomar entstehen muss; die Datenbank
-// prüft Tenant, Mandantenpaar, GwG-Schranke und Bindung trotzdem per Trigger.
+// prüft Tenant, GwG-Schranke und Bindung trotzdem per Trigger, das Mandantenpaar
+// per Fremdschlüssel.
 // =============================================================================
 
 import { JOB_QUEUES } from '@taxtronik/config/job-queues';

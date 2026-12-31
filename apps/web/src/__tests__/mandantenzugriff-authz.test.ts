@@ -71,6 +71,9 @@ const BEGLEITEND = new Set([
     'filterStaffAccessClientsTx',
   ),
   ...aus('@taxtronik/db/risk-analysis.ts', 'requireWritableRiskAnalysisTx'),
+  // Prüfen den Zugriff der Personen in der Datenbank.
+  ...aus('server/portal/staff.ts', 'portalStaffOptionsTx'),
+  ...aus('server/notifications/client-recipients.ts', 'resolveClientEventRecipientsTx'),
 ]);
 
 /** Funktionen dieser Namen zählen als Prüfung, wenn sie eine der obigen erreichen. */

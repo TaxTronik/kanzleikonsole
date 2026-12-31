@@ -111,6 +111,8 @@ code_refs:
   - apps/worker/src/jobs/gwg-expiry-check.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/requests/actions.ts
   - packages/gwg/src/id-document-labels.ts
+  - packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql
+  - packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/add-id-doc-form.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/form-input-retention.test.tsx
@@ -162,6 +164,7 @@ tags:
   - identitaetsnachweis
   - ausweis
   - register
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # GWG-IDENTIFICATION-EVIDENCE-001 — Identitätsangaben erheben und mit zugeordnetem Nachweis prüfen

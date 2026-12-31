@@ -11,6 +11,7 @@ import {
 } from '@/server/actions/staff-action';
 import { audit } from '@/server/actions/audit';
 import { formDefault, formOptional } from '@/server/actions/form-data';
+import { stopRunningEntryTx } from './access';
 
 const withTimeTrackingStaff = withStaffModule('timeTracking');
 
@@ -40,10 +41,7 @@ export async function startTimerAction(
         await assertClientAccessTx(tx, session, parsed.data.clientId);
       }
       // Wenn ein Timer läuft → erst stoppen (ohne Mandantenprüfung, siehe stopTimerAction).
-      await tx.timeEntry.updateMany({
-        where: { staffId, endedAt: null },
-        data: { endedAt: new Date() },
-      });
+      await stopRunningEntryTx(tx);
 
       const entry = await tx.timeEntry.create({
         data: {
@@ -82,23 +80,17 @@ export async function stopTimerAction(
   _formData: FormData,
 ): Promise<ActionResult> {
   return withTimeTrackingStaff(
-    async (tx, { staffId, ctx }) => {
-      const running = await tx.timeEntry.findFirst({
-        where: { staffId, endedAt: null },
-      });
+    async (tx, { ctx }) => {
+      const stopped = await stopRunningEntryTx(tx);
       // Bereits gestoppt (z. B. in einem anderen Tab): Zielzustand erreicht.
-      if (!running) return;
-      const updated = await tx.timeEntry.update({
-        where: { id: running.id },
-        data: { endedAt: new Date() },
-      });
+      if (!stopped) return;
       await audit(tx, ctx, {
         action: 'time_entry.stop',
         resourceType: 'time_entry',
-        resourceId: updated.id,
+        resourceId: stopped.id,
         after: {
-          startedAt: updated.startedAt.toISOString(),
-          endedAt: updated.endedAt?.toISOString() ?? null,
+          startedAt: stopped.startedAt.toISOString(),
+          endedAt: stopped.endedAt.toISOString(),
         },
       });
     },

@@ -709,7 +709,6 @@ async function notifySubmissionTx(
   try {
     await withSavepointTx(tx, async () => {
       const recipients = await resolveClientEventRecipientsTx(tx, {
-        tenantId: input.invite.tenantId,
         clientId: input.invite.clientId,
         roles: BETREUENDE_ROLLEN,
       });

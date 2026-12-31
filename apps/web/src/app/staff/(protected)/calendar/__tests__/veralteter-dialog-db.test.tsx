@@ -75,7 +75,7 @@ dbSuite('Überholter Termindialog (PostgreSQL)', () => {
           kind: 'JURPERS',
           name: 'Max Beispiel GmbH',
           contacts: {
-            create: { tenantId, fullName: 'Anna Muster', email: `${randomUUID()}@example.test` },
+            create: { fullName: 'Anna Muster', email: `${randomUUID()}@example.test` },
           },
         },
       })

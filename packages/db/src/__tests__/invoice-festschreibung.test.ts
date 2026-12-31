@@ -269,13 +269,51 @@ describeWithDatabase(
       );
     });
 
-    it('nach SENT: Lebenszyklus-Felder bleiben setzbar (sentAt/paidAt)', async () => {
+    it('nach SENT: Der Zahltag bleibt änderbar, der Versandzeitpunkt nicht (SP-02)', async () => {
       const id = await makeInvoice();
-      await setStatus(id, 'SENT');
+      await owner.invoice.update({ where: { id }, data: { status: 'SENT', sentAt: new Date() } });
+      await dbAbgewiesen(
+        owner.invoice.update({ where: { id }, data: { sentAt: new Date('2026-06-15') } }),
+        /Festschreibung/,
+      );
+      await owner.invoice.update({ where: { id }, data: { status: 'PAID', paidAt: new Date() } });
       await expect(
-        owner.invoice.update({ where: { id }, data: { sentAt: new Date() } }),
+        owner.invoice.update({ where: { id }, data: { paidAt: new Date('2026-06-20') } }),
       ).resolves.toBeTruthy();
     });
+
+    it.each([
+      ['PDF', 'documentId', 'application/pdf'],
+      ['XRechnung', 'xrechnungDocumentId', 'application/xml'],
+    ] as const)(
+      'INV-LIFECYCLE-FREEZE-001: der Verweis auf die archivierte %s lässt sich nach dem Versand einmal setzen, nicht austauschen oder leeren (SP-02)',
+      async (_beleg, spalte, mimeType) => {
+        const id = await makeInvoice();
+        await setStatus(id, 'SENT');
+        const [erstes, zweites] = await appTransaction((tx) =>
+          Promise.all(
+            ['Erste', 'Zweite'].map((fassung) =>
+              tx.document.create({
+                data: {
+                  tenantId,
+                  clientId,
+                  title: `${fassung} Fassung`,
+                  classification: 'GOBD_INVOICE',
+                  mimeType,
+                },
+              }),
+            ),
+          ),
+        );
+        const verweis = (documentId: string | null) =>
+          appTransaction((tx) =>
+            tx.invoice.update({ where: { id }, data: { [spalte]: documentId } }),
+          );
+        await expect(verweis(erstes!.id)).resolves.toMatchObject({ [spalte]: erstes!.id });
+        await dbAbgewiesen(verweis(zweites!.id), /Festschreibung/);
+        await dbAbgewiesen(verweis(null), /Festschreibung/);
+      },
+    );
 
     it('INV-LIFECYCLE-FREEZE-001: eine SENT-Position lässt sich nicht in einen Entwurf verschieben', async () => {
       const issued = await makeInvoice();

@@ -19,6 +19,7 @@ import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
 import type { PrismaClient, TxClient } from '@taxtronik/db';
 import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
+import { sitzung, wartetAufSperre } from '@taxtronik/db/testing/sperren';
 
 const m = vi.hoisted(() => ({ session: null as unknown }));
 
@@ -791,6 +792,202 @@ dbSuite('Mandanten-Anonymisierung (PostgreSQL)', () => {
     expect(remaining).toEqual(expect.arrayContaining(['client_consent', 'power_of_attorney']));
     expect(remaining).not.toContain('client_contact');
     expect(remaining).not.toContain('audit_log');
+  });
+
+  describe('gleichzeitige Anlage', () => {
+    const SHA = Buffer.alloc(32, 7);
+
+    /** Dokument mit geprüfter Fassung; die Anonymisierung lässt Dokumente stehen. */
+    async function unterlage(clientId: string) {
+      const documentId = randomUUID();
+      const documentVersionId = randomUUID();
+      await ohneSchutztrigger(async (tx) => {
+        await tx.document.create({
+          data: {
+            id: documentId,
+            tenantId,
+            clientId,
+            title: 'Rechnung',
+            classification: 'GOBD_INVOICE',
+            mimeType: 'application/pdf',
+          },
+        });
+        await tx.documentVersion.create({
+          data: {
+            id: documentVersionId,
+            documentId,
+            versionNo: 1,
+            storageBucket: 'gobd',
+            storageKey: `tenants/${tenantId}/${documentId}`,
+            sha256: SHA,
+            sizeBytes: 812n,
+            scanStatus: 'CLEAN',
+            scanCompletedAt: new Date(),
+            createdById: adminId,
+          },
+        });
+      });
+      return { documentId, documentVersionId, sha256: SHA };
+    }
+
+    interface Anlage {
+      tabelle: string;
+      anlegen: (
+        tx: TxClient,
+        scope: { tenantId: string; clientId: string },
+        d: Awaited<ReturnType<typeof unterlage>>,
+        templateId: string,
+      ) => Promise<{ id: string }>;
+      /** Zustand nach der Anonymisierung, wenn die Zeile vorher stand. */
+      danach: (id: string) => Promise<unknown>;
+      erwartet: unknown;
+    }
+    const anlagen: Anlage[] = [
+      {
+        tabelle: 'form_submission',
+        anlegen: (tx, scope, _d, templateId) =>
+          tx.formSubmission.create({
+            data: {
+              ...scope,
+              templateId,
+              name: 'Nachzügler',
+              answers: { a: 'Paula Probe' },
+              createdByStaff: adminId,
+            },
+          }),
+        danach: (id) =>
+          owner.formSubmission.findUniqueOrThrow({ where: { id }, select: { answers: true } }),
+        erwartet: { answers: ANONYMIZED },
+      },
+      {
+        tabelle: 'gwg_onboarding_invite',
+        anlegen: (tx, scope) =>
+          tx.gwgOnboardingInvite.create({
+            data: {
+              ...scope,
+              inviteEmail: 'paula@example.test',
+              inviteName: 'Paula Probe',
+              tokenHash: randomUUID(),
+              expiresAt: new Date('2099-01-01T00:00:00Z'),
+              boundClientRevision: 'a'.repeat(64),
+              createdByStaff: adminId,
+            },
+          }),
+        danach: (id) => owner.gwgOnboardingInvite.findUnique({ where: { id } }),
+        erwartet: null,
+      },
+      {
+        tabelle: 'tcms_document_reference',
+        anlegen: (tx, scope, d) =>
+          tx.tcmsDocumentReference.create({
+            data: {
+              ...scope,
+              ...d,
+              tcmsSubject: 'EXECUTION',
+              tcmsExecutionId: 'durchfuehrung01',
+              createdBy: adminId,
+            },
+          }),
+        danach: (id) =>
+          owner.tcmsDocumentReference.findUniqueOrThrow({ where: { id }, select: { id: true } }),
+        erwartet: { id: expect.any(String) },
+      },
+      {
+        tabelle: 'fibu_document_reference',
+        anlegen: (tx, scope, d) =>
+          tx.fibuDocumentReference.create({
+            data: {
+              ...scope,
+              ...d,
+              fibuSubject: 'BELEG',
+              fibuBelegZweck: 'FIBU_BELEG',
+              createdBy: adminId,
+            },
+          }),
+        danach: (id) =>
+          owner.fibuDocumentReference.findUniqueOrThrow({ where: { id }, select: { id: true } }),
+        erwartet: { id: expect.any(String) },
+      },
+    ];
+    const anonymisiertAm = async (clientId: string) =>
+      (await owner.client.findUniqueOrThrow({ where: { id: clientId } })).anonymizedAt;
+
+    /** Lässt erst die Anonymisierung, dann die Anlage an der Mandantenzeile warten. */
+    async function anlageHinterAnonymisierung(
+      clientId: string,
+      anlegen: (tx: TxClient) => Promise<unknown>,
+    ) {
+      let ergebnisse: Promise<PromiseSettledResult<unknown>[]> | undefined;
+      await owner.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM client WHERE id = ${clientId}::uuid FOR UPDATE`;
+          const aktion = confirmClientAnonymizationAction({ clientId });
+          await wartetAufSperre(owner, await sitzung(tx), aktion);
+          const [erste] = await owner.$queryRaw<Array<{ pid: number }>>`
+            SELECT pid FROM pg_stat_activity
+             WHERE ${await sitzung(tx)}::int = ANY (pg_blocking_pids(pid))`;
+          const anlage = asStaff(adminId, anlegen);
+          ergebnisse = Promise.allSettled([aktion, anlage]);
+          // Die Anlage steht hinter der Anonymisierung an, nicht nur hinter dem Halter.
+          await wartetAufSperre(owner, erste!.pid, anlage);
+        },
+        { timeout: 20_000 },
+      );
+      const [aktion, anlage] = await ergebnisse!;
+      expect(aktion).toEqual({ status: 'fulfilled', value: { ok: true } });
+      expect(await anonymisiertAm(clientId)).not.toBeNull();
+      return anlage!;
+    }
+
+    it.each(anlagen)(
+      '$tabelle: wartet auf die Anonymisierung und verklemmt sich nicht',
+      async ({ anlegen }) => {
+        const { ids } = await endedMandate();
+        const d = await unterlage(ids.client);
+        const anlage = await anlageHinterAnonymisierung(ids.client, (tx) =>
+          anlegen(tx, { tenantId, clientId: ids.client }, d, ids.template),
+        );
+        expect(anlage).toMatchObject({ status: 'fulfilled' });
+      },
+    );
+
+    it.each(anlagen)(
+      '$tabelle: die Anonymisierung wartet auf die Anlage und behandelt die neue Zeile mit',
+      async ({ anlegen, danach, erwartet }) => {
+        const { ids } = await endedMandate();
+        const d = await unterlage(ids.client);
+        let aktion: ReturnType<typeof confirmClientAnonymizationAction> | undefined;
+        const id = await asStaff(adminId, async (tx) => {
+          const zeile = await anlegen(tx, { tenantId, clientId: ids.client }, d, ids.template);
+          aktion = confirmClientAnonymizationAction({ clientId: ids.client });
+          await wartetAufSperre(owner, await sitzung(tx), aktion);
+          return zeile.id;
+        });
+        expect(await aktion).toEqual({ ok: true });
+        expect(await danach(id)).toEqual(erwartet);
+      },
+    );
+
+    it('legt nach der Anonymisierung keine Strukturversion mehr an', async () => {
+      const { ids } = await endedMandate();
+      const anlage = await anlageHinterAnonymisierung(ids.client, (tx) =>
+        tx.mandateStructureVersion.create({
+          data: {
+            tenantId,
+            clientId: ids.client,
+            revision: 1,
+            contentHash: 'a'.repeat(64),
+            createdBy: adminId,
+          },
+        }),
+      );
+      await dbAbgewiesen(
+        async () => {
+          if (anlage.status === 'rejected') throw anlage.reason;
+        },
+        { sqlState: 'P0001', meldung: 'Invalid mandate or actor scope' },
+      );
+    });
   });
 
   describe('Schutz der Formularfassungen', () => {

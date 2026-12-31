@@ -12,6 +12,7 @@ import { berlinTodayUtcMidnight } from '@/lib/fmt';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { clientAccessFilter } from '@/server/auth/client-access-filter';
 import type { StaffSession } from '@/server/auth/staff';
+import { loadTeamAbsencesTx } from './team';
 
 export interface CoverageRequest {
   id: string;
@@ -44,46 +45,18 @@ export async function loadAbsenceCoverage(
   // Nur aktive Konten, wie in beiden Kalendern: Eine offene Meldung endet mit dem
   // Ausscheiden nicht von selbst und stünde sonst dauerhaft in der Vertretung.
   // Die offenen Zuständigkeiten Ausgeschiedener zeigt die Benutzer-Verwaltung.
-  const [vacations, absences] = await Promise.all([
-    tx.vacationRequest.findMany({
-      where: {
-        status: 'APPROVED',
-        staff: { active: true },
-        startDate: { lte: today },
-        endDate: { gte: today },
-      },
-      select: { endDate: true, staff: { select: { id: true, fullName: true } } },
-    }),
-    tx.absence.findMany({
-      where: {
-        staff: { active: true },
-        startDate: { lte: today },
-        OR: [{ endDate: null }, { endDate: { gte: today } }],
-      },
-      select: { endDate: true, staff: { select: { id: true, fullName: true } } },
-    }),
-  ]);
+  const absences = await loadTeamAbsencesTx(tx, today, today);
 
-  // Abwesende sammeln (Urlaub hat Vorrang bei Doppelnennung). Sich selbst nicht
-  // anzeigen — die eigene Abwesenheit braucht keine Vertretungssicht.
+  // Abwesende sammeln (Urlaub steht vorn und hat Vorrang bei Doppelnennung). Sich selbst
+  // nicht anzeigen — die eigene Abwesenheit braucht keine Vertretungssicht.
   const absent = new Map<string, CoverageEntry>();
-  for (const v of vacations) {
-    if (v.staff.id === selfId) continue;
-    absent.set(v.staff.id, {
-      staffId: v.staff.id,
-      fullName: v.staff.fullName,
-      kind: 'vacation',
-      until: v.endDate,
-      requests: [],
-    });
-  }
-  for (const s of absences) {
-    if (s.staff.id === selfId || absent.has(s.staff.id)) continue;
-    absent.set(s.staff.id, {
-      staffId: s.staff.id,
-      fullName: s.staff.fullName,
-      kind: 'absent',
-      until: s.endDate,
+  for (const a of absences) {
+    if (a.staffId === selfId || absent.has(a.staffId)) continue;
+    absent.set(a.staffId, {
+      staffId: a.staffId,
+      fullName: a.fullName,
+      kind: a.vacation ? 'vacation' : 'absent',
+      until: a.endDate,
       requests: [],
     });
   }

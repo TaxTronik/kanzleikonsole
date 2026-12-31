@@ -323,7 +323,7 @@ export async function createDraftInvoiceTx(
   try {
     // Lückenlose Vergabe in DERSELBEN Tx: scheitert der INSERT, rollt die
     // Sequenz mit zurück — es entsteht keine Lücke.
-    const number = await allocateInvoiceNumber(tx, ctx.tenantId, header.issueDate);
+    const number = await allocateInvoiceNumber(tx, header.issueDate);
     const created = await tx.invoice.create({
       data: {
         tenantId: ctx.tenantId,

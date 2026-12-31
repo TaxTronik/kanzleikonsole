@@ -71,67 +71,16 @@ export async function filterStaffAccessClientTx(
   staffIds: readonly string[],
   clientId: string,
 ): Promise<Set<string>> {
-  const uniqueStaffIds = [...new Set(staffIds)].filter(Boolean);
-  if (uniqueStaffIds.length === 0) return new Set();
-
-  const staff = await tx.staffUser.findMany({
-    where: { id: { in: uniqueStaffIds }, tenantId, active: true, ...NUR_PERSONAL },
-    select: { id: true, roles: { select: { role: true } } },
-  });
-  if (staff.length === 0) return new Set();
-
-  const policy = await readAccessPolicyTx(tx, tenantId);
-  const client = await tx.client.findFirst({
-    where: { id: clientId, tenantId },
-    select: { vertraulich: true },
-  });
-  if (!client) return new Set();
-
-  const needResponsibility = policy.clientAccessMode === 'RESTRICTED' || client.vertraulich;
-  const responsible = new Set<string>(
-    needResponsibility
-      ? (
-          await tx.clientResponsibility.findMany({
-            where: {
-              tenantId,
-              clientId,
-              staffId: { in: staff.map((entry) => entry.id) },
-              role: { in: ['BERUFSTRAEGER', 'HAUPTBEARBEITER'] },
-            },
-            select: { staffId: true },
-          })
-        ).map((entry) => entry.staffId)
-      : [],
-  );
-
-  const allowed = new Set<string>();
-  for (const entry of staff) {
-    let isAdmin = false;
-    for (const { role } of entry.roles) {
-      if (role === 'ADMIN' || role === 'PARTNER') {
-        isAdmin = true;
-        break;
-      }
-    }
-    if (
-      decideClientAccess({
-        isAdmin,
-        mode: policy.clientAccessMode,
-        vertraulich: client.vertraulich,
-        isResponsible: responsible.has(entry.id),
-      })
-    ) {
-      allowed.add(entry.id);
-    }
-  }
-  return allowed;
+  const byClient = await filterStaffAccessClientsTx(tx, tenantId, new Map([[clientId, staffIds]]));
+  return byClient.get(clientId)!;
 }
 
 /**
- * Batch-Variante von filterStaffAccessClientTx für viele Mandanten (P-15):
- * dieselbe Entscheidung je Mandant/Mitarbeiter-Paar, aber aktive Mitarbeiter
- * samt Rollen, die Tenant-Policy, die Vertraulichkeit der Mandanten und die
- * Zuständigkeiten werden je Aufruf einmal gelesen statt einmal je Mandant.
+ * Batch-Variante von filterStaffAccessClientTx für viele Mandanten (P-15) in
+ * einer Abfrage. Das Urteil fällt die Datenbank (`app.staff_client_access_pairs`):
+ * Es hängt nicht davon ab, ob der Aufrufer den Mandanten oder die Zuständigkeiten
+ * selbst sieht. Die Transaktion braucht den Kontext der Kanzlei `tenantId`; ohne
+ * ihn oder mit einem anderen ist niemand berechtigt.
  *
  * Liefert für jeden übergebenen Mandanten einen (ggf. leeren) Eintrag.
  */
@@ -141,73 +90,25 @@ export async function filterStaffAccessClientsTx(
   staffIdsByClient: ReadonlyMap<string, readonly string[]>,
 ): Promise<Map<string, Set<string>>> {
   const allowedByClient = new Map<string, Set<string>>();
-  const requested = new Map<string, string[]>();
-  for (const [clientId, staffIds] of staffIdsByClient) {
+  const clientIds: string[] = [];
+  const staffIds: string[] = [];
+  for (const [clientId, requested] of staffIdsByClient) {
     allowedByClient.set(clientId, new Set());
-    const unique = [...new Set(staffIds)].filter(Boolean);
-    if (clientId && unique.length > 0) requested.set(clientId, unique);
-  }
-  const allStaffIds = [...new Set([...requested.values()].flat())];
-  if (allStaffIds.length === 0) return allowedByClient;
-
-  const staff = await tx.staffUser.findMany({
-    where: { id: { in: allStaffIds }, tenantId, active: true, ...NUR_PERSONAL },
-    select: { id: true, roles: { select: { role: true } } },
-  });
-  if (staff.length === 0) return allowedByClient;
-  const adminById = new Map<string, boolean>();
-  for (const entry of staff) {
-    let isAdmin = false;
-    for (const { role } of entry.roles) {
-      if (role === 'ADMIN' || role === 'PARTNER') {
-        isAdmin = true;
-        break;
-      }
-    }
-    adminById.set(entry.id, isAdmin);
-  }
-
-  const policy = await readAccessPolicyTx(tx, tenantId);
-  const clients = await tx.client.findMany({
-    where: { id: { in: [...requested.keys()] }, tenantId },
-    select: { id: true, vertraulich: true },
-  });
-  const restrictedClientIds = clients
-    .filter((client) => policy.clientAccessMode === 'RESTRICTED' || client.vertraulich)
-    .map((client) => client.id);
-  const responsible = new Set(
-    restrictedClientIds.length === 0
-      ? []
-      : (
-          await tx.clientResponsibility.findMany({
-            where: {
-              tenantId,
-              clientId: { in: restrictedClientIds },
-              staffId: { in: [...adminById.keys()] },
-              role: { in: ['BERUFSTRAEGER', 'HAUPTBEARBEITER'] },
-            },
-            select: { clientId: true, staffId: true },
-          })
-        ).map((entry) => `${entry.clientId}\u0000${entry.staffId}`),
-  );
-
-  for (const client of clients) {
-    const allowed = allowedByClient.get(client.id)!;
-    for (const staffId of requested.get(client.id) ?? []) {
-      const isAdmin = adminById.get(staffId);
-      if (isAdmin === undefined) continue;
-      if (
-        decideClientAccess({
-          isAdmin,
-          mode: policy.clientAccessMode,
-          vertraulich: client.vertraulich,
-          isResponsible: responsible.has(`${client.id}\u0000${staffId}`),
-        })
-      ) {
-        allowed.add(staffId);
-      }
+    if (!clientId) continue;
+    for (const staffId of new Set(requested)) {
+      if (!staffId) continue;
+      clientIds.push(clientId);
+      staffIds.push(staffId);
     }
   }
+  if (staffIds.length === 0) return allowedByClient;
+
+  const pairs = await tx.$queryRaw<Array<{ clientId: string; staffId: string }>>`
+    SELECT client_id::text AS "clientId", staff_id::text AS "staffId"
+      FROM app.staff_client_access_pairs(${clientIds}::uuid[], ${staffIds}::uuid[])
+     WHERE app.current_tenant_id() = ${tenantId}::uuid
+  `;
+  for (const { clientId, staffId } of pairs) allowedByClient.get(clientId)?.add(staffId);
   return allowedByClient;
 }
 

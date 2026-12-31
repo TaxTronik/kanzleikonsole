@@ -220,14 +220,12 @@ export async function cancelVacationAction(
       // N10: expliziter Tenant-Filter zusätzlich zur RLS — Defense in Depth.
       // Schützt auch dann, wenn RLS-Policy versehentlich gelockert wird, und
       // verhindert dass ein Bug im Tenant-Kontext fremde Mandanten-Daten
-      // erwischt. Eigener Antrag (staffId) oder Admin darf canceln.
+      // erwischt. Zurückziehen darf die Person selbst oder ADMIN/PARTNER; anderen
+      // bleibt der Antrag verborgen.
       const before = await tx.vacationRequest.findFirst({
-        where: { id, tenantId },
+        where: { id, tenantId, ...(isStaffAdmin(session) ? {} : { staffId }) },
       });
       if (!before) throw new ActionError('Urlaubsantrag nicht gefunden.');
-      if (before.staffId !== staffId && !isStaffAdmin(session)) {
-        throw new ActionError('Nur eigene Urlaubsanträge oder als ADMIN/PARTNER zurückziehen.');
-      }
       if (before.status === 'CANCELLED') return;
       const cancelled = await tx.vacationRequest.updateMany({
         where: { id, status: before.status },

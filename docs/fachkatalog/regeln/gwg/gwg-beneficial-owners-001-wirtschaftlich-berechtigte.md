@@ -77,6 +77,8 @@ code_refs:
   - apps/web/src/server/gwg/beneficial-owners.ts
   - apps/web/src/server/gwg/persons.ts
   - apps/web/src/server/gwg/legal-entity.ts
+  - packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql
+  - packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
   - apps/web/src/server/mandate-expansion/__tests__/service-db.test.ts
@@ -106,6 +108,7 @@ tags:
   - wirtschaftlich-berechtigter
   - eigentumsstruktur
   - transparenzregister
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # GWG-BENEFICIAL-OWNERS-001 — Wirtschaftlich Berechtigte ermitteln, erfassen und plausibilisieren

@@ -1,20 +1,22 @@
 CREATE OR REPLACE FUNCTION app.enforce_client_active_for_document()
  RETURNS trigger
  LANGUAGE plpgsql
- SET search_path TO 'pg_catalog', 'public', 'app', 'pg_temp'
+ SET search_path TO 'pg_catalog', 'pg_temp'
 AS $function$
 BEGIN
   IF NEW.client_id IS NOT NULL THEN
+    PERFORM app.lock_referenced_client(NEW.tenant_id, NEW.client_id, TG_TABLE_NAME);
+
     IF EXISTS (
-      SELECT 1 FROM "client" c
+      SELECT 1 FROM public.client c
        WHERE c.id = NEW.client_id AND c.allow_active = TRUE
     ) THEN
       RETURN NEW;
     END IF;
 
-    IF NEW.classification = 'GWG_EVIDENCE'::document_classification THEN
+    IF NEW.classification = 'GWG_EVIDENCE'::public.document_classification THEN
       IF EXISTS (
-        SELECT 1 FROM "gwg_onboarding_invite" inv
+        SELECT 1 FROM public.gwg_onboarding_invite inv
          WHERE inv.tenant_id = NEW.tenant_id
            AND inv.client_id = NEW.client_id
            AND inv.status IN ('PENDING', 'STARTED')
@@ -24,7 +26,7 @@ BEGIN
       END IF;
 
       IF app.current_actor_type() IN ('STAFF', 'SYSTEM') AND EXISTS (
-        SELECT 1 FROM "gwg_check" gc
+        SELECT 1 FROM public.gwg_check gc
          WHERE gc.tenant_id = NEW.tenant_id
            AND gc.client_id = NEW.client_id
            AND gc.status IN ('DRAFT', 'IN_REVIEW')

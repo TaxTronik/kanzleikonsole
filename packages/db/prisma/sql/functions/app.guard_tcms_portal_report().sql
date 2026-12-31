@@ -30,9 +30,11 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  IF (NEW.id, NEW.tenant_id, NEW.client_id, NEW.contact_id, NEW.idempotency_key, NEW.created_at)
-     IS DISTINCT FROM
-     (OLD.id, OLD.tenant_id, OLD.client_id, OLD.contact_id, OLD.idempotency_key, OLD.created_at) THEN
+  -- Sendezeitpunkt und Inhalt haben unten eigene Regeln.
+  IF app.festschreibung_abweichungen(
+       to_jsonb(OLD), to_jsonb(NEW),
+       ARRAY['sent_at', 'payload_enc', 'lease_until', 'lease_token', 'attempts', 'last_attempt_at']
+     ) <> '{}' THEN
     RAISE EXCEPTION 'tcms_portal_report: Bezug und Schlüssel sind unveränderlich'
       USING ERRCODE = 'check_violation';
   END IF;
@@ -54,9 +56,8 @@ BEGIN
        OLD.sent_at IS NOT NULL
        AND OLD.payload_enc IS NOT NULL
        AND NEW.payload_enc IS NOT NULL
-       AND (NEW.sent_at, NEW.lease_until, NEW.lease_token, NEW.attempts, NEW.last_attempt_at)
-           IS NOT DISTINCT FROM
-           (OLD.sent_at, OLD.lease_until, OLD.lease_token, OLD.attempts, OLD.last_attempt_at)
+       AND app.festschreibung_abweichungen(
+             to_jsonb(OLD), to_jsonb(NEW), ARRAY['payload_enc']) = '{}'
        AND EXISTS (
          SELECT 1
            FROM pg_catalog.pg_roles r

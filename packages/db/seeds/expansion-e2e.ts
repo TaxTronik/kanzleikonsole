@@ -27,7 +27,7 @@ function jsonObject(value: unknown): Record<string, unknown> {
     : {};
 }
 
-async function ensureActiveFixtureClient(
+export async function ensureActiveFixtureClient(
   prisma: PrismaClient,
   input: {
     tenantId: string;
@@ -80,7 +80,7 @@ async function ensureActiveFixtureClient(
   return client;
 }
 
-async function ensureDependencyWorkflow(
+export async function ensureDependencyWorkflow(
   prisma: PrismaClient,
   input: {
     tenantId: string;

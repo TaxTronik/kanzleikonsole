@@ -71,7 +71,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       error,
     });
   }
-  if (!archive.ok) return archiveFailureResponse(archive.code);
+  if (!archive.ok) {
+    return archiveFailureResponse(archive.code, { route: 'zugferd', tenantId, invoiceId: id });
+  }
 
   // Download auditieren (separate Tx, nach Sicherstellung des Archivs).
   await withTenantContext(ctx, async (tx) => {

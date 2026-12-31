@@ -54,6 +54,8 @@ code_refs:
   - packages/db/prisma/migrations/20261222115000_payroll_employee_link_replacement/migration.sql
   - packages/db/prisma/migrations/20261222115001_payroll_staff_upload_review_gate/migration.sql
   - packages/db/prisma/migrations/20261222115002_payroll_unversioned_uploads/migration.sql
+  - packages/db/prisma/migrations/20261228130000_festschreibung_abweichungen/migration.sql
+  - packages/db/prisma/migrations/20261228130400_lohnangaben_festschreibung/migration.sql
 test_refs:
   - apps/e2e/tests/17-expansion.spec.ts
   - apps/web/src/server/payroll/__tests__/definition.test.ts
@@ -72,7 +74,7 @@ test_refs:
   - apps/web/src/app/staff/(protected)/payroll/__tests__/page-switch.test.tsx
   - apps/web/src/app/portal/(protected)/payroll/__tests__/page-forms.test.tsx
   - apps/web/src/app/payroll/employee/__tests__/page-switch.test.tsx
-  - packages/db/src/__tests__/festschreibung-spalten.test.ts
+  - packages/db/src/__tests__/festschreibung-regeln.test.ts
 feature_refs:
   - docs/development/module/payroll-intake.md
 related_rules:
@@ -104,7 +106,7 @@ Mandat, ausdrücklich berechtigter Arbeitgeberkontakt, Beschäftigtenbezeichnung
 
 ## Entscheidungslogik
 
-`DRAFT` und `RETURNED` erlauben Änderungen am jeweils eigenen Bereich. Abgaben und Änderungen verlangen die aktuelle Revision. `SUBMITTED` verlangt beide Bestätigungen; `REVIEWED` zusätzlich die Kanzleiprüfung. Eine Rückgabe verlangt beide Bestätigungen erneut. Änderungen bestätigter DATEV-Zuordnungen oder externer Nachweise erzeugen eine neue private Revision und heben eine bestehende Kanzleiprüfung auf.
+`DRAFT` und `RETURNED` erlauben Änderungen am jeweils eigenen Bereich. Hat die beschäftigte Person ihren Teil abgegeben, sind ihre Angaben fest, auch wenn der Arbeitgeber noch nicht bestätigt hat; erst eine Rückgabe öffnet sie wieder. Abgaben und Änderungen verlangen die aktuelle Revision. `SUBMITTED` verlangt beide Bestätigungen; `REVIEWED` zusätzlich die Kanzleiprüfung. Eine Rückgabe verlangt beide Bestätigungen erneut. Änderungen bestätigter DATEV-Zuordnungen oder externer Nachweise erzeugen eine neue private Revision und heben eine bestehende Kanzleiprüfung auf.
 
 Arbeitgeberrechte sind durch aktive vorgangsbezogene Kontaktfreigaben beschränkt. Arbeitnehmer erhalten einen einmaligen, gehashten Zugangsschlüssel und eine separate kurze Session. Jede Operation prüft Session, Einladung, Ablauf, Widerruf, Mandat und Modul neu. Neue Einladungen sperren alte Einladungen und deren Sessions. Den Arbeitnehmerlink stellen Kanzlei und Arbeitgeberkontakt aus, solange die arbeitnehmende Person nichts gespeichert hat. Ab der ersten gespeicherten Angabe oder begonnenen Anlage stellt nur noch die Kanzlei einen Ersatzlink aus, auch nach einer Rückgabe: Der Link öffnet den gespeicherten Stand und würde ihn dem Arbeitgeberkontakt offenlegen. Gastzugriffe verwenden ausschließlich eng begrenzte Datenbankfunktionen in leerem Kontext; sie erhalten keine allgemeinen Tenant- oder Mandantenrechte.
 
@@ -130,6 +132,11 @@ nennt statt des Knopfs die Lohnbearbeitung. Jede Ausstellung schreibt
 `payroll.invite_issued` mit Person und Revision ins Audit. Die Migration hat
 offene, nicht eingelöste Links zu Vorgängen mit gespeicherten Angaben einmalig
 widerrufen, weil ihr Aussteller nicht gespeichert war.
+
+Die Angaben der beschäftigten Person schreibt allein ihr Gastzugang. Die
+Datenbankrolle der Anwendung legt die leere Zeile an und liest sie, hat aber kein
+Recht zum Ändern oder Löschen; ein Trigger sperrt die Angaben nach der Abgabe
+zusätzlich für jede Rolle.
 
 Formulare gehören zum geöffneten Vorgang: Beim Wechsel der Person verfallen
 Entwürfe, Bestätigungen, Nachweistexte und angezeigte Links. Die Bestätigung
@@ -185,7 +192,7 @@ Die Oberflächen liegen unter `/staff/payroll`, `/portal/payroll` und `/payroll/
 
 Der DATEV-Import ist bewusst nicht implementiert. Die Anwendung ersetzt keine Lohnabrechnung, rechtliche Beschäftigungsbeurteilung, Sofortmeldung oder weitere elektronische Meldungen. Steuer-ID erhält nur eine ausgewiesene Formatprüfung; IBAN- und Versicherungsnummer-Prüfziffern beweisen keine Vergabe oder Kontoinhaberschaft. Die IBAN-Prüfung ist keine vollständige länderspezifische Registerprüfung. Fachliche Freigabe, Datenschutz-/Aufbewahrungsorganisation und produktionsnahe Bedienabnahme bleiben offen.
 
-Die Angaben der beschäftigten Person (`payroll_employee_data.answers`) lassen sich nach der Kanzleiprüfung in der Datenbank mit der Lohn-Rolle noch ändern (Befund SP-09). Die Anwendung bietet das nicht an.
+Bis zum 28. Dezember 2026 ließen sich die Angaben der beschäftigten Person (`payroll_employee_data.answers`) in der Datenbank mit der Lohn-Rolle noch nach der Kanzleiprüfung ändern (Befund SP-09). Die Anwendung bot das nicht an.
 
 ## Fachliche Prüffragen
 
@@ -198,8 +205,7 @@ zum 20. November 2026. Ab Berliner Mitternacht werden der jeweils neue Tag
 akzeptiert und der Folgetag als zukünftig abgewiesen. Am Abend des 1. Juli
 ist der 2. Juli bis zum Tageswechsel noch eine zukünftige Eingabe.
 
-Die referenzierten Tests prüfen Plausibilitätsgrenzen, Revisionsbindung, Arbeitgebertrennung, Gastisolation, einmalige Einlösung, Widerruf und das gesperrte DATEV-Gate. `payroll-part-guards.test.ts` und `payroll-flow-db.test.tsx` belegen als App-Rolle die Ersatzlinksperre, die Portaladresse im Link der Kanzlei, offene, abgeschlossene und verworfene Uploads, Anlagen ohne Objektversion auf allen drei Wegen, die Übersicht bei beendetem Mandat und das Blättern. Die Seitentests `page-switch.test.tsx` und `page-forms.test.tsx` belegen die mitgesendete Revision bei offenen Eingaben. Datenbanktests benötigen getrennte Owner-/App-Verbindungen einer isolierten Testdatenbank; ein übersprungener Test ist kein erfolgreicher Nachweis. Storage- und Bedienabnahme sowie fachliche Freigabe sind davon getrennt zu dokumentieren.
+Die referenzierten Tests prüfen Plausibilitätsgrenzen, Revisionsbindung, Arbeitgebertrennung, Gastisolation, einmalige Einlösung, Widerruf und das gesperrte DATEV-Gate. `payroll-part-guards.test.ts` belegt, dass die Kanzlei die Angaben der beschäftigten Person nicht ändern oder löschen kann und dass sie ab der Abgabe bis zur Rückgabe feststehen. `payroll-part-guards.test.ts` und `payroll-flow-db.test.tsx` belegen als App-Rolle die Ersatzlinksperre, die Portaladresse im Link der Kanzlei, offene, abgeschlossene und verworfene Uploads, Anlagen ohne Objektversion auf allen drei Wegen, die Übersicht bei beendetem Mandat und das Blättern. Die Seitentests `page-switch.test.tsx` und `page-forms.test.tsx` belegen die mitgesendete Revision bei offenen Eingaben. Datenbanktests benötigen getrennte Owner-/App-Verbindungen einer isolierten Testdatenbank; ein übersprungener Test ist kein erfolgreicher Nachweis. Storage- und Bedienabnahme sowie fachliche Freigabe sind davon getrennt zu dokumentieren.
 
-`festschreibung-spalten.test.ts` versucht im jeweiligen Zustand jede Spalte zu ändern und
-vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Eine neue Spalte ohne
-Schutz macht den Test rot.
+`festschreibung-spalten.test.ts` belegt die festen Angaben eines geprüften Vorgangs und eines
+eingelösten Links, `festschreibung-regeln.test.ts` das fehlende Lösch- und Änderungsrecht.

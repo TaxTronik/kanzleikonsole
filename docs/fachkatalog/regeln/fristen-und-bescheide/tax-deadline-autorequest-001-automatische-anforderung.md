@@ -73,6 +73,7 @@ code_refs:
   - packages/db/prisma/schema.prisma
   - packages/db/prisma/migrations/20260823200100_tax_deadline_notification_kind/migration.sql
   - packages/db/prisma/migrations/20260823201000_tax_professional_control_model/migration.sql
+  - packages/db/prisma/migrations/20261228150300_vorgangswaechter_verborgene_zeilen/migration.sql
 test_refs:
   - packages/db/src/__tests__/tax-deadline-materialize-consistency.test.ts
   - packages/tax/src/__tests__/materialize.test.ts
@@ -96,6 +97,7 @@ test_refs:
   - apps/worker/src/jobs/__tests__/dsgvo-retention.test.ts
   - packages/db/src/__tests__/tax-deadline-request-consistency.test.ts
   - apps/web/src/server/backup/__tests__/restore-outgoing-db.test.ts
+  - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/erledigen-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/anwenderdoku/kalender-fristen-bescheide.md
@@ -107,6 +109,7 @@ tags:
   - anforderung
   - automation
   - steuertermin
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # TAX-DEADLINE-AUTOREQUEST-001 — Automatische Mandantenanforderung vor Steuerterminen steuern
@@ -208,6 +211,8 @@ beweist tatsächlichen Zugang oder Kenntnisnahme.
   Fristen, die unabhängig von ihr versäumt wurden. Hat erst die Umstellung einen
   Termin überfällig gemacht, macht ihre Rücknahme das rückgängig.
 - Ein manueller Stopp überdauert Umplanung und Abwahl der Terminart.
+- Der Stopp für mehrere Termine gilt ganz oder gar nicht: Fehlt einer der ausgewählten
+  Termine oder ist sein Mandant gesperrt, wird keiner gestoppt.
 - Parallele Läufe werden durch Datenbankregeln und atomare
   Compare-and-set-Logik auf dieselbe Request-Anlage zusammengeführt. Der
   Claim bindet dabei auch den gelesenen Snapshot von `reminderDaysBefore` und

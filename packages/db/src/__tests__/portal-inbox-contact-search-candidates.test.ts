@@ -350,14 +350,20 @@ describeWithDatabase('Portal-Kandidatensuche: Datenbank', () => {
   });
 
   it('entspricht in ihren Bedingungen der Kontakt-Policy des Posteingangs', async () => {
+    // contact_inbox_client_id stützt sich auf contact_open_client_id und diese auf contact_client_id.
     const policy = await owner.$queryRaw<Array<{ body: string }>>`
-      SELECT pg_get_functiondef('app.portal_inbox_contact_access(uuid,uuid)'::regprocedure) AS body
+      SELECT string_agg(pg_get_functiondef(oid), ' ') AS body FROM pg_proc
+       WHERE oid = ANY (ARRAY['app.contact_inbox_client_id()', 'app.contact_open_client_id()',
+                              'app.contact_client_id()']::regprocedure[])
     `;
     const body = policy[0]!.body.replace(/\s+/g, ' ');
     for (const fragment of [
-      'p_tenant_id = app.current_tenant_id()',
+      'SELECT app.contact_open_client_id()',
+      'client.id = (SELECT app.contact_client_id())',
+      'AND client.tenant_id = app.current_tenant_id()',
       "app.current_actor_type() = 'CLIENT_CONTACT'",
       'contact.id = app.current_actor_id()',
+      'AND contact.tenant_id = app.current_tenant_id()',
       'AND contact.active',
       'AND client.allow_active',
       'AND client.mandate_ended_at IS NULL',
@@ -370,7 +376,10 @@ describeWithDatabase('Portal-Kandidatensuche: Datenbank', () => {
       SELECT qual FROM pg_policies
        WHERE tablename = 'portal_inbox_thread' AND policyname = 'portal_inbox_thread_contact_select'
     `;
-    expect(policyDef[0]?.qual).toBe('app.portal_inbox_contact_access(tenant_id, client_id)');
+    expect(policyDef[0]?.qual).toBe(
+      '((tenant_id = ( SELECT app.current_tenant_id() AS current_tenant_id)) AND ' +
+        '(client_id = ( SELECT app.contact_inbox_client_id() AS contact_inbox_client_id)))',
+    );
   });
 
   it('liefert nie Threads anderer Mandanten oder Tenants', async () => {

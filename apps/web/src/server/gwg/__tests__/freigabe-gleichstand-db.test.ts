@@ -105,7 +105,7 @@ dbSuite('GwG-Freigabe: Anwendung und Datenbank gleich', () => {
         tenantId,
         kind,
         name: kind === 'JURPERS' ? 'Max Beispiel GmbH' : 'Anna Muster',
-        responsibilities: { create: { tenantId, staffId, role: 'BERUFSTRAEGER' } },
+        responsibilities: { create: { staffId, role: 'BERUFSTRAEGER' } },
       },
       select: { id: true },
     });

@@ -13,6 +13,7 @@
 //   - Testmandant "Mustermann GmbH"
 //   - fibu-E2E: Mitarbeiterin fibu.erfassung@taxtronik.local (Recht FIBU_BOOK,
 //     Passwort wie der Admin) und Mandant "Beispiel Buchhaltung GmbH"
+//   - vertraulicher Mandant "Probe Vertraulich GmbH", nur für den Admin sichtbar
 //
 // U-3: Refuse in production. Vorher konnte das setup.sh-Default den Seed in
 // einer produktiven On-Prem-Installation einspielen und einen Admin mit dem
@@ -32,6 +33,7 @@ import {
 } from './lib';
 import { ensureExpansionE2eFixtures } from './expansion-e2e';
 import { FIBU_E2E_BOOKER, ensureFibuE2eFixtures } from './fibu-e2e';
+import { VERTRAULICHER_E2E_MANDANT, ensureZugriffE2eFixtures } from './zugriff-e2e';
 
 if (process.env['NODE_ENV'] === 'production') {
   console.error('[seed] FATAL: Dev-Seed darf NICHT in Produktion laufen.');
@@ -270,6 +272,9 @@ async function main() {
   // Fixture-Mandant ohne Buchhaltung (apps/e2e/tests/25-fibu.spec.ts ff.).
   await ensureFibuE2eFixtures(prisma, { tenantId: tenant.id, adminId: admin.id, passwordHash });
   console.log(`[seed] fibu-E2E-Fixtures: Modul an, Erfassung ${FIBU_E2E_BOOKER.email}.`);
+
+  await ensureZugriffE2eFixtures(prisma, { tenantId: tenant.id, adminId: admin.id });
+  console.log(`[seed] Vertraulicher Mandant: ${VERTRAULICHER_E2E_MANDANT.name}.`);
 
   console.log('\n[seed] Fertig.');
   console.log('  Mitarbeiter-Login: admin@taxtronik.local');

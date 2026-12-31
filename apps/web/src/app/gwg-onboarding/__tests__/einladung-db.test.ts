@@ -181,7 +181,7 @@ dbSuite('GwG-Einladung (PostgreSQL)', () => {
       data: {
         tenantId,
         ...client,
-        responsibilities: { create: { tenantId, staffId, role: 'BERUFSTRAEGER' } },
+        responsibilities: { create: { staffId, role: 'BERUFSTRAEGER' } },
       },
       select: { id: true },
     });

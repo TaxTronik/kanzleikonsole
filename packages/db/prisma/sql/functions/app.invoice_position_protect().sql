@@ -1,7 +1,9 @@
 CREATE OR REPLACE FUNCTION app.invoice_position_protect()
  RETURNS trigger
  LANGUAGE plpgsql
- SET search_path TO 'pg_catalog', 'public', 'app'
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+ SET row_security TO 'off'
 AS $function$
 DECLARE
     inv_status public.invoice_status;
@@ -16,6 +18,7 @@ BEGIN
 
     SELECT status INTO inv_status FROM public.invoice
         WHERE id = COALESCE(NEW.invoice_id, OLD.invoice_id)
+          AND tenant_id = COALESCE(app.current_tenant_id(), tenant_id)
         FOR UPDATE;
     IF inv_status IS NOT NULL AND inv_status <> 'DRAFT' THEN
         RAISE EXCEPTION 'Festschreibung: Positionen einer versendeten Rechnung sind unveränderlich.'

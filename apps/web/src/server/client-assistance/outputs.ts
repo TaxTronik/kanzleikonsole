@@ -357,6 +357,8 @@ export async function archiveAssistance(surface: Surface, raw: unknown) {
         title: `${snapshot.title} – Fassung ${snapshot.revision}${input.format === 'merged' ? ' – kombinierte Ansicht' : snapshot.externalVersionId && input.format === 'pdf' ? ' – Prüfprotokoll' : ''}`,
         classification,
         mimeType: mime,
+        // Kennzeichnet die eigene Ausgabe des Kontakts schon vor der Freigabe am Ende.
+        ...(surface === 'portal' ? { origin: 'PORTAL_ASSISTANCE' as const } : {}),
       },
       resumeWhere: { clientId: input.clientId, classification, mimeType: mime, deletedAt: null },
       storage: {

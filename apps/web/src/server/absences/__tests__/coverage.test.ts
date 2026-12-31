@@ -21,16 +21,30 @@ const clientAccess = {
 
 function createTx() {
   return {
-    vacationRequest: {
-      findMany: vi.fn().mockResolvedValue([
-        {
-          endDate: new Date('2026-07-20'),
-          staff: { id: 'kollegin', fullName: 'Abwesende Kollegin' },
-        },
-        { endDate: new Date('2026-07-20'), staff: { id: 'ich', fullName: 'Ich Selbst' } },
-      ]),
-    },
-    absence: { findMany: vi.fn().mockResolvedValue([]) },
+    // app.team_absences: Urlaub zuerst, ohne Art und Grund.
+    $queryRaw: vi.fn().mockResolvedValue([
+      {
+        staffId: 'kollegin',
+        fullName: 'Abwesende Kollegin',
+        startDate: new Date('2026-07-13'),
+        endDate: new Date('2026-07-20'),
+        vacation: true,
+      },
+      {
+        staffId: 'ich',
+        fullName: 'Ich Selbst',
+        startDate: new Date('2026-07-13'),
+        endDate: new Date('2026-07-20'),
+        vacation: true,
+      },
+      {
+        staffId: 'kollegin',
+        fullName: 'Abwesende Kollegin',
+        startDate: new Date('2026-07-16'),
+        endDate: null,
+        vacation: false,
+      },
+    ]),
     clientResponsibility: {
       findMany: vi.fn().mockResolvedValue([
         { staffId: 'kollegin', clientId: 'offen' },
@@ -76,6 +90,8 @@ describe('loadAbsenceCoverage — Mandanten-Zugriff', () => {
     );
     // Die eigene Abwesenheit (Session) erscheint nicht in der Vertretungssicht.
     expect(coverage.map((c) => c.staffId)).toEqual(['kollegin']);
+    // Urlaub hat Vorrang vor einer gleichzeitigen Meldung.
+    expect(coverage[0]).toMatchObject({ kind: 'vacation', until: new Date('2026-07-20') });
     expect(coverage[0]!.requests.map((r) => r.clientName)).toEqual(['Offen GmbH']);
   });
 

@@ -40,7 +40,7 @@ import { TCMS_NACHRICHT_RESSOURCE } from './tcms-vorlagen';
 
 export type MailOutboxRelevance = { wanted: true } | { wanted: false; reason: string };
 
-/** Lesezugriff auf die Vorgänge aller Anlässe (Owner-Client oder Tenant-Transaktion). */
+/** Lesezugriff auf die Vorgänge aller Anlässe (Transaktion mit Kontext der Kanzlei). */
 export type MailOutboxRelevanceReader = Pick<
   Prisma.TransactionClient,
   | 'client'
@@ -54,12 +54,10 @@ export type MailOutboxRelevanceReader = Pick<
   | 'formSubmission'
   | 'clientContact'
   // taxone (F6): Rückfrage, Empfänger in der Kanzlei und dessen Mandantenzugriff
-  // (filterStaffAccessClientTx liest staffUser, tenantSetting, client und
-  // clientResponsibility).
+  // (filterStaffAccessClientTx fragt eine Datenbankfunktion im Kontext der Kanzlei).
   | 'portalInboxThread'
   | 'staffUser'
-  | 'tenantSetting'
-  | 'clientResponsibility'
+  | '$queryRaw'
 >;
 
 export interface MailOutboxRelevanceRow {
@@ -507,9 +505,8 @@ const taxoneRueckfrageOffen: Check = async (db, ref, _now, announced, payload) =
   if (staff.email.trim().toLowerCase() !== to.trim().toLowerCase()) {
     return obsolete(texte.ADRESSE_GEAENDERT);
   }
-  // Dieselbe Zugriffsregel wie bei der Empfängerauswahl. Sie liest nur
-  // staffUser, tenantSetting, client und clientResponsibility, die der Reader
-  // bereitstellt; Worker und Web-App übergeben ihre volle Tenant-Transaktion.
+  // Dieselbe Zugriffsregel wie bei der Empfängerauswahl. Sie braucht vom Reader nur
+  // $queryRaw; Worker und Web-App übergeben ihre volle Tenant-Transaktion.
   const zugriff = await filterStaffAccessClientTx(
     db as unknown as Prisma.TransactionClient,
     ref.tenantId,

@@ -15,6 +15,7 @@ AS $function$
      WHERE staff."id" = p_staff_id
        AND staff."tenant_id" = p_tenant_id
        AND staff."active" = TRUE
+       AND staff."account_kind" = 'STAFF'::public."staff_account_kind"
        AND (
          EXISTS (
            SELECT 1

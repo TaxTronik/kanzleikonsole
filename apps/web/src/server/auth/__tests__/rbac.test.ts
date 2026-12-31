@@ -400,108 +400,38 @@ describe('accessibleClientsWhereFor', () => {
 });
 
 // ---------------------------------------------------------------------------
-// filterStaffAccessClientTx: Batch-Entscheidung fuer die Zuweisungs-Liste.
-// Eigener Stub, weil hier staffUser.findMany + clientResponsibility.findMany
-// gebraucht werden (die Einzel-Helfer oben beruehren andere Tx-Flaechen).
+// filterStaffAccessClientTx: Das Urteil fällt app.staff_client_access_pairs
+// (geprüft in packages/db staff-client-access-batch.test.ts und in
+// regelgleichstand-db.test.ts); hier nur, was gefragt und übernommen wird.
 // ---------------------------------------------------------------------------
 
-interface BatchTxConfig {
-  mode?: 'OPEN' | 'RESTRICTED';
-  client?: { vertraulich: boolean } | null;
-  /** id → Rollen des (aktiven) Mitarbeiters; fehlende IDs gelten als inaktiv/fremd. */
-  staff?: Record<string, string[]>;
-  /** IDs mit BERUFSTRAEGER/HAUPTBEARBEITER-Zuordnung am Mandanten. */
-  responsibleIds?: string[];
-}
-
-function makeBatchTx(cfg: BatchTxConfig) {
-  const staffFindMany = vi.fn(async (args: { where: { id: { in: string[] } } }) =>
-    args.where.id.in
-      .filter((id) => cfg.staff?.[id])
-      .map((id) => ({ id, roles: cfg.staff![id]!.map((role) => ({ role })) })),
-  );
-  const responsibilityFindMany = vi.fn(async () =>
-    (cfg.responsibleIds ?? []).map((staffId) => ({ staffId })),
-  );
-  const clientFindFirst = vi.fn(async () => cfg.client ?? null);
-  const tx = {
-    tenantSetting: {
-      findUnique: vi.fn(async () => (cfg.mode ? { value: { clientAccessMode: cfg.mode } } : null)),
-    },
-    client: { findFirst: clientFindFirst },
-    staffUser: { findMany: staffFindMany },
-    clientResponsibility: { findMany: responsibilityFindMany },
-  };
-  return { tx: tx as never, staffFindMany, responsibilityFindMany, clientFindFirst };
+function makePairTx(pairs: Array<{ clientId: string; staffId: string }>) {
+  const queryRaw = vi.fn(async (_sql: TemplateStringsArray, ..._werte: unknown[]) => pairs);
+  return { tx: { $queryRaw: queryRaw } as never, queryRaw };
 }
 
 describe('filterStaffAccessClientTx', () => {
-  it('OPEN + nicht vertraulich: alle aktiven durch, ohne Responsibility-Query', async () => {
-    const { tx, responsibilityFindMany } = makeBatchTx({
-      mode: 'OPEN',
-      client: { vertraulich: false },
-      staff: { a: ['STAFF'], b: ['STAFF'] },
-    });
-    const erlaubt = await filterStaffAccessClientTx(tx, 't1', ['a', 'b'], 'c1');
-    expect([...erlaubt].sort()).toEqual(['a', 'b']);
-    expect(responsibilityFindMany).not.toHaveBeenCalled();
-  });
-
-  it('vertraulicher Mandant: Admin/Partner und Zugeordnete, sonst niemand', async () => {
-    const { tx, responsibilityFindMany, clientFindFirst } = makeBatchTx({
-      mode: 'OPEN',
-      client: { vertraulich: true },
-      staff: { admin: ['ADMIN'], zust: ['STAFF'], fremd: ['STAFF'] },
-      responsibleIds: ['zust'],
-    });
-    const erlaubt = await filterStaffAccessClientTx(tx, 't1', ['admin', 'zust', 'fremd'], 'c1');
-    expect([...erlaubt].sort()).toEqual(['admin', 'zust']);
-    expect(clientFindFirst).toHaveBeenCalledWith({
-      where: { id: 'c1', tenantId: 't1' },
-      select: { vertraulich: true },
-    });
-    expect(responsibilityFindMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ tenantId: 't1', clientId: 'c1' }),
-      }),
-    );
-  });
-
-  it('inaktive/fremde IDs und fehlender Mandant fallen heraus', async () => {
-    const inaktiv = makeBatchTx({
-      mode: 'OPEN',
-      client: { vertraulich: false },
-      staff: { a: ['STAFF'] },
-    });
-    const nurA = await filterStaffAccessClientTx(inaktiv.tx, 't1', ['a', 'weg'], 'c1');
-    expect([...nurA]).toEqual(['a']);
-
-    const ohneMandant = makeBatchTx({ mode: 'OPEN', client: null, staff: { a: ['STAFF'] } });
-    await expect(filterStaffAccessClientTx(ohneMandant.tx, 't1', ['a'], 'c1')).resolves.toEqual(
-      new Set(),
-    );
+  it('fragt jede Person einmal und übernimmt nur die genannten', async () => {
+    const { tx, queryRaw } = makePairTx([{ clientId: 'c1', staffId: 'zust' }]);
+    await expect(
+      filterStaffAccessClientTx(tx, 't1', ['zust', 'fremd', 'zust', ''], 'c1'),
+    ).resolves.toEqual(new Set(['zust']));
+    expect(queryRaw).toHaveBeenCalledOnce();
+    const [sql, ...werte] = queryRaw.mock.calls[0]!;
+    expect(sql.join('?')).toContain('app.staff_client_access_pairs(');
+    expect(werte).toEqual([['c1', 'c1'], ['zust', 'fremd'], 't1']);
   });
 
   it('leere Eingabe: gar keine Query', async () => {
-    const { tx, staffFindMany } = makeBatchTx({});
+    const { tx, queryRaw } = makePairTx([]);
     await expect(filterStaffAccessClientTx(tx, 't1', [], 'c1')).resolves.toEqual(new Set());
-    expect(staffFindMany).not.toHaveBeenCalled();
+    expect(queryRaw).not.toHaveBeenCalled();
   });
 
   it('Einzel-Helfer entscheidet identisch (delegiert an den Batch)', async () => {
-    const granted = makeBatchTx({
-      mode: 'RESTRICTED',
-      client: { vertraulich: false },
-      staff: { zust: ['STAFF'] },
-      responsibleIds: ['zust'],
-    });
+    const granted = makePairTx([{ clientId: 'c1', staffId: 'zust' }]);
     await expect(canOtherStaffAccessClientTx(granted.tx, 't1', 'zust', 'c1')).resolves.toBe(true);
-
-    const denied = makeBatchTx({
-      mode: 'RESTRICTED',
-      client: { vertraulich: false },
-      staff: { fremd: ['STAFF'] },
-    });
+    const denied = makePairTx([]);
     await expect(canOtherStaffAccessClientTx(denied.tx, 't1', 'fremd', 'c1')).resolves.toBe(false);
   });
 });

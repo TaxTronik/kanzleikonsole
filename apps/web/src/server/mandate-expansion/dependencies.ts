@@ -23,13 +23,9 @@ export async function assignWorkflowYearTx(
   if (workflow.assessmentYear !== expectedYear)
     throw new ActionError('Das Veranlagungsjahr wurde inzwischen geändert. Bitte neu laden.');
   if (workflow.assessmentYear === year) return;
-  const connections = await tx.workflowDependency.count({
-    where: {
-      tenantId: session.user.tenantId,
-      OR: [{ predecessor: { instanceId } }, { successor: { instanceId } }],
-    },
-  });
-  if (connections)
+  const [connections] = await tx.$queryRaw<[{ linked: boolean }]>`
+    SELECT app.workflow_instance_linked(${instanceId}::uuid) AS linked`;
+  if (connections.linked)
     throw new ActionError(
       'Vor einer Änderung des Jahres alle Verbindungen dieses Workflows ausdrücklich entfernen.',
     );
@@ -46,12 +42,30 @@ export async function assignWorkflowYearTx(
   });
 }
 
+export interface WorkflowDependencyRow {
+  id: string;
+  predecessorItemId: string;
+  successorItemId: string;
+}
+
+/**
+ * Alle Verbindungen, deren abhängigen Schritt die Person öffnen darf, neueste zuerst.
+ * Die Vorleistung kann gesperrt sein: Fehlte die Verbindung dann, gälte der Schritt als
+ * bereit.
+ */
+export async function listDependenciesTx(tx: TxClient): Promise<WorkflowDependencyRow[]> {
+  return tx.$queryRaw<WorkflowDependencyRow[]>`
+    SELECT dependency_id::text AS id, predecessor_item_id::text AS "predecessorItemId",
+           successor_item_id::text AS "successorItemId"
+      FROM app.workflow_dependency_list()`;
+}
+
 /**
  * Schritt mit Mandant, Vorgang und Ansprechpartnern, auch bei gesperrten Mandanten:
- * Wer auf einen Schritt wartet oder an ihm scheitert, muss ihn kennen und jemanden
- * fragen können (WORKFLOW-DEPENDENCY-001, Entscheidung der Kanzlei). Die Datenbank
- * bildet den Text, damit der Hinweis zu einer wieder geöffneten Vorleistung gleich
- * lautet. Aufrufer übergeben nur Schritte, die mit zugänglichen verbunden sind.
+ * Wer auf einen Schritt wartet, muss ihn kennen und jemanden fragen können
+ * (WORKFLOW-DEPENDENCY-001, Entscheidung der Kanzlei). Die Datenbank bildet den Text,
+ * damit der Hinweis zu einer wieder geöffneten Vorleistung gleich lautet. Sie nennt nur
+ * zugängliche Schritte und solche, von denen ein zugänglicher unmittelbar abhängt.
  */
 export async function describeWorkflowStepsTx(
   tx: TxClient,
@@ -67,19 +81,19 @@ export async function describeWorkflowStepsTx(
 }
 
 /**
- * Meldung zu einem Kreis mit den Schritten dazwischen. Den Zugriff auf die beiden
- * gewählten Schritte prüft vorher `changeDependencyTx`.
+ * Schlösse die Verbindung einen Kreis, die Meldung dazu mit den Schritten dazwischen,
+ * auch über gesperrte Mandanten; sonst `null`. Verlangt Zugriff auf beide Schritte.
  */
-export async function describeDependencyCycleTx(
+export async function dependencyCycleErrorTx(
   tx: TxClient,
-  between: readonly string[],
-): Promise<string> {
-  const intro =
-    'Die Abhängigkeit würde einen Kreis schließen: Die gewählte Vorleistung hängt selbst schon vom abhängigen Schritt ab';
-  if (between.length === 0) return `${intro}.`;
-  const labels = await describeWorkflowStepsTx(tx, between);
-  // Das Löschen eines Vorgangs nimmt die Sperre der Abhängigkeiten nicht.
-  if (labels.size !== between.length)
-    return 'Die Abhängigkeiten haben sich gerade geändert. Bitte erneut versuchen.';
-  return `${intro}, und zwar über ${between.map((id) => labels.get(id)).join('; ')}.`;
+  predecessorItemId: string,
+  successorItemId: string,
+): Promise<string | null> {
+  const [{ between }] = await tx.$queryRaw<[{ between: string[] | null }]>`
+    SELECT app.workflow_dependency_cycle(
+      ${predecessorItemId}::uuid, ${successorItemId}::uuid) AS between`;
+  if (between === null) return null;
+  return `Die Abhängigkeit würde einen Kreis schließen: Die gewählte Vorleistung hängt selbst schon vom abhängigen Schritt ab${
+    between.length > 0 ? `, und zwar über ${between.join('; ')}` : ''
+  }.`;
 }

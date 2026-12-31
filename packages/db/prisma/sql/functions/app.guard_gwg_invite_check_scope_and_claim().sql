@@ -7,6 +7,7 @@ DECLARE
   old_check_id UUID;
   new_check_id UUID;
   authorized_revision_cutover BOOLEAN := FALSE;
+  pruefung RECORD;
 BEGIN
   IF TG_OP <> 'INSERT' THEN
     old_check_id := OLD."gwg_check_id";
@@ -15,6 +16,8 @@ BEGIN
 
   -- FK-KeyShare kommt erst nach BEFORE-Triggern. Den Check deshalb hier
   -- selbst sperren und destroyed_at nach einem etwaigen Warten neu lesen.
+  -- Verborgene Prüfungen und Belege zählen mit; ohne Mandantenkontext (Wartung) sind alle Zeilen sichtbar.
+  SELECT * INTO pruefung FROM app.gwg_check_sperre(old_check_id, new_check_id);
   PERFORM gc."id"
     FROM public."gwg_check" gc
    WHERE gc."id" = old_check_id OR gc."id" = new_check_id
@@ -67,12 +70,12 @@ BEGIN
     ), FALSE);
   END IF;
 
-  IF TG_OP = 'UPDATE' AND EXISTS (
+  IF TG_OP = 'UPDATE' AND (app.gwg_einladung_vorgemerkt(OLD."id") OR EXISTS (
     SELECT 1 FROM public."document" d
      WHERE d."gwg_onboarding_invite_id" = OLD."id"
        AND d."gwg_destruction_requested_at" IS NOT NULL
        AND d."gwg_destroyed_at" IS NULL
-  ) AND (
+  )) AND (
     NEW."status" IS DISTINCT FROM OLD."status"
     OR NEW."expires_at" IS DISTINCT FROM OLD."expires_at"
     OR NEW."gwg_check_id" IS DISTINCT FROM OLD."gwg_check_id"
@@ -84,11 +87,11 @@ BEGIN
   END IF;
   IF TG_OP = 'UPDATE'
      AND OLD."gwg_check_id" IS NOT NULL
-     AND EXISTS (
+     AND (pruefung.alt_vernichtet OR EXISTS (
        SELECT 1 FROM public."gwg_check" gc
         WHERE gc."id" = OLD."gwg_check_id"
           AND gc."destroyed_at" IS NOT NULL
-     )
+     ))
      AND (to_jsonb(NEW) - 'updated_at')
          IS DISTINCT FROM (to_jsonb(OLD) - 'updated_at')
   THEN

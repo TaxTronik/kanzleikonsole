@@ -6,7 +6,6 @@ import { describe, it, expect } from 'vitest';
 import {
   StructureSchema,
   structureHash,
-  dependencyCyclePath,
   dependencyReady,
   parseEndDate,
   vdbTransitionAllowed,
@@ -66,35 +65,7 @@ describe('MANDATE-STRUCTURE-001 explicit structures', () => {
     expect(structureHash({ ...structure, note: 'New source' })).not.toBe(structureHash(structure));
   });
 });
-describe('WORKFLOW-DEPENDENCY-001 cycles and readiness', () => {
-  it('names the steps between both ends of a cycle while allowing shared prerequisites', () => {
-    const edges = [
-      { from: 'a', to: 'b' },
-      { from: 'b', to: 'c' },
-      { from: 'c', to: 'd' },
-      { from: 'b', to: 'side' },
-    ];
-    expect(dependencyCyclePath(edges, 'd', 'a')).toEqual(['c', 'b']);
-    expect(dependencyCyclePath(edges, 'b', 'a')).toEqual([]);
-    expect(dependencyCyclePath(edges, 'a', 'a')).toEqual([]);
-    expect(dependencyCyclePath(edges, 'a', 'd')).toBeNull();
-    expect(dependencyCyclePath(edges, 'a', 'new')).toBeNull();
-  });
-  it('takes the shortest way and ends on a circle that already exists', () => {
-    const edges = [
-      { from: 'a', to: 'b' },
-      { from: 'b', to: 'c' },
-      { from: 'c', to: 'd' },
-      { from: 'a', to: 'x' },
-      { from: 'x', to: 'd' },
-    ];
-    expect(dependencyCyclePath(edges, 'd', 'a')).toEqual(['x']);
-    const circle = [
-      { from: 'a', to: 'b' },
-      { from: 'b', to: 'a' },
-    ];
-    expect(dependencyCyclePath(circle, 'other', 'a')).toBeNull();
-  });
+describe('WORKFLOW-DEPENDENCY-001 readiness', () => {
   it('does not declare a target ready for zero, open, cancelled or paused prerequisites', () => {
     expect(dependencyReady([])).toBe(false);
     for (const instanceStatus of ['CANCELLED', 'PAUSED'])

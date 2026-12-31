@@ -2,5 +2,13 @@ CREATE POLICY inbound_mailbox_access ON public.inbound_mailbox
   AS PERMISSIVE
   FOR ALL
   TO PUBLIC
-  USING (((tenant_id = app.current_tenant_id()) AND ((app.current_actor_type() = 'SYSTEM'::text) OR ((app.current_actor_type() = 'STAFF'::text) AND app.expansion_staff_permission(tenant_id, app.current_actor_id(), 'INBOUND_MAIL_MANAGE'::text)))))
-  WITH CHECK (((tenant_id = app.current_tenant_id()) AND ((app.current_actor_type() = 'SYSTEM'::text) OR ((app.current_actor_type() = 'STAFF'::text) AND app.expansion_staff_permission(tenant_id, app.current_actor_id(), 'INBOUND_MAIL_MANAGE'::text)))));
+  USING (((tenant_id = ( SELECT app.current_tenant_id() AS current_tenant_id)) AND
+CASE ( SELECT app.current_actor_type() AS current_actor_type)
+    WHEN 'SYSTEM'::text THEN true
+    ELSE ( SELECT app.staff_has_permission('INBOUND_MAIL_MANAGE'::text) AS staff_has_permission)
+END))
+  WITH CHECK (((tenant_id = ( SELECT app.current_tenant_id() AS current_tenant_id)) AND
+CASE ( SELECT app.current_actor_type() AS current_actor_type)
+    WHEN 'SYSTEM'::text THEN true
+    ELSE ( SELECT app.staff_has_permission('INBOUND_MAIL_MANAGE'::text) AS staff_has_permission)
+END));

@@ -1,7 +1,9 @@
 CREATE OR REPLACE FUNCTION app.ensure_gwg_natural_person_anchor()
  RETURNS trigger
  LANGUAGE plpgsql
- SET search_path TO 'pg_catalog', 'public', 'app', 'pg_temp'
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+ SET row_security TO 'off'
 AS $function$
 DECLARE
   target_client UUID;
@@ -15,6 +17,7 @@ BEGIN
   SELECT c.tenant_id, c.id, c.id
     FROM public.client c
    WHERE c.id = target_client
+     AND c.tenant_id = NEW.tenant_id
      AND c.kind = 'NATPERS'
      AND c.anonymized_at IS NULL
      AND EXISTS (

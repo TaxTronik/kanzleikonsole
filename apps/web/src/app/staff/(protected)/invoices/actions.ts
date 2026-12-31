@@ -23,7 +23,11 @@ import {
   dueDateError,
   type DraftInvoiceHeader,
 } from '@/server/invoicing/create-draft';
-import { allocateInvoiceNumber, isValidInvoiceTransition } from '@/server/invoicing/number';
+import {
+  allocateInvoiceNumber,
+  isInvoiceNumberTakenTx,
+  isValidInvoiceTransition,
+} from '@/server/invoicing/number';
 import { toStornoPosition } from '@/server/invoicing/storno';
 import { claimInvoiceDraftForSend } from '@/server/invoicing/send-claim';
 import { claimInvoicePayment } from '@/server/invoicing/payment-claim';
@@ -584,7 +588,7 @@ async function cancelInvoice(
 
       const negate = (value: { toString(): string }) => -Number(value.toString());
       const stornoDate = berlinTodayUtcMidnight();
-      const number = await allocateInvoiceNumber(tx, tenantId, stornoDate);
+      const number = await allocateInvoiceNumber(tx, stornoDate);
       const storno = await tx.invoice.create({
         data: {
           tenantId,
@@ -769,7 +773,6 @@ const ExternalPdfMetaSchema = z.object({
 async function checkExternalInvoiceTx(
   tx: TxClient,
   session: StaffCtx['session'],
-  tenantId: string,
   data: z.infer<typeof UploadExternalSchema>,
 ) {
   if (data.categoryId) {
@@ -782,11 +785,9 @@ async function checkExternalInvoiceTx(
   await assertClientAccessTx(tx, session, data.clientId);
   const cli = await tx.client.findUnique({ where: { id: data.clientId }, select: { id: true } });
   if (!cli) throw new ActionError('Mandant nicht gefunden.');
-  const taken = await tx.invoice.findFirst({
-    where: { tenantId, number: data.number },
-    select: { id: true },
-  });
-  if (taken) throw new ActionError('Rechnungsnummer bereits vergeben.');
+  if (await isInvoiceNumberTakenTx(tx, data.number)) {
+    throw new ActionError('Rechnungsnummer bereits vergeben.');
+  }
 }
 
 /**
@@ -850,7 +851,7 @@ export async function uploadExternalInvoiceAction(
       const { result: invoiceId } = await runJournaledUpload({
         context: ctx,
         source: 'staff.external_invoice.pdf',
-        check: (tx) => checkExternalInvoiceTx(tx, g.session, tenantId, data),
+        check: (tx) => checkExternalInvoiceTx(tx, g.session, data),
         readBytes: async () => pdfBytes,
         storage: () => ({ tier: 'GOBD', classification: 'GOBD_INVOICE' }),
         commitTx: async (tx, { commit: stored }) => {

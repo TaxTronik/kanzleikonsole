@@ -24,7 +24,8 @@ import 'server-only';
 //   3. eric-bridge `/v1/ustva` über `packages/elster`, außerhalb jeder
 //      Transaktion. Nur VALIDATE (`validieren`) und TEST (`testversand` mit
 //      Testmerker); eine Echtübermittlung kennen weder Vertrag noch Client.
-//   4. Ergebnis ins Protokoll (`protokolliereElsterErgebnis`), danach
+//   4. Ergebnis ins Protokoll (`protokolliereElsterErgebnis`, auch wenn der
+//      Person der Mandant inzwischen entzogen ist), danach
 //      `elsterErgebnisMelden` an fibu und dessen Antwort ins Protokoll
 //      (`protokolliereFibuRueckmeldung`: ANGENOMMEN oder bei 409
 //      VORGANG_ABGESCHLOSSEN ABGELEHNT).
@@ -411,10 +412,13 @@ export function elsterKonsolenKontext(k: FibuKanzleiKontext) {
   return { ctx: k.g.ctx, staffId: k.g.staffId, tenantId: k.g.tenantId, mandantId: k.mandantId };
 }
 
-/** Transaktion und Prüfeintrag des Übermittlungsprotokolls im Kontext der Person. */
-export function elsterProtokollDeps(ctx: TenantContext): Pick<ElsterAblaufDeps, 'inTx' | 'audit'> {
+/** Transaktionen und Prüfeintrag des Übermittlungsprotokolls für die handelnde Person. */
+export function elsterProtokollDeps(
+  ctx: TenantContext,
+): Pick<ElsterAblaufDeps, 'inTx' | 'vermerkInTx' | 'audit'> {
   return {
     inTx: (arbeit) => withTenantContext(ctx, arbeit),
+    vermerkInTx: (arbeit) => withTenantContext({ ...ctx, actorType: 'SYSTEM' }, arbeit),
     audit: (tx, eintrag) => evidenceService.record(tx, eintrag),
   };
 }
@@ -424,6 +428,12 @@ export interface ElsterAblaufDeps {
   readonly dienst: FibuDienst;
   /** Kurze Transaktion im Kontext der handelnden Person (withTenantContext). */
   readonly inTx: <T>(arbeit: (tx: TxClient) => Promise<T>) => Promise<T>;
+  /**
+   * Wie `inTx`, für Ergebnis und Rückmeldung einer Übermittlung, die mit Zugriff begonnen
+   * hat: Systemkontext mit der handelnden Person. Der Vorgang ist geschehen; wird ihr der
+   * Zugriff inzwischen entzogen, darf der Nachweis (Transferkennung) trotzdem nicht fehlen.
+   */
+  readonly vermerkInTx: <T>(arbeit: (tx: TxClient) => Promise<T>) => Promise<T>;
   /** Prüfeintrag über den Audit-Weg der Konsole (evidenceService.record). */
   readonly audit: ElsterProtokollAudit;
   readonly bridge: { ustva(angaben: UstvaAngaben, modus: UstvaModus): Promise<UstvaResponse> };
@@ -481,14 +491,14 @@ async function ergebnisMelden(
 
 /** Antwort von fibu ins Protokoll; scheitert das, bleibt sie offen (nachholbar). */
 async function rueckmeldungProtokollieren(
-  deps: Pick<ElsterAblaufDeps, 'inTx' | 'audit'>,
+  deps: Pick<ElsterAblaufDeps, 'vermerkInTx' | 'audit'>,
   v: { tenantId: string; mandantId: string; staffId: string },
   uebermittlungId: string,
   rueckmeldung: ElsterRueckmeldung,
 ): Promise<ElsterRueckmeldung> {
   if (rueckmeldung === 'AUSSTEHEND') return rueckmeldung;
   try {
-    await deps.inTx((tx) =>
+    await deps.vermerkInTx((tx) =>
       protokolliereFibuRueckmeldung(tx, deps.audit, {
         tenantId: v.tenantId,
         clientId: v.mandantId,
@@ -604,7 +614,7 @@ export async function elsterUebermitteln(
   const ergebnis = elsterErgebnisAus(eingabe.mode, await bridgeAufrufen(deps, eingabe, v, vorgang));
   // Ohne protokolliertes Ergebnis keine Meldung an fibu: Das Protokoll der
   // Konsole bleibt die Quelle der Übermittlung (Fehler geht an die Aktion).
-  await deps.inTx((tx) =>
+  await deps.vermerkInTx((tx) =>
     protokolliereElsterErgebnis(tx, deps.audit, {
       tenantId: v.ctx.tenantId,
       clientId: v.mandantId,
@@ -711,7 +721,7 @@ export async function offeneRueckmeldungTx(
  * Antwort ging verloren); sonst wird das protokollierte Ergebnis gemeldet.
  */
 export async function elsterRueckmeldungNachholen(
-  deps: Pick<ElsterAblaufDeps, 'dienst' | 'inTx' | 'audit'>,
+  deps: Pick<ElsterAblaufDeps, 'dienst' | 'vermerkInTx' | 'audit'>,
   offen: OffeneRueckmeldung,
 ): Promise<{ rueckmeldung: ElsterRueckmeldung }> {
   const { daten } = await deps.dienst.rufe(ENDPUNKTE.abgabeLesen, {

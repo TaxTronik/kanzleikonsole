@@ -26,6 +26,7 @@ vi.mock('../appointments/request-form', () => ({ AppointmentRequestForm: () => n
 vi.mock('../appointments/ical-subscribe', () => ({ IcalSubscribe: () => null }));
 
 import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
+import { openPortalFixture } from '@taxtronik/db/testing/gwg-fixture';
 import { underPortalLayout } from '@/__tests__/portal-layout';
 import AppointmentsPage from '../appointments/page';
 import HandoversPage from '../handovers/page';
@@ -74,6 +75,7 @@ dbSuite('Umfang der Portallisten', () => {
       data: { tenantId, kind: 'JURPERS', name: 'Max Beispiel GmbH' },
     });
     basis = { tenantId, clientId };
+    await openPortalFixture(owner, { ...basis, verifiedBy: staffId });
     contactId = (
       await owner.clientContact.create({
         data: { ...basis, fullName: 'Max Beispiel', email: `max-${suffix}@example.test` },

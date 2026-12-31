@@ -58,6 +58,9 @@ code_refs:
   - apps/web/src/app/staff/(protected)/inbox/page.tsx
   - packages/db/src/like-pattern.ts
   - packages/db/prisma/migrations/20261222125000_search_terms_literal/migration.sql
+  - apps/web/src/server/search/staff-candidates.ts
+  - packages/db/prisma/migrations/20261228160600_kanzleisuche_nach_zugriff/migration.sql
+  - packages/db/prisma/sql/functions/app.staff_search_candidates(text,text,int4,int4).sql
 test_refs:
   - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/page-render.test.tsx
   - apps/e2e/tests/recent-clients-state.spec.ts
@@ -81,6 +84,8 @@ test_refs:
   - packages/db/src/__tests__/document-title-search-candidates.test.ts
   - apps/web/src/server/db/__tests__/suchbegriffe-db.test.tsx
   - apps/web/src/__tests__/suchbegriffe-guard.test.ts
+  - packages/db/src/__tests__/staff-search-candidates.test.ts
+  - apps/web/src/server/search/__tests__/staff-candidates.test.ts
 feature_refs:
   - docs/development/module/zugriffsschutz.md
   - docs/development/module/portal-inbox.md
@@ -235,6 +240,15 @@ Autorisierungsscope ändern sich dadurch nicht; die Begrenzung lässt höchstens
 `app.portal_inbox_staff_search_candidates` bleibt bis zum Contract-Schritt
 eines Folgerelease für das Image des Vorreleases bestehen.
 
+Die Kanzleisuche wählt Mandanten, Anforderungen, Dokumente und Rechnungen über
+`app.staff_search_candidates` vor. Seit dem 28. Dezember 2026 liefert die Funktion nur
+Kennungen zugänglicher Mandanten (`ACCESS-CLIENT-MODE-001`) und Dokumente ohne Mandant,
+vertrauliche davon nur der Leitung. Im Portal, für gesperrte Personen und Prüferkonten
+liefert sie nichts. Vorher gab sie Kennungen aus der ganzen Kanzlei zurück; angezeigt
+wurden sie nicht, weil die Anwendung danach filterte. Wer nur wenige Mandanten sieht,
+findet bei häufigen Begriffen jetzt auch Treffer, die sonst hinter den ersten tausend
+Kandidaten der Kanzlei lagen.
+
 Suchbegriffe gelten wörtlich: `%`, `_` und der umgekehrte Schrägstrich sind keine
 Platzhalter. Prisma maskiert sie nicht; alle Textfilter entstehen deshalb über
 `packages/db/src/like-pattern.ts`. Die Vorauswahlfunktionen maskieren seit der
@@ -270,6 +284,11 @@ Treffer blieben dabei im erlaubten Scope.
 - Welche zukünftigen Inhaltsindizes würden eine neue Datenschutz- und Berechtigungsprüfung auslösen?
 
 ## Technische Nachweise
+
+`staff-search-db.test.ts` und `portal-search-db.test.ts` prüfen Treffer, Reihenfolge
+und Grenze der Posteingangssuche gegen PostgreSQL. Sie zählen auch die Zugriffsprüfungen:
+Seit dem 28. Dezember 2026 fragt die Policy einmal je Anweisung, die Kandidatensuche
+höchstens einmal je Mandant.
 
 `articles-db.test.tsx` prüft gegen PostgreSQL für Leitung und Mitarbeit, dass
 Übersicht, Suche und Kanzleisuche zum Entwurf führen und die Detailseite ihn
@@ -307,6 +326,10 @@ Dieser Darstellungsnachweis ersetzt keine Autorisierungsprüfung.
 liefern, und an acht Seiten doppelte Parameter und Nullbytes in der Adresse.
 `suchbegriffe-guard.test.ts` meldet jeden Textfilter, der an der gemeinsamen
 Maskierung vorbei entsteht, und jeden Suchbegriff, der `searchTerm` umgeht.
+
+`staff-search-candidates.test.ts` vergleicht die Kandidaten der Kanzleisuche je Kategorie
+mit dem Zugriff in OPEN und RESTRICTED für Leitung, zuständige Personen und Vertretung und
+prüft, dass gesperrte Personen, Prüferkonten, Kontakte und Systemprozesse nichts erhalten.
 
 RLS-Tests belegen Cross-Tenant-, Cross-Client-, Kontakt- und Staff-Permission-
 Grenzen sowie sofortigen Rechteentzug. Der Query-Test belegt, dass Portal und

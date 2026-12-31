@@ -21,6 +21,7 @@ import 'server-only';
 import type { TxClient } from '@taxtronik/db';
 import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import { berlinDayEndUtc, berlinDayStartUtc } from '@/lib/fmt';
+import type { Bindungszeile } from '@/server/fibu/pruefer-konsole';
 
 export interface KonsoleDokument {
   readonly id: string;
@@ -46,15 +47,13 @@ export function referenzSchluessel(referenz: DokumentReferenz): string {
 }
 
 /**
- * Dokumente der Konsole zu den Referenzen, gebunden an den Mandanten. Ergebnis
- * je `referenzSchluessel`; fehlende Einträge haben keine Bindung (oder sind
- * gelöscht). `nurOffen` lässt gelöste Bindungen weg (Prüferansicht).
+ * Ordnet Bindungen den Referenzen zu, die fibu nennt: nach Dokument und Version der
+ * Konsole oder nach der Abhol-ID. Ergebnis je `referenzSchluessel`; Referenzen ohne
+ * Bindung fehlen.
  */
-export async function dokumenteZuReferenzenTx(
-  tx: TxClient,
-  bezug: { readonly tenantId: string; readonly mandantId: string },
+export async function dokumenteJeReferenz(
   referenzen: readonly DokumentReferenz[],
-  { nurOffen = false }: { readonly nurOffen?: boolean } = {},
+  bindungen: (dokumentIds: string[], abholungIds: string[]) => Promise<readonly Bindungszeile[]>,
 ): Promise<Map<string, GebundenesDokument>> {
   const gesucht = new Set(
     referenzen
@@ -64,43 +63,58 @@ export async function dokumenteZuReferenzenTx(
   if (gesucht.size === 0) return new Map();
   const teile = [...gesucht].slice(0, MAX_REFERENZEN).map((s) => s.split(':') as [string, string]);
   const nachAbholung = new Map(teile.map(([dokumentId, versionId]) => [versionId, dokumentId]));
-  const bindungen = await tx.fibuDocumentReference.findMany({
-    where: {
-      tenantId: bezug.tenantId,
-      clientId: bezug.mandantId,
-      OR: [
-        { documentId: { in: [...new Set(teile.map(([dokumentId]) => dokumentId))] } },
-        { fibuAbholungId: { in: [...nachAbholung.keys()] } },
-      ],
-      ...(nurOffen ? { releasedAt: null } : {}),
-      // Als Bedingung, nicht erst am Ergebnis: Ein Dokument, das die RLS dem Konto nicht
-      // zeigt (Lohnunterlagen), ließe sonst die ganze Abfrage scheitern.
-      document: { deletedAt: null },
-    },
-    select: {
-      documentId: true,
-      documentVersionId: true,
-      fibuAbholungId: true,
-      document: { select: { id: true, title: true } },
-    },
-  });
+  const zeilen = await bindungen(
+    [...new Set(teile.map(([dokumentId]) => dokumentId))],
+    [...nachAbholung.keys()],
+  );
   const ergebnis = new Map<string, GebundenesDokument>();
-  for (const bindung of bindungen) {
-    const abholung = bindung.fibuAbholungId?.toLowerCase();
+  for (const { dokumentId, versionId, abholungId, titel } of zeilen) {
+    const abholung = abholungId?.toLowerCase();
     const kandidaten = [
-      { dokumentId: bindung.documentId, versionId: bindung.documentVersionId },
+      { dokumentId, versionId },
       ...(abholung ? [{ dokumentId: nachAbholung.get(abholung) ?? '', versionId: abholung }] : []),
     ];
     for (const schluessel of kandidaten.map(referenzSchluessel)) {
-      if (!gesucht.has(schluessel)) continue;
-      ergebnis.set(schluessel, {
-        id: bindung.document.id,
-        titel: bindung.document.title,
-        versionId: bindung.documentVersionId,
-      });
+      if (gesucht.has(schluessel)) ergebnis.set(schluessel, { id: dokumentId, titel, versionId });
     }
   }
   return ergebnis;
+}
+
+/**
+ * Dokumente der Konsole zu den Referenzen, gebunden an den Mandanten. Ergebnis
+ * je `referenzSchluessel`; fehlende Einträge haben keine Bindung (oder sind
+ * gelöscht).
+ */
+export async function dokumenteZuReferenzenTx(
+  tx: TxClient,
+  bezug: { readonly tenantId: string; readonly mandantId: string },
+  referenzen: readonly DokumentReferenz[],
+): Promise<Map<string, GebundenesDokument>> {
+  return dokumenteJeReferenz(referenzen, async (dokumentIds, abholungIds) => {
+    const bindungen = await tx.fibuDocumentReference.findMany({
+      where: {
+        tenantId: bezug.tenantId,
+        clientId: bezug.mandantId,
+        OR: [{ documentId: { in: dokumentIds } }, { fibuAbholungId: { in: abholungIds } }],
+        // Als Bedingung, nicht erst am Ergebnis: Ein Dokument, das die RLS dem Konto nicht
+        // zeigt (Lohnunterlagen), ließe sonst die ganze Abfrage scheitern.
+        document: { deletedAt: null },
+      },
+      select: {
+        documentId: true,
+        documentVersionId: true,
+        fibuAbholungId: true,
+        document: { select: { id: true, title: true } },
+      },
+    });
+    return bindungen.map((bindung) => ({
+      dokumentId: bindung.document.id,
+      versionId: bindung.documentVersionId,
+      abholungId: bindung.fibuAbholungId,
+      titel: bindung.document.title,
+    }));
+  });
 }
 
 /**

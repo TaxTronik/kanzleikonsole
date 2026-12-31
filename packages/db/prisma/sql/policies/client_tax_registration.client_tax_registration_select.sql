@@ -2,6 +2,14 @@ CREATE POLICY client_tax_registration_select ON public.client_tax_registration
   AS PERMISSIVE
   FOR SELECT
   TO PUBLIC
-  USING (((tenant_id = app.current_tenant_id()) AND ((app.current_actor_type() = 'SYSTEM'::text) OR ((app.current_actor_type() = 'STAFF'::text) AND app.notification_staff_can_access_client(tenant_id, app.current_actor_id(), client_id)) OR ((app.current_actor_type() = 'CLIENT_CONTACT'::text) AND (EXISTS ( SELECT 1
-   FROM public.client_contact c
-  WHERE ((c.id = app.current_actor_id()) AND (c.tenant_id = client_tax_registration.tenant_id) AND (c.client_id = client_tax_registration.client_id) AND c.active)))))));
+  USING (((tenant_id = ( SELECT app.current_tenant_id() AS current_tenant_id)) AND
+CASE ( SELECT app.current_actor_type() AS current_actor_type)
+    WHEN 'CLIENT_CONTACT'::text THEN (client_id = ( SELECT app.contact_client_id() AS contact_client_id))
+    ELSE
+    CASE ( SELECT app.client_scope() AS client_scope)
+        WHEN 'ALL'::text THEN true
+        WHEN 'EXCEPT'::text THEN (client_id <> ALL (( SELECT app.client_scope_list() AS client_scope_list)::uuid[]))
+        WHEN 'ONLY'::text THEN (client_id = ANY (( SELECT app.client_scope_list() AS client_scope_list)::uuid[]))
+        ELSE false
+    END
+END));

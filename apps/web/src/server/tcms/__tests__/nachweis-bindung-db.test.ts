@@ -326,8 +326,8 @@ dbSuite('Bindung an das Tax-CMS (RT3B-K-01)', () => {
         })
       ).id;
       const fremdMandant = await weitererMandant(fremdTenant, fremdAdmin, 'Fremd GmbH');
-      // Jeder Fall erreicht den Scope-Trigger: Ohne Mandant prüft
-      // 00_tenant_client_pair_integrity kein Paar, mit Mandant passt das Paar.
+      // Jeder Fall erreicht den Scope-Trigger; der Fremdschlüssel auf das Mandantenpaar
+      // prüft erst danach.
       const wechsel = [
         { clientId: anderer },
         { clientId: null },

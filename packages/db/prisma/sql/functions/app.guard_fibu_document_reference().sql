@@ -25,6 +25,12 @@ BEGIN
     -- Die Dokumentzeile wird geteilt gesperrt: Ein paralleles Soft-Delete,
     -- eine Umklassifizierung oder eine neue Version (FOR UPDATE bzw. FOR NO
     -- KEY UPDATE) wartet bzw. lässt diesen Insert scheitern.
+    -- Ein Kontakt darf die Zeile nicht ändern und deshalb nicht selbst sperren.
+    IF app.current_actor_type() = 'CLIENT_CONTACT' THEN
+      PERFORM app.portal_lock_document(NEW.document_id);
+    ELSE
+      PERFORM 1 FROM public.document d WHERE d.id = NEW.document_id FOR SHARE OF d;
+    END IF;
     PERFORM 1
        FROM public.document d
       WHERE d.id = NEW.document_id
@@ -35,8 +41,7 @@ BEGIN
         AND d.gwg_onboarding_invite_id IS NULL
         AND d.form_submission_id IS NULL
         AND d.requires_payroll_access = FALSE
-        AND d.classification NOT IN ('GWG_EVIDENCE', 'PERSONNEL', 'STAFF_PRIVATE')
-        FOR SHARE OF d;
+        AND d.classification NOT IN ('GWG_EVIDENCE', 'PERSONNEL', 'STAFF_PRIVATE');
     IF NOT FOUND THEN
       RAISE EXCEPTION 'fibu_document_reference: Dokument dieses Mandanten nicht verfügbar'
         USING ERRCODE = 'check_violation';
@@ -58,15 +63,14 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  IF (NEW.id, NEW.tenant_id, NEW.client_id, NEW.document_id, NEW.document_version_id,
-      NEW.sha256, NEW.fibu_subject, NEW.fibu_beleg_zweck, NEW.fibu_abholung_id,
-      NEW.fibu_ablageklasse, NEW.fibu_quelle, NEW.fibu_bezug_art, NEW.fibu_bezug_id,
-      NEW.von_art, NEW.von_id, NEW.created_by, NEW.created_at)
-     IS DISTINCT FROM
-     (OLD.id, OLD.tenant_id, OLD.client_id, OLD.document_id, OLD.document_version_id,
-      OLD.sha256, OLD.fibu_subject, OLD.fibu_beleg_zweck, OLD.fibu_abholung_id,
-      OLD.fibu_ablageklasse, OLD.fibu_quelle, OLD.fibu_bezug_art, OLD.fibu_bezug_id,
-      OLD.von_art, OLD.von_id, OLD.created_by, OLD.created_at) THEN
+  -- Annahme und Freigabe haben unten eigene Regeln.
+  IF app.festschreibung_abweichungen(
+       to_jsonb(OLD), to_jsonb(NEW),
+       ARRAY['fibu_angenommen_am', 'released_at', 'released_by', 'release_reason',
+             'fibu_geprueft_am', 'uebergabe_grund', 'uebergabe_versuche',
+             'uebergabe_versucht_am', 'uebergabe_angefordert_am', 'uebergabe_zweck',
+             'uebergabe_abgewiesen', 'uebergabe_hinweis', 'erledigt_am', 'erledigt_von']
+     ) <> '{}' THEN
     RAISE EXCEPTION 'fibu_document_reference: Bezug und Inhalt sind unveränderlich'
       USING ERRCODE = 'check_violation';
   END IF;

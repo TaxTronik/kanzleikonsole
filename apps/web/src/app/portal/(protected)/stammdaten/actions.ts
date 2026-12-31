@@ -78,7 +78,7 @@ export async function submitMasterChangeAction(
       const fields = Object.fromEntries(fieldEntries) as Record<string, string>;
 
       await withTenantContext(ctx, async (tx) => {
-        await tx.$queryRaw`SELECT id FROM client WHERE id = ${clientId}::uuid AND tenant_id = ${tenantId}::uuid FOR UPDATE`;
+        await tx.$queryRaw`SELECT app.portal_lock_client()::text`;
         await assertRequestedPostalCodeTx(tx, clientId, parsed.data.fields);
         const existing = await tx.clientMasterChangeRequest.findFirst({
           where: { clientId, status: 'PENDING' },
@@ -104,7 +104,7 @@ export async function submitMasterChangeAction(
         });
 
         // An alle Zuständigen, sonst an die Leitung
-        const recipients = await resolveClientEventRecipientsTx(tx, { tenantId, clientId });
+        const recipients = await resolveClientEventRecipientsTx(tx, { clientId });
         await notifyMany(tx, recipients, {
           tenantId,
           kind: 'CLIENT_MASTER_CHANGE_REQUEST',

@@ -87,7 +87,6 @@ code_refs:
   - apps/web/src/app/staff/(protected)/phone-notes/page.tsx
   - apps/web/src/app/staff/(protected)/time/actions.ts
   - apps/web/src/app/staff/(protected)/time/page.tsx
-  - apps/web/src/app/portal/(protected)/appointments/staff-options.ts
   - apps/web/src/server/workflows/queries.ts
   - apps/web/src/server/tcms/personen.ts
   - apps/web/src/server/tcms/kanzlei-personen.ts
@@ -112,6 +111,19 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/change-requests/actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/actions.ts
   - apps/web/src/app/staff/(protected)/documents/folder-actions.ts
+  - packages/db/prisma/migrations/20261228160000_mandantenanlage_funktionen/migration.sql
+  - packages/db/prisma/migrations/20261228160100_laufender_timer_funktionen/migration.sql
+  - packages/db/prisma/migrations/20261228160800_zugriff_weiterer_personen/migration.sql
+  - apps/web/src/app/staff/(protected)/time/access.ts
+  - packages/db/prisma/sql/functions/app.portal_staff_options().sql
+  - apps/web/src/server/portal/staff.ts
+  - apps/web/src/app/portal/(protected)/appointments/actions.ts
+  - apps/web/src/app/portal/(protected)/appointments/page.tsx
+  - packages/db/prisma/migrations/20261228180000_pruefkonten_und_suchpfad/migration.sql
+  - packages/db/prisma/migrations/20261228180100_zugriffsumfang_je_anweisung/migration.sql
+  - packages/db/prisma/migrations/20261228180200_policies_je_anweisung/migration.sql
+  - packages/db/prisma/rollback/20261228180200_policies_je_anweisung.sql
+  - packages/db/scripts/client-access-comparison.ts
 test_refs:
   - apps/web/src/__tests__/zugriffsfaelle/dokumente-routen-db.test.ts
   - apps/web/src/__tests__/zugriffsfaelle/gwg-akte-db.test.ts
@@ -140,7 +152,6 @@ test_refs:
   - apps/web/src/server/db/__tests__/nur-personal-db.test.ts
   - apps/web/src/server/tcms/feststellungen/__tests__/personen.test.ts
   - apps/web/src/server/tcms/__tests__/bereich-d-helfer.test.ts
-  - apps/web/src/app/portal/(protected)/appointments/__tests__/staff-options.test.ts
   - apps/web/src/app/staff/(protected)/time/__tests__/actions-access.test.ts
   - apps/web/src/app/staff/(protected)/time/__tests__/laufender-timer-db.test.tsx
   - apps/web/src/app/staff/(protected)/clients/__tests__/mandantenanlage-db.test.ts
@@ -157,6 +168,15 @@ test_refs:
   - packages/db/src/__tests__/bedingungen.test.ts
   - apps/web/src/__tests__/regelgleichstand-db.test.ts
   - packages/db/src/__tests__/schutzklassen.test.ts
+  - packages/db/src/__tests__/staff-client-access-batch.test.ts
+  - apps/web/src/app/staff/(protected)/time/__tests__/access.test.ts
+  - apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts
+  - apps/web/src/app/portal/(protected)/appointments/__tests__/actions-access.test.ts
+  - packages/db/src/__tests__/pruefkonten-zugriff.test.ts
+  - packages/db/src/__tests__/policies-je-anweisung.test.ts
+  - apps/web/src/__tests__/policy-zugriffsfunktionen.test.ts
+  - packages/db/src/__tests__/client-access-comparison.test.ts
+  - apps/e2e/tests/32-vertraulicher-mandant.spec.ts
 feature_refs:
   - FEATURES.md
   - docs/development/module/zugriffsschutz.md
@@ -228,7 +248,7 @@ Hashketten-Ende sowie den erfolgreichen und den rollenbedingt abgewiesenen Pfad.
 Einen laufenden Eintrag der Zeiterfassung darf die erfassende Person auch dann
 beenden, wenn ihr Zugriff auf dessen Mandanten während des Laufs entfallen ist.
 Geschrieben wird nur die Endzeit. Die Seite zeigt den Eintrag ohne Namen und
-Beschreibung als „Gesperrter Mandant“. Neue Timer auf diesem Mandanten und das
+Beschreibung als „Gesperrter Mandant“, die Antwort auf das Beenden nennt nichts davon. Neue Timer auf diesem Mandanten und das
 Löschen des Eintrags bleiben gesperrt.
 
 Die Doppelprüfung bei der Mandantenanlage sucht über alle Mandanten der Kanzlei,
@@ -290,9 +310,9 @@ Die Dokument-Kachel speichert ihre Zahl je Person und Sichtbarkeitsregel bis zu
 zehn Minuten; so lange kann eine geänderte Zuordnung dort nachwirken. Inhalte
 werden nicht zwischengespeichert.
 
-`decideClientAccess` enthält die Wahrheitstabelle. Die Datenbank-Helfer laden
-nur aktive Mitarbeiter, die Kanzleipolicy, das Vertraulichkeitsflag und bei
-Bedarf Verantwortungen. `rbac.ts` stellt Einzel-, Batch- und Prisma-Filter für
+`decideClientAccess` enthält die Wahrheitstabelle für die angemeldete Person. Für
+andere Personen (Zuweisung, Vertretung, Empfänger) urteilt die Datenbankfunktion
+`app.staff_client_access_pairs`. `rbac.ts` stellt Einzel-, Batch- und Prisma-Filter für
 Seiten, Actions, Exporte und Empfängerlisten bereit. Ein ungültiger
 Konfigurationswert wird derzeit wie OPEN behandelt.
 
@@ -340,6 +360,32 @@ Mandanten. Vorher nannte ihre Spalte „Engpass-Schritt“ allen Mitarbeitenden 
 eines Schritts aus der ganzen Kanzlei, auch den frei eingegebenen Titel eines
 Einzelschritts bei einem vertraulichen Mandanten.
 
+### Abläufe über den eigenen Zugriff hinaus (Nachtrag 28. Dezember 2026, ungeprüfter Entwurf)
+
+Einige Abläufe müssen Zeilen berücksichtigen, die die handelnde Person nicht öffnen
+darf. Sie lesen diese nicht mehr selbst, sondern fragen Datenbankfunktionen. Jede prüft
+Kanzlei, Akteur und Berechtigung und gibt nur das Nötige zurück. Das Ergebnis hängt
+nicht davon ab, welche Mandanten die Person sieht. Was sie erfährt, ist unverändert.
+
+- **Doppelprüfung.** `app.client_duplicate_exists` sagt nur, dass es außerhalb des
+  eigenen Zugriffs einen Treffer gibt.
+- **Mandant anlegen.** `app.client_create` legt Mandant und Zuständige zusammen an und
+  verlangt `CLIENT_CREATE`. Die Zuständigen gelten allein für den neuen Mandanten; einen
+  bestehenden nimmt die Funktion nicht entgegen.
+- **Laufender Timer.** `app.time_entry_running_own` und `app.time_entry_stop_own` kennen
+  nur den eigenen Eintrag. Mandant und Beschreibung nennen sie nicht.
+- **Zugriff anderer Personen.** `app.staff_client_access_pairs` beurteilt genau die
+  angefragten Paare aus Mandant und Person. Ein Ansprechpartner erhält nur Auskunft zu
+  seinem eigenen Mandanten, auch ohne Portalzugang: Eine offene Vollmacht darf er dann noch
+  unterschreiben (`POA-SIGNING-CONFIRMATION-001`).
+- **Zeiterfassung.** Die Seite zeigt einen Mandanten nur, wenn er in der Liste der
+  zugänglichen steht. Bis dahin galt ein Eintrag als frei, wenn der Mandant nicht als
+  gesperrt gefunden wurde.
+
+Weitere Fälle stehen bei `INV-NUMBER-ALLOCATION-001`, `WORKFLOW-DEPENDENCY-001`,
+`ABSENCE-CALENDAR-001`, `ACCESS-SEARCH-SCOPE-001`, `MAIL-OUTBOX-001`, `FIBU-AKTEUR-001`
+und `FIBU-ELSTER-USTVA-001`.
+
 ### Prüferkonten (Nachtrag 17. Dezember 2026, F6 der fibu-Anbindung)
 
 Prüferkonten (`staff_user.account_kind = FIBU_AUDITOR`, `FIBU-AKTEUR-001`) melden
@@ -348,15 +394,33 @@ noch Einzelrechte noch eine Staff-Sitzung. Bis F6 fragten Listen, Auswahlen und
 Empfängermengen nur `active` und den Tenant ab, und die zentrale Policy ließ im
 Modus OPEN bei nicht vertraulichen Mandanten jedes aktive Konto zu. Seit F6
 nimmt jede solche Abfrage die Bedingung `NUR_PERSONAL`
-(`packages/db/src/staff-client-access.ts`, Kontoart `STAFF`) in ihr `where` auf:
-die Einzel- und Sammelprüfung der Policy, die Auswahlprüfung
+(`packages/db/src/staff-client-access.ts`, Kontoart `STAFF`) in ihr `where` auf
+(die Einzel- und Sammelprüfung der Policy prüft die Kontoart in der Datenbank):
+die Auswahlprüfung
 `assertStaffInTenant`, die Personenauswahl des Mandanten-Cockpits, der
 Subsumtion, des Kalenders, der Abwesenheiten, der Telefonnotizen, der Workflows
-und der Portal-Terminanfrage sowie die Personenlisten und Zuständigkeiten des
+sowie die Personenlisten und Zuständigkeiten des
 Tax-CMS (dort gehen ihre Namen auch nicht an den Dienst). Ausgenommen sind die
 Benutzerverwaltung, Anmeldung und Sitzung sowie die reine Namensauflösung schon
 gespeicherter IDs; der Struktur-Guard `personenlisten-nur-personal.test.ts`
-führt die Einstiege und die begründeten Ausnahmen.
+führt die Einstiege und die begründeten Ausnahmen. Die Auswahl der Portal-Terminanfrage
+trifft seit dem 28. Dezember 2026 `app.portal_staff_options` mit denselben Bedingungen
+(aktiv, Kontoart `STAFF`, Zugriff auf den Mandanten); die Action nimmt nur eine Person aus
+dieser Auswahl an.
+
+### Datenbank (Nachtrag 28. Dezember 2026)
+
+`app.notification_staff_can_access_client` beurteilt eine Person und einen Mandanten.
+Policies stellten die Frage so je gelesener Zeile. Sie nutzen jetzt den Umfang der
+handelnden Person, den PostgreSQL einmal je Anweisung bestimmt: `app.client_scope()`
+nennt `ALL` (Admin, Partner und Systemläufe), `EXCEPT` (OPEN: alle außer den Mandanten
+aus `app.client_scope_list()`, also den vertraulichen ohne eigene Zuständigkeit) oder
+`ONLY` (RESTRICTED: nur die eigenen). Ohne Kontext, für gesperrte Personen und
+Prüferkonten ist der Umfang leer. Wer welchen Mandanten sieht, hat sich dadurch nicht
+geändert.
+
+Beide Fassungen und die Funktionen für Einzelrechte und Hinweisempfänger verlangen die
+Kontoart `STAFF`.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -414,11 +478,12 @@ dass ein Treffer besteht; die Anlage eines Doppels wäre der größere Schaden.
 jüngsten Audit-Ereignisse der ganzen Kanzlei, auch zu gesperrten und vertraulichen
 Mandanten.
 
-Die Datenbankfunktion `app.notification_staff_can_access_client` schließt Prüferkonten
-(`FIBU_AUDITOR`) nicht aus, anders als die Anwendung (Befund SP-01 vom 27. Dezember 2026).
-`regelgleichstand-db.test.ts` hält diese eine Abweichung fest. Für die meisten Tabellen
-trennt die Datenbank außerdem nur nach Kanzlei; den Mandanten prüft dort allein die
-Anwendung. `schutzklassen.ts` nennt die betroffenen Tabellen.
+Bis zum 28. Dezember 2026 schloss die Datenbank Prüferkonten (`FIBU_AUDITOR`) beim
+Mandantenzugriff nicht aus, anders als die Anwendung (Befund SP-01). Eine Staff-Sitzung,
+mit der ein Prüferkonto das hätte nutzen können, gab es nicht.
+
+Für die meisten Tabellen trennt die Datenbank nur nach Kanzlei; den Mandanten prüft dort
+allein die Anwendung. `schutzklassen.ts` nennt die betroffenen Tabellen.
 
 ## Fachliche Prüffragen
 
@@ -427,6 +492,8 @@ Anwendung. `schutzklassen.ts` nennt die betroffenen Tabellen.
 - Reichen die zwei zugriffsbegründenden Zuordnungsrollen aus?
 - Soll ein ungültiges Setting weiterhin auf OPEN statt RESTRICTED fallen?
 - Genügt es, dass kanzleiweite Anzahlen nur Admin und Partner sehen?
+- Soll im Modus RESTRICTED jemand mit `CLIENT_CREATE` einen Mandanten anlegen dürfen, den er
+  danach nicht öffnen kann, weil er andere als Zuständige einträgt?
 
 ## Technische Nachweise
 
@@ -445,7 +512,7 @@ eine Prüfung oder kommt eine dazu, schlägt der Test fehl, bis die Datei bewuss
 aktualisiert ist; im PR steht dann genau diese Zeile. Jede Server Action und jeder
 Route-Handler, der Modelle mit Mandantenbezug berührt oder unter `clients/[id]` liegt,
 muss eine Prüfung erreichen oder mit Grund in `mandantenzugriff.ausnahmen.ts` stehen
-(Token-Abläufe, n8n-Rückkanal, eigene und kanzleiweite Datensätze, der laufende Timer).
+(Token-Abläufe, n8n-Rückkanal, eigene und kanzleiweite Datensätze).
 Dafür genügt auch `requireAdmin`, im Portal die Sitzung; ob die Portalabfrage auf den
 Mandanten der Sitzung begrenzt ist, prüft der Test nicht. Neue Seiten ohne Prüfung
 meldet er nicht. Prüfungen ohne `await` und verworfene Ja/Nein-Ergebnisse meldet er
@@ -510,6 +577,13 @@ einem vertraulichen Treffer, Name bei eigenem Zugriff. `stammdaten-db.test.tsx`
 prüft, dass ein veraltetes oder gleichzeitig abgesendetes Formular Vertraulichkeit,
 Notiz und Zuständigkeiten nicht zurücksetzt.
 
+`mandantenanlage-db.test.ts` und `laufender-timer-db.test.tsx` laufen zusätzlich mit einer
+Probe, die gesperrte Mandanten schon in der Datenbank verbirgt
+(`packages/db/src/testing/mandantengrenze.ts`): Doppelwarnung, Anlage im Modus RESTRICTED
+und Beenden nach Entzug bleiben gleich. `staff-client-access-batch.test.ts` belegt dasselbe
+für den Zugriff anderer Personen und die Grenzen für Ansprechpartner, fremde Kanzleien und
+gesperrte Personen.
+
 `recent-activity-db.test.ts` prüft gegen PostgreSQL, dass Ereignisse gesperrter
 Mandanten für Mitarbeitende fehlen und für die Leitung erscheinen.
 `audit-client-scope-coverage.test.ts` meldet jede protokollierte Ressourcenart, die
@@ -525,6 +599,23 @@ eigene IDs fremder Mandanten abweisen, prüfen nur diese Dienste; Portal-Actions
 enthalten.
 
 `regelgleichstand-db.test.ts` beurteilt 288 Kombinationen aus Modus, Vertraulichkeit, Rolle,
-Kontoart und Zuständigkeit mit den TypeScript-Fassungen und der Datenbankfunktion.
+Kontoart und Zuständigkeit mit den TypeScript-Fassungen, der Datenbankfunktion und dem
+Umfang, den die Policies verwenden. `pruefkonten-zugriff.test.ts` stellt jeder
+Zugriffsfunktion dieselbe Person als Mitarbeitende und als Prüferkonto vor.
+`policies-je-anweisung.test.ts` vergleicht für 35 Tabellen Lesen, Anlegen, Ändern,
+Verschieben und Löschen mit dem Stand vor der Umstellung, dazu Zeilen ohne Mandant und
+Mandanten, die dieselbe Anweisung erst anlegt. `policy-zugriffsfunktionen.test.ts` meldet
+Policies, die eine Zugriffsfunktion ohne begründete Ausnahme je Zeile aufrufen.
+`schutzklassen.test.ts` misst dieselbe Regel an den Tabellen: in den Modi OPEN und RESTRICTED,
+mit Vertretung und fachlicher Zuordnung, Prüferkonto und gesperrtem Konto. Was die Datenbank
+heute noch zeigt, steht dort als Abweichung.
+
+`pnpm verify:client-access` vergleicht in einer Installation je Person, was die Datenbank an
+jeder Tabelle mit Mandantenbezug zeigt, mit der Regel der Anwendung und mit einem früheren
+Stand. `client-access-comparison.test.ts` prüft den Befehl an einer passenden, einer zu weiten
+und einer zu engen Policy.
+
+`32-vertraulicher-mandant.spec.ts` prüft im Browser, dass Listen, Suche, Akte und Adressen
+einen vertraulichen Mandanten einer nicht zuständigen Mitarbeiterin nicht zeigen.
 `bedingungen.test.ts` prüft, dass Abfragen mit einer Bedingung ohne Wert (`undefined`)
 abgewiesen werden, statt ohne diese Bedingung zu laufen.

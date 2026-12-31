@@ -78,6 +78,8 @@ code_refs:
   - packages/db/prisma/sql/functions/app.protect_verified_gwg_representative().sql
   - apps/web/src/app/gwg-onboarding/draft-sync.tsx
   - apps/web/src/server/screening/gwg-gate.ts
+  - packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql
+  - packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
   - apps/web/src/server/gwg/__tests__/representatives.test.ts
@@ -114,6 +116,7 @@ tags:
   - vertreter
   - vertretungsberechtigung
   - auftretende-person
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # GWG-REPRESENTATIVE-AUTHORITY-001 — Auftretende Person identifizieren und Vertretungsberechtigung prüfen

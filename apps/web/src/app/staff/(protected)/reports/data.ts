@@ -10,9 +10,7 @@ const TOP_CLIENTS_BATCH = 50;
  * Fachkatalog: ACCESS-CLIENT-MODE-001
  * Top-Mandanten nach abrechenbaren Stunden — nur Mandanten, die der Aufrufer
  * sehen darf (vertraulich-Flag / RESTRICTED; Admin/Partner: Regel `{}`).
- * `time_entry` hat keine Prisma-Relation zum Mandanten, das Raw-SQL kann die
- * Sichtbarkeitsregel daher nicht als Relationsfilter tragen (vgl. time/access.ts).
- * Es liefert nur IDs und Minuten in fester Reihenfolge; Namen kommen
+ * Das Raw-SQL kann die Sichtbarkeitsregel nicht als Relationsfilter tragen. Es liefert nur IDs und Minuten in fester Reihenfolge; Namen kommen
  * ausschließlich aus der zugriffsgefilterten Mandantenabfrage. Gesperrte
  * Mandanten entfallen, die Liste wird stapelweise aus den nächsten Rängen
  * aufgefüllt.

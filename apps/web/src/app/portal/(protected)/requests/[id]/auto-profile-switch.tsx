@@ -10,7 +10,7 @@ import { switchPortalProfileAction } from '../../profile-actions';
  * einem anderen Mandantenprofil derselben Person gehören. Rendert als
  * Vollbild-Overlay (auch mobil gut lesbar), zeigt den Warnhinweis kurz an und
  * submittet dann das Switch-Formular — die Action validiert das Ziel
- * fail-closed (resolvePortalProfileSwitchTx) und leitet per returnTo direkt
+ * fail-closed (switchPortalProfileTx) und leitet per returnTo direkt
  * auf die Anforderung.
  */
 export function AutoProfileSwitch({

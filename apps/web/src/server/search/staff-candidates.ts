@@ -5,11 +5,11 @@
 // Operator ist nicht LEAKPROOF und läuft erst nach den Policy-Bedingungen); die
 // Suche läse jede Tenant-Zeile samt Policy-Funktionen. Stufe 1 holt deshalb
 // Kandidaten-IDs über die Trigram-Indizes (`app.staff_search_candidates`,
-// SECURITY DEFINER, Tenant ausschließlich aus dem Transaktionskontext, wie die
-// Trefferliste sortiert). Stufe 2 lädt nur diese IDs unter RLS mit allen
-// Zugriffsfiltern. Reichen die sichtbaren Treffer nicht (eingeschränkter
-// Mandantenzugriff), folgt der nächste Kandidatenblock — begrenzt auf
-// `SEARCH_CANDIDATE_ROUNDS` Runden.
+// SECURITY DEFINER, Tenant und Person ausschließlich aus dem Transaktionskontext,
+// nur zugängliche Mandanten, wie die Trefferliste sortiert). Stufe 2 lädt nur
+// diese IDs unter RLS mit allen Zugriffsfiltern. Reichen die sichtbaren Treffer
+// nicht (Lohnunterlagen, Mandatsunterlagen), folgt der nächste Kandidatenblock,
+// begrenzt auf `SEARCH_CANDIDATE_ROUNDS` Runden.
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
@@ -21,7 +21,7 @@ export const SEARCH_CANDIDATE_BATCH = 200;
 /** Höchstens so viele Blöcke je Kategorie (bis 1.000 Kandidaten). */
 export const SEARCH_CANDIDATE_ROUNDS = 5;
 
-/** Ein Kandidatenblock aus Stufe 1 (nur IDs des eigenen Tenants). */
+/** Ein Kandidatenblock aus Stufe 1 (nur IDs zugänglicher Mandanten des eigenen Tenants). */
 export async function searchCandidateIdsTx(
   tx: TxClient,
   kind: SearchCandidateKind,

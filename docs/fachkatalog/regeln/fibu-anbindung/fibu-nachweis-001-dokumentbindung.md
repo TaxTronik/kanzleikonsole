@@ -136,6 +136,7 @@ code_refs:
   - packages/db/prisma/migrations/20261222200000_fibu_beleg_uebergabe/migration.sql
   - packages/db/prisma/migrations/20261222201000_fibu_beleg_ablehnung/migration.sql
   - packages/db/prisma/migrations/20261222202000_fibu_beleg_ergebnis/migration.sql
+  - packages/db/prisma/migrations/20261228130500_dokumentversion_verweise_festschreibung/migration.sql
   - packages/db/prisma/sql/functions/app.guard_document_origin().sql
   - packages/db/prisma/sql/triggers/document.document_origin_immutable.sql
   - apps/web/src/app/api/staff/documents/commit/route.ts
@@ -200,6 +201,12 @@ code_refs:
   - apps/web/src/components/fibu/belegart.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/belegtitel.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/belegvorrat.ts'
+  - packages/db/prisma/migrations/20261228150200_bindungswaechter_verborgene_zeilen/migration.sql
+  - apps/web/src/server/fibu/pruefer-konsole.ts
+  - packages/db/prisma/migrations/20261228160500_prueferkonto_funktionen/migration.sql
+  - packages/db/prisma/migrations/20261228170000_document_origin_portal_assistance/migration.sql
+  - packages/db/prisma/migrations/20261228170200_portal_schutztrigger/migration.sql
+  - packages/db/prisma/sql/functions/app.portal_lock_document(uuid).sql
 test_refs:
   - packages/db/src/__tests__/fibu-document-reference.test.ts
   - packages/db/src/__tests__/document-origin.test.ts
@@ -240,6 +247,8 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/seiten-dokumente-freigaben.test.tsx'
   - apps/web/src/server/fibu/taxone/__tests__/rueckfragen-db.test.ts
   - apps/e2e/tests/27-fibu-taxone.spec.ts
+  - apps/web/src/app/staff/pruefer/__tests__/ansicht-db.test.tsx
+  - apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -251,6 +260,7 @@ tags:
   - abholung
   - dokumentbindung
   - gobd
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # FIBU-NACHWEIS-001 — Dateien aus fibu nur als geprüftes Dokument des Mandanten ablegen, an fibu gebundene Dokumente nicht still löschen
@@ -338,7 +348,8 @@ Transport-Client und signiert jede Anfrage als Systemakteur. Die Ablageklassen k
 vendorten Vertrag (`ABHOLUNG_KLASSEN`); die Zuordnungstabelle ist per Typ an genau diese Liste
 gebunden. Die Bestätigung trägt Dokument, Version, SHA-256 und Ablageklasse, eine Abweisung einen
 der festen Gründe des Vertrags. Die Datenbank schützt Bindungen und gebundene Dokumente mit
-eigenen Triggern, unabhängig von der Anwendung.
+eigenen Triggern, unabhängig von der Anwendung. An einer Bindung ändern sich nur der Stand der
+Übergabe, die Annahme durch fibu und die Freigabe; jede andere Spalte ist fest.
 
 Die Ablage nutzt den Upload-Weg der Web-App aus derselben Quelle (`@taxtronik/db`, Module
 `journaled-upload` und `storage-intent`, siehe `DOC-UPLOAD-JOURNAL-001`): Vorbereitung mit Scan,
@@ -561,8 +572,9 @@ des fibu-Vertrags außerhalb der bekannten Stellen des Workers, auch den Einstie
   Dokumente nur zu Referenzen, die die Konsole selbst gebunden hat (gleicher Tenant, Mandant,
   Dokument und Version, nicht gelöscht). Für Ausgangsrechnungen nennt fibu eine eigene Dokument-ID und
   als Version die Abhol-ID; beide Ansichten lösen sie über die Bindung der Abholung auf
-  (`dokumenteZuReferenzenTx`, Prüferansicht seit dem 26. Dezember 2026). Für Prüfer muss die Bindung
-  offen sein, schon für den Titel. Ob ein Beleg im Umfang der Freigabe liegt, fragt der Download weiter
+  (`dokumenteJeReferenz`, Prüferansicht seit dem 26. Dezember 2026). Für Prüfer muss die Bindung
+  offen sein, schon für den Titel; das prüft seit dem 28. Dezember 2026 die Datenbank
+  (`app.fibu_auditor_documents`, `FIBU-AKTEUR-001`). Lohnunterlagen liefert sie nie. Ob ein Beleg im Umfang der Freigabe liegt, fragt der Download weiter
   bei fibu mit dessen Dokument-ID; geliefert wird nur die gebundene, neueste Fassung mit dem SHA-256,
   den fibu nennt.
 - **Nachrichten an das Portal-Postfach.** Die Abholung stellt sie weiter zurück
@@ -576,13 +588,21 @@ Ungeprüfter Entwurf (Prüfbericht `docs/reviews/2026-12-18-fibu-e3-befunde.md`,
 `20261218100000_document_origin` gibt jedem Dokument die Spalte `origin`: `STAFF_UPLOAD` (Upload der
 Kanzlei: Dokumentablage, Anhänge des Wissens), `PORTAL_UPLOAD` (Upload im Portal, Formular-Upload,
 taxone-Eingang, angenommene Anlage der Mandantenpost, Anlage im Tax-CMS-Portal), `FIBU_PICKUP`
-(Abholung aus fibu), sonst `OTHER` (erzeugte Dokumente wie Rechnungen und ältere Zeilen ohne
+(Abholung aus fibu), `PORTAL_ASSISTANCE` (seit 28. Dezember 2026: Ausgabe, die ein Kontakt im
+Portal mit einem Belegassistenten ablegt, `CLIENT-ASSISTANCE-001`), sonst `OTHER` (erzeugte Dokumente wie Rechnungen und ältere Zeilen ohne
 Vermerk). Die ID eines Dokuments vergibt in allen Wegen die Konsole; die Übernahme fremder Bestände
 entfällt (Entscheidung Rey, 18.12.2026), deshalb gibt es weder einen Wert dafür noch eine Herkunft
 der ID. Nach dem Anlegen weist der Trigger `document_origin_immutable` jede Änderung für jede
 Rolle ab (`restrict_violation`, Regelname in DETAIL). Der Bestand wird nachgetragen, soweit er
 sich belegen lässt: Abholungen über die Bindung (`ABHOLUNG`); alle übrigen älteren Dokumente
 bleiben `OTHER`. Weitere Eingangswege aus dem Betrieb kommen als neuer Wert hinzu.
+
+### Dokument eines Verweises im Portal (Nachtrag 28. Dezember 2026)
+
+Ungeprüfter Entwurf. Legt ein Kontakt einen Verweis an, sperrt `guard_fibu_document_reference` das
+Dokument über `app.portal_lock_document`, weil der Kontakt die Zeile nicht ändern und deshalb nicht
+selbst sperren darf; ein gleichzeitiges Löschen wartet wie bisher. Die Prüfungen danach laufen
+unverändert mit seinen eigenen Rechten. Für die Kanzlei ändert sich nichts.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -670,7 +690,8 @@ Ablage vor dem Auftrag, 202), `dateien-routen.test.ts`, `datei.test.ts` (Prüfer
 Dokument-ID; die Konsole findet Titel und Datei über die Abhol-ID, die fibu als Version nennt
 (Nachtrag A5, 23. Dezember 2026). Für die Prüferansicht prüft das `datei-db.test.ts` gegen PostgreSQL mit
 einem Prüferkonto, samt 404 für Belege außerhalb der Freigabe, eines fremden Mandanten oder Tenants,
-nach gelöster Bindung und für eine überholte Fassung (26. Dezember 2026). Den Ursprungsbeleg eines Anlageguts nennt fibu nur mit der
+nach gelöster Bindung und für eine überholte Fassung (26. Dezember 2026). Titel und Mandantenname prüft
+`ansicht-db.test.tsx`. Den Ursprungsbeleg eines Anlageguts nennt fibu nur mit der
 Dokument-ID; Titel und Link gibt es auch dann nur für ein Dokument, das für diesen Mandanten gebunden
 und nicht gelöscht ist (`anlagen-belegvorrat.test.ts`, Nachtrag C2). `fibu-abholung-db.test.ts` prüft zusätzlich die Vorprüfung von Nachrichten
 (Thread eines anderen Mandanten), `rueckfragen-db.test.ts` Fragen der Mandantin und Antworten der

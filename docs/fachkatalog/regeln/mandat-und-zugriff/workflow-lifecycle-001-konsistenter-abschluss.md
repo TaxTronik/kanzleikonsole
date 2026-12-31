@@ -54,6 +54,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/interactions/actions.ts
   - apps/worker/src/jobs/workflow-feedback.ts
   - apps/worker/src/jobs/workflow-auto-resume.ts
+  - packages/db/prisma/migrations/20261228150300_vorgangswaechter_verborgene_zeilen/migration.sql
 test_refs:
   - apps/e2e/tests/client-operational-dates.spec.ts
   - apps/web/src/server/actions/__tests__/calendar-date-input.test.ts
@@ -89,6 +90,7 @@ tags:
   - workflow
   - parallelitaet
   - ungeprueft
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # WORKFLOW-LIFECYCLE-001 — Workflow-Abschluss aus erledigten Schritten atomar ableiten und explizite Pausen erhalten
@@ -193,6 +195,10 @@ Aufgabe oder Dokument hinterlegtes Event wurde nie gesendet.
 Ungeprüfter Entwurf (28. Dezember 2026): Geänderte Fälligkeit und Zuständigkeit eines Schritts stehen
 mit altem und neuem Wert im Audit (`workflow.item.due_date`, `workflow.item.assignee`). Der
 Abbruch nennt dort den tatsächlichen vorherigen Status.
+
+Ungeprüfter Entwurf (28. Dezember 2026): Abschluss einer Anforderung und Abgabe eines
+Formulars erledigen den zugehörigen Schritt auch dann, wenn die handelnde Person den
+Vorgang nicht sieht, und nur in Vorgängen desselben Mandanten.
 
 ## Bekannte Abweichungen und Grenzen
 

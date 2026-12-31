@@ -29,8 +29,9 @@ Reine Postgres-RLS ist robuster, aber:
    - übergibt einen Tx-Client an den Callback.
 
 2. **Postgres-RLS**: jede tenant-scoped Tabelle hat `ENABLE ROW LEVEL SECURITY`
-   plus eine Policy `tenant_id = app.current_tenant_id()`. Die Funktion
-   liegt im Schema `app` und liest die Session-Variable.
+   plus eine Policy `tenant_id = (SELECT app.current_tenant_id())`. Die Funktion
+   liegt im Schema `app` und liest die Session-Variable; als Unterabfrage läuft sie
+   einmal je Anweisung (seit 2026-12-28).
 
 3. **Rollenmodell** (präzisiert 2026-10-06, Review-Befund S-01):
    - `taxtronik` ist Superuser und Eigentümer aller Objekte. Ihn nutzen nur

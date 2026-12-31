@@ -10,6 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { mandantengrenze } from '@taxtronik/db/testing/mandantengrenze';
 import { NextRequest } from 'next/server';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
@@ -61,12 +62,23 @@ interface Abgelegt {
   referenz: { dokumentId: string; versionId: string; sha256: string };
 }
 
-dbSuite('Prüferansicht: Belege aus der Ablage der Konsole', () => {
+// Ein Prüferkonto hat keinen Mandantenzugriff: Alles muss auch gelten, wenn ihm die
+// Datenbank Mandanten, Dokumente, Fassungen und Bindungen verbirgt.
+dbSuite.each([
+  ['kanzleiweit sichtbar', false],
+  ['Mandanten verborgen', true],
+])('Prüferansicht: Belege aus der Ablage der Konsole, %s', (_name, grenze) => {
+  if (grenze) {
+    mandantengrenze('client', 'document', 'document_version', 'fibu_document_reference');
+  }
+
   const owner = new PrismaClient({
     adapter: createPostgresAdapter(optionalDatabaseUrl(process.env.DATABASE_URL)),
   });
   let eigener: Bestand, zweiter: Bestand, fremder: Bestand;
   let prueferId: string;
+  /** Kanzleiperson ohne Lohnrecht. */
+  let sachbearbeitungId: string;
 
   async function mandant(tenantId: string, staffId: string, name: string): Promise<Bestand> {
     const { id } = await owner.client.create({ data: { tenantId, kind: 'JURPERS', name } });
@@ -237,6 +249,19 @@ dbSuite('Prüferansicht: Belege aus der Ablage der Konsole', () => {
       })
     ).id;
   });
+  beforeAll(async () => {
+    sachbearbeitungId = (
+      await owner.staffUser.create({
+        data: {
+          tenantId: eigener.tenantId,
+          email: `sachbearbeitung-${randomUUID()}@example.test`,
+          fullName: 'Max Muster',
+          passwordHash: 'synthetic',
+          roles: { create: { role: 'EMPLOYEE' } },
+        },
+      })
+    ).id;
+  });
   beforeEach(() => {
     h.seite.mockResolvedValue(seite());
   });
@@ -323,9 +348,9 @@ dbSuite('Prüferansicht: Belege aus der Ablage der Konsole', () => {
     });
     const beleg = await ablegen(eigener, 'Rechnung daneben');
     const { tenantId, mandantId } = eigener;
-    // Ohne `nurOffen` wie auf den Seiten der Kanzlei, hier mit einem Konto ohne Lohnrecht.
+    // Wie auf den Seiten der Kanzlei, mit einem Konto ohne Lohnrecht.
     const ablage = await withTenantContext(
-      { tenantId, actorId: prueferId, actorType: 'STAFF' },
+      { tenantId, actorId: sachbearbeitungId, actorType: 'STAFF' },
       (tx) => dokumenteZuReferenzenTx(tx, { tenantId, mandantId }, [lohn.referenz, beleg.referenz]),
     );
     expect([...ablage.values()].map((dokument) => dokument.titel)).toEqual(['Rechnung daneben']);

@@ -75,6 +75,7 @@ describe('GET /api/staff/invoices/[id]/zugferd – Fehlerabbildung', () => {
     ['reverse_charge_seller_no_vatid', 422],
     ['buyer_incomplete', 422],
     ['status_conflict', 409],
+    ['archive_damaged', 500],
   ] as const)('%s → %i mit Grund', async (code, status) => {
     m.ensureZugferdArchive.mockResolvedValue({ ok: false, code });
 

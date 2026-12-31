@@ -496,6 +496,12 @@ ihn als erledigt markiert, wartet das Erledigen auf die laufende Änderung und
 schließt danach den aktuellen Stand. Bis zum 22. Dezember 2026 blieb der Termin
 in diesem Fall offen, obwohl die Aktion Erfolg meldete.
 
+Enthält eine Auswahl mehrerer Termine einen, den die Person nicht (mehr) findet, wird die
+ganze Auswahl abgelehnt und nichts geändert, beim Erledigen wie beim Stoppen der
+automatischen Anforderung. Der Termin kann inzwischen entfallen sein oder zu einem
+gesperrten Mandanten gehören. Bis zum 28. Dezember 2026 übersprang die Aktion einen
+entfallenen Termin und meldete Erfolg (ungeprüfter Entwurf).
+
 Wiedervorlagen und überfällige Pendelordner mit Mandantenbezug gehen an aktive,
 für den Mandanten berechtigte ADMIN- und PARTNER-Konten, wenn kein Zugewiesener
 oder Ersteller mehr berechtigt ist. Interne Wiedervorlagen ohne Mandant bleiben
@@ -609,7 +615,8 @@ für alle Kombinationen aus Status, Abschlusszeit und Person und prüft, dass je
 Quelle genau einmal zählt und dabei den Teilindex liest. `actions-db.test.ts`
 belegt, dass beim Umschalten des Terminplans keine offene Frist verschwindet.
 `group-page.test.tsx` prüft die Fälligkeit je Mandant, `erledigen-db.test.ts` das
-Erledigen während einer gleichzeitigen Änderung. `ueberfaellig.test.ts`,
+Erledigen während einer gleichzeitigen Änderung und die Ablehnung einer Auswahl mit
+gesperrtem oder entfallenem Termin. `ueberfaellig.test.ts`,
 `operations-db.test.ts` und `ueberfaellige-anforderungen-db.test.ts` prüfen den
 Berliner Kalendertag für n8n und Auswertung um 23:30 Uhr UTC und an den
 Umstellungstagen.

@@ -1,7 +1,9 @@
 CREATE OR REPLACE FUNCTION app.purge_gwg_person_anchors()
  RETURNS trigger
  LANGUAGE plpgsql
- SET search_path TO 'pg_catalog', 'public', 'app', 'pg_temp'
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+ SET row_security TO 'off'
 AS $function$
 DECLARE target_client UUID;
 BEGIN

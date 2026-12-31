@@ -29,8 +29,9 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from './client';
 import { databaseErrorInfo } from './database-error';
+import { TRANSACTION_ACTOR, type ActorType } from './transaction-actor';
 
-export type ActorType = 'STAFF' | 'CLIENT_CONTACT' | 'SYSTEM';
+export type { ActorType } from './transaction-actor';
 
 export interface TenantContext {
   tenantId: string;
@@ -67,7 +68,7 @@ export interface TenantTransactionOptions {
  * });
  * ```
  */
-function serializeTx<T extends object>(tx: T): T {
+function serializeTx<T extends object>(tx: T, actorType: ActorType): T {
   let chain: Promise<unknown> = Promise.resolve();
   const enqueue = <R>(work: () => R | Promise<R>): Promise<R> => {
     const next = chain.then(work, work);
@@ -94,6 +95,7 @@ function serializeTx<T extends object>(tx: T): T {
   };
   return new Proxy(tx, {
     get(target, prop, recv) {
+      if (prop === TRANSACTION_ACTOR) return actorType;
       const val = Reflect.get(target, prop, recv);
       if (typeof val === 'function') {
         return (...args: unknown[]) =>
@@ -165,7 +167,7 @@ export async function withTenantContext<T>(
   const run = () =>
     prisma.$transaction(
       async (rawTx) => {
-        const tx = serializeTx(rawTx);
+        const tx = serializeTx(rawTx, ctx.actorType);
         await tx.$queryRaw`
       SELECT
         set_config('app.current_tenant_id', ${ctx.tenantId}, true),

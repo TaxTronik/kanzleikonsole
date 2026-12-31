@@ -455,6 +455,46 @@ describe('ensureZugferdArchive', () => {
     expect(tx.invoice.update).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [
+      'PDF',
+      {
+        documentId: 'pdf-doc',
+        document: { id: 'pdf-doc', sharedWithClientAt: null, versions: [] },
+      },
+    ],
+    [
+      'XRechnung',
+      {
+        documentId: 'pdf-doc',
+        document: {
+          id: 'pdf-doc',
+          sharedWithClientAt: null,
+          versions: [{ storageBucket: 'gobd', storageKey: 'pdf-key' }],
+        },
+        xrechnungDocumentId: 'xml-doc',
+        xrechnungDocument: { id: 'xml-doc', sharedWithClientAt: null, versions: [] },
+      },
+    ],
+  ])(
+    'INV-LIFECYCLE-FREEZE-001: bricht bei einem %s-Verweis ohne Dokumentversion ab, statt den Beleg zu ersetzen',
+    async (_beleg, archiv) => {
+      tx.invoice.findFirst.mockResolvedValue(baseInvoice(archiv));
+
+      expect(await ensureZugferdArchive(ctx, 'inv1')).toEqual({
+        ok: false,
+        code: 'archive_damaged',
+      });
+
+      expect(generateZugferdPdf).not.toHaveBeenCalled();
+      expect(storageJournal.events).toEqual([]);
+      expect(tx.invoice.update).not.toHaveBeenCalled();
+      expect(tx.invoice.updateMany).not.toHaveBeenCalled();
+      expect(tx.document.create).not.toHaveBeenCalled();
+      expect(tx.document.updateMany).not.toHaveBeenCalled();
+    },
+  );
+
   it('DRAFT-Kontrollvorschau rendert frisch und verändert vorhandene Archive nicht', async () => {
     const draft = baseInvoice({
       status: 'DRAFT',

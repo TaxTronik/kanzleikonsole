@@ -529,6 +529,55 @@ describeWithDatabase('GwG-Vernichtung immutable DocumentVersion', () => {
     );
   });
 
+  it.each([
+    ['lässt eine Angabe stehen', `"notes" = 'Rest'`],
+    ['lässt die Vertreternamen stehen', `"representative_names" = ARRAY['Erika Muster']`],
+    ['lässt den Registerhinweis stehen', `"no_register_entry" = TRUE`],
+    ['ändert den Status', `"status" = 'EXPIRED'`],
+    ['ändert den Freigabevermerk', `"verified_at" = NULL`],
+    ['ändert die Risikostufe', `"risk_level" = 'HIGH'`],
+    ['folgt genau dem Zielmuster', null],
+  ])('GWG-RETENTION-DESTRUCTION-001: eine Vernichtung %s', async (_name, abweichung) => {
+    // Wie app.destroy_gwg_check, nur mit einer abweichenden Spalte; am Ende zurückgerollt.
+    const spalten = {
+      risk_answers: 'NULL',
+      risk_breakdown: 'NULL',
+      notes: 'NULL',
+      rejected_reason: 'NULL',
+      legal_form: 'NULL',
+      register_number: 'NULL',
+      register_authority: 'NULL',
+      ownership_structure_notes: 'NULL',
+      no_register_entry: 'FALSE',
+      representative_names: 'ARRAY[]::text[]',
+      destroyed_at: `timezone('UTC', now())`,
+      updated_at: `timezone('UTC', now())`,
+    };
+    const setzen = Object.entries(spalten)
+      .filter(([spalte]) => !abweichung?.startsWith(`"${spalte}"`))
+      .map(([spalte, wert]) => `"${spalte}" = ${wert}`)
+      .concat(abweichung ?? []);
+    const zurueck = new Error('zurückgerollt');
+    const vernichten = owner.$transaction(async (tx) => {
+      await tx.$queryRaw(
+        Prisma.sql`SELECT set_config('app.gwg_destroy_check_id', ${checkId}, true)`,
+      );
+      const zeilen = await tx.$executeRawUnsafe(
+        `UPDATE public."gwg_check" SET ${setzen.join(', ')} WHERE "id" = '${checkId}'`,
+      );
+      expect(zeilen).toBe(1);
+      throw zurueck;
+    });
+    if (abweichung) {
+      await dbAbgewiesen(vernichten, {
+        sqlState: '23001',
+        meldung: 'GwG-Vernichtung weicht vom festgelegten Zielmuster ab.',
+      });
+    } else {
+      await expect(vernichten).rejects.toBe(zurueck);
+    }
+  });
+
   it('bricht die Client-Check-Gegenlock-Race fail-fast statt per Deadlock ab', async () => {
     const dueClient = await owner.client.create({
       data: {

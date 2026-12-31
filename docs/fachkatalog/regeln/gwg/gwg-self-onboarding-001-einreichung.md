@@ -98,6 +98,8 @@ code_refs:
   - packages/db/prisma/sql/triggers/gwg_onboarding_invite.gwg_onboarding_draft_drop_on_invite_closed.sql
   - packages/db/prisma/schema.prisma
   - packages/gwg/src/check-lifecycle.ts
+  - packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql
+  - packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
   - apps/web/src/app/staff/(protected)/__tests__/abgelehnte-aktionen.test.tsx
@@ -154,6 +156,7 @@ tags:
   - einladung
   - submit
   - upload
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # GWG-SELF-ONBOARDING-001 — Mandantendaten per gebundener Einladung nur als Prüfentwurf einreichen

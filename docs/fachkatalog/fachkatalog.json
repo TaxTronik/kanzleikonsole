@@ -156,12 +156,16 @@
         "apps/web/src/app/staff/(protected)/calendar/page.tsx",
         "apps/web/src/server/absences/coverage.ts",
         "apps/web/src/app/staff/(protected)/absences/actions.ts",
-        "apps/web/src/app/staff/(protected)/absences/page.tsx"
+        "apps/web/src/app/staff/(protected)/absences/page.tsx",
+        "apps/web/src/server/absences/team.ts",
+        "packages/db/prisma/migrations/20261228160400_abwesenheiten_team_funktion/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/absences/calendar/__tests__/page.test.tsx",
         "apps/web/src/app/staff/(protected)/absences/__tests__/abwesenheiten-db.test.tsx",
-        "apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx"
+        "apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx",
+        "apps/web/src/server/absences/__tests__/coverage.test.ts",
+        "apps/web/src/app/staff/(protected)/calendar/__tests__/page-render.test.tsx"
       ],
       "feature_refs": ["FEATURES.md"],
       "related_rules": [],
@@ -261,7 +265,6 @@
         "apps/web/src/app/staff/(protected)/phone-notes/page.tsx",
         "apps/web/src/app/staff/(protected)/time/actions.ts",
         "apps/web/src/app/staff/(protected)/time/page.tsx",
-        "apps/web/src/app/portal/(protected)/appointments/staff-options.ts",
         "apps/web/src/server/workflows/queries.ts",
         "apps/web/src/server/tcms/personen.ts",
         "apps/web/src/server/tcms/kanzlei-personen.ts",
@@ -285,7 +288,20 @@
         "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/_guards.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/change-requests/actions.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/actions.ts",
-        "apps/web/src/app/staff/(protected)/documents/folder-actions.ts"
+        "apps/web/src/app/staff/(protected)/documents/folder-actions.ts",
+        "packages/db/prisma/migrations/20261228160000_mandantenanlage_funktionen/migration.sql",
+        "packages/db/prisma/migrations/20261228160100_laufender_timer_funktionen/migration.sql",
+        "packages/db/prisma/migrations/20261228160800_zugriff_weiterer_personen/migration.sql",
+        "apps/web/src/app/staff/(protected)/time/access.ts",
+        "packages/db/prisma/sql/functions/app.portal_staff_options().sql",
+        "apps/web/src/server/portal/staff.ts",
+        "apps/web/src/app/portal/(protected)/appointments/actions.ts",
+        "apps/web/src/app/portal/(protected)/appointments/page.tsx",
+        "packages/db/prisma/migrations/20261228180000_pruefkonten_und_suchpfad/migration.sql",
+        "packages/db/prisma/migrations/20261228180100_zugriffsumfang_je_anweisung/migration.sql",
+        "packages/db/prisma/migrations/20261228180200_policies_je_anweisung/migration.sql",
+        "packages/db/prisma/rollback/20261228180200_policies_je_anweisung.sql",
+        "packages/db/scripts/client-access-comparison.ts"
       ],
       "test_refs": [
         "apps/web/src/__tests__/zugriffsfaelle/dokumente-routen-db.test.ts",
@@ -315,7 +331,6 @@
         "apps/web/src/server/db/__tests__/nur-personal-db.test.ts",
         "apps/web/src/server/tcms/feststellungen/__tests__/personen.test.ts",
         "apps/web/src/server/tcms/__tests__/bereich-d-helfer.test.ts",
-        "apps/web/src/app/portal/(protected)/appointments/__tests__/staff-options.test.ts",
         "apps/web/src/app/staff/(protected)/time/__tests__/actions-access.test.ts",
         "apps/web/src/app/staff/(protected)/time/__tests__/laufender-timer-db.test.tsx",
         "apps/web/src/app/staff/(protected)/clients/__tests__/mandantenanlage-db.test.ts",
@@ -331,7 +346,16 @@
         "apps/web/src/__tests__/mandantenzugriff-authz.test.ts",
         "packages/db/src/__tests__/bedingungen.test.ts",
         "apps/web/src/__tests__/regelgleichstand-db.test.ts",
-        "packages/db/src/__tests__/schutzklassen.test.ts"
+        "packages/db/src/__tests__/schutzklassen.test.ts",
+        "packages/db/src/__tests__/staff-client-access-batch.test.ts",
+        "apps/web/src/app/staff/(protected)/time/__tests__/access.test.ts",
+        "apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts",
+        "apps/web/src/app/portal/(protected)/appointments/__tests__/actions-access.test.ts",
+        "packages/db/src/__tests__/pruefkonten-zugriff.test.ts",
+        "packages/db/src/__tests__/policies-je-anweisung.test.ts",
+        "apps/web/src/__tests__/policy-zugriffsfunktionen.test.ts",
+        "packages/db/src/__tests__/client-access-comparison.test.ts",
+        "apps/e2e/tests/32-vertraulicher-mandant.spec.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/development/module/zugriffsschutz.md"],
       "related_rules": [
@@ -499,6 +523,8 @@
         "packages/db/prisma/migrations/20261222114003_poa_signed_recipient_fallback/migration.sql",
         "packages/db/prisma/migrations/20261222127000_notification_read_per_person/migration.sql",
         "packages/db/prisma/migrations/20261228120000_workflow_vorleistung_benennen/migration.sql",
+        "packages/db/prisma/migrations/20261228180000_pruefkonten_und_suchpfad/migration.sql",
+        "packages/db/prisma/migrations/20261228180200_policies_je_anweisung/migration.sql",
         "apps/web/src/server/inbox/client-notification.ts",
         "packages/mail/src/dispatch.ts",
         "packages/mail/src/markdown.ts",
@@ -520,7 +546,15 @@
         "apps/web/src/server/reminders/service.ts",
         "apps/web/src/server/fibu/taxone/benachrichtigung.ts",
         "packages/mail/src/outbox-relevance.ts",
-        "packages/mail/src/outbox-hint.ts"
+        "packages/mail/src/outbox-hint.ts",
+        "packages/db/prisma/migrations/20261228160800_zugriff_weiterer_personen/migration.sql",
+        "packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql",
+        "packages/db/prisma/sql/functions/app.client_event_recipients(uuid,uuid,public.client_responsibility_role[]).sql",
+        "packages/db/prisma/sql/functions/app.client_management_recipients(uuid).sql",
+        "packages/db/prisma/sql/functions/app.portal_inbox_recipients(uuid).sql",
+        "packages/db/prisma/sql/functions/app.interaction_notification_recipients(uuid).sql",
+        "apps/web/src/server/inbox/portal-mutations.ts",
+        "apps/web/src/app/portal/(protected)/interactions/actions.ts"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/abhaengigkeit-gesperrt-db.test.tsx",
@@ -540,6 +574,8 @@
         "packages/db/src/__tests__/notification-client-scope-rls.test.ts",
         "packages/db/src/__tests__/notification-write-only-forward.test.ts",
         "packages/db/src/__tests__/notification-staff-write-path.test.ts",
+        "packages/db/src/__tests__/pruefkonten-zugriff.test.ts",
+        "packages/db/src/__tests__/policies-je-anweisung.test.ts",
         "packages/db/src/__tests__/rls-resource-uuid-lookup.test.ts",
         "apps/web/src/server/notifications/__tests__/staff-producers-db.test.ts",
         "apps/web/src/server/notifications/__tests__/portal-producers-db.test.ts",
@@ -561,7 +597,10 @@
         "apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts",
         "apps/web/src/server/fibu/taxone/__tests__/rueckfragen-db.test.ts",
         "packages/mail/src/__tests__/outbox-relevance.test.ts",
-        "packages/mail/src/__tests__/outbox-hint-db.test.ts"
+        "packages/mail/src/__tests__/outbox-hint-db.test.ts",
+        "apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts",
+        "apps/web/src/server/inbox/__tests__/portal-flow-db.test.ts",
+        "apps/web/src/__tests__/regelgleichstand-db.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/development/module/zugriffsschutz.md"],
       "related_rules": [
@@ -634,7 +673,10 @@
         "apps/web/src/app/portal/(protected)/inbox/page.tsx",
         "apps/web/src/app/staff/(protected)/inbox/page.tsx",
         "packages/db/src/like-pattern.ts",
-        "packages/db/prisma/migrations/20261222125000_search_terms_literal/migration.sql"
+        "packages/db/prisma/migrations/20261222125000_search_terms_literal/migration.sql",
+        "apps/web/src/server/search/staff-candidates.ts",
+        "packages/db/prisma/migrations/20261228160600_kanzleisuche_nach_zugriff/migration.sql",
+        "packages/db/prisma/sql/functions/app.staff_search_candidates(text,text,int4,int4).sql"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/page-render.test.tsx",
@@ -658,7 +700,9 @@
         "packages/db/src/__tests__/like-pattern.test.ts",
         "packages/db/src/__tests__/document-title-search-candidates.test.ts",
         "apps/web/src/server/db/__tests__/suchbegriffe-db.test.tsx",
-        "apps/web/src/__tests__/suchbegriffe-guard.test.ts"
+        "apps/web/src/__tests__/suchbegriffe-guard.test.ts",
+        "packages/db/src/__tests__/staff-search-candidates.test.ts",
+        "apps/web/src/server/search/__tests__/staff-candidates.test.ts"
       ],
       "feature_refs": [
         "docs/development/module/zugriffsschutz.md",
@@ -877,6 +921,10 @@
         "packages/db/prisma/migrations/20260903009000_staff_recovery_role_floor/migration.sql",
         "packages/db/prisma/migrations/20260903010000_staff_security_reset_credential_revocation/migration.sql",
         "packages/db/prisma/migrations/20261004140000_audit_verify_checkpoint/migration.sql",
+        "packages/db/prisma/migrations/20261228140000_mandantensperre_vor_statuspruefung/migration.sql",
+        "packages/db/prisma/migrations/20261228140100_mandantenpaar_fremdschluessel/migration.sql",
+        "packages/db/prisma/sql/functions/app.lock_own_client(uuid,uuid).sql",
+        "packages/db/prisma/sql/functions/app.lock_referenced_client(uuid,uuid,text).sql",
         "packages/db/prisma/migrations/20261004140100_audit_anchor_lease/migration.sql",
         "apps/web/src/instrumentation.ts",
         "apps/web/src/server/auth/staff-account-recovery-lock.ts",
@@ -922,7 +970,25 @@
         "apps/web/src/server/clients/contacts.ts",
         "apps/web/src/lib/login-link-delivery.ts",
         "packages/db/src/testing/schutzklassen.ts",
-        "packages/db/prisma/migrations/20261228100000_migrationsprotokoll_ohne_app_rechte/migration.sql"
+        "packages/db/prisma/migrations/20261228100000_migrationsprotokoll_ohne_app_rechte/migration.sql",
+        "packages/db/prisma/migrations/20261228130700_nachweise_ohne_loeschrecht/migration.sql",
+        "packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql",
+        "packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql",
+        "packages/db/prisma/migrations/20261228150200_bindungswaechter_verborgene_zeilen/migration.sql",
+        "packages/db/prisma/migrations/20261228150300_vorgangswaechter_verborgene_zeilen/migration.sql",
+        "packages/db/prisma/migrations/20261228160600_kanzleisuche_nach_zugriff/migration.sql",
+        "packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql",
+        "packages/db/prisma/migrations/20261228170200_portal_schutztrigger/migration.sql",
+        "apps/web/src/server/portal/staff.ts",
+        "packages/db/src/transaction-actor.ts",
+        "packages/db/src/tenant-settings.ts",
+        "packages/db/src/testing/portalrechte.ts",
+        "apps/web/src/app/portal/(protected)/dashboard/page.tsx",
+        "apps/web/src/app/portal/(protected)/requests/[id]/auto-profile-switch.tsx",
+        "packages/db/src/instanz-name.ts",
+        "packages/db/prisma/migrations/20261228180000_pruefkonten_und_suchpfad/migration.sql",
+        "packages/db/prisma/migrations/20261228180100_zugriffsumfang_je_anweisung/migration.sql",
+        "packages/db/prisma/migrations/20261228180200_policies_je_anweisung/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/server/backup/__tests__/restore-security.test.ts",
@@ -959,6 +1025,8 @@
         "apps/web/src/server/auth/__tests__/magic-link-request-limit.test.ts",
         "apps/web/src/server/rate-limit/__tests__/ip-or-global-limit.test.ts",
         "packages/db/src/__tests__/rls-cross-tenant.test.ts",
+        "packages/db/src/__tests__/tenant-client-pair-lock.test.ts",
+        "packages/db/src/__tests__/mandantensperre.test.ts",
         "packages/db/src/__tests__/reminder-tickets.test.ts",
         "packages/db/src/__tests__/tax-master-data.test.ts",
         "packages/db/src/__tests__/gwg-person-links.test.ts",
@@ -1037,7 +1105,16 @@
         "apps/web/src/server/auth/__tests__/lockout.test.ts",
         "packages/db/src/__tests__/appointment-request-contact-rls.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/contacts/__tests__/einladung-db.test.ts",
-        "packages/db/src/__tests__/schutzklassen.test.ts"
+        "packages/db/src/__tests__/schutzklassen.test.ts",
+        "packages/db/src/__tests__/festschreibung-regeln.test.ts",
+        "apps/web/src/server/auth/__tests__/portal-profiles-db.test.ts",
+        "apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts",
+        "apps/web/src/server/client-assistance/__tests__/portal-ablage-db.test.ts",
+        "packages/evidence/src/__tests__/audit-chain-head-db.test.ts",
+        "packages/db/src/__tests__/definer-suchpfad.test.ts",
+        "packages/db/src/__tests__/policies-je-anweisung.test.ts",
+        "apps/web/src/__tests__/policy-zugriffsfunktionen.test.ts",
+        "packages/db/src/__tests__/sichten.test.ts"
       ],
       "feature_refs": [
         "docs/compliance/cookie-config.md",
@@ -1053,7 +1130,13 @@
         "ACCESS-SEARCH-SCOPE-001",
         "PORTAL-INBOX-SUBMISSION-001"
       ],
-      "tags": ["rls", "tenant-isolation", "defense-in-depth"],
+      "tags": [
+        "rls",
+        "tenant-isolation",
+        "defense-in-depth",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts",
+        "packages/db/src/__tests__/trigger-aufruferrecht.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/mandat-und-zugriff/access-tenant-rls-001-tenant-isolation.md",
       "summary": "Anwendungszugriffe auf Tenantdaten laufen in einer Transaktion mit gesetztem Tenant-, Akteur- und Akteurtyp-Kontext. PostgreSQL erzwingt auf den erfassten Tabellen Row-Level-Security auch für den Tabellenowner der App-Rolle. Die Schicht ist ein technischer Backstop gegen Cross-Tenant-Zugriffe, kein Ersatz für Objektberechtigungen innerhalb einer Kanzlei."
     },
@@ -1470,7 +1553,9 @@
         "packages/db/prisma/migrations/20261201120000_audit_chain_linear_unique/migration.sql",
         "packages/db/src/testing/prozess-datenbanken.ts",
         "apps/web/src/server/risk/prompt-templates.ts",
-        "apps/web/src/server/audit/labels.ts"
+        "apps/web/src/server/audit/labels.ts",
+        "packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql",
+        "packages/db/prisma/sql/functions/app.audit_chain_head(uuid).sql"
       ],
       "test_refs": [
         "apps/web/src/server/settings/__tests__/settings-atomicity-db.test.ts",
@@ -1503,7 +1588,8 @@
         "apps/web/src/server/auth/__tests__/webauthn.test.ts",
         "apps/web/src/server/auth/__tests__/admin-break-glass.test.ts",
         "apps/web/src/server/actions/__tests__/audit.test.ts",
-        "apps/web/src/server/risk/__tests__/prompt-templates-db.test.ts"
+        "apps/web/src/server/risk/__tests__/prompt-templates-db.test.ts",
+        "packages/evidence/src/__tests__/audit-chain-head-db.test.ts"
       ],
       "feature_refs": [
         "docs/development/module/audit-protokollierung.md",
@@ -2099,7 +2185,9 @@
         "apps/web/src/server/documents/pdf-fonts.ts",
         "packages/db/prisma/migrations/20260831140000_client_assistance/migration.sql",
         "packages/db/prisma/migrations/20260831170000_assistance_outputs/migration.sql",
-        "packages/db/prisma/migrations/20261222113001_dsgvo_contact_export_system_read/migration.sql"
+        "packages/db/prisma/migrations/20261222113001_dsgvo_contact_export_system_read/migration.sql",
+        "packages/db/prisma/migrations/20261228170000_document_origin_portal_assistance/migration.sql",
+        "packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/server/client-assistance/__tests__/snapshot.test.ts",
@@ -2110,7 +2198,9 @@
         "packages/db/src/__tests__/dsgvo-contact-export.test.ts",
         "apps/web/src/components/client-assistance/__tests__/assistance-page-switch.test.tsx",
         "apps/web/src/components/client-assistance/__tests__/assistance-page-db.test.tsx",
-        "apps/e2e/tests/17-expansion.spec.ts"
+        "apps/e2e/tests/17-expansion.spec.ts",
+        "apps/web/src/server/client-assistance/__tests__/portal-ablage-db.test.ts",
+        "packages/db/src/__tests__/document-origin.test.ts"
       ],
       "feature_refs": ["docs/development/module/client-assistance.md"],
       "related_rules": [
@@ -2256,7 +2346,9 @@
         "apps/web/src/server/tax-deadlines/umplanung.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/page.tsx",
         "apps/web/src/server/n8n/operations.ts",
-        "apps/web/src/app/staff/(protected)/dashboard/widgets/list-widgets.tsx"
+        "apps/web/src/app/staff/(protected)/dashboard/widgets/list-widgets.tsx",
+        "packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql",
+        "packages/db/prisma/sql/functions/app.portal_profiles().sql"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/calendar-dates.test.tsx",
@@ -2277,7 +2369,8 @@
         "apps/web/src/server/gwg-onboarding/__tests__/invite-lifecycle.test.ts",
         "apps/web/src/server/gwg-onboarding/__tests__/invite-binding.test.ts",
         "apps/web/src/server/mandate-expansion/__tests__/service.test.ts",
-        "apps/web/src/app/staff/(protected)/dashboard/__tests__/gwg-expiring-widget-db.test.ts"
+        "apps/web/src/app/staff/(protected)/dashboard/__tests__/gwg-expiring-widget-db.test.ts",
+        "apps/web/src/server/auth/__tests__/portal-profiles-db.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/compliance/dsgvo-konzept.md"],
       "related_rules": [
@@ -2335,7 +2428,8 @@
         "packages/db/prisma/migrations/20260831120000_mandate_expansion/migration.sql",
         "packages/db/prisma/migrations/20260831180000_mandate_artifacts/migration.sql",
         "packages/db/prisma/migrations/20260831200000_mandate_history_integrity/migration.sql",
-        "packages/db/prisma/migrations/20261222129001_handover_check_per_statement/migration.sql"
+        "packages/db/prisma/migrations/20261222129001_handover_check_per_statement/migration.sql",
+        "packages/db/prisma/migrations/20261228150200_bindungswaechter_verborgene_zeilen/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts",
@@ -2349,7 +2443,8 @@
         "apps/web/src/server/mandate-expansion/__tests__/artifacts.test.ts",
         "apps/web/src/server/documents/__tests__/pdf-fonts.test.ts",
         "packages/db/src/__tests__/mandate-assistance-expansion.test.ts",
-        "packages/db/src/__tests__/mandate-handover-checks.test.ts"
+        "packages/db/src/__tests__/mandate-handover-checks.test.ts",
+        "apps/web/src/server/mandate-expansion/__tests__/mandatsende-gleichzeitig-db.test.ts"
       ],
       "feature_refs": ["docs/development/module/mandate-expansion.md"],
       "related_rules": [
@@ -2360,7 +2455,12 @@
         "GWG-SELF-ONBOARDING-001",
         "DSGVO-MANDATE-ANONYMIZATION-001"
       ],
-      "tags": ["mandatsorganisation", "arbeitsstand", "menschliche-pruefung"],
+      "tags": [
+        "mandatsorganisation",
+        "arbeitsstand",
+        "menschliche-pruefung",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/mandat-und-zugriff/client-offboarding-001-gepruefte-uebergabe.md",
       "summary": "ADMIN/PARTNER bereitet einen überprüfbaren Übergabeumfang vor und bestätigt das Mandatsende anschließend gesondert. Die Vorbereitung sammelt offene Steuertermine, offene Bescheidfristen und laufende Rechtsbehelfsverfahren, Anforderungen, aktive Portal-Kontakte und nicht vernichtete GwG-Prüfungen. Der Abschluss setzt das tatsächliche Mandatsende und sperrt Portalzugänge über den aktuellen Mandatsstatus."
     },
@@ -2497,7 +2597,8 @@
         "packages/db/prisma/migrations/20260901001000_portal_inbox/migration.sql",
         "packages/db/prisma/migrations/20260901006000_portal_inbox_resume_and_routing/migration.sql",
         "apps/web/src/server/tcms/abruf/auslieferung.ts",
-        "apps/web/src/server/tcms/portal/anlagen.ts"
+        "apps/web/src/server/tcms/portal/anlagen.ts",
+        "packages/db/prisma/sql/functions/app.portal_document_is_poa(uuid).sql"
       ],
       "test_refs": [
         "apps/web/src/server/documents/__tests__/delivery.test.ts",
@@ -2514,7 +2615,9 @@
         "apps/web/src/server/inbox/__tests__/accept-attachment.test.ts",
         "apps/web/src/server/inbox/__tests__/attachment-delivery.test.ts",
         "apps/web/src/server/tcms/__tests__/bereich-d-db.test.ts",
-        "apps/web/src/server/tcms/__tests__/abruf.test.ts"
+        "apps/web/src/server/tcms/__tests__/abruf.test.ts",
+        "apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts",
+        "apps/web/src/server/storage/__tests__/storage-failure-downloads.test.ts"
       ],
       "feature_refs": ["docs/anwenderdoku/dokumente.md"],
       "related_rules": [
@@ -2797,7 +2900,11 @@
         "packages/db/prisma/migrations/20261222121002_form_source_protected_copy/migration.sql",
         "packages/db/prisma/migrations/20261222121003_gwg_evidence_protected_copy/migration.sql",
         "packages/db/prisma/migrations/20261222129000_form_revision_unversioned_source/migration.sql",
-        "apps/web/src/server/documents/storage-binding.ts"
+        "packages/db/prisma/migrations/20261228130000_festschreibung_abweichungen/migration.sql",
+        "packages/db/prisma/migrations/20261228130500_dokumentversion_verweise_festschreibung/migration.sql",
+        "packages/db/prisma/sql/functions/app.protect_immutable_document_version().sql",
+        "apps/web/src/server/documents/storage-binding.ts",
+        "packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql"
       ],
       "test_refs": [
         "packages/storage/src/__tests__/object-version.test.ts",
@@ -2842,7 +2949,8 @@
         "apps/web/src/lib/__tests__/document-file-name.test.ts",
         "packages/db/src/__tests__/journaled-upload-core.test.ts",
         "apps/web/src/server/workflows/__tests__/year-end-db.test.ts",
-        "packages/db/src/__tests__/festschreibung-spalten.test.ts"
+        "packages/db/src/__tests__/festschreibung-spalten.test.ts",
+        "packages/db/src/__tests__/festschreibung-regeln.test.ts"
       ],
       "feature_refs": [
         "docs/anwenderdoku/dokumente.md",
@@ -2853,7 +2961,12 @@
         "DOC-RETENTION-CLASS-001",
         "FORM-SCHEMA-SNAPSHOT-001"
       ],
-      "tags": ["versionierung", "unveraenderlichkeit", "retagging"],
+      "tags": [
+        "versionierung",
+        "unveraenderlichkeit",
+        "retagging",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/dokumente-und-aufbewahrung/doc-version-immutability-001-geschuetzte-versionen.md",
       "summary": "TaxTronik überschreibt bei einem normalen Versionsupload keine bestehenden Bytes, sondern legt eine weitere nummerierte Dokumentversion an. Eine bereits geschützte Version wird auch beim Retagging nicht auf eine neue Speicheridentität umgebogen; die höher geschützte Kopie wird angefügt. Eine Höherstufung sichert alle Versionen des Dokuments, nicht nur die neueste. Schutzstufen und gesetzte Retention dürfen nicht nachträglich abgesenkt werden."
     },
@@ -2972,6 +3085,7 @@
         "apps/web/src/server/privacy/notice.ts",
         "packages/db/prisma/migrations/20261012101000_dsgvo_export/migration.sql",
         "packages/db/prisma/migrations/20261222113001_dsgvo_contact_export_system_read/migration.sql",
+        "packages/db/prisma/migrations/20261228130300_dsgvo_rueckfrage_festschreibung/migration.sql",
         "packages/db/prisma/schema.prisma",
         "apps/worker/src/jobs/dsgvo-export.ts",
         "apps/web/src/server/dsgvo/export-download.ts",
@@ -3066,7 +3180,8 @@
         "apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/tax-data-actions.test.ts",
         "apps/web/src/server/tax-master-data/__tests__/service.test.ts",
         "packages/db/src/__tests__/poa-signing-integrity.test.ts",
-        "packages/db/src/__tests__/risk-archive-consistency.test.ts"
+        "packages/db/src/__tests__/risk-archive-consistency.test.ts",
+        "packages/db/src/__tests__/mandantensperre.test.ts"
       ],
       "feature_refs": ["docs/compliance/dsgvo-konzept.md"],
       "related_rules": [
@@ -3244,6 +3359,8 @@
         "apps/web/src/app/staff/(protected)/admin/dsgvo/[id]/page.tsx",
         "apps/web/src/app/staff/(protected)/admin/dsgvo/[id]/form-version.tsx",
         "packages/db/prisma/migrations/20260801003510_dsgvo_request_evidence/migration.sql",
+        "packages/db/prisma/migrations/20261228130000_festschreibung_abweichungen/migration.sql",
+        "packages/db/prisma/migrations/20261228130300_dsgvo_rueckfrage_festschreibung/migration.sql",
         "apps/worker/src/jobs/dsgvo-export.ts"
       ],
       "test_refs": [
@@ -3253,6 +3370,7 @@
         "packages/db/src/__tests__/dsgvo-evidence.test.ts",
         "apps/worker/src/jobs/__tests__/dsgvo-export.test.ts",
         "packages/db/src/__tests__/festschreibung-spalten.test.ts",
+        "packages/db/src/__tests__/festschreibung-regeln.test.ts",
         "apps/web/src/__tests__/regelgleichstand-db.test.ts"
       ],
       "feature_refs": ["docs/compliance/dsgvo-konzept.md"],
@@ -3422,7 +3540,10 @@
         "packages/db/prisma/migrations/20261218150000_fibu_auditor_manage_permission/migration.sql",
         "packages/db/prisma/migrations/20261218150100_staff_auditor_account_guard/migration.sql",
         "packages/db/prisma/sql/functions/app.staff_guard_auditor_account().sql",
-        "packages/db/prisma/sql/triggers/staff_user.staff_user_auditor_account_guard.sql"
+        "packages/db/prisma/sql/triggers/staff_user.staff_user_auditor_account_guard.sql",
+        "apps/web/src/server/fibu/pruefer-konsole.ts",
+        "apps/web/src/server/documents/delivery.ts",
+        "packages/db/prisma/migrations/20261228160500_prueferkonto_funktionen/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/server/fibu/__tests__/akteur-db.test.ts",
@@ -3474,7 +3595,9 @@
         "packages/db/src/__tests__/staff-auditor-account-guard.test.ts",
         "apps/web/src/lib/__tests__/navigation-registry.test.ts",
         "apps/web/src/app/__tests__/prisma-client-guard.test.ts",
-        "apps/e2e/tests/29-prueferkonten.spec.ts"
+        "apps/e2e/tests/29-prueferkonten.spec.ts",
+        "apps/web/src/app/staff/pruefer/__tests__/ansicht-db.test.tsx",
+        "apps/web/src/app/staff/pruefer/__tests__/datei-db.test.ts"
       ],
       "feature_refs": ["docs/adr/0016-fibu-als-eigener-dienst.md"],
       "related_rules": ["TCMS-AKTEUR-001", "FIBU-DIENST-001", "ACCESS-CLIENT-MODE-001"],
@@ -3834,6 +3957,7 @@
         "packages/db/prisma/migrations/20261222200000_fibu_beleg_uebergabe/migration.sql",
         "packages/db/prisma/migrations/20261222201000_fibu_beleg_ablehnung/migration.sql",
         "packages/db/prisma/migrations/20261222202000_fibu_beleg_ergebnis/migration.sql",
+        "packages/db/prisma/migrations/20261228130500_dokumentversion_verweise_festschreibung/migration.sql",
         "packages/db/prisma/sql/functions/app.guard_document_origin().sql",
         "packages/db/prisma/sql/triggers/document.document_origin_immutable.sql",
         "apps/web/src/app/api/staff/documents/commit/route.ts",
@@ -3897,7 +4021,13 @@
         "apps/web/src/app/staff/(protected)/clients/[id]/fibu/belege/dokumente.ts",
         "apps/web/src/components/fibu/belegart.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/belegtitel.ts",
-        "apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/belegvorrat.ts"
+        "apps/web/src/app/staff/(protected)/clients/[id]/fibu/anlagen/belegvorrat.ts",
+        "packages/db/prisma/migrations/20261228150200_bindungswaechter_verborgene_zeilen/migration.sql",
+        "apps/web/src/server/fibu/pruefer-konsole.ts",
+        "packages/db/prisma/migrations/20261228160500_prueferkonto_funktionen/migration.sql",
+        "packages/db/prisma/migrations/20261228170000_document_origin_portal_assistance/migration.sql",
+        "packages/db/prisma/migrations/20261228170200_portal_schutztrigger/migration.sql",
+        "packages/db/prisma/sql/functions/app.portal_lock_document(uuid).sql"
       ],
       "test_refs": [
         "packages/db/src/__tests__/fibu-document-reference.test.ts",
@@ -3938,11 +4068,19 @@
         "apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/anlagen-belegvorrat.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/seiten-dokumente-freigaben.test.tsx",
         "apps/web/src/server/fibu/taxone/__tests__/rueckfragen-db.test.ts",
-        "apps/e2e/tests/27-fibu-taxone.spec.ts"
+        "apps/e2e/tests/27-fibu-taxone.spec.ts",
+        "apps/web/src/app/staff/pruefer/__tests__/ansicht-db.test.tsx",
+        "apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts"
       ],
       "feature_refs": ["docs/adr/0016-fibu-als-eigener-dienst.md"],
       "related_rules": ["TCMS-NACHWEIS-001", "DOC-RETENTION-CLASS-001", "FIBU-AKTEUR-001"],
-      "tags": ["fibu", "abholung", "dokumentbindung", "gobd"],
+      "tags": [
+        "fibu",
+        "abholung",
+        "dokumentbindung",
+        "gobd",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/fibu-anbindung/fibu-nachweis-001-dokumentbindung.md",
       "summary": "Dateien, die der Dienst fibu erzeugt, landen nur über den Worker der kanzleikonsole im Dokumentenarchiv des Mandanten. Sie durchlaufen dieselben Prüfungen wie ein Upload und werden mit einer festen Frist je Ablageklasse unveränderlich gespeichert. Erst nach der Ablage bestätigt die kanzleikonsole die Abholung mit Dokument, Version und SHA-256. Ein Dokument, das an fibu gebunden ist, lässt sich nicht still löschen, ersetzen oder einem anderen Mandanten zuordnen."
     },
@@ -4049,7 +4187,8 @@
         "apps/web/src/app/staff/(protected)/forms/submissions/[id]/page.tsx",
         "packages/db/prisma/migrations/20260831110000_workflow_expansion/migration.sql",
         "packages/db/prisma/migrations/20260831280000_form_submission_revisions/migration.sql",
-        "packages/db/prisma/migrations/20260831300000_form_revision_source_guard/migration.sql"
+        "packages/db/prisma/migrations/20260831300000_form_revision_source_guard/migration.sql",
+        "packages/db/prisma/migrations/20261228150300_vorgangswaechter_verborgene_zeilen/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/app/portal/(protected)/forms/[id]/__tests__/filler.test.tsx",
@@ -4065,11 +4204,17 @@
         "apps/e2e/tests/ui/betragsfelder.spec.ts",
         "apps/web/src/server/forms/__tests__/revision-download.test.ts",
         "apps/web/src/server/workflows/__tests__/year-end-return.test.ts",
-        "packages/db/src/__tests__/workflow-expansion.test.ts"
+        "packages/db/src/__tests__/workflow-expansion.test.ts",
+        "apps/web/src/app/portal/(protected)/forms/[id]/__tests__/actions.test.ts"
       ],
       "feature_refs": ["docs/development/module/workflow-expansion.md"],
       "related_rules": ["FORM-PRESUBMIT-UPLOAD-001", "REQ-LIFECYCLE-001"],
-      "tags": ["workflow", "mandantenportal", "ungeprueft"],
+      "tags": [
+        "workflow",
+        "mandantenportal",
+        "ungeprueft",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/mandat-und-zugriff/form-schema-snapshot-001-eingefrorene-formulare.md",
       "summary": "Jede neu angelegte FormSubmission erhält in der Datenbank einen Snapshot aus Name, Beschreibung, Einleitung und sämtlichen Felddefinitionen einschließlich Pflichtfeldern, Optionen und Grenzen. Anzeige, Validierung und Dateifeldbindung verwenden denselben gespeicherten Stand. Schema und Vorlagen-ID können nach Anlage nicht geändert werden."
     },
@@ -4195,10 +4340,17 @@
         "apps/web/src/server/gwg/check-decisions.ts",
         "apps/web/src/server/gwg/verification.ts",
         "packages/db/prisma/migrations/20261222112000_gwg_confirmed_identity_parity/migration.sql",
-        "packages/db/prisma/sql/functions/app.gwg_check_has_confirmed_identity(uuid).sql"
+        "packages/db/prisma/sql/functions/app.gwg_check_has_confirmed_identity(uuid).sql",
+        "packages/db/prisma/migrations/20261228140000_mandantensperre_vor_statuspruefung/migration.sql",
+        "packages/db/prisma/sql/functions/app.enforce_client_active_for_document().sql",
+        "packages/db/prisma/sql/functions/app.enforce_client_active_for_invoice().sql",
+        "packages/db/prisma/sql/functions/app.enforce_client_active_for_request().sql",
+        "packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql",
+        "packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql"
       ],
       "test_refs": [
         "packages/db/src/__tests__/gwg-allow-active.test.ts",
+        "packages/db/src/__tests__/mandantensperre.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts",
         "apps/web/src/server/gwg/__tests__/services-db.test.ts",
         "apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts",
@@ -4217,7 +4369,12 @@
         "GWG-SELF-ONBOARDING-001",
         "GWG-REVERIFICATION-VALIDITY-001"
       ],
-      "tags": ["aktivierung", "fail-closed", "sorgfaltspflichten"],
+      "tags": [
+        "aktivierung",
+        "fail-closed",
+        "sorgfaltspflichten",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/gwg/gwg-activation-gate-001-operative-aktivierung.md",
       "summary": "TaxTronik behandelt client.allowActive als produktseitige GwG-Schranke. Die Freischaltung ist nur möglich, wenn ein noch gültiger, nicht vernichteter VERIFIED-Prüfsnapshot mit der für den Mandantentyp erforderlichen Identitätszuordnung existiert. Ohne Freischaltung blockiert die Datenbank neue Anforderungen, Rechnungen und reguläre Dokumente."
     },
@@ -4304,7 +4461,9 @@
         "packages/db/prisma/migrations/20260826010000_gwg_representative_general_person_data/migration.sql",
         "apps/web/src/server/gwg/beneficial-owners.ts",
         "apps/web/src/server/gwg/persons.ts",
-        "apps/web/src/server/gwg/legal-entity.ts"
+        "apps/web/src/server/gwg/legal-entity.ts",
+        "packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql",
+        "packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx",
@@ -4331,7 +4490,12 @@
         "GWG-RISK-REVIEW-001",
         "GWG-SELF-ONBOARDING-001"
       ],
-      "tags": ["wirtschaftlich-berechtigter", "eigentumsstruktur", "transparenzregister"],
+      "tags": [
+        "wirtschaftlich-berechtigter",
+        "eigentumsstruktur",
+        "transparenzregister",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/gwg/gwg-beneficial-owners-001-wirtschaftlich-berechtigte.md",
       "summary": "Bei Rechtsträgern muss geklärt werden, welche natürlichen Personen letztlich Eigentum oder Kontrolle ausüben beziehungsweise auf wessen Veranlassung die Geschäftsbeziehung begründet wird. TaxTronik erfasst diese Personen, ihre Risikodaten sowie eine freie Beschreibung der Eigentums- und Kontrollstruktur und verlangt vor der Freigabe mindestens einen Datensatz."
     },
@@ -4496,7 +4660,9 @@
         "apps/web/src/server/gwg/identity-pdf-pages.ts",
         "apps/worker/src/jobs/gwg-expiry-check.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/requests/actions.ts",
-        "packages/gwg/src/id-document-labels.ts"
+        "packages/gwg/src/id-document-labels.ts",
+        "packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql",
+        "packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/add-id-doc-form.test.tsx",
@@ -4543,7 +4709,13 @@
         "GWG-SELF-ONBOARDING-001",
         "GWG-RETENTION-DESTRUCTION-001"
       ],
-      "tags": ["identifizierung", "identitaetsnachweis", "ausweis", "register"],
+      "tags": [
+        "identifizierung",
+        "identitaetsnachweis",
+        "ausweis",
+        "register",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/gwg/gwg-identification-evidence-001-identitaet-und-nachweis.md",
       "summary": "Vor der Produktfreigabe müssen die für den Mandantentyp vorgesehenen Identitätsangaben gespeichert und mit einem konkreten Nachweis verbunden sein. Bei natürlichen Personen akzeptiert das aktuelle Gate einen gültigen Personalausweis oder Reisepass; bei Rechtsträgern werden Rechtsform, Registerdaten beziehungsweise Registerlosigkeit und ein Register- oder Gründungsnachweis verlangt."
     },
@@ -4667,7 +4839,8 @@
         "apps/web/src/server/gwg/reverification.ts",
         "apps/web/src/server/gwg-onboarding/submission-transaction.ts",
         "apps/web/src/app/staff/(protected)/gwg/actions.ts",
-        "packages/gwg/src/check-lifecycle.ts"
+        "packages/gwg/src/check-lifecycle.ts",
+        "packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/server/gwg/__tests__/person-links.test.ts",
@@ -4685,7 +4858,12 @@
         "GWG-RETENTION-DESTRUCTION-001",
         "GWG-CONTROL-EXPORT-001"
       ],
-      "tags": ["personenverknuepfung", "mandantenzugriff", "keine-gemeinsamen-stammdaten"],
+      "tags": [
+        "personenverknuepfung",
+        "mandantenzugriff",
+        "keine-gemeinsamen-stammdaten",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/gwg/gwg-person-links-001-mandatsuebergreifende-personenuebersicht.md",
       "summary": "Ein Mitarbeiter kann zwei bekannte Personen aus unterschiedlichen sichtbaren Mandanten ausdrücklich als dieselbe Person verbinden. Ein Personenanker trägt nur technische Zuordnungsdaten. Namen, Anschriften, Ausweisnummern und Freigaben werden weder zentral gespeichert noch zwischen Mandaten übernommen. Die Verbindung ist eine organisatorische Anzeigehilfe, keine Identitätsprüfung."
     },
@@ -4767,7 +4945,9 @@
         "packages/db/prisma/migrations/20261222136000_gwg_client_kind_change/migration.sql",
         "packages/db/prisma/sql/functions/app.protect_verified_gwg_representative().sql",
         "apps/web/src/app/gwg-onboarding/draft-sync.tsx",
-        "apps/web/src/server/screening/gwg-gate.ts"
+        "apps/web/src/server/screening/gwg-gate.ts",
+        "packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql",
+        "packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx",
@@ -4801,7 +4981,12 @@
         "GWG-SELF-ONBOARDING-001",
         "MANDATE-STRUCTURE-001"
       ],
-      "tags": ["vertreter", "vertretungsberechtigung", "auftretende-person"],
+      "tags": [
+        "vertreter",
+        "vertretungsberechtigung",
+        "auftretende-person",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/gwg/gwg-representative-authority-001-vertretung.md",
       "summary": "Handelt für den Vertragspartner eine andere Person, sind deren Identität und die Berechtigung zum Auftreten zu prüfen. TaxTronik erfasst bei Rechtsträgern eine geordnete Vertreterliste, kann eine Person zugleich als wirtschaftlich Berechtigten kennzeichnen und verlangt für die Freigabe mindestens einen eindeutig zugeordneten, gültigen Vertreter-Ausweis."
     },
@@ -4887,7 +5072,10 @@
         "packages/db/prisma/migrations/20261222134000_gwg_document_set_final_state/migration.sql",
         "packages/db/prisma/migrations/20261222135000_gwg_identity_confirmation_unchanged/migration.sql",
         "packages/db/prisma/migrations/20261222136000_gwg_client_kind_change/migration.sql",
-        "packages/db/prisma/sql/functions/app.protect_verified_gwg_representative().sql"
+        "packages/db/prisma/migrations/20261228130200_gwg_pruefung_festschreibung/migration.sql",
+        "packages/db/prisma/sql/functions/app.protect_verified_gwg_representative().sql",
+        "packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql",
+        "packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql"
       ],
       "test_refs": [
         "packages/db/src/__tests__/gwg-open-first-check-retention.test.ts",
@@ -4934,7 +5122,13 @@
         "GWG-REVERIFICATION-VALIDITY-001",
         "TCMS-NACHWEIS-001"
       ],
-      "tags": ["aufbewahrung", "vernichtung", "zehnjahresgrenze", "object-lock"],
+      "tags": [
+        "aufbewahrung",
+        "vernichtung",
+        "zehnjahresgrenze",
+        "object-lock",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/gwg/gwg-retention-destruction-001-aufbewahrung-und-vernichtung.md",
       "summary": "GwG-Aufzeichnungen und -Belege sind grundsätzlich fünf Jahre aufzubewahren, soweit andere gesetzliche Vorschriften nicht länger verpflichten, und spätestens nach zehn Jahren zu vernichten. Bei einer Geschäftsbeziehung beginnt die Frist mit dem Schluss des Kalenderjahres ihres Endes, in übrigen Fällen mit dem Schluss des Jahres der jeweiligen Feststellung."
     },
@@ -5102,6 +5296,8 @@
         "apps/web/src/server/screening/gwg-gate.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/decision-forms.tsx",
         "packages/db/prisma/migrations/20260831102000_staff_professional/migration.sql",
+        "packages/db/prisma/migrations/20261228130000_festschreibung_abweichungen/migration.sql",
+        "packages/db/prisma/migrations/20261228130200_gwg_pruefung_festschreibung/migration.sql",
         "apps/web/src/server/gwg/risk-score.ts",
         "apps/web/src/server/gwg/pep-representatives.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/risk-assessment-form.tsx",
@@ -5138,7 +5334,9 @@
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts",
         "apps/web/src/server/gwg/__tests__/services-db.test.ts",
         "packages/gwg/src/__tests__/check-lifecycle.test.ts",
-        "packages/db/src/__tests__/festschreibung-spalten.test.ts"
+        "packages/db/src/__tests__/festschreibung-spalten.test.ts",
+        "packages/db/src/__tests__/festschreibung-regeln.test.ts",
+        "packages/db/src/__tests__/gwg-destruction.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/compliance/gwg.md"],
       "related_rules": [
@@ -5325,7 +5523,9 @@
         "packages/db/prisma/sql/policies/gwg_onboarding_draft.gwg_onboarding_draft_isolation.sql",
         "packages/db/prisma/sql/triggers/gwg_onboarding_invite.gwg_onboarding_draft_drop_on_invite_closed.sql",
         "packages/db/prisma/schema.prisma",
-        "packages/gwg/src/check-lifecycle.ts"
+        "packages/gwg/src/check-lifecycle.ts",
+        "packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql",
+        "packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx",
@@ -5381,7 +5581,13 @@
         "GWG-BENEFICIAL-OWNERS-001",
         "GWG-RISK-REVIEW-001"
       ],
-      "tags": ["self-onboarding", "einladung", "submit", "upload"],
+      "tags": [
+        "self-onboarding",
+        "einladung",
+        "submit",
+        "upload",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/gwg/gwg-self-onboarding-001-einreichung.md",
       "summary": "Der öffentliche GwG-Wizard erlaubt einer eingeladenen Person, Stammdaten, wirtschaftlich Berechtigte, Vertreter, Identitätsbelege und Zusatzunterlagen ohne Portal-Konto zu übermitteln. Jeder Schreibzugriff ist an den geheimen, noch gültigen Link, den Mandanten und einen bei Einladungsausgabe gebundenen Ausgangsstand gekoppelt."
     },
@@ -5424,6 +5630,7 @@
         "apps/web/src/app/api/staff/invoices/[id]/xrechnung/route.ts",
         "packages/storage/src/service.ts",
         "apps/web/src/server/invoicing/archive.ts",
+        "apps/web/src/server/invoicing/archive-failure.ts",
         "apps/web/src/server/invoicing/archive-lock.ts",
         "apps/web/src/server/invoicing/draft-archive.ts",
         "apps/web/src/server/invoicing/einvoice-gaps.ts",
@@ -5439,6 +5646,7 @@
       "test_refs": [
         "packages/storage/src/__tests__/object-version.test.ts",
         "apps/web/src/server/invoicing/__tests__/archive.test.ts",
+        "apps/web/src/server/invoicing/__tests__/archive-failure.test.ts",
         "apps/web/src/server/invoicing/__tests__/archive-lock.test.ts",
         "apps/web/src/server/invoicing/__tests__/archive-lock-call-sites.test.ts",
         "apps/web/src/server/invoicing/__tests__/draft-archive.test.ts",
@@ -5568,21 +5776,27 @@
       "code_refs": [
         "packages/db/prisma/migrations/20260801001000_iter85_invoice_gob/migration.sql",
         "packages/db/prisma/migrations/20261001001000_invoice_position_consistency/migration.sql",
+        "packages/db/prisma/migrations/20261228130000_festschreibung_abweichungen/migration.sql",
+        "packages/db/prisma/migrations/20261228130100_rechnung_festschreibung/migration.sql",
         "apps/web/src/app/staff/(protected)/invoices/actions.ts",
         "apps/web/src/server/invoicing/number.ts",
         "apps/web/src/server/invoicing/storno.ts",
         "apps/web/src/server/invoicing/payment-claim.ts",
-        "apps/web/src/app/staff/(protected)/admin/invoice-categories/actions.ts"
+        "apps/web/src/server/invoicing/archive.ts",
+        "apps/web/src/app/staff/(protected)/admin/invoice-categories/actions.ts",
+        "packages/db/prisma/migrations/20261228150300_vorgangswaechter_verborgene_zeilen/migration.sql"
       ],
       "test_refs": [
         "packages/db/src/__tests__/invoice-festschreibung.test.ts",
         "apps/web/src/server/invoicing/__tests__/number.test.ts",
         "apps/web/src/server/invoicing/__tests__/storno.test.ts",
+        "apps/web/src/server/invoicing/__tests__/archive.test.ts",
         "apps/web/src/server/invoicing/__tests__/invoice-actions.test.ts",
         "apps/web/src/server/invoicing/__tests__/invoice-concurrency-db.test.ts",
         "scripts/tests/db-suites-ci.test.mjs",
         "apps/web/src/server/invoicing/__tests__/rechnungsversand-db.test.tsx",
         "packages/db/src/__tests__/festschreibung-spalten.test.ts",
+        "packages/db/src/__tests__/festschreibung-regeln.test.ts",
         "apps/web/src/__tests__/regelgleichstand-db.test.ts"
       ],
       "feature_refs": [
@@ -5591,7 +5805,12 @@
         "docs/development/module/fakturierung.md"
       ],
       "related_rules": ["INV-ARCHIVE-EINVOICE-001", "INV-PORTAL-SHARING-001"],
-      "tags": ["festschreibung", "rechnung", "storno"],
+      "tags": [
+        "festschreibung",
+        "rechnung",
+        "storno",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/rechnungen/inv-lifecycle-freeze-001-festschreibung.md",
       "summary": "Solange eine In-App-Rechnung Entwurf ist, dürfen ihre Geschäftsdaten technisch geändert werden. Sobald sie den Entwurfsstatus verlässt, sind Nummer, Beträge, Daten, Steuerangaben und Positionen unveränderlich. Eine fachliche Korrektur erfolgt über den vorgesehenen Storno- und Neuausstellungsprozess, nicht durch Überschreiben des Originalbelegs."
     },
@@ -5641,7 +5860,8 @@
         "apps/web/src/app/staff/(protected)/clients/[id]/billing/actions.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/billing/page.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/billing/billing-form.tsx",
-        "apps/web/src/app/staff/(protected)/stbvv/actions.ts"
+        "apps/web/src/app/staff/(protected)/stbvv/actions.ts",
+        "packages/db/prisma/migrations/20261228160200_rechnungsnummern_funktionen/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/server/invoicing/__tests__/number.test.ts",
@@ -5650,7 +5870,8 @@
         "apps/web/src/server/invoicing/__tests__/invoice-actions.test.ts",
         "apps/web/src/app/staff/(protected)/invoices/new/__tests__/page.test.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/billing/__tests__/billing-form-dates.test.tsx",
-        "apps/web/src/app/staff/(protected)/stbvv/__tests__/actions.test.ts"
+        "apps/web/src/app/staff/(protected)/stbvv/__tests__/actions.test.ts",
+        "apps/web/src/server/invoicing/__tests__/rechnungsnummern-db.test.ts"
       ],
       "feature_refs": [
         "docs/development/module/fakturierung.md",
@@ -6187,7 +6408,8 @@
         "packages/db/prisma/migrations/20261218120000_instanzname_mail_vorlagen/migration.sql",
         "packages/mail/src/request-opened.ts",
         "apps/web/src/server/backup/restore-outgoing.ts",
-        "apps/web/src/server/backup/restore.ts"
+        "apps/web/src/server/backup/restore.ts",
+        "packages/db/prisma/migrations/20261228160700_neuversand_mandantenzugriff/migration.sql"
       ],
       "test_refs": [
         "packages/mail/src/__tests__/outbox.test.ts",
@@ -6300,7 +6522,8 @@
         "packages/db/prisma/migrations/20261222111001_gwg_structure_binding_anonymized_link/migration.sql",
         "packages/db/prisma/migrations/20261222137000_gwg_structure_binding_hidden_revision/migration.sql",
         "apps/web/src/app/staff/(protected)/mandate-expansion/structure/page.tsx",
-        "apps/web/src/app/staff/(protected)/mandate-expansion/structure/editor.tsx"
+        "apps/web/src/app/staff/(protected)/mandate-expansion/structure/editor.tsx",
+        "packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/components/mandate-expansion/__tests__/gwg-structure-panel.test.tsx",
@@ -6321,7 +6544,12 @@
         "GWG-REPRESENTATIVE-AUTHORITY-001",
         "ACCESS-CLIENT-MODE-001"
       ],
-      "tags": ["mandatsorganisation", "arbeitsstand", "menschliche-pruefung"],
+      "tags": [
+        "mandatsorganisation",
+        "arbeitsstand",
+        "menschliche-pruefung",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/mandat-und-zugriff/mandate-structure-001-versionierte-struktur.md",
       "summary": "Eine interne Arbeitsstruktur verbindet ausdrücklich gewählte Mandanten sowie manuell erfasste Personen und externe Organisationen. Kanten beschreiben direkte Kapitalanteile, Stimmrechte oder sonstige Kontrolle. Das Speichern erzeugt eine neue Version; frühere Versionen werden nicht ersetzt. Eine Struktur ist weder Identitätsprüfung noch automatische Feststellung wirtschaftlich Berechtigter oder steuerlicher Organschaft."
     },
@@ -6380,7 +6608,9 @@
         "packages/db/prisma/migrations/20260831240000_payroll_pending_sources/migration.sql",
         "packages/db/prisma/migrations/20261222115000_payroll_employee_link_replacement/migration.sql",
         "packages/db/prisma/migrations/20261222115001_payroll_staff_upload_review_gate/migration.sql",
-        "packages/db/prisma/migrations/20261222115002_payroll_unversioned_uploads/migration.sql"
+        "packages/db/prisma/migrations/20261222115002_payroll_unversioned_uploads/migration.sql",
+        "packages/db/prisma/migrations/20261228130000_festschreibung_abweichungen/migration.sql",
+        "packages/db/prisma/migrations/20261228130400_lohnangaben_festschreibung/migration.sql"
       ],
       "test_refs": [
         "apps/e2e/tests/17-expansion.spec.ts",
@@ -6400,7 +6630,7 @@
         "apps/web/src/app/staff/(protected)/payroll/__tests__/page-switch.test.tsx",
         "apps/web/src/app/portal/(protected)/payroll/__tests__/page-forms.test.tsx",
         "apps/web/src/app/payroll/employee/__tests__/page-switch.test.tsx",
-        "packages/db/src/__tests__/festschreibung-spalten.test.ts"
+        "packages/db/src/__tests__/festschreibung-regeln.test.ts"
       ],
       "feature_refs": ["docs/development/module/payroll-intake.md"],
       "related_rules": [
@@ -6474,7 +6704,10 @@
         "apps/web/src/server/poa/send-for-signature.ts",
         "apps/web/src/server/poa/revoke-poa.ts",
         "packages/db/prisma/migrations/20261222102002_poa_signed_portal_notification/migration.sql",
-        "packages/db/prisma/migrations/20261222114003_poa_signed_recipient_fallback/migration.sql"
+        "packages/db/prisma/migrations/20261222114003_poa_signed_recipient_fallback/migration.sql",
+        "packages/db/prisma/migrations/20261228130000_festschreibung_abweichungen/migration.sql",
+        "packages/db/prisma/migrations/20261228130600_vollmacht_festschreibung/migration.sql",
+        "packages/db/prisma/sql/functions/app.poa_protect_integrity().sql"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/poa/__tests__/client-context.test.tsx",
@@ -6485,7 +6718,8 @@
         "packages/db/src/__tests__/poa-signing-integrity.test.ts",
         "apps/web/src/server/poa/__tests__/poa-services-db.test.ts",
         "apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts",
-        "packages/db/src/__tests__/festschreibung-spalten.test.ts"
+        "packages/db/src/__tests__/festschreibung-spalten.test.ts",
+        "packages/db/src/__tests__/festschreibung-regeln.test.ts"
       ],
       "feature_refs": [
         "docs/development/module/vollmachten-ablauf.md",
@@ -6645,7 +6879,11 @@
         "apps/web/src/server/auth/token-hash.ts",
         "apps/web/src/server/rate-limit/index.ts",
         "packages/db/prisma/migrations/20261222102002_poa_signed_portal_notification/migration.sql",
-        "packages/db/prisma/migrations/20261222114003_poa_signed_recipient_fallback/migration.sql"
+        "packages/db/prisma/migrations/20261222114003_poa_signed_recipient_fallback/migration.sql",
+        "packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql",
+        "packages/db/prisma/migrations/20261228170200_portal_schutztrigger/migration.sql",
+        "packages/db/prisma/sql/functions/app.poa_signing_version(uuid).sql",
+        "packages/db/prisma/sql/functions/app.poa_protect_integrity().sql"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/poa/__tests__/actions.test.ts",
@@ -6655,7 +6893,8 @@
         "apps/web/src/server/poa/__tests__/poa-services-db.test.ts",
         "apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts",
         "apps/web/src/app/poa/sign/__tests__/sign-flow.test.tsx",
-        "apps/web/src/server/rate-limit/__tests__/reset-rate-limit.test.ts"
+        "apps/web/src/server/rate-limit/__tests__/reset-rate-limit.test.ts",
+        "apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/adr/0009-eidas-aes-via-token-und-otp.md"],
       "related_rules": [
@@ -6824,7 +7063,10 @@
         "apps/worker/src/jobs/portal-inbox-cleanup.ts",
         "apps/worker/src/jobs/storage-orphan-cleanup.ts",
         "apps/web/src/server/inbox/staff-mutations.ts",
-        "apps/web/src/server/fibu/taxone/rueckfragen.ts"
+        "apps/web/src/server/fibu/taxone/rueckfragen.ts",
+        "packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql",
+        "packages/db/prisma/sql/functions/app.portal_inbox_recipients(uuid).sql",
+        "apps/web/src/server/portal/staff.ts"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/dashboard/__tests__/page-work-basket.test.tsx",
@@ -6864,7 +7106,8 @@
         "apps/e2e/tests/18-portal-inbox.spec.ts",
         "apps/e2e/tests/inbox-composer-state.spec.ts",
         "apps/e2e/tests/inbox-read-state.spec.ts",
-        "apps/web/src/server/fibu/taxone/__tests__/rueckfragen.test.ts"
+        "apps/web/src/server/fibu/taxone/__tests__/rueckfragen.test.ts",
+        "apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts"
       ],
       "feature_refs": ["docs/development/module/portal-inbox.md"],
       "related_rules": [
@@ -7266,7 +7509,9 @@
         "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/subsumtion-selection-panel.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/subsumtion-workspace.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/marking-panel.tsx",
-        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/actions.ts"
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/actions.ts",
+        "packages/db/prisma/migrations/20261228150300_vorgangswaechter_verborgene_zeilen/migration.sql",
+        "packages/db/prisma/sql/functions/app.guard_risk_marking_archive().sql"
       ],
       "test_refs": [
         "apps/web/src/server/n8n/__tests__/research-result-db.test.ts",
@@ -7298,7 +7543,14 @@
         "TCMS-SAMPLE-PROOF-001",
         "DSGVO-MANDATE-ANONYMIZATION-001"
       ],
-      "tags": ["subsumtion", "archiv", "snapshot", "object-lock", "nachweis"],
+      "tags": [
+        "subsumtion",
+        "archiv",
+        "snapshot",
+        "object-lock",
+        "nachweis",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/subsumtion-und-tcms/risk-archive-snapshot-001-archivstand.md",
       "summary": "TaxTronik serialisiert den aktuellen Sachverhalt, die Analysemetadaten und alle Markierungen als JSON, bildet darüber einen SHA-256-Wert und speichert eine gzip-Fassung im geschützten Speicher. Anschließend werden Archivverweis und Audit-Ereignis gesetzt. Der Snapshot konserviert einen wichtigen Arbeitsstand. Analyse und Markierungen werden gemeinsam gesperrt und nach dem Storage-Schreiben nochmals inhaltlich verglichen. Er ist wegen referenzierter Rohresultate und weiterer Folgeobjekte nicht vollständig selbsttragend."
     },
@@ -7397,7 +7649,8 @@
         "packages/db/prisma/migrations/20261222119000_confidential_analysis_documents/migration.sql",
         "packages/db/prisma/migrations/20261222119001_confidential_analysis_reminders/migration.sql",
         "packages/db/prisma/migrations/20261222132000_document_folder_reparent_hidden/migration.sql",
-        "apps/web/src/app/staff/(protected)/documents/folder-actions.ts"
+        "apps/web/src/app/staff/(protected)/documents/folder-actions.ts",
+        "packages/db/prisma/migrations/20261228150300_vorgangswaechter_verborgene_zeilen/migration.sql"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/vertrauliche-analyse-db.test.tsx",
@@ -7420,7 +7673,14 @@
         "RISK-EXTERNAL-ANONYMIZATION-001",
         "TCMS-SAMPLE-PROOF-001"
       ],
-      "tags": ["vertraulichkeit", "subsumtion", "zugriffsschutz", "aktenregal", "wiedervorlage"],
+      "tags": [
+        "vertraulichkeit",
+        "subsumtion",
+        "zugriffsschutz",
+        "aktenregal",
+        "wiedervorlage",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/subsumtion-und-tcms/risk-confidential-analysis-001-vertrauliche-subsumtion.md",
       "summary": "Eine Subsumtion lässt sich als vertraulich kennzeichnen. Ihren Inhalt sieht dann nur, wer volle Bearbeitungsrechte am Mandanten hat. Wer eine einzelne Markierung zur Recherche zugewiesen bekam, sieht nur diese Textstelle. Titel und Dokumenttitel zählen zum Inhalt, weil sie den Fall bereits benennen."
     },
@@ -7900,7 +8160,8 @@
         "apps/web/src/server/backup/restore-outgoing.ts",
         "packages/db/prisma/schema.prisma",
         "packages/db/prisma/migrations/20260823200100_tax_deadline_notification_kind/migration.sql",
-        "packages/db/prisma/migrations/20260823201000_tax_professional_control_model/migration.sql"
+        "packages/db/prisma/migrations/20260823201000_tax_professional_control_model/migration.sql",
+        "packages/db/prisma/migrations/20261228150300_vorgangswaechter_verborgene_zeilen/migration.sql"
       ],
       "test_refs": [
         "packages/db/src/__tests__/tax-deadline-materialize-consistency.test.ts",
@@ -7924,7 +8185,8 @@
         "apps/worker/src/jobs/__tests__/tax-deadline-notification.test.ts",
         "apps/worker/src/jobs/__tests__/dsgvo-retention.test.ts",
         "packages/db/src/__tests__/tax-deadline-request-consistency.test.ts",
-        "apps/web/src/server/backup/__tests__/restore-outgoing-db.test.ts"
+        "apps/web/src/server/backup/__tests__/restore-outgoing-db.test.ts",
+        "apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/erledigen-db.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/anwenderdoku/kalender-fristen-bescheide.md"],
       "related_rules": [
@@ -7932,7 +8194,12 @@
         "TAX-CONTROL-STATUS-001",
         "CLIENT-MANDATE-LIFECYCLE-001"
       ],
-      "tags": ["anforderung", "automation", "steuertermin"],
+      "tags": [
+        "anforderung",
+        "automation",
+        "steuertermin",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/fristen-und-bescheide/tax-deadline-autorequest-001-automatische-anforderung.md",
       "summary": "TaxTronik darf zu einem bevorstehenden Steuertermin genau eine Portal-Anforderung anlegen, wenn die Kanzlei die Automatik aktiviert, der Mandant freigeschaltet ist, das Mandat läuft und keine dokumentierte Sperre besteht. Nach Ablauf des Fälligkeitstags wird keine neue automatische Anforderung mehr angelegt."
     },
@@ -8457,7 +8724,8 @@
         "packages/db/prisma/migrations/20260831110000_workflow_expansion/migration.sql",
         "packages/db/prisma/migrations/20261222114002_inbound_mail_interaction_request/migration.sql",
         "apps/web/src/server/n8n/operations.ts",
-        "apps/web/src/app/staff/(protected)/interactions/source-contact-fields.tsx"
+        "apps/web/src/app/staff/(protected)/interactions/source-contact-fields.tsx",
+        "packages/db/prisma/sql/functions/app.portal_lock_notice(uuid).sql"
       ],
       "test_refs": [
         "apps/web/src/server/requests/__tests__/close-db.test.ts",
@@ -8470,7 +8738,8 @@
         "apps/web/src/app/staff/(protected)/interactions/__tests__/kontaktauswahl-db.test.tsx",
         "apps/web/src/app/staff/(protected)/interactions/__tests__/umfang-db.test.tsx",
         "apps/web/src/app/portal/(protected)/__tests__/listen-umfang-db.test.tsx",
-        "apps/web/src/app/staff/(protected)/interactions/__tests__/source-contact-fields.test.tsx"
+        "apps/web/src/app/staff/(protected)/interactions/__tests__/source-contact-fields.test.tsx",
+        "apps/web/src/server/notifications/__tests__/portal-producers-db.test.ts"
       ],
       "feature_refs": ["docs/development/module/workflow-expansion.md"],
       "related_rules": [
@@ -8557,7 +8826,9 @@
         "apps/web/src/app/staff/(protected)/clients/[id]/tcms/einrichtung/page.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/tcms/risiken/page.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/tcms/kontakte/page.tsx",
-        "apps/worker/src/jobs/tcms-nachrichten.ts"
+        "apps/worker/src/jobs/tcms-nachrichten.ts",
+        "packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql",
+        "apps/web/src/server/portal/staff.ts"
       ],
       "test_refs": [
         "apps/web/src/server/tcms/__tests__/seite.test.ts",
@@ -8593,7 +8864,8 @@
         "apps/web/src/app/staff/(protected)/clients/[id]/tcms/einrichtung/__tests__/seite.test.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/tcms/risiken/__tests__/seite.test.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/tcms/__tests__/seiten.test.tsx",
-        "apps/worker/src/jobs/__tests__/tcms-nachrichten-db.test.ts"
+        "apps/worker/src/jobs/__tests__/tcms-nachrichten-db.test.ts",
+        "apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/anwenderdoku/tax-cms.md"],
       "related_rules": ["ACCESS-CLIENT-MODE-001", "ACCESS-TENANT-RLS-001", "TCMS-DIENST-001"],
@@ -8880,6 +9152,7 @@
         "packages/db/prisma/migrations/20261021171000_tcms_gwg_evidence_retention_lock/migration.sql",
         "packages/db/src/restore-security.ts",
         "packages/db/prisma/migrations/20261021171200_gwg_object_lock_extension/migration.sql",
+        "packages/db/prisma/migrations/20261228130500_dokumentversion_verweise_festschreibung/migration.sql",
         "packages/storage/src/object-lock-extension.ts",
         "apps/worker/src/jobs/gwg-object-lock-extend.ts",
         "packages/db/src/database-error.ts",
@@ -8887,7 +9160,10 @@
         "apps/web/src/components/tcms/portal/anlagen.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/[did]/ansicht.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/tcms/ereignisse/triage.tsx",
-        "apps/web/src/app/portal/(protected)/tcms/aufgaben/[id]/page.tsx"
+        "apps/web/src/app/portal/(protected)/tcms/aufgaben/[id]/page.tsx",
+        "packages/db/prisma/migrations/20261228150200_bindungswaechter_verborgene_zeilen/migration.sql",
+        "packages/db/prisma/migrations/20261228170200_portal_schutztrigger/migration.sql",
+        "packages/db/prisma/sql/functions/app.portal_lock_document(uuid).sql"
       ],
       "test_refs": [
         "apps/web/src/server/tcms/__tests__/nachweis-verweis-db.test.ts",
@@ -8934,7 +9210,8 @@
         "packages/db/src/__tests__/restore-security.test.ts",
         "apps/web/src/server/backup/__tests__/restore-security.test.ts",
         "packages/storage/src/__tests__/object-lock-extension.test.ts",
-        "apps/worker/src/jobs/__tests__/gwg-object-lock-extend-db.test.ts"
+        "apps/worker/src/jobs/__tests__/gwg-object-lock-extend-db.test.ts",
+        "apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/anwenderdoku/tax-cms.md"],
       "related_rules": [
@@ -8946,7 +9223,13 @@
         "ACCESS-CLIENT-MODE-001",
         "GWG-RETENTION-DESTRUCTION-001"
       ],
-      "tags": ["tcms", "nachweis", "dokumente", "loeschsperre"],
+      "tags": [
+        "tcms",
+        "nachweis",
+        "dokumente",
+        "loeschsperre",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/subsumtion-und-tcms/tcms-nachweis-001-dokumentbindung.md",
       "summary": "Das Tax-CMS speichert zu einem Nachweis einer Kontrolldurchführung nur einen Verweis (Dokument-ID, Dateiname, MIME-Typ, Größe, SHA-256); die Datei liegt in der Dokumentablage der kanzleikonsole. Die kanzleikonsole bildet diesen Verweis ausschließlich aus der gespeicherten, sauber gescannten neuesten Version eines Dokuments genau dieses Mandanten, nie aus Formularangaben. Sie liefert die Datei nur mit ihren eigenen Rechten aus und nur, wenn der SHA-256 der auszuliefernden Version dem Verweis entspricht. Solange ein Nachweis auf ein Dokument verweist, lässt sich das Dokument nicht löschen und keine neue Version hochladen. Dasselbe gilt seit TCMS s7 für Anlagen einer Ereignismeldung aus dem Portal: Auch sie sind im Tax-CMS nur Verweise (Dokument-ID, SHA-256) und binden das Dokument, bis die Meldung eindeutig abgelehnt oder das Ereignis verworfen ist."
     },
@@ -9215,7 +9498,9 @@
         "apps/web/src/app/staff/(protected)/mandate-expansion/dependencies/page.tsx",
         "packages/db/prisma/migrations/20260831120000_mandate_expansion/migration.sql",
         "packages/db/prisma/migrations/20260831270000_workflow_dependency_period/migration.sql",
-        "packages/db/prisma/migrations/20261228120000_workflow_vorleistung_benennen/migration.sql"
+        "packages/db/prisma/migrations/20261228120000_workflow_vorleistung_benennen/migration.sql",
+        "packages/db/prisma/migrations/20261228150300_vorgangswaechter_verborgene_zeilen/migration.sql",
+        "packages/db/prisma/migrations/20261228160300_workflow_abhaengigkeiten_funktionen/migration.sql"
       ],
       "test_refs": [
         "packages/db/src/__tests__/workflow-lifecycle.test.ts",
@@ -9228,7 +9513,12 @@
       ],
       "feature_refs": ["docs/development/module/mandate-expansion.md"],
       "related_rules": ["WORKFLOW-LIFECYCLE-001", "ACCESS-CLIENT-MODE-001", "REQ-LIFECYCLE-001"],
-      "tags": ["mandatsorganisation", "arbeitsstand", "menschliche-pruefung"],
+      "tags": [
+        "mandatsorganisation",
+        "arbeitsstand",
+        "menschliche-pruefung",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/mandat-und-zugriff/workflow-dependency-001-mandatsuebergreifende-bereitschaft.md",
       "summary": "Die Kanzlei kann Schritte verschiedener Mandanten ausdrücklich miteinander verbinden. Die Arbeitsübersicht zeigt einen abhängigen Schritt als bereit, wenn sämtliche dokumentierten Vorgänger erledigt und deren Vorgänge weder pausiert noch abgebrochen sind. Es werden keine Steuerfristen, Workflows oder Mandantenantworten automatisch abgeschlossen."
     },
@@ -9284,7 +9574,8 @@
         "apps/web/src/app/staff/(protected)/clients/[id]/workflows/pause-restore-buttons.tsx",
         "apps/web/src/app/staff/(protected)/interactions/actions.ts",
         "apps/worker/src/jobs/workflow-feedback.ts",
-        "apps/worker/src/jobs/workflow-auto-resume.ts"
+        "apps/worker/src/jobs/workflow-auto-resume.ts",
+        "packages/db/prisma/migrations/20261228150300_vorgangswaechter_verborgene_zeilen/migration.sql"
       ],
       "test_refs": [
         "apps/e2e/tests/client-operational-dates.spec.ts",
@@ -9317,7 +9608,12 @@
         "REQ-LIFECYCLE-001",
         "MAIL-OUTBOX-001"
       ],
-      "tags": ["workflow", "parallelitaet", "ungeprueft"],
+      "tags": [
+        "workflow",
+        "parallelitaet",
+        "ungeprueft",
+        "packages/db/src/__tests__/verborgene-zeilen.test.ts"
+      ],
       "path": "docs/fachkatalog/regeln/mandat-und-zugriff/workflow-lifecycle-001-konsistenter-abschluss.md",
       "summary": "Ein aktiver Workflow mit mindestens einem Schritt wird genau dann technisch abgeschlossen, wenn sämtliche vorhandenen Schritte erledigt sind. Der Abschluss betrifft den Arbeitsvorgang und trifft keine Aussage zur materiellen Vollständigkeit, Rechtsfrist oder fachlichen Freigabe."
     },

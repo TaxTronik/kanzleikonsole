@@ -57,6 +57,7 @@ dbSuite('Zählung des Fristenkontrollbuchs', () => {
           email: `${randomUUID()}@example.test`,
           fullName: 'Anna Muster',
           passwordHash: 'x',
+          roles: { create: { role: 'ADMIN' } },
         },
       })
     ).id;
@@ -129,7 +130,8 @@ dbSuite('Zählung des Fristenkontrollbuchs', () => {
     return app.$transaction(
       async (tx) => {
         await tx.$executeRaw`SELECT set_config('app.current_tenant_id', ${tenantId}, true),
-          set_config('app.actor_type', 'STAFF', true), set_config('app.actor_id', ${staffId}, true),
+          set_config('app.current_actor_type', 'STAFF', true),
+          set_config('app.current_actor_id', ${staffId}, true),
           set_config('enable_seqscan', 'off', true)`;
         abfragen.length = 0;
         return fn(tx as unknown as TxClient);

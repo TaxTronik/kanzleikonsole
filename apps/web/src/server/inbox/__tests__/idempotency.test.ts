@@ -4,7 +4,6 @@ const h = vi.hoisted(() => ({
   assertPortal: vi.fn(),
   assertStaff: vi.fn(),
   eligible: vi.fn(),
-  recipients: vi.fn(),
   audit: vi.fn(),
   auditFind: vi.fn(),
 }));
@@ -13,9 +12,6 @@ vi.mock('../access', () => ({
   assertActivePortalInboxIdentityTx: h.assertPortal,
   assertStaffInboxClientTx: h.assertStaff,
   eligibleInboxStaffIdsTx: h.eligible,
-}));
-vi.mock('../routing', () => ({
-  resolveInboxNotificationRecipientsTx: h.recipients,
 }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: h.audit } }));
 vi.mock('@taxtronik/db/notification', () => ({ resolveNotificationsTx: vi.fn() }));

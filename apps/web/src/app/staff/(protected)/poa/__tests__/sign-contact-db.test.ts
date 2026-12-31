@@ -1,11 +1,12 @@
 // Fachkatalog: POA-SIGNING-CONFIRMATION-001, POA-LIFECYCLE-001,
-// ACCESS-NOTIFICATION-RECIPIENT-001
+// ACCESS-NOTIFICATION-RECIPIENT-001, ACCESS-TENANT-RLS-001
 //
 // Der ganze Signaturweg gegen PostgreSQL mit der App-Rolle: anlegen, versenden,
 // Code anfordern, unterschreiben. Mit ausgewähltem Ansprechpartner schreibt die
 // Signatur im Kontext CLIENT_CONTACT; Status, Nachweis und der Hinweis an die
 // Kanzlei liegen in einer Transaktion. Ersetzt sind nur Session, Modulschalter,
-// Ratenbegrenzung, Mailversand und Object Store.
+// Ratenbegrenzung, Mailversand und Object Store. Die Probe lässt dem
+// Ansprechpartner nur seine Vollmacht, ohne deren Dokument und Kanzleidaten.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
@@ -95,6 +96,7 @@ import { createPoaRecord, preparePoaCreate, type PoaCreateInput } from '@/server
 import { revokePoaTx } from '@/server/poa/revoke-poa';
 import { sendPoaForSignature } from '@/server/poa/send-for-signature';
 import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
+import { portalprobeAn, portalprobeAus } from '@taxtronik/db/testing/portalrechte';
 import { requestSigningOtpAction, signPoaAction } from '../sign-actions';
 
 dbSuite('Signaturweg der Vollmacht gegen PostgreSQL', () => {
@@ -145,6 +147,20 @@ dbSuite('Signaturweg der Vollmacht gegen PostgreSQL', () => {
       tenantId,
       staffId,
     };
+    // Ein Prüferkonto erhält auch als erste zuständige Person nie einen Hinweis.
+    const pruefer = await owner.staffUser.create({
+      data: {
+        tenantId,
+        email: `poa-pruefer-${suffix}@example.test`,
+        fullName: 'Person Prüfung',
+        passwordHash: 'x',
+        accountKind: 'FIBU_AUDITOR',
+      },
+    });
+    await owner.clientResponsibility.create({
+      data: { tenantId, clientId, staffId: pruefer.id, role: 'HAUPTBEARBEITER' },
+    });
+    await portalprobeAn();
   });
 
   beforeEach(async () => {
@@ -167,6 +183,7 @@ dbSuite('Signaturweg der Vollmacht gegen PostgreSQL', () => {
 
   afterAll(async () => {
     // Append-only Nachweise: Der synthetische Tenant bleibt in der Wegwerf-DB.
+    await portalprobeAus();
     await Promise.all([owner.$disconnect(), app.$disconnect()]);
   });
 

@@ -1,11 +1,13 @@
 CREATE OR REPLACE FUNCTION app.protect_verified_gwg_legal_snapshot()
  RETURNS trigger
  LANGUAGE plpgsql
- SET search_path TO 'pg_catalog', 'public', 'app', 'pg_temp'
+ SET search_path TO 'pg_catalog', 'pg_temp'
 AS $function$
 DECLARE
   authorized_check_destruction BOOLEAN := FALSE;
   authorized_grandfather_exit BOOLEAN := FALSE;
+  erlaubt TEXT[];
+  abweichungen TEXT[];
 BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NEW."destroyed_at" IS NOT NULL THEN
@@ -33,11 +35,9 @@ BEGIN
     AND OLD."identity_assignment_required" = FALSE
     AND NEW."identity_assignment_required" = TRUE;
 
-  -- to_jsonb umfasst bewusst auch alle 043-Felder. Ein vernichteter Check ist
-  -- bis auf updated_at vollstaendig unveraenderlich.
+  -- Ein vernichteter Check ist bis auf updated_at vollstaendig unveraenderlich.
   IF OLD."destroyed_at" IS NOT NULL
-     AND (to_jsonb(NEW) - 'updated_at')
-         IS DISTINCT FROM (to_jsonb(OLD) - 'updated_at')
+     AND app.festschreibung_abweichungen(to_jsonb(OLD), to_jsonb(NEW), ARRAY['updated_at']) <> '{}'
   THEN
     RAISE EXCEPTION 'Vernichteter GwG-Check ist bis auf updated_at unveraenderlich.'
       USING ERRCODE = 'restrict_violation';
@@ -50,25 +50,48 @@ BEGIN
       USING ERRCODE = 'restrict_violation';
   END IF;
 
-  IF (OLD."verified_at" IS NOT NULL OR OLD."status" = 'VERIFIED')
-     AND (
-       NEW."legal_form" IS DISTINCT FROM OLD."legal_form"
-       OR NEW."register_number" IS DISTINCT FROM OLD."register_number"
-       OR NEW."register_authority" IS DISTINCT FROM OLD."register_authority"
-       OR NEW."no_register_entry" IS DISTINCT FROM OLD."no_register_entry"
-       OR NEW."representative_names" IS DISTINCT FROM OLD."representative_names"
-       OR NEW."ownership_structure_notes"
-            IS DISTINCT FROM OLD."ownership_structure_notes"
-       OR (
-         NEW."identity_assignment_required"
-           IS DISTINCT FROM OLD."identity_assignment_required"
-         AND NOT authorized_grandfather_exit
-       )
-     )
-     AND NOT authorized_check_destruction
+  -- GWG-RETENTION-DESTRUCTION-001: Die Vernichtung leert genau diese Angaben. Status,
+  -- Freigabe, Risikostufe und Einreichung bleiben als Nachweis stehen.
+  IF authorized_check_destruction
+     AND OLD."destroyed_at" IS NULL
+     AND NEW."destroyed_at" IS NOT NULL
   THEN
-    RAISE EXCEPTION 'Einmal verifizierter GwG-Rechtstraeger-Snapshot ist unveraenderlich.'
-      USING ERRCODE = 'restrict_violation';
+    IF app.festschreibung_abweichungen(
+         to_jsonb(OLD), to_jsonb(NEW),
+         ARRAY['risk_answers', 'risk_breakdown', 'notes', 'rejected_reason', 'legal_form',
+               'register_number', 'register_authority', 'ownership_structure_notes',
+               'no_register_entry', 'representative_names', 'destroyed_at', 'updated_at']
+       ) <> '{}'
+       OR num_nonnulls(
+            NEW."risk_answers", NEW."risk_breakdown", NEW."notes", NEW."rejected_reason",
+            NEW."legal_form", NEW."register_number", NEW."register_authority",
+            NEW."ownership_structure_notes"
+          ) > 0
+       OR NEW."no_register_entry" IS DISTINCT FROM FALSE
+       OR NEW."representative_names" IS DISTINCT FROM '{}'::TEXT[]
+    THEN
+      RAISE EXCEPTION 'GwG-Vernichtung weicht vom festgelegten Zielmuster ab.'
+        USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  -- GWG-RISK-REVIEW-001: Nach der Freigabe bleibt nur das Ablaufen. Jede andere Spalte
+  -- ist fest, auch eine, die erst spaeter hinzukommt.
+  IF OLD."verified_at" IS NOT NULL OR OLD."status" = 'VERIFIED' THEN
+    erlaubt := ARRAY['updated_at'];
+    IF NEW."status" = 'EXPIRED' THEN
+      erlaubt := erlaubt || ARRAY['status'];
+    END IF;
+    IF authorized_grandfather_exit THEN
+      erlaubt := erlaubt || ARRAY['identity_assignment_required'];
+    END IF;
+    abweichungen := app.festschreibung_abweichungen(to_jsonb(OLD), to_jsonb(NEW), erlaubt);
+    IF abweichungen <> '{}' THEN
+      RAISE EXCEPTION 'Einmal verifizierter GwG-Rechtstraeger-Snapshot ist unveraenderlich.'
+        USING ERRCODE = 'restrict_violation',
+              DETAIL = 'Spalten: ' || array_to_string(abweichungen, ', ');
+    END IF;
   END IF;
   RETURN NEW;
 END;

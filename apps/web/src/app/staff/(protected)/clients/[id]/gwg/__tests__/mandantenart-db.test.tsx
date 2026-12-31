@@ -105,7 +105,7 @@ dbSuite('GwG-Seite nach Wechsel der Mandantenart (PostgreSQL)', () => {
         kind: 'JURPERS',
         name: 'Max Beispiel GmbH',
         responsibilities: {
-          create: { tenantId: f.tenantId, staffId: f.adminId, role: 'BERUFSTRAEGER' },
+          create: { staffId: f.adminId, role: 'BERUFSTRAEGER' },
         },
       },
     }));

@@ -1,7 +1,9 @@
 CREATE OR REPLACE FUNCTION app.neutralize_confidential_risk_reminders(p_tenant_id uuid, p_analysis_id uuid)
  RETURNS integer
  LANGUAGE plpgsql
+ SECURITY DEFINER
  SET search_path TO 'pg_catalog', 'pg_temp'
+ SET row_security TO 'off'
 AS $function$
 DECLARE
   v_count INTEGER;
@@ -22,6 +24,12 @@ BEGIN
       FROM public.client_reminder r
       JOIN public.risk_analysis a ON a.tenant_id = r.tenant_id AND a.client_id = r.client_id
      WHERE a.id = p_analysis_id AND a.tenant_id = p_tenant_id
+       AND a.vertraulich
+       AND a.tenant_id = app.current_tenant_id()
+       AND (app.current_actor_type() = 'SYSTEM'
+            OR (app.current_actor_type() = 'STAFF'
+                AND app.notification_staff_can_access_client(
+                      a.tenant_id, app.current_actor_id(), a.client_id)))
        AND (
          strpos(r.notes, 'Analyse: ' || p_analysis_id) > 0
          OR strpos(r.notes, '/subsumtion/' || p_analysis_id) > 0

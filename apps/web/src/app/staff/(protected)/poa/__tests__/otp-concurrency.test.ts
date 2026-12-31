@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({
   owner: {
     powerOfAttorney: { findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
-    documentVersion: { findFirst: vi.fn() },
+    $queryRaw: vi.fn(),
     tenantSetting: { findUnique: async () => null },
   },
   sendMail: vi.fn(),
@@ -192,13 +192,13 @@ describe('POA-SIGNING-CONFIRMATION-001: overlapping OTP and token lifecycles', (
       .update(String(row.signingContentSnapshot))
       .digest();
     row.signingDocumentVersionId = versionId;
-    m.owner.documentVersion.findFirst.mockImplementation(async () => {
+    m.owner.$queryRaw.mockImplementation(async () => {
       // This asynchronous integrity read occurs after the initial OTP-expiry check.
       vi.setSystemTime(Date.now() + 1001);
-      return { id: versionId, documentId, sha256: documentSha256 };
+      return [{ id: versionId, documentId, sha256: documentSha256 }];
     });
     const result = await signPoaAction({ rawToken: TOKEN, otp: OTP, consentAccepted: true });
-    expect(m.owner.documentVersion.findFirst).toHaveBeenCalledOnce();
+    expect(m.owner.$queryRaw).toHaveBeenCalledOnce();
     expect(result.ok).toBe(false);
     expect(row.status).toBe('SENT');
     expect(m.record).not.toHaveBeenCalled();

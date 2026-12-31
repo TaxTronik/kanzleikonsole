@@ -126,11 +126,6 @@ export const OHNE_PRUEFUNG: readonly Ausnahme[] = [
   },
   {
     grund:
-      'Eigener laufender Zeiteintrag: Beendet wird er auch ohne Mandantenzugriff (in der Regel dokumentierte Ausnahme). Geschrieben wird nur die Endzeit.',
-    einstiege: ['app/staff/(protected)/time/actions.ts::stopTimerAction'],
-  },
-  {
-    grund:
       'Eigene Anzeigeeinstellung; den Ansprechpartner berührt nur der Portalzweig desselben Bausteins.',
     einstiege: ['server/actions/accessible-display.ts::saveStaffAccessibleDisplayOptionsAction'],
   },

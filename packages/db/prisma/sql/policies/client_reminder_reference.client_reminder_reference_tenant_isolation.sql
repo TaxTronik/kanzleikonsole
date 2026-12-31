@@ -2,5 +2,5 @@ CREATE POLICY client_reminder_reference_tenant_isolation ON public.client_remind
   AS PERMISSIVE
   FOR ALL
   TO PUBLIC
-  USING (((tenant_id = app.current_tenant_id()) AND (app.current_actor_type() = ANY (ARRAY['STAFF'::text, 'SYSTEM'::text]))))
-  WITH CHECK (((tenant_id = app.current_tenant_id()) AND (app.current_actor_type() = ANY (ARRAY['STAFF'::text, 'SYSTEM'::text]))));
+  USING (((tenant_id = ( SELECT app.current_tenant_id() AS current_tenant_id)) AND (( SELECT app.current_actor_type() AS current_actor_type) = ANY (ARRAY['STAFF'::text, 'SYSTEM'::text]))))
+  WITH CHECK (((tenant_id = ( SELECT app.current_tenant_id() AS current_tenant_id)) AND (( SELECT app.current_actor_type() AS current_actor_type) = ANY (ARRAY['STAFF'::text, 'SYSTEM'::text]))));

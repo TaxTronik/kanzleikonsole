@@ -1,1 +1,0 @@
-CREATE TRIGGER "00_tenant_client_pair_integrity" BEFORE INSERT OR UPDATE OF tenant_id, client_id ON public.gwg_structure_binding FOR EACH ROW EXECUTE FUNCTION app.enforce_tenant_client_pair_integrity();

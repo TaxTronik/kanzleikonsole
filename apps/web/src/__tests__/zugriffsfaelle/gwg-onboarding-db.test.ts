@@ -1,6 +1,7 @@
 // Fachkatalog: ACCESS-CLIENT-MODE-001
 import { randomUUID } from 'node:crypto';
 import { fall, formular, pruefeZugriff } from './pruefe';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 import {
   cancelInviteAction,
   sendInviteAction,
@@ -84,9 +85,11 @@ pruefeZugriff('Mandatsanlage und GwG-Einladung', [
   fall(onboardingCompleteAction)({
     vorbereiten: async (k) => {
       const mandant = await k.neuerMandant(true);
-      await k.owner.gwgCheck.updateMany({
-        where: { clientId: mandant.id },
-        data: { reviewSubmittedAt: new Date(), reviewSubmittedBy: k.personen.zustaendig },
+      await createVerifiedLegalEntityGwgFixture(k.owner, {
+        tenantId: k.tenantId,
+        clientId: mandant.id,
+        verifiedBy: k.personen.leitung,
+        reviewSubmittedBy: k.personen.zustaendig,
       });
       return mandant;
     },

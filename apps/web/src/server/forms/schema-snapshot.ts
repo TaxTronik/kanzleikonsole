@@ -55,7 +55,15 @@ export function readFormSchema<
     }>;
   },
 >(snapshot: unknown, legacyTemplate: T): FrozenFormSchema | T {
-  if (snapshot === null || snapshot === undefined) return legacyTemplate;
+  return frozenFormSchema(snapshot) ?? legacyTemplate;
+}
+
+/**
+ * Eingefrorener Stand; `null`, wenn der Vorgang keinen trägt. Das Portal nutzt nur ihn,
+ * weil ein Kontakt die Vorlagen der Kanzlei nicht liest.
+ */
+export function frozenFormSchema(snapshot: unknown): FrozenFormSchema | null {
+  if (snapshot === null || snapshot === undefined) return null;
   return schema.parse(snapshot);
 }
 

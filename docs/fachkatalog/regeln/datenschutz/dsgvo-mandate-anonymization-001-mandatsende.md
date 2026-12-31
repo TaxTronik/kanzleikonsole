@@ -67,6 +67,7 @@ test_refs:
   - apps/web/src/server/tax-master-data/__tests__/service.test.ts
   - packages/db/src/__tests__/poa-signing-integrity.test.ts
   - packages/db/src/__tests__/risk-archive-consistency.test.ts
+  - packages/db/src/__tests__/mandantensperre.test.ts
 feature_refs:
   - docs/compliance/dsgvo-konzept.md
 related_rules:
@@ -248,6 +249,10 @@ importierte E-Mails und die Eskalationsnotiz des Tagesabschlusses fehlt eine
 Löschfrist ebenfalls. Audit-Einträge aus der Zeit vor der Anonymisierung können
 Namen im Klartext enthalten und sind unveränderlich. Das technische Rollen-Gate `ADMIN/PARTNER` beweist keine
 Berufsträgerqualifikation und kein Vier-Augen-Prinzip.
+Zu einem bereits anonymisierten Mandat weist die Datenbank Dokumente, Rechnungen,
+Anforderungen, Strukturversionen, Übergaben, abgelegte Mandatsunterlagen, Einträge zur
+Vollmachtsdatenbank und Personenanker ab. Formulare, Einladungen und Verweise auf
+Dokumente nimmt sie weiter an; solche Angaben findet erst der Nachlauf.
 
 ## Fachliche Prüffragen
 
@@ -269,6 +274,9 @@ für den Bestand einschließlich eines Rests in nur einer Spalte, ein vertraulic
 Mandat, unveränderte Anforderungen mit eigener Frist, die Ablehnung der
 Datenbankfunktion ohne Vermerk oder Rolle und die Einzelanonymisierung eines
 Kontakts ohne Klardaten im Audit-Ereignis.
+Eine zweite Verbindung legt währenddessen Formular, Einladung, Verweis oder
+Strukturversion an: Was vorher steht, wird mitbehandelt; danach weist die Datenbank
+Strukturversionen ab, die übrigen drei nimmt sie weiter an.
 `client-data-register-db.test.ts` gleicht das Register mit dem Schema ab;
 `risk-archive-consistency.test.ts` belegt die Grenzen der Schutz-Ausnahmen für
 Titel und Markierungen. Sie belegen

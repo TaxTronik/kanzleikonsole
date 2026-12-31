@@ -292,6 +292,17 @@ export async function requestSigningOtpAction(input: {
   }
 }
 
+/** Die PDF gehört der Kanzlei; der Unterzeichner erfährt nur Kennung und Hash. */
+async function signingVersionTx(tx: TxClient, poaId: string, snapshot: PoaSigningSnapshot) {
+  if (!snapshot.document) return null;
+  const [version] = await tx.$queryRaw<
+    Array<{ id: string; documentId: string; sha256: Uint8Array }>
+  >`
+    SELECT id, document_id AS "documentId", sha256
+      FROM app.poa_signing_version(${poaId}::uuid)`;
+  return version ?? null;
+}
+
 /**
  * Hinweis an die anlegende Person, ersatzweise an die Zuständigen oder die Leitung
  * (ACCESS-NOTIFICATION-RECIPIENT-001). POA-LIFECYCLE-001: Bei ausgeschaltetem Modul
@@ -304,7 +315,6 @@ async function notifyPoaSigned(
 ): Promise<void> {
   if (!(await isModeTenantModuleEnabled(tx, poa.tenantId, 'poa'))) return;
   const recipients = await resolveClientEventRecipientsTx(tx, {
-    tenantId: poa.tenantId,
     clientId: poa.clientId,
     preferredStaffId: poa.createdByStaff,
     roles: BETREUENDE_ROLLEN,
@@ -417,16 +427,7 @@ export async function signPoaAction(input: {
         if ((snapshot.document?.versionId ?? null) !== poa.signingDocumentVersionId) {
           return { ok: false, error: GENERIC_ERROR };
         }
-        const documentVersion = snapshot.document
-          ? await tx.documentVersion.findFirst({
-              where: {
-                id: snapshot.document.versionId,
-                documentId: snapshot.document.documentId,
-              },
-              select: { id: true, documentId: true, sha256: true },
-            })
-          : null;
-        if (!snapshotDocumentMatches(snapshot, documentVersion)) {
+        if (!snapshotDocumentMatches(snapshot, await signingVersionTx(tx, poa.id, snapshot))) {
           return { ok: false, error: GENERIC_ERROR };
         }
 

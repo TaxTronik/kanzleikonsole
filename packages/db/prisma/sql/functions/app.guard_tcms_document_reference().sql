@@ -27,6 +27,12 @@ BEGIN
     END IF;
     -- Die Dokumentzeile wird geteilt gesperrt: Ein paralleles Soft-Delete
     -- (FOR UPDATE der Löschaktion) wartet bzw. lässt diesen Insert scheitern.
+    -- Ein Kontakt darf die Zeile nicht ändern und deshalb nicht selbst sperren.
+    IF app.current_actor_type() = 'CLIENT_CONTACT' THEN
+      PERFORM app.portal_lock_document(NEW.document_id);
+    ELSE
+      PERFORM 1 FROM public.document d WHERE d.id = NEW.document_id FOR SHARE OF d;
+    END IF;
     PERFORM 1
        FROM public.document d
       WHERE d.id = NEW.document_id
@@ -37,8 +43,7 @@ BEGIN
         AND d.gwg_onboarding_invite_id IS NULL
         AND d.form_submission_id IS NULL
         AND d.requires_payroll_access = FALSE
-        AND d.classification NOT IN ('GWG_EVIDENCE', 'PERSONNEL', 'STAFF_PRIVATE')
-        FOR SHARE OF d;
+        AND d.classification NOT IN ('GWG_EVIDENCE', 'PERSONNEL', 'STAFF_PRIVATE');
     IF NOT FOUND THEN
       RAISE EXCEPTION 'tcms_document_reference: Dokument dieses Mandanten nicht verfügbar'
         USING ERRCODE = 'check_violation';
@@ -60,13 +65,11 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  IF (NEW.id, NEW.tenant_id, NEW.client_id, NEW.document_id, NEW.document_version_id,
-      NEW.sha256, NEW.tcms_subject, NEW.tcms_execution_id, NEW.tcms_report_key,
-      NEW.created_by, NEW.created_at)
-     IS DISTINCT FROM
-     (OLD.id, OLD.tenant_id, OLD.client_id, OLD.document_id, OLD.document_version_id,
-      OLD.sha256, OLD.tcms_subject, OLD.tcms_execution_id, OLD.tcms_report_key,
-      OLD.created_by, OLD.created_at) THEN
+  -- Nachweis-ID, Ereignis-ID und Freigabe haben unten eigene Regeln.
+  IF app.festschreibung_abweichungen(
+       to_jsonb(OLD), to_jsonb(NEW),
+       ARRAY['tcms_evidence_id', 'tcms_event_id', 'released_at', 'released_by', 'release_reason']
+     ) <> '{}' THEN
     RAISE EXCEPTION 'tcms_document_reference: Bezug und Inhalt sind unveränderlich'
       USING ERRCODE = 'check_violation';
   END IF;

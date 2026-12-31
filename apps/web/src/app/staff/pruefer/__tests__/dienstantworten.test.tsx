@@ -33,8 +33,10 @@ vi.mock('@/server/fibu/seite', () => ({
   fibuLesenOptional: h.lesen,
   fibuTenantLesen: (_seite: unknown, lesen: (tx: unknown) => Promise<unknown>) =>
     lesen({
-      client: { findFirst: async () => ({ name: 'Mustermann GmbH' }) },
-      fibuDocumentReference: { findMany: h.titel },
+      $queryRaw: async (sql: TemplateStringsArray, ...werte: [never, never]) =>
+        sql.join('').includes('app.fibu_auditor_clients')
+          ? (werte[0] as string[]).map((id) => ({ id, name: 'Mustermann GmbH' }))
+          : h.titel(...werte),
     }),
 }));
 
@@ -47,8 +49,6 @@ import ExportePage from '../[grantId]/exporte/page';
 
 const { umsatzsteuer, euer } = aufzeichnung.antworten;
 
-type Bindungsfrage = { where: { OR: [{ documentId: { in: string[] } }, unknown] } };
-const gefragteDokumente = ({ where }: Bindungsfrage) => where.OR[0].documentId.in;
 const VERSION_ZU = new Map(
   [umsatzsteuer, euer]
     .flatMap(({ belege, exporte }) => [
@@ -99,12 +99,12 @@ const kontoblatt = (kontoId: string, suche: Record<string, string> = {}) =>
 beforeEach(() => {
   vi.clearAllMocks();
   // Die Konsole kennt jedes Dokument, nach dem die Seite fragt.
-  h.titel.mockImplementation(async (frage: Bindungsfrage) =>
-    gefragteDokumente(frage).map((id) => ({
-      documentId: id,
-      documentVersionId: VERSION_ZU.get(id),
-      fibuAbholungId: null,
-      document: { id, title: `Dokument ${id.slice(-2)}` },
+  h.titel.mockImplementation(async (_mandantId: string, dokumentIds: string[]) =>
+    dokumentIds.map((id) => ({
+      dokumentId: id,
+      versionId: VERSION_ZU.get(id),
+      abholungId: null,
+      titel: `Dokument ${id.slice(-2)}`,
     })),
   );
 });
@@ -151,9 +151,7 @@ describe('Prüferansicht mit Antworten des echten Dienstes', () => {
     }
     // Nach Titeln fragt die Konsole nur für gelieferte Dokumente.
     const geliefert = umsatzsteuer.belege.documents.map((d) => d.beleg.dokumentId);
-    const gefragt = h.titel.mock.calls.flatMap(([frage]) =>
-      gefragteDokumente(frage as Bindungsfrage),
-    );
+    const gefragt = h.titel.mock.calls.flatMap(([, dokumentIds]) => dokumentIds as string[]);
     expect(new Set(gefragt)).toEqual(new Set(geliefert));
   });
 

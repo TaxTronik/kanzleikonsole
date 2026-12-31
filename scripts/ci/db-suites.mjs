@@ -67,6 +67,12 @@ export function warnUnstableNode() {
 export const DB_WORKERS_VARIABLE = 'DB_TEST_WORKERS';
 
 /**
+ * Lauf mit zwei Policy-Staenden: `vergleich`, `alt` oder `neu`
+ * (packages/db/src/testing/sichten, docs/development/testkonzept.md).
+ */
+export const DB_VIEWS_VARIABLE = 'DB_SICHTEN';
+
+/**
  * Vorgabe: ein Viertel der Kerne, zwei bis acht. Jeder Prozess hat zwei Pools zu je
  * zehn Verbindungen; mehr als acht passen nicht in die 100 Verbindungen der
  * PostgreSQL-Vorgabe, und auf dem Runner laufen andere Jobs mit.
@@ -87,13 +93,24 @@ export function dbWorkerCount(env = process.env, cores = availableParallelism())
  */
 export function dbSuiteLauf(env = process.env, aktiv = env[DB_SUITES_SWITCH] === '1') {
   const maxWorkers = dbWorkerCount(env);
+  const sichten = Boolean(env[DB_VIEWS_VARIABLE]);
+  if (sichten && aktiv && maxWorkers === 1) {
+    throw new Error(
+      `${DB_VIEWS_VARIABLE} aendert Policies und braucht eigene Kopien: ${DB_WORKERS_VARIABLE} ab 2.`,
+    );
+  }
   if (maxWorkers === 1 || !aktiv) return { fileParallelism: false };
-  const testing = (file) =>
-    fileURLToPath(new URL(`../../packages/db/src/testing/${file}`, import.meta.url));
+  const testing = (files) =>
+    files.map((file) =>
+      fileURLToPath(new URL(`../../packages/db/src/testing/${file}`, import.meta.url)),
+    );
   return {
     maxWorkers,
-    globalSetup: [testing('prozess-datenbanken.ts')],
-    setupFiles: [testing('prozess-datenbank.setup.ts')],
+    globalSetup: testing(['prozess-datenbanken.ts', ...(sichten ? ['sichten/aufbau.ts'] : [])]),
+    setupFiles: testing([
+      'prozess-datenbank.setup.ts',
+      ...(sichten ? ['sichten/einhaengen.setup.ts'] : []),
+    ]),
   };
 }
 

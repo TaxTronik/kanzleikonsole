@@ -15,8 +15,9 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
-import type { PrismaClient, TxClient } from '@taxtronik/db';
+import { withTenantContext, type PrismaClient, type TxClient } from '@taxtronik/db';
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
+import { openPortalFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 vi.mock('@/server/auth/staff', () => ({
   staffAuth: async () => null,
@@ -30,7 +31,7 @@ import {
   filterStaffAccessClientTx,
   filterStaffAccessClientsTx,
 } from '@taxtronik/db/staff-client-access';
-import { readAppointmentStaffOptionsTx } from '@/app/portal/(protected)/appointments/staff-options';
+import { portalStaffOptionsTx } from '@/server/portal/staff';
 import { loadStaffOptionsTx } from '@/app/staff/(protected)/clients/[id]/_data';
 import { ActionError } from '@/server/actions/staff-action';
 import type { StaffSession } from '@/server/auth/staff';
@@ -46,6 +47,7 @@ dbSuite('F6: Prüferkonten in keiner Personenliste', () => {
   let tenantId = '';
   const staff: Record<string, string> = {};
   const mandant: Record<string, string> = {};
+  let kontakt = '';
 
   async function person(
     key: string,
@@ -90,6 +92,21 @@ dbSuite('F6: Prüferkonten in keiner Personenliste', () => {
         })
       ).id;
     }
+    await openPortalFixture(owner, {
+      tenantId,
+      clientId: mandant.offen!,
+      verifiedBy: staff.leitung!,
+    });
+    kontakt = (
+      await owner.clientContact.create({
+        data: {
+          tenantId,
+          clientId: mandant.offen!,
+          email: `kontakt-${randomUUID()}@example.test`,
+          fullName: 'Kontakt Muster',
+        },
+      })
+    ).id;
   });
 
   afterAll(async () => {
@@ -164,8 +181,9 @@ dbSuite('F6: Prüferkonten in keiner Personenliste', () => {
     expect(cockpit.map((p) => p.id)).not.toContain(staff.pruefer!);
     expect(cockpit.map((p) => p.id)).not.toContain(staff.inaktiv!);
 
-    const portal = await alsAnna((tx) =>
-      readAppointmentStaffOptionsTx(tx, tenantId, mandant.offen!),
+    const portal = await withTenantContext(
+      { tenantId, actorId: kontakt, actorType: 'CLIENT_CONTACT' },
+      portalStaffOptionsTx,
     );
     expect(portal.map((p) => p.id).sort()).toEqual([staff.anna!, staff.leitung!].sort());
 

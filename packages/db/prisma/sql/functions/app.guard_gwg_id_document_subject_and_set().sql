@@ -80,9 +80,11 @@ BEGIN
   -- Beim Tenant-Hard-Delete koennen ON-DELETE-Aktionen des Dokument-FKs eine
   -- ID-Zeile kurz anfassen, nachdem ihr Check bereits kaskadiert wurde. Die
   -- Zeile selbst wird in demselben Statement ueber den Check-FK geloescht.
+  -- Eine nur verborgene Pruefung ist kein solcher Fall.
   IF check_client IS NULL
      AND TG_OP = 'UPDATE'
      AND NEW."gwg_check_id" IS NOT DISTINCT FROM OLD."gwg_check_id"
+     AND NOT (SELECT pruefung.alt_vorhanden FROM app.gwg_check_sperre(OLD."gwg_check_id", NULL) pruefung)
   THEN
     RETURN NEW;
   END IF;

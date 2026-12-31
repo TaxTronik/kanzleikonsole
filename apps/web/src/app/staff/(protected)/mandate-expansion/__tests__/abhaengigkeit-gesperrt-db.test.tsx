@@ -9,7 +9,10 @@
 import { randomUUID } from 'node:crypto';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { ohneSchutztrigger } from '@taxtronik/db/testing/admin-verbindung';
+import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { mandantengrenze } from '@taxtronik/db/testing/mandantengrenze';
 import { createInboxStaff, staffSessionOf } from '@/server/inbox/__tests__/inbox-db-fixture';
 
 const h = vi.hoisted(() => ({ session: null as unknown }));
@@ -38,14 +41,23 @@ vi.mock('../common', () => ({
 import { prisma, prismaOwner as owner, withTenantContext } from '@taxtronik/db';
 import { resolveClientWarningRecipientsTx } from '@taxtronik/db/client-notification-recipients';
 import {
-  describeDependencyCycleTx,
+  dependencyCycleErrorTx,
   describeWorkflowStepsTx,
+  listDependenciesTx,
 } from '@/server/mandate-expansion/dependencies';
 import { readLatestNotificationsTx } from '@/server/notifications/latest';
-import { changeDependencyAction } from '../actions';
+import { assignWorkflowYearAction, changeDependencyAction } from '../actions';
 import DependenciesPage from '../dependencies/page';
 
-dbSuite('WORKFLOW-DEPENDENCY-001: gesperrte Schritte benennen (PostgreSQL)', () => {
+// Kreissuche, Bereitschaft und Namen gelten auch, wenn die Datenbank der Person gesperrte
+// Mandanten, deren Schritte und jede Verbindung dorthin verbirgt.
+dbSuite.each([
+  ['alles sichtbar', false],
+  ['Gesperrtes verborgen', true],
+])('WORKFLOW-DEPENDENCY-001: gesperrte Schritte benennen, %s (PostgreSQL)', (_name, grenze) => {
+  if (grenze)
+    mandantengrenze('client', 'workflow_instance', 'workflow_item', 'workflow_dependency');
+
   let tenantId: string;
   let adminId: string;
   let bearbeiterinId: string;
@@ -208,11 +220,101 @@ dbSuite('WORKFLOW-DEPENDENCY-001: gesperrte Schritte benennen (PostgreSQL)', () 
     }
   });
 
-  it('bittet um einen neuen Versuch, wenn ein Schritt dazwischen gerade gelöscht wurde', async () => {
-    const meldung = await alsPerson(bearbeiterinId, (tx) =>
-      describeDependencyCycleTx(tx, [randomUUID()]),
+  it('nennt den kürzesten Weg und endet an einem Kreis, den es schon gibt', async () => {
+    const [a, b, c, d, x] = [
+      await schritt('Muster GmbH', 'Jahresabschluss'),
+      await schritt('Probe Stiftung', 'Zuwendung', { gesperrt: true }),
+      await schritt('Probe KG', 'Feststellung', { gesperrt: true }),
+      await schritt('Beispiel GmbH', 'Steuererklärung'),
+      await schritt('Probe Holding GmbH', 'Beteiligungsertrag', { gesperrt: true }),
+    ];
+    await kette(a, b, c, d);
+    await kette(a, x, d);
+    const suche = (von: string, nach: string) =>
+      alsPerson(bearbeiterinId, (tx) => dependencyCycleErrorTx(tx, von, nach));
+    expect(await suche(d, a)).toMatch(/über Probe Holding GmbH · [^;]+$/);
+    expect(await suche(a, d)).toBeNull();
+
+    const e = await schritt('Muster KG', 'Umlage');
+    await ohneSchutztrigger((tx) =>
+      tx.workflowDependency.create({
+        data: { tenantId, predecessorItemId: d, successorItemId: a, createdBy: adminId },
+      }),
     );
-    expect(meldung).toBe('Die Abhängigkeiten haben sich gerade geändert. Bitte erneut versuchen.');
+    expect(await suche(e, a)).toBeNull();
+  });
+
+  it('nimmt eine Verbindung ohne Kreis an und lässt danach das Jahr stehen', async () => {
+    const a = await schritt('Muster GmbH', 'Jahresabschluss');
+    const b = await schritt('Beispiel GmbH', 'Steuererklärung');
+    const c = await schritt('Probe Holding GmbH', 'Beteiligungsertrag', { gesperrt: true });
+    const formular = (werte: Record<string, string>) => {
+      const daten = new FormData();
+      for (const [name, wert] of Object.entries(werte)) daten.set(name, wert);
+      return daten;
+    };
+    expect(await changeDependencyAction(null, formular({ from: a, to: b }))).toMatchObject({
+      ok: true,
+    });
+    expect(await verbindungen()).toBe(1);
+    // Auch wenn die einzige Verbindung zu einem gesperrten Schritt führt.
+    await owner.workflowDependency.deleteMany({ where: { tenantId } });
+    await kette(c, b);
+    const { instanceId } = await owner.workflowItem.findUniqueOrThrow({ where: { id: b } });
+    expect(
+      await assignWorkflowYearAction(
+        null,
+        formular({ instanceId, year: '2024', expectedYear: '2025' }),
+      ),
+    ).toMatchObject({ ok: false, error: expect.stringContaining('alle Verbindungen') });
+  });
+
+  it('nennt nur zugängliche Schritte und die unmittelbare Vorleistung eines solchen', async () => {
+    const eigener = await schritt('Muster GmbH', 'Jahresabschluss');
+    const vorleistung = await schritt('Probe Holding GmbH', 'Beteiligungsertrag', {
+      gesperrt: true,
+    });
+    const davor = await schritt('Probe Stiftung', 'Zuwendung', { gesperrt: true });
+    const danach = await schritt('Probe KG', 'Feststellung', { gesperrt: true });
+    const unverbunden = await schritt('Probe AG', 'Umlage', { gesperrt: true });
+    await kette(davor, vorleistung, eigener, danach);
+    const alle = [eigener, vorleistung, davor, danach, unverbunden];
+    const genannt = async (staffId: string) => [
+      ...(await alsPerson(staffId, (tx) => describeWorkflowStepsTx(tx, alle))).keys(),
+    ];
+    expect((await genannt(bearbeiterinId)).sort()).toEqual([eigener, vorleistung].sort());
+    expect((await genannt(adminId)).sort()).toEqual([...alle].sort());
+    // Verbindungen nur zu Schritten, die auf eine Vorleistung warten und zugänglich sind.
+    expect(
+      (await alsPerson(bearbeiterinId, listDependenciesTx)).map((d) => d.predecessorItemId),
+    ).toEqual([vorleistung]);
+
+    const VERBOTEN = { sqlState: '42501', meldung: 'WORKFLOW_DEPENDENCY_FORBIDDEN' };
+    for (const [von, nach] of [
+      [vorleistung, eigener],
+      [eigener, danach],
+    ] as const)
+      await dbAbgewiesen(
+        alsPerson(bearbeiterinId, (tx) => dependencyCycleErrorTx(tx, von, nach)),
+        VERBOTEN,
+      );
+    // Im Portal nichts, auch nicht zum eigenen Mandanten.
+    const imPortal = <T,>(run: Parameters<typeof withTenantContext<T>>[1]) =>
+      withTenantContext({ tenantId, actorId: adminId, actorType: 'CLIENT_CONTACT' }, run);
+    expect((await imPortal((tx) => describeWorkflowStepsTx(tx, alle))).size).toBe(0);
+    expect(await imPortal(listDependenciesTx)).toEqual([]);
+    await dbAbgewiesen(
+      imPortal((tx) => dependencyCycleErrorTx(tx, eigener, danach)),
+      VERBOTEN,
+    );
+    // Die Bausteine prüfen die Berechtigung nicht selbst.
+    await dbAbgewiesen(
+      alsPerson(
+        adminId,
+        (tx) => tx.$queryRaw`SELECT app.workflow_step_label_text(${eigener}::uuid)`,
+      ),
+      { sqlState: '42501' },
+    );
   });
 
   it('nennt in der Bereitschaftsanzeige die gesperrte Vorleistung, nicht deren Stand', async () => {
@@ -360,7 +462,7 @@ dbSuite('WORKFLOW-DEPENDENCY-001: gesperrte Schritte benennen (PostgreSQL)', () 
         where: { id },
         include: { instance: true },
       });
-      await alsPerson(bearbeiterinId, async (tx) => {
+      await alsPerson(adminId, async (tx) => {
         const ids = await resolveClientWarningRecipientsTx(tx, {
           tenantId,
           clientId: instance.clientId,

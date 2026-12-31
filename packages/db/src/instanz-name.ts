@@ -33,6 +33,8 @@
 // aber nicht in Logs oder Audit-Einträge, die ihn bisher nicht hatten.
 // =============================================================================
 
+import { readTenantSettingValue, type TenantSettingReader } from './tenant-settings';
+
 /** Angezeigter Name, wenn `tenant.name` fehlt oder leer ist. */
 export const INSTANZ_NAME_RUECKFALL = 'Kanzlei';
 
@@ -103,18 +105,12 @@ export function instanzNameAusQuellen(quellen: InstanzNamensQuellen): string {
  * Leser für `tenant.name` (eigener Tenant unter RLS: Policy tenant_self_read)
  * und `tenant_setting.branding`.
  */
-export interface InstanzNameLeser {
+export interface InstanzNameLeser extends TenantSettingReader {
   tenant: {
     findUnique(args: {
       where: { id: string };
       select: { name: true };
     }): Promise<{ name: string | null } | null>;
-  };
-  tenantSetting: {
-    findUnique(args: {
-      where: { tenantId_key: { tenantId: string; key: string } };
-      select: { value: true };
-    }): Promise<{ value: unknown } | null>;
   };
 }
 
@@ -129,9 +125,6 @@ export async function leseInstanzNameTx(tx: InstanzNameLeser, tenantId: string):
     where: { id: tenantId },
     select: { name: true },
   });
-  const branding = await tx.tenantSetting.findUnique({
-    where: { tenantId_key: { tenantId, key: BRANDING_SETTING_KEY } },
-    select: { value: true },
-  });
-  return instanzNameAusQuellen({ tenantName: tenant?.name, branding: branding?.value });
+  const branding = await readTenantSettingValue(tx, tenantId, BRANDING_SETTING_KEY);
+  return instanzNameAusQuellen({ tenantName: tenant?.name, branding });
 }

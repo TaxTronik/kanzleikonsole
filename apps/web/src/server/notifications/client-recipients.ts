@@ -6,12 +6,14 @@
 // ausgeschieden sein oder den Mandanten nicht mehr sehen, und nicht jeder Mandant
 // hat eine Zuständigkeit. Ein Hinweis geht deshalb nacheinander an diese Person,
 // an die aktiven Zuständigen, an ADMIN/PARTNER und zuletzt an alle Berechtigten.
+//
+// Die Auswahl trifft die Datenbank: Der Kontakt darf weder Zuständigkeiten noch
+// Personen der Kanzlei lesen und erfährt nur die Kennung (ACCESS-TENANT-RLS-001).
+// Hinweise aus Worker-Jobs: `resolveClientWarningRecipientsTx`.
 // =============================================================================
 
 import type { ClientResponsibilityRole } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
-import { resolveClientWarningRecipientsTx } from '@taxtronik/db/client-notification-recipients';
-import { filterStaffAccessClientTx } from '@taxtronik/db/staff-client-access';
 
 /** Wer den Mandanten laufend betreut. */
 export const BETREUENDE_ROLLEN: readonly ClientResponsibilityRole[] = [
@@ -19,11 +21,13 @@ export const BETREUENDE_ROLLEN: readonly ClientResponsibilityRole[] = [
   'HAUPTBEARBEITER',
 ];
 
-/** Liefert mindestens einen Eintrag; `null` steht für alle Berechtigten der Kanzlei. */
+/**
+ * Liefert mindestens einen Eintrag; `null` steht für alle Berechtigten der Kanzlei. Nur in
+ * einer Transaktion des Kontakts dieses Mandanten oder eines Systemprozesses.
+ */
 export async function resolveClientEventRecipientsTx(
   tx: TxClient,
   input: {
-    tenantId: string;
     clientId: string;
     /** Person, die allein benachrichtigt wird, solange sie aktiv und berechtigt ist. */
     preferredStaffId?: string | null;
@@ -31,20 +35,12 @@ export async function resolveClientEventRecipientsTx(
     roles?: readonly ClientResponsibilityRole[];
   },
 ): Promise<Array<string | null>> {
-  const { tenantId, clientId, preferredStaffId, roles } = input;
-  if (preferredStaffId) {
-    const allowed = await filterStaffAccessClientTx(tx, tenantId, [preferredStaffId], clientId);
-    if (allowed.has(preferredStaffId)) return [preferredStaffId];
-  }
-  const responsibilities = await tx.clientResponsibility.findMany({
-    where: { tenantId, clientId, ...(roles ? { role: { in: [...roles] } } : {}) },
-    select: { staffId: true },
-    orderBy: { createdAt: 'asc' },
-  });
-  const recipients = await resolveClientWarningRecipientsTx(tx, {
-    tenantId,
-    clientId,
-    staffIds: responsibilities.map((responsibility) => responsibility.staffId),
-  });
-  return recipients.length > 0 ? recipients : [null];
+  const rows = await tx.$queryRaw<Array<{ staffId: string }>>`
+    SELECT staff_id::text AS "staffId"
+      FROM app.client_event_recipients(
+        ${input.clientId}::uuid,
+        ${input.preferredStaffId || null}::uuid,
+        ${input.roles ? [...input.roles] : null}::public.client_responsibility_role[]
+      )`;
+  return rows.length > 0 ? rows.map((row) => row.staffId) : [null];
 }

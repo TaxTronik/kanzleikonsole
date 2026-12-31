@@ -56,7 +56,7 @@ vi.mock('@/server/fibu/seite', () => ({
   fibuLesen: h.liste,
   fibuLesenOptional: h.lesen,
   fibuTenantLesen: (_seite: unknown, lesen: (tx: unknown) => Promise<unknown>) =>
-    lesen({ fibuDocumentReference: { findMany: h.bindungen } }),
+    lesen({ $queryRaw: (_sql: unknown, ...werte: unknown[]) => h.bindungen(...werte) }),
 }));
 vi.mock('@/server/documents/delivery', () => ({
   loadDocumentDelivery: h.laden,
@@ -110,11 +110,11 @@ const exportAuftrag = (dokument: Referenz | null, id = EXPORT) =>
 /** 404 des Dienstes: unbekannt oder außerhalb des Umfangs. */
 const NICHT_IM_UMFANG = gelesen(null);
 
-const bindung = (fibuAbholungId: string | null = null) => ({
-  documentId: DOK,
-  documentVersionId: VERSION,
-  fibuAbholungId,
-  document: { id: DOK, title: 'Rechnung' },
+const bindung = (abholungId: string | null = null) => ({
+  dokumentId: DOK,
+  versionId: VERSION,
+  abholungId,
+  titel: 'Rechnung',
 });
 
 const REFERENZ = { dokumentId: DOK, versionId: VERSION, sha256: SHA_HEX };
@@ -132,17 +132,20 @@ async function fehlerVon(aufruf: Promise<unknown>): Promise<string> {
   }
 }
 
-/** Die `authorize`-Prüfung des letzten Ladeaufrufs gegen eine neueste Fassung. */
-async function autorisiert(
-  neueste: { id: string; sha256: Uint8Array } | null,
-  kandidat = { id: DOK, clientId: MANDANT },
-): Promise<boolean> {
-  const optionen = h.laden.mock.calls.at(-1)![0] as {
-    authorize: (tx: unknown, kandidat: { id: string; clientId: string | null }) => Promise<boolean>;
+/** Lädt der letzte Aufruf die Fassung, die app.fibu_auditor_document_version liefert? */
+async function ausgeliefert(sha256: Uint8Array | null) {
+  const { load } = h.laden.mock.calls.at(-1)![0] as {
+    load: (tx: unknown) => Promise<{ id: string; clientId: string } | null>;
   };
-  const tx = { documentVersion: { findFirst: vi.fn().mockResolvedValue(neueste) } };
-  return optionen.authorize(tx, kandidat);
+  const $queryRaw = vi
+    .fn()
+    .mockResolvedValue(sha256 ? [{ id: DOK, title: 'Rechnung', sha256 }] : []);
+  const dokument = await load({ $queryRaw });
+  // Gefragt wird nach der gebundenen Fassung beim Mandanten der Freigabe.
+  expect($queryRaw.mock.calls[0]!.slice(1)).toEqual([MANDANT, DOK, VERSION]);
+  return dokument && { id: dokument.id, clientId: dokument.clientId };
 }
+const AUSGELIEFERT = { id: DOK, clientId: MANDANT };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -253,20 +256,6 @@ describe('Download für Prüfer: Auslieferung durch die Konsole', () => {
         actorType: 'STAFF',
         documentId: DOK,
         action: 'document.download',
-        where: {
-          id: DOK,
-          tenantId: TENANT,
-          clientId: MANDANT,
-          deletedAt: null,
-          fibuReferences: {
-            some: {
-              tenantId: TENANT,
-              clientId: MANDANT,
-              releasedAt: null,
-              documentVersionId: VERSION,
-            },
-          },
-        },
       }),
     );
     expect(h.antwort).toHaveBeenCalledWith(
@@ -277,13 +266,10 @@ describe('Download für Prüfer: Auslieferung durch die Konsole', () => {
 
   it('liefert nur die von fibu genannte neueste Fassung mit gleichem SHA-256', async () => {
     await belegGET(anfrage(), aufruf(DOK));
-    expect(await autorisiert({ id: VERSION, sha256: SHA_BYTES })).toBe(true);
-    expect(await autorisiert({ id: ANDERE_VERSION, sha256: SHA_BYTES })).toBe(false);
-    expect(await autorisiert({ id: VERSION, sha256: new Uint8Array(32) })).toBe(false);
-    expect(await autorisiert(null)).toBe(false);
-    expect(
-      await autorisiert({ id: VERSION, sha256: SHA_BYTES }, { id: DOK, clientId: TENANT }),
-    ).toBe(false);
+    expect(await ausgeliefert(SHA_BYTES)).toEqual(AUSGELIEFERT);
+    expect(await ausgeliefert(new Uint8Array(32))).toBeNull();
+    // Überholt, gelöst, gelöscht, Lohnunterlage: Die Datenbank liefert keine Zeile.
+    expect(await ausgeliefert(null)).toBeNull();
   });
 
   it('Ausgangsrechnung: über die Abhol-ID zum Dokument und zur Fassung der Konsole', async () => {
@@ -295,22 +281,10 @@ describe('Download für Prüfer: Auslieferung durch die Konsole', () => {
     expect(h.lesen).toHaveBeenCalledWith(seite, ENDPUNKTE.prueferBelegLesen, {
       params: { dokumentId: DOK_FIBU },
     });
-    expect(h.bindungen.mock.calls[0]?.[0]).toMatchObject({
-      where: { tenantId: TENANT, clientId: MANDANT, releasedAt: null },
-    });
-    expect(h.laden.mock.calls[0]?.[0]).toMatchObject({
-      documentId: DOK,
-      where: {
-        id: DOK,
-        tenantId: TENANT,
-        clientId: MANDANT,
-        deletedAt: null,
-        fibuReferences: { some: { releasedAt: null, documentVersionId: VERSION } },
-      },
-    });
-    expect(await autorisiert({ id: VERSION, sha256: SHA_BYTES })).toBe(true);
-    expect(await autorisiert({ id: ANDERE_VERSION, sha256: SHA_BYTES })).toBe(false);
-    expect(await autorisiert({ id: VERSION, sha256: new Uint8Array(32) })).toBe(false);
+    expect(h.bindungen).toHaveBeenCalledWith(MANDANT, [DOK_FIBU], [ABHOLUNG]);
+    expect(h.laden.mock.calls[0]?.[0]).toMatchObject({ tenantId: TENANT, documentId: DOK });
+    expect(await ausgeliefert(SHA_BYTES)).toEqual(AUSGELIEFERT);
+    expect(await ausgeliefert(new Uint8Array(32))).toBeNull();
   });
 
   it('ohne Bindung an genau diese Referenz: 404 ohne Auslieferung', async () => {
@@ -336,13 +310,9 @@ describe('Download für Prüfer: Auslieferung durch die Konsole', () => {
     });
     expect(h.laden).toHaveBeenCalledTimes(1);
     expect(h.laden).toHaveBeenCalledWith(
-      expect.objectContaining({
-        documentId: DOK,
-        where: expect.objectContaining({ id: DOK, tenantId: TENANT, clientId: MANDANT }),
-      }),
+      expect.objectContaining({ tenantId: TENANT, documentId: DOK }),
     );
-    expect(await autorisiert({ id: VERSION, sha256: SHA_BYTES })).toBe(true);
-    expect(await autorisiert({ id: ANDERE_VERSION, sha256: SHA_BYTES })).toBe(false);
+    expect(await ausgeliefert(SHA_BYTES)).toEqual(AUSGELIEFERT);
   });
 
   it('Exportarchiv noch nicht in der Konsole abgelegt: 404', async () => {

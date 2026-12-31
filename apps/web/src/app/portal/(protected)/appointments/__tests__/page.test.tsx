@@ -29,7 +29,10 @@ vi.mock('@taxtronik/db', () => ({
 }));
 vi.mock('@taxtronik/config', () => ({ portalBaseUrl: 'https://portal.example.test' }));
 vi.mock('@/server/ical/feed', () => ({ signIcalToken: () => 'signed' }));
-vi.mock('../staff-options', () => ({ readAppointmentStaffOptionsTx: async () => [] }));
+vi.mock('@/server/portal/staff', () => ({
+  portalStaffOptionsTx: async () => [],
+  portalStaffNamesTx: async () => new Map([['staff-1', 'Person Beispiel']]),
+}));
 vi.mock('../request-form', () => ({ AppointmentRequestForm: () => null }));
 vi.mock('../cancel-request-button', () => ({ CancelRequestButton: () => null }));
 vi.mock('../ical-subscribe', () => ({ IcalSubscribe: () => null }));
@@ -102,7 +105,7 @@ describe('Portal-Termine', () => {
       'endsAt',
       'id',
       'location',
-      'owner',
+      'ownerStaffId',
       'startsAt',
       'title',
     ]);
@@ -125,7 +128,7 @@ describe('Portal-Termine', () => {
         endsAt: new Date('2099-10-20T09:00:00Z'),
         location: 'Büro',
         notes: 'Honorarrückstand ansprechen',
-        owner: { fullName: 'Person Beispiel' },
+        ownerStaffId: 'staff-1',
       },
     ]);
 

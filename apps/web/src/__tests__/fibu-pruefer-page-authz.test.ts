@@ -107,8 +107,11 @@ describe('F6: Prüferansicht nur mit Prüfer-Einstieg und nur lesend', () => {
     expect(einstieg).toBeGreaterThan(-1);
     expect(datei.indexOf('await referenzAusFibu(seite')).toBeGreaterThan(einstieg);
     expect(datei.indexOf('await loadDocumentDelivery(')).toBeGreaterThan(einstieg);
-    expect(datei).toContain('fibuReferences: {');
-    expect(datei).toContain('releasedAt: null');
+    // Offene Bindung, Mandant und neueste Fassung prüft die Datenbank; ein eigener Filter
+    // auf Dokumente liefe ohne Mandantenzugriff ins Leere.
+    expect(datei).toContain('load: async (tx) => {');
+    expect(datei).toContain('await prueferFassungTx(tx, {');
+    expect(datei).not.toContain('where:');
   });
 
   it('keine Staff-Sitzung, kein eigener DB-Zugriff, keine Actions, nur das Abmelden als POST', () => {

@@ -30,7 +30,7 @@ for (const dienst of ['FIBU', 'TCMS']) {
 
 vi.mock('@/server/auth/staff', () => ({
   staffAuth: async () => welt.sitzung,
-  fibuAuditorAuth: async () => null,
+  fibuAuditorAuth: async () => welt.pruefersitzung,
 }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/logger', () => {

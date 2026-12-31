@@ -1,7 +1,9 @@
 CREATE OR REPLACE FUNCTION app.workflow_period_assignment_guard()
  RETURNS trigger
  LANGUAGE plpgsql
- SET search_path TO 'pg_catalog', 'public', 'app', 'pg_temp'
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+ SET row_security TO 'off'
 AS $function$
 BEGIN
   IF NEW.assessment_year IS DISTINCT FROM OLD.assessment_year THEN

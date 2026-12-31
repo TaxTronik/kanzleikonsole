@@ -61,6 +61,7 @@ dbSuite('Anforderungen nach Berliner Kalendertag gegen PostgreSQL', () => {
           email: `${randomUUID()}@example.test`,
           fullName: 'Fristen Testperson',
           passwordHash: 'unused',
+          roles: { create: { role: 'ADMIN' } },
         },
       })
     ).id;

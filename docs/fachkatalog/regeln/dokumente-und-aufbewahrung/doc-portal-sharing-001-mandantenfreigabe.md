@@ -52,6 +52,7 @@ code_refs:
   - packages/db/prisma/migrations/20260901006000_portal_inbox_resume_and_routing/migration.sql
   - apps/web/src/server/tcms/abruf/auslieferung.ts
   - apps/web/src/server/tcms/portal/anlagen.ts
+  - packages/db/prisma/sql/functions/app.portal_document_is_poa(uuid).sql
 test_refs:
   - apps/web/src/server/documents/__tests__/delivery.test.ts
   - apps/web/src/server/documents/__tests__/delivery-readiness.test.ts
@@ -68,6 +69,8 @@ test_refs:
   - apps/web/src/server/inbox/__tests__/attachment-delivery.test.ts
   - apps/web/src/server/tcms/__tests__/bereich-d-db.test.ts
   - apps/web/src/server/tcms/__tests__/abruf.test.ts
+  - apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts
+  - apps/web/src/server/storage/__tests__/storage-failure-downloads.test.ts
 feature_refs:
   - docs/anwenderdoku/dokumente.md
 related_rules:
@@ -179,7 +182,9 @@ Action erlaubt die Freigabe nur nach aktuellem Mandantenzugriff und auditiert
 Freigabe sowie Entzug. `preview-mime.ts` normalisiert Typen, begrenzt Inline-
 Rendering auf eine Positivliste und setzt sichere Disposition-/CSP-Header. Die
 Vorschau zeigt Textdateien als reinen Text; für Dateien ohne Darstellung bietet
-die Dokumentliste nur den Download an.
+die Dokumentliste nur den Download an. Ob ein Dokument ohne gespeicherten Typ eine Vollmacht
+und damit eine PDF ist, beantwortet im Portal `app.portal_document_is_poa`, weil ein Kontakt
+nur Vollmachten liest, die er selbst unterzeichnet.
 
 Neue personalbezogene Archivartefakte können zusätzlich requiresPayrollAccess
 tragen. Dieses Merkmal ist nicht nachträglich herabsetzbar. Die allgemeine

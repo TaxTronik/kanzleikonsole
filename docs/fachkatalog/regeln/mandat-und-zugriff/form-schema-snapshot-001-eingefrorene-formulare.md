@@ -46,6 +46,7 @@ code_refs:
   - packages/db/prisma/migrations/20260831110000_workflow_expansion/migration.sql
   - packages/db/prisma/migrations/20260831280000_form_submission_revisions/migration.sql
   - packages/db/prisma/migrations/20260831300000_form_revision_source_guard/migration.sql
+  - packages/db/prisma/migrations/20261228150300_vorgangswaechter_verborgene_zeilen/migration.sql
 test_refs:
   - apps/web/src/app/portal/(protected)/forms/[id]/__tests__/filler.test.tsx
   - apps/web/src/app/portal/(protected)/forms/__tests__/entwurf-veraltet-db.test.tsx
@@ -61,6 +62,7 @@ test_refs:
   - apps/web/src/server/forms/__tests__/revision-download.test.ts
   - apps/web/src/server/workflows/__tests__/year-end-return.test.ts
   - packages/db/src/__tests__/workflow-expansion.test.ts
+  - apps/web/src/app/portal/(protected)/forms/[id]/__tests__/actions.test.ts
 feature_refs:
   - docs/development/module/workflow-expansion.md
 related_rules:
@@ -70,6 +72,7 @@ tags:
   - workflow
   - mandantenportal
   - ungeprueft
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # FORM-SCHEMA-SNAPSHOT-001 — Neue Formularvorgänge an einen unveränderlichen Vorlagenstand binden
@@ -88,7 +91,7 @@ Aktueller Akteur, gebundener Fachvorgang, geprüfte Auswahl und der in der Entsc
 
 ## Entscheidungslogik
 
-Bestehende Vorgänge mit NULL-Snapshot bleiben ausdrücklich Legacy: Die Oberfläche zeigt, dass kein historischer Vorlagenstand vorliegt, und verwendet wie bisher die aktuelle Vorlage. Die Migration erfindet keinen damaligen Inhalt. Ein vorhandener, aber ungültiger Snapshot führt zum Fehler statt zum stillen Rückfall.
+Bestehende Vorgänge mit NULL-Snapshot bleiben ausdrücklich Legacy: Die Oberfläche zeigt, dass kein historischer Vorlagenstand vorliegt, und verwendet in der Kanzleiansicht wie bisher die aktuelle Vorlage. Das Portal nutzt seit dem 28. Dezember 2026 nur den gespeicherten Stand, weil ein Kontakt die Vorlagen der Kanzlei nicht lesen soll (ACCESS-TENANT-RLS-001). Zu einem Vorgang ohne Stand zeigt es statt der Felder einen Hinweis und nimmt weder Entwurf noch Abgabe an (Auslegung der Umsetzung, von der Kanzlei noch zu bestätigen); zuvor ließ er sich dort mit der aktuellen Vorlage ausfüllen. Die Migration erfindet keinen damaligen Inhalt. Ein vorhandener, aber ungültiger Snapshot führt zum Fehler statt zum stillen Rückfall.
 
 Kampagnen dürfen einen bei Kampagnenanlage eingefrorenen Stand an neue Einzelvorgänge binden. Änderungen an einer Vorlage wirken deshalb nur auf neu eingefrorene Stände. Neue Feldänderungen ersetzen keine bereits eingereichten Antworten. Ein Snapshot ist kein Nachweis einer fachlich richtigen Vorlage.
 
@@ -158,8 +161,8 @@ Es fehlt die produktionsnahe Abnahme der neuen Migration und ihrer RLS-Regeln mi
 
 ## Fachliche Prüffragen
 
-Wer ist für die Auswahl und Sichtung verantwortlich? Welche fachlichen Vorlagen dürfen eingesetzt werden? Wie werden abgebrochene oder falsch adressierte Vorgänge organisatorisch korrigiert? Welche Einzelfallgründe beeinflussen die Löschung?
+Wer ist für die Auswahl und Sichtung verantwortlich? Welche fachlichen Vorlagen dürfen eingesetzt werden? Wie werden abgebrochene oder falsch adressierte Vorgänge organisatorisch korrigiert? Welche Einzelfallgründe beeinflussen die Löschung? Soll ein Formular ohne gespeicherten Vorlagenstand im Portal gesperrt bleiben oder neu zugewiesen werden?
 
 ## Technische Nachweise
 
-Die referenzierten Unit- und Regressionstests prüfen den abgegrenzten technischen Umfang. Datenbanktests benötigen eine getrennte Owner- und App-Verbindung und sind ohne diese Umgebung als übersprungen auszuweisen. Eine Testdefinition ersetzt weder ihren erfolgreichen Datenbanklauf noch eine fachliche Freigabe.
+Die referenzierten Unit- und Regressionstests prüfen den abgegrenzten technischen Umfang. Datenbanktests benötigen eine getrennte Owner- und App-Verbindung und sind ohne diese Umgebung als übersprungen auszuweisen. `entwurf-veraltet-db.test.tsx` öffnet und speichert ein Formular im Portal, während die Vorlagen für den Kontakt gesperrt sind, und prüft Hinweis und Ablehnung ohne gespeicherten Stand. Eine Testdefinition ersetzt weder ihren erfolgreichen Datenbanklauf noch eine fachliche Freigabe.

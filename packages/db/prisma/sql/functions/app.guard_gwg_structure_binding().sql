@@ -14,7 +14,9 @@ BEGIN
  PERFORM pg_advisory_xact_lock(hashtextextended('gwg-check-lifecycle:'||NEW.tenant_id::text||':'||NEW.client_id::text,0));
  SELECT * INTO g FROM gwg_check WHERE id=NEW.gwg_check_id FOR UPDATE;
  IF g.id IS NULL OR g.tenant_id<>NEW.tenant_id OR g.client_id<>NEW.client_id OR g.status<>'DRAFT' OR g.destroyed_at IS NOT NULL
- OR EXISTS(SELECT 1 FROM gwg_check newer WHERE newer.client_id=g.client_id AND newer.tenant_id=g.tenant_id AND (newer.created_at,newer.id)>(g.created_at,g.id)) THEN RAISE EXCEPTION 'latest open draft check required'; END IF;
+ OR EXISTS(SELECT 1 FROM gwg_check newer WHERE newer.client_id=g.client_id AND newer.tenant_id=g.tenant_id AND (newer.created_at,newer.id)>(g.created_at,g.id))
+ -- Eine verborgene neuere Prüfung zählt mit.
+ OR app.gwg_check_ueberholt(g.id) THEN RAISE EXCEPTION 'latest open draft check required'; END IF;
  IF NOT EXISTS(SELECT 1 FROM mandate_structure_version WHERE id=NEW.structure_version_id AND tenant_id=NEW.tenant_id AND client_id=NEW.client_id AND content_hash=NEW.structure_hash)
  OR NOT EXISTS(SELECT 1 FROM staff_user WHERE id=NEW.created_by AND tenant_id=NEW.tenant_id AND active) OR NEW.destroyed_at IS NOT NULL OR NEW.note IS NULL OR length(trim(NEW.note))<10 THEN RAISE EXCEPTION 'invalid bound structure version'; END IF;
  -- Verborgene Übernahmen zählen mit; ohne Mandantenkontext (Wartung) sind alle Zeilen sichtbar.

@@ -1,22 +1,26 @@
 // Fachkatalog: PORTAL-INBOX-SUBMISSION-001
 // Fachkatalog: ACCESS-TENANT-RLS-001
 // Fachkatalog: DOC-UPLOAD-JOURNAL-001
+// Fachkatalog: ACCESS-NOTIFICATION-RECIPIENT-001
 // Mandantenpost aus Sicht des Mandanten, durchgehend gegen echtes PostgreSQL:
 // die echten Portal-Actions und der echte Uploadweg laufen als taxtronik_app im
 // Kontakt-Kontext (RLS, Trigger, Audit-Kette). Ersetzt werden nur Session,
-// Rate-Limit, Next-Cache, Logger und der Object Store.
+// Rate-Limit, Next-Cache, Logger und der Object Store. Die Probe nimmt dem
+// Kontakt alle Rechte, die kein Portalweg braucht, auch an Personen, Rollen,
+// Zuständigkeiten und Einstellungen der Kanzlei.
 //
 // Zuvor scheiterte jeder Uploadentwurf an der Frist (App-Uhr + 24 h liegt immer
 // hinter Transaktionsbeginn + 24 h) und jede Antwort an der Zeilensperre (unter
 // RLS liefert FOR UPDATE nur Zeilen mit UPDATE-Policy). Tests mit Attrappen und
 // der E2E-Lauf ohne Anlage und Mandantenantwort bemerkten beides nicht.
 import { randomUUID } from 'node:crypto';
-import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PortalSession } from '@/server/auth/portal';
 import {
   createInboxClient,
   createInboxDbFixture,
+  createInboxStaff,
   portalSessionOf,
   staffSessionOf,
   type InboxDbFixture,
@@ -40,6 +44,7 @@ vi.mock('@taxtronik/storage', async (importOriginal) => ({
 
 import { prisma, prismaOwner as owner, withTenantContext } from '@taxtronik/db';
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
+import { portalprobeAn, portalprobeAus } from '@taxtronik/db/testing/portalrechte';
 import {
   addInboxMessageAction,
   createInboxThreadAction,
@@ -64,7 +69,9 @@ dbSuite('Mandantenpost: Senden, Antworten und Verwerfen', () => {
     const [role] = await prisma.$queryRaw<Array<{ name: string }>>`SELECT current_user AS name`;
     expect(role?.name).toBe('taxtronik_app');
     f = await createInboxDbFixture(owner);
+    await portalprobeAn();
   });
+  afterAll(portalprobeAus);
 
   beforeEach(() => {
     h.session = portalSessionOf(f) satisfies PortalSession;
@@ -235,6 +242,81 @@ dbSuite('Mandantenpost: Senden, Antworten und Verwerfen', () => {
       idempotent: true,
     });
     expect(await owner.portalInboxMessage.count({ where: { threadId } })).toBe(4);
+  });
+
+  it('meldet neue Post der zugewiesenen Person, sonst den Hauptbearbeitern, sonst der Leitung', async () => {
+    const anna = await createInboxClient(owner, f.tenantId, f.adminId, 'Drittes Beispiel GmbH');
+    h.session = portalSessionOf({ ...f, ...anna });
+    const person = (role: 'PARTNER' | 'EMPLOYEE', inbox: boolean) =>
+      createInboxStaff(owner, f.tenantId, { role, inbox });
+    const [partner, zweite, ohneRecht, fremde] = [
+      await person('PARTNER', false),
+      await person('EMPLOYEE', true),
+      await person('EMPLOYEE', false),
+      await person('EMPLOYEE', true),
+    ];
+    const pruefer = await owner.staffUser.create({
+      data: {
+        tenantId: f.tenantId,
+        email: `pruefer-${randomUUID()}@example.test`,
+        fullName: 'Person Prüfung',
+        passwordHash: 'x',
+        accountKind: 'FIBU_AUDITOR',
+      },
+    });
+    const leitung = [f.adminId, partner].sort();
+    const threadId = await newThread();
+    const empfaenger = async () => {
+      await owner.notification.deleteMany({ where: { resourceId: threadId } });
+      expect(
+        await addInboxMessageAction(
+          form({ threadId, body: 'Ergänzung', clientMutationId: randomUUID(), batchId: '' }),
+        ),
+      ).toMatchObject({ ok: true });
+      const rows = await owner.notification.findMany({
+        where: { resourceId: threadId },
+        select: { staffId: true },
+      });
+      return rows.map((row) => row.staffId).sort();
+    };
+    const zustaendig = (staffId: string) =>
+      owner.clientResponsibility.create({
+        data: {
+          tenantId: f.tenantId,
+          clientId: anna.clientId,
+          staffId,
+          role: 'HAUPTBEARBEITER',
+        },
+      });
+    const zuweisen = (assignedStaffId: string) =>
+      owner.portalInboxThread.update({ where: { id: threadId }, data: { assignedStaffId } });
+
+    // Ohne das Recht auf die Mandantenpost zählt die Zuständigkeit nicht; ein
+    // Prüferkonto erhält nie einen Hinweis.
+    await zustaendig(pruefer.id);
+    await zustaendig(ohneRecht);
+    expect(await empfaenger()).toEqual(leitung);
+    await zustaendig(f.caseworkerId);
+    expect(await empfaenger()).toEqual([f.caseworkerId]);
+    await zustaendig(zweite);
+    expect(await empfaenger()).toEqual([f.caseworkerId, zweite].sort());
+
+    await zuweisen(fremde);
+    expect(await empfaenger()).toEqual([fremde]);
+    // Den vertraulichen Mandanten sieht die zugewiesene Person nicht.
+    await owner.client.update({ where: { id: anna.clientId }, data: { vertraulich: true } });
+    expect(await empfaenger()).toEqual([f.caseworkerId, zweite].sort());
+    await zuweisen(zweite);
+    expect(await empfaenger()).toEqual([zweite]);
+    await owner.staffUser.updateMany({
+      where: { id: { in: [zweite, f.caseworkerId, partner] } },
+      data: { active: false },
+    });
+    try {
+      expect(await empfaenger()).toEqual([f.adminId]);
+    } finally {
+      await owner.staffUser.update({ where: { id: f.caseworkerId }, data: { active: true } });
+    }
   });
 
   it('unterscheidet erledigte von fremden Verläufen, ohne fremde preiszugeben', async () => {

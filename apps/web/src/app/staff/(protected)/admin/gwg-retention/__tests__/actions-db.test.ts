@@ -134,7 +134,11 @@ dbSuite('GwG-Pflichtvernichtung gegen PostgreSQL', () => {
     }) as Promise<T>;
   }
 
-  async function aktiverMandant(name: string, dualRole = false) {
+  /** Mit abgelehnter Prüfung bleibt der Mandant inaktiv. */
+  async function aktiverMandant(
+    name: string,
+    { dualRole = false, abgelehnt = false }: { dualRole?: boolean; abgelehnt?: boolean } = {},
+  ) {
     const clientId = (
       await owner.client.create({ data: { tenantId, kind: 'JURPERS', name, allowActive: false } })
     ).id;
@@ -144,8 +148,9 @@ dbSuite('GwG-Pflichtvernichtung gegen PostgreSQL', () => {
       verifiedBy: admin,
       registerNumber: `HRB-GWGFIX3-${randomUUID()}`,
       dualRole,
+      abgelehnt,
     });
-    await owner.client.update({ where: { id: clientId }, data: { allowActive: true } });
+    await owner.client.update({ where: { id: clientId }, data: { allowActive: !abgelehnt } });
     return clientId;
   }
 
@@ -363,7 +368,10 @@ dbSuite('GwG-Pflichtvernichtung gegen PostgreSQL', () => {
   it.each(['VERIFIED', 'REJECTED', 'EXPIRED'] as const)(
     'GWG-RETENTION-DESTRUCTION-001: vernichtet eine Prüfung mit Doppelrolle und Status %s nach dem Wechsel zur natürlichen Person',
     async (status) => {
-      const clientId = await aktiverMandant('Max Beispiel GmbH', true);
+      const clientId = await aktiverMandant('Max Beispiel GmbH', {
+        dualRole: true,
+        abgelehnt: status === 'REJECTED',
+      });
       const { id: checkId, idDocuments } = await owner.gwgCheck.findFirstOrThrow({
         where: { clientId },
         include: { idDocuments: true },
@@ -373,7 +381,7 @@ dbSuite('GwG-Pflichtvernichtung gegen PostgreSQL', () => {
         data: { retentionUntil: new Date('2025-01-01T00:00:00Z') },
       });
       await owner.client.update({ where: { id: clientId }, data: { allowActive: false } });
-      if (status !== 'VERIFIED')
+      if (status === 'EXPIRED')
         await owner.gwgCheck.update({ where: { id: checkId }, data: { status } });
       await owner.client.update({
         where: { id: clientId },

@@ -1,7 +1,9 @@
 CREATE OR REPLACE FUNCTION app.invalidate_gwg_beneficial_owner_identity_assignment()
  RETURNS trigger
  LANGUAGE plpgsql
- SET search_path TO 'pg_catalog', 'public', 'app', 'pg_temp'
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+ SET row_security TO 'off'
 AS $function$
 BEGIN
   IF ROW(
@@ -37,6 +39,7 @@ BEGIN
          "verified_at" = NULL
     FROM affected_sets affected
    WHERE member."document_set_id" = affected."document_set_id"
+     AND member."gwg_check_id" = NEW."gwg_check_id"
      AND (
        member."identity_assignment_confirmed_at" IS NOT NULL
        OR member."identity_assignment_confirmed_by" IS NOT NULL

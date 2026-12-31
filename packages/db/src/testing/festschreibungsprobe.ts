@@ -4,7 +4,8 @@
 // Die Zeile steht mit allen Spalten im genannten Zustand. Danach ändert eine
 // zugriffsberechtigte Person als App-Rolle jede Spalte einzeln: auf einen anderen
 // Wert, auf NULL und, wenn sie leer war, auf einen Wert. Geprüft wird die Spalte
-// nach dem UPDATE, denn ein Trigger kann eine Änderung auch still zurücknehmen.
+// nach dem UPDATE, denn ein Trigger kann eine Änderung auch still zurücknehmen. Jede
+// Tabelle erhält dafür eine Spalte, die keine Schutzfunktion nennt.
 // Rechte, Row-Level-Security und die Trigger der Tabelle wirken; Fremdschlüssel und
 // CHECK-Bedingungen sind aus.
 // =============================================================================
@@ -67,6 +68,9 @@ function andererWert(s: Spalte): string[] {
   return [fuellung(s, 'offen')];
 }
 
+/** Kennt keine Schutzfunktion; ist sie offen, zählt die Funktion Gesperrtes auf statt Erlaubtes. */
+const NEUE_SPALTE = 'probe_neue_spalte';
+
 const verweis = (w: string): string => (w.startsWith('@') ? uuid('vertraulich', w.slice(1)) : w);
 
 export async function festschreibungsprobe(
@@ -75,6 +79,20 @@ export async function festschreibungsprobe(
   return inProbewelt(async ({ tx, sql, mitTriggern, tabellen }) => {
     await sql(AENDERN);
     await sql(OHNE_EINDEUTIGKEIT);
+    for (const tabelle of new Set(Object.values(faelle).map((fall) => fall.tabelle))) {
+      await sql(`ALTER TABLE public."${tabelle}" ADD COLUMN ${NEUE_SPALTE} text`);
+      tabellen.get(tabelle)?.push({
+        ...tabellen.get(tabelle)![0]!,
+        spalte: NEUE_SPALTE,
+        typ: 'text',
+        pflicht: false,
+        leer: true,
+        erzeugt: false,
+        auswahl: null,
+        laenge: null,
+        ziel: null,
+      });
+    }
     const ergebnis: Record<string, Festschreibungsbefund> = {};
     for (const [name, { tabelle, zustand, person = 'leitung', mit = {} }] of Object.entries(
       faelle,

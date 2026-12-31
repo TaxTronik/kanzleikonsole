@@ -29,12 +29,11 @@ import { INBOX_STAFF_PAGE_SIZE } from '../constants';
 /** Threads im Tenant; jeder fünfte passt nicht, 12.000 passen (über der früheren Grenze 10.000). */
 const TOTAL = 15_000;
 /**
- * Höchstzahl der Zugriffe auf staff_user je Suchaufruf. Die Staff-Policy liest die
- * Kanzleiperson zweimal je geprüfter Thread-Zeile, bei 500 Kandidaten also rund
- * 1.000-mal. Früher prüfte die Suche alle Threads (30.000); prüft die
- * Kandidatenfunktion den Mandantenzugriff je Treffer statt je Mandant, sind es 13.000.
+ * Höchstzahl der Zugriffe auf staff_user je Suchaufruf: einige je Anweisung und je
+ * Mandant, keiner je Thread. Prüfte die Policy je geprüfter Zeile, wären es bei 500
+ * Kandidaten rund 1.000; prüfte die Kandidatenfunktion je Treffer, 13.000.
  */
-const MAX_ZUGRIFFE = TOTAL / 5;
+const MAX_ZUGRIFFE = 200;
 
 dbSuite('P-10: Staff-Posteingangssuche mit vielen Treffern', () => {
   const owner = new PrismaClient({
@@ -200,13 +199,23 @@ dbSuite('P-10: Staff-Posteingangssuche mit vielen Treffern', () => {
     'antwortet bei über 10.000 Treffern begrenzt und schnell, mit Hinweis auf weitere',
     { timeout: 600_000 },
     async () => {
-      // Gegenmessung: Unter der Policy kostet jede geprüfte Zeile mindestens einen Zugriff.
       const stichprobe = (await expectedIds({ hideConfidential: true })).slice(0, 1_000);
-      const geprueft = await alsPerson(adminId, (tx) =>
+      // Gegenmessung: Eine Prüfung je Zeile liest die Kanzleiperson mindestens einmal je Zeile.
+      const jeZeile = await alsPerson(
+        adminId,
+        (tx) => tx.$queryRaw<[{ n: number }]>`
+          SELECT count(*)::int AS n FROM public.portal_inbox_thread
+           WHERE id = ANY (${stichprobe}::uuid[])
+             AND app.portal_inbox_staff_access(tenant_id, client_id)`,
+      );
+      expect(jeZeile.result[0].n).toBe(1_000);
+      expect(jeZeile.zugriffe).toBeGreaterThanOrEqual(1_000);
+      // Die Policy prüft einmal je Anweisung.
+      const jeAnweisung = await alsPerson(adminId, (tx) =>
         tx.portalInboxThread.count({ where: { tenantId, id: { in: stichprobe } } }),
       );
-      expect(geprueft.result).toBe(1_000);
-      expect(geprueft.zugriffe).toBeGreaterThanOrEqual(1_000);
+      expect(jeAnweisung.result).toBe(1_000);
+      expect(jeAnweisung.zugriffe).toBeLessThan(MAX_ZUGRIFFE);
 
       for (const [staffId, role] of [
         [adminId, 'ADMIN'],

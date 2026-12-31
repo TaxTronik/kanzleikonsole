@@ -2,5 +2,13 @@ CREATE POLICY portal_inbox_batch_system ON public.portal_inbox_upload_batch
   AS PERMISSIVE
   FOR ALL
   TO PUBLIC
-  USING (((tenant_id = app.current_tenant_id()) AND (app.current_actor_type() = 'SYSTEM'::text)))
-  WITH CHECK (((tenant_id = app.current_tenant_id()) AND (app.current_actor_type() = 'SYSTEM'::text)));
+  USING (((tenant_id = ( SELECT app.current_tenant_id() AS current_tenant_id)) AND
+CASE ( SELECT app.current_actor_type() AS current_actor_type)
+    WHEN 'SYSTEM'::text THEN true
+    ELSE false
+END))
+  WITH CHECK (((tenant_id = ( SELECT app.current_tenant_id() AS current_tenant_id)) AND
+CASE ( SELECT app.current_actor_type() AS current_actor_type)
+    WHEN 'SYSTEM'::text THEN true
+    ELSE false
+END));

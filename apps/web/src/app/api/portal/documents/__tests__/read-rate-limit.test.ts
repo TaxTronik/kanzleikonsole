@@ -31,7 +31,7 @@ const m = vi.hoisted(() => ({
   detectMimeFromMagicBytes: vi.fn(),
   tx: {
     document: { findFirst: vi.fn() },
-    powerOfAttorney: { findFirst: vi.fn() },
+    $queryRaw: vi.fn(),
   },
 }));
 
@@ -100,7 +100,7 @@ beforeEach(() => {
   m.checkPortalReadLimit.mockResolvedValue({ ok: true, remaining: 239, retryAfter: 0 });
   m.getClientIp.mockReturnValue('203.0.113.7');
   m.tx.document.findFirst.mockResolvedValue(DOCUMENT);
-  m.tx.powerOfAttorney.findFirst.mockResolvedValue(null);
+  m.tx.$queryRaw.mockResolvedValue([{ vollmacht: false }]);
   m.evidenceRecord.mockResolvedValue({});
   m.withTenantContext.mockImplementation(async (_ctx: unknown, fn: (tx: unknown) => unknown) =>
     fn(m.tx),

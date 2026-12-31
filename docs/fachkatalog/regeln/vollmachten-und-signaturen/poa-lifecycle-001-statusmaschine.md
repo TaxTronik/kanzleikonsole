@@ -55,6 +55,9 @@ code_refs:
   - apps/web/src/server/poa/revoke-poa.ts
   - packages/db/prisma/migrations/20261222102002_poa_signed_portal_notification/migration.sql
   - packages/db/prisma/migrations/20261222114003_poa_signed_recipient_fallback/migration.sql
+  - packages/db/prisma/migrations/20261228130000_festschreibung_abweichungen/migration.sql
+  - packages/db/prisma/migrations/20261228130600_vollmacht_festschreibung/migration.sql
+  - packages/db/prisma/sql/functions/app.poa_protect_integrity().sql
 test_refs:
   - apps/web/src/app/staff/(protected)/poa/__tests__/client-context.test.tsx
   - apps/worker/src/jobs/__tests__/poa-expiry-atomicity.test.ts
@@ -65,6 +68,7 @@ test_refs:
   - apps/web/src/server/poa/__tests__/poa-services-db.test.ts
   - apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts
   - packages/db/src/__tests__/festschreibung-spalten.test.ts
+  - packages/db/src/__tests__/festschreibung-regeln.test.ts
 feature_refs:
   - docs/development/module/vollmachten-ablauf.md
   - FEATURES.md
@@ -172,7 +176,9 @@ Staff-Actions legen Entwürfe an, versenden und widerrufen; die öffentliche
 Sign-Action beansprucht ausschließlich einen noch signierbaren SENT-Datensatz.
 Der Datenbanktrigger erlaubt nur die definierte Vorwärtsmatrix, friert
 statusabhängige Felder ein und verlangt serverseitige Zeit- und
-Nachweiskonsistenz. Ein täglicher Worker prüft SIGNED-Vollmachten im
+Nachweiskonsistenz. Nach dem Versand lässt er außerdem nur Status, Signaturweg,
+Signatur und Widerruf zu; jede andere Spalte ist fest. Löschen kann die App-Rolle
+Vollmachten nicht. Ein täglicher Worker prüft SIGNED-Vollmachten im
 30-Tage-Fenster, warnt und setzt nach dem inklusiven Gültigkeitstag EXPIRED.
 
 Die Kandidatenabfrage lädt nur Kennungen. Jeder Kandidat wird im Tenantkontext
@@ -251,5 +257,7 @@ und anonymisiertem Mandat, `sign-contact-db.test.ts` die Unterschrift ohne Hinwe
 und den Hinweis an die Leitung bei ausgeschiedener anlegender Person.
 
 `festschreibung-spalten.test.ts` versucht im jeweiligen Zustand jede Spalte zu ändern und
-vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Eine neue Spalte ohne
-Schutz macht den Test rot.
+vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Die Probe ergänzt jede
+Tabelle um eine Spalte, die keine Schutzfunktion kennt; auch sie muss fest sein.
+`festschreibung-regeln.test.ts` prüft den gemeinsamen Vergleich und jede Spalte, die eine
+Triggerfunktion nennt, gegen die Tabelle.

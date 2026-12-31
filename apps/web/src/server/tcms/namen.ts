@@ -5,7 +5,7 @@
 // (Mitarbeiter oder Mandantenkontakt). Namen löst die kanzleikonsole auf –
 // serverseitig vor dem Rendern, in einem Batch, nur im eigenen Tenant:
 //   - Mitarbeiter: StaffUser des Tenants (auch deaktivierte: historische
-//     Einträge behalten ihren Namen).
+//     Einträge behalten ihren Namen), im Portal über `portalStaffNamesTx`.
 //   - Kontakte: nur ClientContact des genannten Mandanten. Ein Kontakt eines
 //     anderen Mandanten bleibt „Unbekannte Person“ – auch wenn eine Antwort
 //     des Dienstes dessen ID enthielte, mischt die kanzleikonsole keine Daten
@@ -18,7 +18,9 @@
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
+import { isContactTransaction } from '@taxtronik/db/transaction-actor';
 import { isUuid } from '@/lib/uuid';
+import { portalStaffNamesTx } from '@/server/portal/staff';
 
 export const UNBEKANNTE_PERSON = 'Unbekannte Person';
 export const KEINE_PERSON = '—';
@@ -82,7 +84,9 @@ export async function tcmsNamen(tx: TxClient, anfrage: TcmsNamenAnfrage): Promis
   const staffIds = gueltigeIds(anfrage.staffIds);
   const kontaktIds = gueltigeIds(anfrage.kontakte?.ids);
   const namen = new Map<string, string>();
-  if (staffIds.length > 0) {
+  if (isContactTransaction(tx)) {
+    for (const [id, name] of await portalStaffNamesTx(tx, staffIds)) namen.set(id, anzeige(name));
+  } else if (staffIds.length > 0) {
     const staff = await tx.staffUser.findMany({
       where: { tenantId: anfrage.tenantId, id: { in: staffIds } },
       select: { id: true, fullName: true },

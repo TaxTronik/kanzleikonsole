@@ -33,41 +33,25 @@ export function formatInvoiceNumber(year: number, no: number): string {
  *
  * Erstvergabe eines Jahres initialisiert die Sequenz aus dem MAX bestehender
  * `YYYY-N`-Nummern (Bestandsdaten aus der manuellen Vergabe kollidieren so
- * nicht). Der Advisory-Lock serialisiert konkurrierende Anlagen desselben
- * Tenant-Jahres; er ist transaktionsgebunden (xact) und löst sich von selbst.
+ * nicht). app.invoice_number_allocate zählt dabei alle Rechnungen der Kanzlei,
+ * auch die gesperrter Mandanten, und reiht konkurrierende Anlagen desselben
+ * Jahres ein. Verlangt INVOICE_MANAGE.
  */
-export async function allocateInvoiceNumber(
-  tx: Tx,
-  tenantId: string,
-  issueDate: Date,
-): Promise<string> {
+export async function allocateInvoiceNumber(tx: Tx, issueDate: Date): Promise<string> {
   const year = issueDate.getUTCFullYear();
-  const yearPrefix = `^${year}-(\\d+)$`;
+  const [row] = await tx.$queryRaw<[{ no: number }]>`
+    SELECT app.invoice_number_allocate(${year}::integer) AS no`;
+  return formatInvoiceNumber(year, row.no);
+}
 
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'invoice-no:' + tenantId + ':' + year}, 0))`;
-
-  await tx.$executeRaw`
-    INSERT INTO "invoice_number_seq" (tenant_id, year, last_no)
-    VALUES (
-      ${tenantId}::uuid,
-      ${year},
-      COALESCE((
-        SELECT MAX((substring(number from ${yearPrefix}))::int)
-        FROM "invoice"
-        WHERE tenant_id = ${tenantId}::uuid AND number ~ ${yearPrefix}
-      ), 0)
-    )
-    ON CONFLICT (tenant_id, year) DO NOTHING`;
-
-  const rows = await tx.$queryRaw<Array<{ last_no: number }>>`
-    UPDATE "invoice_number_seq"
-    SET last_no = last_no + 1
-    WHERE tenant_id = ${tenantId}::uuid AND year = ${year}
-    RETURNING last_no`;
-
-  const no = rows[0]?.last_no;
-  if (!no) throw new Error('Rechnungsnummern-Vergabe fehlgeschlagen (Sequenz nicht verfügbar).');
-  return formatInvoiceNumber(year, no);
+/**
+ * Ist die Nummer in der Kanzlei schon vergeben, gleich für welchen Mandanten?
+ * Verlangt INVOICE_SEND (Upload einer Fremdrechnung).
+ */
+export async function isInvoiceNumberTakenTx(tx: Tx, number: string): Promise<boolean> {
+  const [row] = await tx.$queryRaw<[{ taken: boolean }]>`
+    SELECT app.invoice_number_taken(${number}) AS taken`;
+  return row.taken;
 }
 
 /** Erlaubte Statusübergänge — MUSS der Matrix des DB-Triggers entsprechen. */

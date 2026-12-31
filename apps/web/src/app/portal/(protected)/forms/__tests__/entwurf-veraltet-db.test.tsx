@@ -4,7 +4,8 @@
 // Formular im Portal, das zwei Kontakte desselben Mandanten gleichzeitig offen
 // haben: echte Seite, echte Eingaben, echte Actions gegen PostgreSQL als Rolle
 // taxtronik_app. Entwurf und Abgabe ersetzen alle Antworten; die Angaben des
-// anderen Kontakts bleiben trotzdem stehen (Vollprüfung 2026-12-21, S2).
+// anderen Kontakts bleiben trotzdem stehen (Vollprüfung 2026-12-21, S2). Die Probe
+// verbirgt dem Kontakt die Formularvorlage: Es gilt nur der gespeicherte Stand.
 import { randomUUID } from 'node:crypto';
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
@@ -38,6 +39,7 @@ vi.mock('@/components/ui/modal', async (original) => ({
 }));
 
 import { ShownClientProvider } from '@/components/shown-client';
+import { portalprobeAn, portalprobeAus } from '@taxtronik/db/testing/portalrechte';
 import { workflowDbFixture } from '@/server/workflows/__tests__/workflow-db-fixture';
 import PortalFormPage from '../[id]/page';
 
@@ -58,9 +60,13 @@ dbSuite('Portal-Formular zweier Kontakte (PostgreSQL)', () => {
         email: kontakt.email,
       },
     };
+    await portalprobeAn();
   });
   afterEach(cleanup);
-  afterAll(async () => f?.close());
+  afterAll(async () => {
+    await portalprobeAus();
+    await f?.close();
+  });
 
   async function formular() {
     const { id: templateId } = await f.owner.formTemplate.create({

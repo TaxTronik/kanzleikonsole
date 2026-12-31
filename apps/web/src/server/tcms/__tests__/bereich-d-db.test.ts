@@ -231,11 +231,10 @@ dbSuite('TCMS Bereich D gegen PostgreSQL', () => {
     await zustaendig('offen', 'BERUFSTRAEGER', 'thomas', 5);
     await zustaendig('vertraulich', 'HAUPTBEARBEITER', 'leon', 1);
 
-    fixture.run = async (context, run) =>
-      app.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${context.tenantId},true), set_config('app.current_actor_id',${context.actorId ?? ''},true), set_config('app.current_actor_type',${context.actorType ?? 'STAFF'},true)`;
-        return run(tx as unknown as TxClient);
-      });
+    const { withTenantContext } = await vi.importActual<
+      typeof import('@taxtronik/db/tenant-context')
+    >('@taxtronik/db/tenant-context');
+    fixture.run = (context, run) => withTenantContext(context, async (tx) => run(tx));
     fixture.record = (tx, event) => evidence.record(tx, event);
   });
 

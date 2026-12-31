@@ -75,7 +75,11 @@ code_refs:
   - packages/db/prisma/migrations/20261222121002_form_source_protected_copy/migration.sql
   - packages/db/prisma/migrations/20261222121003_gwg_evidence_protected_copy/migration.sql
   - packages/db/prisma/migrations/20261222129000_form_revision_unversioned_source/migration.sql
+  - packages/db/prisma/migrations/20261228130000_festschreibung_abweichungen/migration.sql
+  - packages/db/prisma/migrations/20261228130500_dokumentversion_verweise_festschreibung/migration.sql
+  - packages/db/prisma/sql/functions/app.protect_immutable_document_version().sql
   - apps/web/src/server/documents/storage-binding.ts
+  - packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql
 test_refs:
   - packages/storage/src/__tests__/object-version.test.ts
   - apps/web/src/server/documents/__tests__/delivery.test.ts
@@ -120,6 +124,7 @@ test_refs:
   - packages/db/src/__tests__/journaled-upload-core.test.ts
   - apps/web/src/server/workflows/__tests__/year-end-db.test.ts
   - packages/db/src/__tests__/festschreibung-spalten.test.ts
+  - packages/db/src/__tests__/festschreibung-regeln.test.ts
 feature_refs:
   - docs/anwenderdoku/dokumente.md
   - docs/development/module/dokumentenarchiv.md
@@ -131,6 +136,7 @@ tags:
   - versionierung
   - unveraenderlichkeit
   - retagging
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # DOC-VERSION-IMMUTABILITY-001 — Geschützte Dokumentversionen nur anfügen und Schutz nicht herabsetzen
@@ -392,5 +398,7 @@ Annahme, abweichender Hash, fremder Scope oder eine zweite Version fail-closed
 bleiben.
 
 `festschreibung-spalten.test.ts` versucht im jeweiligen Zustand jede Spalte zu ändern und
-vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Eine neue Spalte ohne
-Schutz macht den Test rot.
+vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Die Probe ergänzt jede
+Tabelle um eine Spalte, die keine Schutzfunktion kennt; auch sie muss fest sein.
+`festschreibung-regeln.test.ts` prüft den gemeinsamen Vergleich und jede Spalte, die eine
+Triggerfunktion nennt, gegen die Tabelle.

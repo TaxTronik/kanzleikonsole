@@ -27,11 +27,11 @@ const DOK = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const DOK_FREMD = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const VERSION = '99999999-9999-4999-8999-999999999999';
 const SHA = 'a'.repeat(64);
-const bindung = (id: string, title: string, fibuAbholungId: string | null = null) => ({
-  documentId: id,
-  documentVersionId: VERSION,
-  fibuAbholungId,
-  document: { id, title },
+const bindung = (dokumentId: string, titel: string, abholungId: string | null = null) => ({
+  dokumentId,
+  versionId: VERSION,
+  abholungId,
+  titel,
 });
 
 const h = vi.hoisted(() => ({
@@ -39,9 +39,8 @@ const h = vi.hoisted(() => ({
   freigaben: vi.fn(),
   lesen: vi.fn(),
   lesenOptional: vi.fn(),
-  clientFindFirst: vi.fn(),
-  clientFindMany: vi.fn(),
-  bindungFindMany: vi.fn(),
+  mandanten: vi.fn(),
+  bindungen: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({
@@ -59,8 +58,8 @@ vi.mock('@/server/fibu/seite', () => ({
   fibuLesenOptional: h.lesenOptional,
   fibuTenantLesen: (_seite: unknown, lesen: (tx: unknown) => Promise<unknown>) =>
     lesen({
-      client: { findFirst: h.clientFindFirst, findMany: h.clientFindMany },
-      fibuDocumentReference: { findMany: h.bindungFindMany },
+      $queryRaw: (sql: TemplateStringsArray, ...werte: unknown[]) =>
+        (sql.join('').includes('app.fibu_auditor_clients') ? h.mandanten : h.bindungen)(...werte),
     }),
 }));
 
@@ -111,9 +110,8 @@ async function fehlerVon(aufruf: Promise<unknown>): Promise<string> {
 beforeEach(() => {
   vi.clearAllMocks();
   h.seite.mockResolvedValue(seiteMitFreigabe());
-  h.clientFindFirst.mockResolvedValue({ name: 'Beispiel GmbH' });
-  h.clientFindMany.mockResolvedValue([]);
-  h.bindungFindMany.mockResolvedValue([]);
+  h.mandanten.mockResolvedValue([{ id: MANDANT, name: 'Beispiel GmbH' }]);
+  h.bindungen.mockResolvedValue([]);
 });
 
 describe('Liste der eigenen Freigaben', () => {
@@ -127,13 +125,9 @@ describe('Liste der eigenen Freigaben', () => {
         { id: DOK, mandantId: ANDERER_MANDANT, ...UMFANG },
       ],
     });
-    h.clientFindMany.mockResolvedValue([{ id: MANDANT, name: 'Beispiel GmbH' }]);
     const html = await renderServerMarkup(FreigabenPage());
     expect(h.seite).toHaveBeenCalledWith();
-    expect(h.clientFindMany).toHaveBeenCalledWith({
-      where: { tenantId: TENANT, id: { in: [MANDANT, ANDERER_MANDANT] }, anonymizedAt: null },
-      select: { id: true, name: true },
-    });
+    expect(h.mandanten).toHaveBeenCalledWith([MANDANT, ANDERER_MANDANT]);
     expect(html).toContain('Beispiel GmbH');
     expect(html).toContain(`/staff/pruefer/${FREIGABE}`);
     expect(html).not.toContain(`/staff/pruefer/${DOK}`);
@@ -146,7 +140,7 @@ describe('Liste der eigenen Freigaben', () => {
     h.freigaben.mockResolvedValue({ ok: true, requestId: null, daten: [] });
     const html = await renderServerMarkup(FreigabenPage());
     expect(html).toContain('Zurzeit gilt keine Freigabe für Ihr Konto.');
-    expect(h.clientFindMany).not.toHaveBeenCalled();
+    expect(h.mandanten).not.toHaveBeenCalled();
   });
 
   it('Einstieg gescheitert: fester Hinweis, kein Abruf', async () => {
@@ -173,7 +167,7 @@ describe('Seiten einer Freigabe', () => {
     expect(h.seite).toHaveBeenCalledWith(FREIGABE);
     expect(h.lesen).not.toHaveBeenCalled();
     expect(h.lesenOptional).not.toHaveBeenCalled();
-    expect(h.clientFindFirst).not.toHaveBeenCalled();
+    expect(h.mandanten).not.toHaveBeenCalled();
   });
 
   it('Verweigerung des Dienstes beim Lesen: fester Hinweis statt Daten', async () => {
@@ -195,10 +189,7 @@ describe('Seiten einer Freigabe', () => {
     h.lesen.mockResolvedValue({ ok: true, requestId: null, daten });
     const html = await renderServerMarkup(UebersichtPage({ params: params() }));
     expect(h.lesen).toHaveBeenCalledWith(expect.anything(), ENDPUNKTE.prueferUebersichtLesen);
-    expect(h.clientFindFirst).toHaveBeenCalledWith({
-      where: { id: MANDANT, tenantId: TENANT, anonymizedAt: null },
-      select: { name: true },
-    });
+    expect(h.mandanten).toHaveBeenCalledWith([MANDANT]);
     expect(html).toContain('Beispiel GmbH: Übersicht');
     expect(html).toContain('01.01.2026 bis 31.12.2026, Handel');
     expect(html).toContain('01.02.2026 bis 30.11.2026');
@@ -320,17 +311,9 @@ describe('Seiten einer Freigabe', () => {
         ],
       },
     });
-    h.bindungFindMany.mockResolvedValue([bindung(DOK, 'Rechnung Muster')]);
+    h.bindungen.mockResolvedValue([bindung(DOK, 'Rechnung Muster')]);
     const html = await renderServerMarkup(BelegePage({ params: params(), searchParams: suche() }));
-    expect(h.bindungFindMany.mock.calls[0]?.[0]).toMatchObject({
-      where: {
-        tenantId: TENANT,
-        clientId: MANDANT,
-        releasedAt: null,
-        document: { deletedAt: null },
-        OR: [{ documentId: { in: [DOK, DOK_FREMD] } }, { fibuAbholungId: { in: [VERSION] } }],
-      },
-    });
+    expect(h.bindungen).toHaveBeenCalledWith(MANDANT, [DOK, DOK_FREMD], [VERSION]);
     expect(html).toContain('Rechnung Muster');
     expect(html).toContain(`/staff/pruefer/${FREIGABE}/belege/${DOK}`);
     expect(html).not.toContain(`/belege/${DOK_FREMD}`);
@@ -356,7 +339,7 @@ describe('Seiten einer Freigabe', () => {
         ],
       },
     });
-    h.bindungFindMany.mockResolvedValue([bindung(DOK, 'Ausgangsrechnung RE-2026-0001', KONTO)]);
+    h.bindungen.mockResolvedValue([bindung(DOK, 'Ausgangsrechnung RE-2026-0001', KONTO)]);
     const html = await renderServerMarkup(BelegePage({ params: params(), searchParams: suche() }));
     expect(html).toContain('Ausgangsrechnung RE-2026-0001');
     // Der Link behält die Dokument-ID von fibu: Danach fragt der Download den Dienst.
@@ -397,7 +380,7 @@ describe('Seiten einer Freigabe', () => {
         ],
       },
     });
-    h.bindungFindMany.mockResolvedValue([bindung(DOK, 'Z3-Archiv')]);
+    h.bindungen.mockResolvedValue([bindung(DOK, 'Z3-Archiv')]);
     const html = await renderServerMarkup(ExportePage({ params: params(), searchParams: suche() }));
     expect(html).toContain('Datenträgerüberlassung (Z3)');
     // Abschluss in Berliner Ortszeit: 31.12. 23:30 UTC ist in Berlin der 01.01.

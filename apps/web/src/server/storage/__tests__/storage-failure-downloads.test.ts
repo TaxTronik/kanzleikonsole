@@ -25,6 +25,7 @@ vi.mock('@taxtronik/db', () => ({
     fn({
       document: { findFirst: m.documentFindFirst, findMany: m.documentFindMany },
       powerOfAttorney: { findFirst: async () => null },
+      $queryRaw: async () => [{ vollmacht: false }],
       dsgvoRequest: {
         findFirst: async () => ({ id: ID, subjectName: 'Anna Muster', resultSha256: SHA }),
       },

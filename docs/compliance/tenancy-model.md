@@ -33,7 +33,7 @@ Stellen mit eingeschränktem Funktionsumfang:
 
 ### 1. Postgres Row-Level Security (RLS)
 
-- Jede mandantenbezogene Tabelle hat eine RLS-Policy `tenant_id = app.current_tenant_id()`.
+- Jede mandantenbezogene Tabelle hat eine RLS-Policy `tenant_id = (SELECT app.current_tenant_id())`.
 - Die App-Rolle (`taxtronik_app`, ohne BYPASSRLS) sieht ohne gesetzten
   Session-Context **nichts**. Vergessene Tenant-Filter sind so DB-seitig
   abgefangen.

@@ -1,12 +1,13 @@
-// Fachkatalog: ACCESS-TENANT-RLS-001
+// Fachkatalog: ACCESS-TENANT-RLS-001, MAIL-OUTBOX-001, ACCESS-CLIENT-MODE-001
 //
 // Review-Befund F-08: mail_outbox hält Versandaufträge für Mandanten-Mails im
 // fachlichen Commit. Geprüft gegen die migrierte Datenbank: Tenant-Isolation
-// und Paar-Guard wie bei den übrigen Mandantentabellen, die App-Rolle darf nur
+// und Mandantenpaar wie bei den übrigen Mandantentabellen, die App-Rolle darf nur
 // schreiben (INSERT) und lesen, Statuswechsel und Löschung bleiben dem Worker
 // (Owner) vorbehalten, und die CHECKs erzwingen Zeitplan und das Entfernen
 // geheimer Variablen im Terminalstatus. Der Versandauftrag wird zusammen mit
 // dem fachlichen Vorgang zurückgerollt.
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -78,12 +79,16 @@ let staffA: string;
 let clientA: string;
 let clientB: string;
 
-async function asStaff<T>(tenantId: string, work: (tx: TxClient) => Promise<T>): Promise<T> {
+async function asStaff<T>(
+  tenantId: string,
+  work: (tx: TxClient) => Promise<T>,
+  staffId = staffA,
+): Promise<T> {
   return app.$transaction(async (tx) => {
     await tx.$queryRaw`
       SELECT
         set_config('app.current_tenant_id', ${tenantId}, true),
-        set_config('app.current_actor_id', ${staffA}, true),
+        set_config('app.current_actor_id', ${staffId}, true),
         set_config('app.current_actor_type', 'STAFF', true)
     `;
     return work(tx);
@@ -204,22 +209,19 @@ describeWithDatabase('Mail-Outbox gegen PostgreSQL (F-08)', () => {
   });
 
   it('weist fremde Tenants und Cross-Tenant-Mandanten ab', async () => {
-    // Der Paar-Guard (BEFORE-Trigger) läuft vor der Isolation-Policy und sieht
-    // den fremden Mandanten unter RLS nicht (23503). kk-tcms-qual: Die früheren
-    // Muster („Foreign key constraint“, „row-level security“) trafen nur den
-    // Text von Prisma, nicht die Meldung der Datenbank.
-    const unsichtbar = {
-      sqlState: '23503',
-      meldung:
-        'Mandant der referenzierten client_id ist im aktuellen DB-Scope nicht vorhanden (mail_outbox).',
+    // Eine fremde Kanzlei weist die Isolation-Policy ab, den fremden Mandanten der
+    // eigenen Kanzlei der Fremdschlüssel über (tenant_id, client_id).
+    const fremdeKanzlei = {
+      sqlState: '42501',
+      meldung: 'new row violates row-level security policy for table "mail_outbox"',
     };
     await dbAbgewiesen(
       asStaff(tenantA, (tx) => tx.mailOutbox.create({ data: outboxData(tenantB, clientB) })),
-      unsichtbar,
+      fremdeKanzlei,
     );
     await dbAbgewiesen(
       asStaff(tenantA, (tx) => tx.mailOutbox.create({ data: outboxData(tenantA, clientB) })),
-      unsichtbar,
+      { sqlState: '23503', constraint: 'mail_outbox_client_fkey' },
     );
     await dbAbgewiesen(
       asStaff(
@@ -231,10 +233,7 @@ describeWithDatabase('Mail-Outbox gegen PostgreSQL (F-08)', () => {
             VALUES (${tenantB}::uuid, ${clientA}::uuid, 'DIRECT', 'handover-ready', 'client',
                     ${clientA}::uuid, '/staff/clients', '{}'::jsonb)`,
       ),
-      {
-        sqlState: '23503',
-        meldung: 'tenant_id und client_id gehören nicht zum selben Mandanten-Scope (mail_outbox).',
-      },
+      fremdeKanzlei,
     );
     expect(await owner.mailOutbox.count({ where: { clientId: clientB } })).toBe(0);
   });
@@ -392,6 +391,47 @@ describeWithDatabase('Mail-Outbox gegen PostgreSQL (F-08)', () => {
     expect(row.nextAttemptAt).toBeInstanceOf(Date);
     // Ein zweiter Klick trifft den geänderten Status nicht mehr.
     expect(await asStaff(tenantA, (tx) => resend(tx, id, 'FAILED'))).toBe(false);
+  });
+
+  it('C4: ohne Zugriff auf den Mandanten bleibt der Auftrag liegen', async () => {
+    const { id: gesperrt } = await owner.client.create({
+      data: { tenantId: tenantA, kind: 'NATPERS', name: 'Vertraulich Muster', vertraulich: true },
+    });
+    const person = async (extra: Record<string, unknown> = {}) =>
+      (
+        await owner.staffUser.create({
+          data: {
+            tenantId: tenantA,
+            email: `outbox-${randomUUID()}@example.test`,
+            fullName: 'Probe Muster',
+            passwordHash: 'synthetic',
+            ...extra,
+          },
+        })
+      ).id;
+    const angestellt = await person({ roles: { create: { role: 'EMPLOYEE' } } });
+    const pruefer = await person({ accountKind: 'FIBU_AUDITOR' });
+    const versuch = async (clientId: string, wer: string, reason: string | null = null) => {
+      const id = await failedWithContent(tenantA, clientId);
+      const ok = await asStaff(tenantA, (tx) => resend(tx, id, 'FAILED', reason), wer);
+      const { status, payload } = await owner.mailOutbox.findUniqueOrThrow({ where: { id } });
+      return { ok, status, inhalt: JSON.stringify(payload) !== '{}' };
+    };
+    const liegt = { ok: false, status: 'FAILED', inhalt: true };
+
+    expect(await versuch(gesperrt, angestellt)).toEqual(liegt);
+    expect(await versuch(gesperrt, angestellt, 'Vorgang erledigt.')).toEqual(liegt);
+    expect(await versuch(clientA, pruefer)).toEqual(liegt);
+    expect(await versuch(clientA, angestellt)).toEqual({ ...liegt, ok: true, status: 'QUEUED' });
+    await owner.clientResponsibility.create({
+      data: {
+        tenantId: tenantA,
+        clientId: gesperrt,
+        staffId: angestellt,
+        role: 'HAUPTBEARBEITER',
+      },
+    });
+    expect(await versuch(gesperrt, angestellt)).toEqual({ ...liegt, ok: true, status: 'QUEUED' });
   });
 
   it('C4: verweigert fremde Tenants, falschen Status, fehlenden Inhalt und Nicht-Kanzlei', async () => {

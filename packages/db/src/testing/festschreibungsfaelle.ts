@@ -7,9 +7,6 @@
 //   `spalte (nachtragbar)` lässt sich genau einmal setzen, solange sie leer ist.
 // - `fest` nennt nur die Spalten einer Tabelle, die sich nach dem Setzen nicht mehr
 //   ändern; die übrigen sind Arbeitsdaten.
-//
-// `luecken` hält fest, was heute offen ist und geschlossen werden soll. Die Liste darf
-// nur kürzer werden; der Test meldet auch eine Lücke, die es nicht mehr gibt.
 // =============================================================================
 
 import type { Festschreibungsfall } from './festschreibungsprobe';
@@ -18,8 +15,8 @@ export type Einordnung = Festschreibungsfall & {
   /** Trigger lehnt jedes UPDATE mit dieser Meldung ab, auch eines ohne Änderung. */
   jedesUpdate?: string;
 } & (
-    | { aenderbar: readonly string[]; luecken?: Record<string, string>; fest?: undefined }
-    | { fest: readonly string[]; aenderbar?: undefined; luecken?: undefined }
+    | { aenderbar: readonly string[]; fest?: undefined }
+    | { fest: readonly string[]; aenderbar?: undefined }
   );
 
 const FREIGEGEBEN = {
@@ -44,28 +41,6 @@ const OHNE_SIGNATUR = {
 };
 const OHNE_WIDERRUF = { revoked_at: null, revoked_reason: null };
 
-const RECHNUNGSLUECKEN = {
-  id: 'SP-02: Die Kennung einer versendeten Rechnung ist änderbar.',
-  document_id: 'SP-02: Das archivierte PDF lässt sich austauschen.',
-  xrechnung_document_id: 'SP-02: Die archivierte XRechnung lässt sich austauschen.',
-  sent_at: 'SP-02: Der Versandzeitpunkt lässt sich nachträglich ändern.',
-};
-const GWG_LUECKEN = Object.fromEntries(
-  [
-    'id',
-    'notes',
-    'rejected_reason',
-    'review_submitted_at',
-    'review_submitted_by',
-    'risk_answers',
-    'risk_breakdown',
-    'risk_level',
-    'risk_score',
-    'valid_until',
-    'verified_at',
-    'verified_by',
-  ].map((spalte) => [spalte, 'SP-08: Die Datenbank hält nur Rechtsträger und Vertreter fest.']),
-);
 const SIGNATURWEG = [
   'signing_otp_attempts',
   'signing_otp_attempts_total',
@@ -78,29 +53,32 @@ const SIGNATURWEG = [
 
 export const FESTSCHREIBUNG: Record<string, Einordnung> = {
   // ── Rechnungen ────────────────────────────────────────────────────────────
+  // Auch xrechnung_document_id ist nachtragbar; die Probe setzt ein Dokument des zweiten
+  // Mandanten, das der Trigger für den Dokumentbezug ablehnt (invoice-festschreibung).
   'Rechnung SENT': {
     tabelle: 'invoice',
     zustand: { status: 'SENT' },
-    aenderbar: ['paid_at', 'status → PAID, OVERDUE, CANCELLED', 'updated_at'],
-    luecken: RECHNUNGSLUECKEN,
+    aenderbar: [
+      'document_id (nachtragbar)',
+      'paid_at',
+      'status → PAID, OVERDUE, CANCELLED',
+      'updated_at',
+    ],
   },
   'Rechnung OVERDUE': {
     tabelle: 'invoice',
     zustand: { status: 'OVERDUE' },
-    aenderbar: ['paid_at', 'status → PAID, CANCELLED', 'updated_at'],
-    luecken: RECHNUNGSLUECKEN,
+    aenderbar: ['document_id (nachtragbar)', 'paid_at', 'status → PAID, CANCELLED', 'updated_at'],
   },
   'Rechnung PAID': {
     tabelle: 'invoice',
     zustand: { status: 'PAID' },
-    aenderbar: ['paid_at', 'status → CANCELLED', 'updated_at'],
-    luecken: RECHNUNGSLUECKEN,
+    aenderbar: ['document_id (nachtragbar)', 'paid_at', 'status → CANCELLED', 'updated_at'],
   },
   'Rechnung CANCELLED': {
     tabelle: 'invoice',
     zustand: { status: 'CANCELLED' },
-    aenderbar: ['paid_at', 'updated_at'],
-    luecken: RECHNUNGSLUECKEN,
+    aenderbar: ['document_id (nachtragbar)', 'paid_at', 'updated_at'],
   },
   'Position einer versendeten Rechnung': {
     tabelle: 'invoice_position',
@@ -131,23 +109,21 @@ export const FESTSCHREIBUNG: Record<string, Einordnung> = {
     tabelle: 'dsgvo_request',
     zustand: { status: 'COMPLETED', result_document_id: '@document', 'document.deleted_at': null },
     aenderbar: ['updated_at'],
-    luecken: { id: 'SP-02: Die Kennung eines abgeschlossenen Antrags ist änderbar.' },
   },
   'DSGVO-Antrag REJECTED': {
     tabelle: 'dsgvo_request',
     zustand: { status: 'REJECTED', result_document_id: '@document', 'document.deleted_at': null },
     aenderbar: ['updated_at'],
-    luecken: { id: 'SP-02: Die Kennung eines abgeschlossenen Antrags ist änderbar.' },
   },
   'DSGVO-Export DONE': {
     tabelle: 'dsgvo_export',
     zustand: { status: 'DONE' },
-    aenderbar: ['attempts', 'created_at', 'object_deleted_at', 'started_at', 'updated_at'],
+    aenderbar: ['object_deleted_at (nachtragbar)', 'updated_at'],
   },
   'DSGVO-Export FAILED': {
     tabelle: 'dsgvo_export',
     zustand: { status: 'FAILED' },
-    aenderbar: ['attempts', 'created_at', 'object_deleted_at', 'started_at', 'updated_at'],
+    aenderbar: ['updated_at'],
   },
 
   // ── Dokumente ─────────────────────────────────────────────────────────────
@@ -167,12 +143,7 @@ export const FESTSCHREIBUNG: Record<string, Einordnung> = {
       'document.gwg_destruction_requested_at': null,
       'document.gwg_destroyed_at': null,
     },
-    aenderbar: ['updated_at'],
-    luecken: {
-      ...GWG_LUECKEN,
-      'status → DRAFT, IN_REVIEW, REJECTED, EXPIRED':
-        'SP-08: Vorgesehen ist nach der Freigabe nur EXPIRED.',
-    },
+    aenderbar: ['status → EXPIRED', 'updated_at'],
   },
   'GwG-Prüfung EXPIRED nach Freigabe': {
     tabelle: 'gwg_check',
@@ -184,7 +155,6 @@ export const FESTSCHREIBUNG: Record<string, Einordnung> = {
       'document.gwg_destroyed_at': null,
     },
     aenderbar: ['updated_at'],
-    luecken: { ...GWG_LUECKEN },
   },
   'GwG-Prüfung vernichtet': {
     tabelle: 'gwg_check',
@@ -266,10 +236,6 @@ export const FESTSCHREIBUNG: Record<string, Einordnung> = {
     tabelle: 'client_interaction',
     zustand: { status: 'RESPONDED' },
     aenderbar: ['reviewed_at', 'reviewed_by_staff'],
-    luecken: {
-      id: 'SP-02: Die Kennung einer beantworteten Rückfrage ist änderbar.',
-      created_at: 'SP-02: Der Anlagezeitpunkt einer beantworteten Rückfrage ist änderbar.',
-    },
   },
   'Übergabe abgeschlossen': {
     tabelle: 'mandate_offboarding',
@@ -307,12 +273,6 @@ export const FESTSCHREIBUNG: Record<string, Einordnung> = {
       'created_by_staff',
       'employer_answers',
     ],
-  },
-  'Angaben der beschäftigten Person nach REVIEWED': {
-    tabelle: 'payroll_employee_data',
-    zustand: { 'payroll_intake.status': 'REVIEWED' },
-    aenderbar: [],
-    luecken: { answers: 'SP-09: Die Lohn-Rolle der Kanzlei kann die Angaben noch ändern.' },
   },
   'Eingelöster Lohnlink': {
     tabelle: 'payroll_employee_invite',

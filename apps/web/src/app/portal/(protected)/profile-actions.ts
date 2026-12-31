@@ -6,7 +6,7 @@ import { redirect } from 'next/navigation';
 import { withTenantContext } from '@taxtronik/db';
 import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
-import { resolvePortalProfileSwitchTx } from '@/server/auth/portal-profiles';
+import { switchPortalProfileTx } from '@/server/auth/portal-profiles';
 import { writePortalSession } from '@/server/auth/portal-session';
 import { evidenceService } from '@/server/container';
 import { safeReturnTo } from '@/lib/return-to';
@@ -36,7 +36,7 @@ export async function switchPortalProfileAction(formData: FormData): Promise<voi
   const target = await withTenantContext(
     { tenantId, actorId: currentContactId, actorType: 'CLIENT_CONTACT' },
     async (tx) => {
-      const resolved = await resolvePortalProfileSwitchTx(tx, {
+      const resolved = await switchPortalProfileTx(tx, {
         tenantId,
         currentContactId,
         email: session.user.email,
@@ -51,10 +51,6 @@ export async function switchPortalProfileAction(formData: FormData): Promise<voi
         resourceType: 'client_contact',
         resourceId: resolved.contactId,
         after: { fromContactId: currentContactId, clientId: resolved.clientId },
-      });
-      await tx.clientContact.update({
-        where: { id: resolved.contactId },
-        data: { lastLoginAt: new Date() },
       });
       return resolved;
     },

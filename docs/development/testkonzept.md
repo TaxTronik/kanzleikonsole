@@ -85,11 +85,18 @@ Bestand:
   Tabelle und Person gegen `packages/db/src/testing/schutzklassen.ts`. Eine neue
   Tabelle braucht dort eine Klasse. `ABWEICHUNGEN` nennt, wo die Datenbank mehr
   erlaubt als vorgesehen; die Liste wird nur kürzer. `NUR_MIT_EINZELRECHT` nennt,
-  was die Datenbank an ein Einzelrecht (`staff_permission`) bindet.
+  was die Datenbank an ein Einzelrecht (`staff_permission`) bindet. Gemessen wird am
+  vertraulichen Mandanten und, für mandantengebundene Tabellen, am nicht
+  vertraulichen in beiden Zugriffsmodi (`ACCESS-CLIENT-MODE-001`). Hängt das Ziel am
+  Inhalt der Zeile, etwa ohne Mandant, steht der Fall in `SONDERZEILEN`.
 - **Festschreibung** (`festschreibung-spalten.test.ts`): Welche Spalten eines
   festgeschriebenen Vorgangs lassen sich noch ändern? Jede Tabelle mit einem
   sperrenden UPDATE-Trigger braucht einen Fall in `festschreibungsfaelle.ts` oder
-  einen Grund, warum nicht.
+  einen Grund, warum nicht. Die Trigger nennen über `app.festschreibung_abweichungen`,
+  was änderbar bleibt; eine neue Spalte ist deshalb ohne Eintrag fest. Füllt eine
+  Migration sie per UPDATE auch auf festgeschriebenen Zeilen, braucht sie
+  `DISABLE TRIGGER` in derselben Transaktion. `festschreibung-regeln.test.ts` prüft
+  die Spaltennamen in allen Triggerfunktionen.
 - **Regelgleichstand** (`regelgleichstand-db.test.ts`, `outbox-hint-db.test.ts`,
   `fibu-mandat-gleichstand-db.test.ts`): Regeln, die in TypeScript und SQL stehen,
   beurteilen dieselben Fälle.
@@ -175,6 +182,59 @@ Die A11Y-Gates und ihre Grenzen sind in der
 [Ist-/Gap-Dokumentation zur Barrierefreiheit](../assurance/barrierefreiheit.md)
 beschrieben. Insbesondere ersetzt ein bestandener Axe-Lauf keine manuelle
 Tastatur-, Screenreader-, Reflow-, Kontrast- und Reduced-Motion-Prüfung.
+
+### Alte und neue Policies vergleichen
+
+Wird eine Policy enger, liefert eine Abfrage weniger Zeilen und meldet keinen
+Fehler. `DB_SICHTEN=vergleich` zeigt, welche Abläufe das trifft: Die DB-Suiten aller
+fünf Pakete laufen unverändert mit den alten Policies, und jede Anweisung der Rolle
+`taxtronik_app` läuft zusätzlich unter SAVEPOINT mit den neuen. Der Test erhält das
+alte Ergebnis, Unterschiede stehen im Bericht.
+
+```bash
+export DB_SICHTEN=vergleich DB_STAND_NEU=/pfad/neue-policies.sql DB_SICHTEN_BERICHT=/pfad/bericht
+pnpm --filter @taxtronik/web run test:db
+pnpm --filter @taxtronik/db sichten:auswerten /pfad/bericht [ausnahmen.json]
+```
+
+| Variable                       | Bedeutung                                                                                                                                                                                           |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DB_SICHTEN`                   | `vergleich` beobachtet; `alt` und `neu` lassen die Suiten nur mit diesem Stand laufen                                                                                                               |
+| `DB_STAND_ALT`, `DB_STAND_NEU` | Datenbank (`postgresql://…`), SQL-Datei auf der migrierten Datenbank oder Verzeichnis mit kanonischen Quellen (`packages/db/prisma/sql` eines anderen Commits); ohne Angabe die migrierte Datenbank |
+| `DB_SICHTEN_BERICHT`           | Ordner der Meldungen, je Paket ein eigener                                                                                                                                                          |
+
+Umgeschaltet wird nur per DDL in den Kopien der Testprozesse
+(`packages/db/src/testing/sichten/`). Produktcode, Migrationen und kanonische Quellen
+kennen den Schalter nicht; das prüft `scripts/tests/db-suites-ci.test.mjs`.
+
+Die Auswertung endet mit 1, solange ein Unterschied offen ist:
+
+- `SYSTEM` und die Leitung (`ADMIN`, `PARTNER`) dürfen nichts verlieren, und niemand
+  darf mehr sehen als vorher. Dafür gibt es keine Ausnahme.
+- Alles andere ist `ungeklärt`, bis `ausnahmen.json` den Fingerabdruck der Anweisung
+  mit Grund als `gewollt` oder `wortlaut` nennt (die Anwendung weist danach selbst ab,
+  nur die Meldung ändert sich). Ein Eintrag ohne Unterschied ist ebenfalls ein Fehler.
+- `Nie mit verborgenen Zeilen gelaufen` nennt Tabellen und zählt Anweisungen, bei
+  denen es für den Akteur nichts zu verbergen gab. „Kein Unterschied“ belegt dort nichts.
+
+Der Vergleich sieht nicht alles. Er beurteilt eine Anweisung nach der anderen; was die
+Anwendung mit weniger Zeilen danach anders macht, zeigt erst ein Lauf mit
+`DB_SICHTEN=neu`. Trigger, Tabellenrechte und der RLS-Schalter einer Tabelle werden
+nicht umgeschaltet, sondern im Bericht genannt. Anweisungen ohne Kanzleikontext und mit
+Sitzungssperren laufen einmal. Die Suiten in `AUSGENOMMEN` (`sichten/lauf.ts`) prüfen
+Pläne oder Policies selbst und laufen ohne Beobachter.
+
+`DB_SICHTEN=alt` nimmt neue Policies in den Testkopien zurück. Damit belegen die
+Zugriffsfälle, dass die Anwendung auch ohne sie abweist:
+
+```bash
+DB_SICHTEN=alt DB_STAND_ALT=/pfad/vorheriger-commit/packages/db/prisma/sql \
+  pnpm --filter @taxtronik/web run test:db src/__tests__/zugriffsfaelle
+```
+
+Ob eine Policy an echten Daten jemandem etwas wegnimmt, zeigt in der Installation
+`pnpm verify:client-access`
+([Day-2 Operations](../operations/day-2-operations.md#zugriff-je-person-prüfen)).
 
 ## 2. Zielabdeckung und belegter Ist-Stand
 

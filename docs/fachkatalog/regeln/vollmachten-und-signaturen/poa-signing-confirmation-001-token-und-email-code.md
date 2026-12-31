@@ -59,6 +59,10 @@ code_refs:
   - apps/web/src/server/rate-limit/index.ts
   - packages/db/prisma/migrations/20261222102002_poa_signed_portal_notification/migration.sql
   - packages/db/prisma/migrations/20261222114003_poa_signed_recipient_fallback/migration.sql
+  - packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql
+  - packages/db/prisma/migrations/20261228170200_portal_schutztrigger/migration.sql
+  - packages/db/prisma/sql/functions/app.poa_signing_version(uuid).sql
+  - packages/db/prisma/sql/functions/app.poa_protect_integrity().sql
 test_refs:
   - apps/web/src/app/staff/(protected)/poa/__tests__/actions.test.ts
   - apps/web/src/app/staff/(protected)/poa/__tests__/otp-concurrency.test.ts
@@ -68,6 +72,7 @@ test_refs:
   - apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts
   - apps/web/src/app/poa/sign/__tests__/sign-flow.test.tsx
   - apps/web/src/server/rate-limit/__tests__/reset-rate-limit.test.ts
+  - apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/adr/0009-eidas-aes-via-token-und-otp.md
@@ -184,6 +189,12 @@ anlegende Person aus, geht er an den Ersatz nach `POA-LIFECYCLE-001`. Ein
 deaktivierter Portalzugang verhindert die Unterschrift nicht, weil sie ohne
 Portalsitzung erfolgt; zurückgezogen wird eine Vollmacht über den Widerruf.
 
+Nachtrag 28. Dezember 2026 (ungeprüfter Entwurf): Die PDF einer Vollmacht gehört der Kanzlei
+und ist für den Kontakt nicht freigegeben. Beim Abschluss vergleichen Action und Datenbanktrigger
+Kennung und Hash der versandten Fassung deshalb über `app.poa_signing_version`; die Funktion
+antwortet nur dem ausgewählten Unterzeichner und dem Systemkontext und liefert keinen
+Speicherort. Verglichen wird dasselbe wie zuvor.
+
 Die Codeanforderung wertet das Ergebnis des Mailversands aus. Scheitert er
 sicher, nennt die Seite den Fehler und bleibt bei der Anforderung; der nicht
 zugestellte Code gilt nicht und zählt nicht gegen die zehn Ausgaben je Link. Das
@@ -221,6 +232,7 @@ nutzbar. Snapshot- und Datenbanktests belegen
 die Inhaltsbindung und unveränderliche Evidence. `sign-contact-db.test.ts` führt
 Codeanforderung und Abschluss mit ausgewähltem Ansprechpartner gegen PostgreSQL
 mit der App-Rolle aus, auch bei deaktiviertem Zugang, vertraulichem Mandanten,
-Widerruf und zwölfmal nicht zustellbarem Code; `sign-flow.test.tsx` belegt die Anzeige.
+Widerruf und zwölfmal nicht zustellbarem Code, während Dokumente und Personen der Kanzlei für den
+Kontakt gesperrt sind; `sign-flow.test.tsx` belegt die Anzeige.
 Diese Tests können weder eine
 Person identifizieren noch eine rechtliche Signaturklasse bestätigen.

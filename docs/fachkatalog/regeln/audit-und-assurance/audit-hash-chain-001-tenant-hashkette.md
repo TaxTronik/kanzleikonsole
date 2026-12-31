@@ -80,6 +80,8 @@ code_refs:
   - packages/db/src/testing/prozess-datenbanken.ts
   - apps/web/src/server/risk/prompt-templates.ts
   - apps/web/src/server/audit/labels.ts
+  - packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql
+  - packages/db/prisma/sql/functions/app.audit_chain_head(uuid).sql
 test_refs:
   - apps/web/src/server/settings/__tests__/settings-atomicity-db.test.ts
   - scripts/tests/db-suites-ci.test.mjs
@@ -112,6 +114,7 @@ test_refs:
   - apps/web/src/server/auth/__tests__/admin-break-glass.test.ts
   - apps/web/src/server/actions/__tests__/audit.test.ts
   - apps/web/src/server/risk/__tests__/prompt-templates-db.test.ts
+  - packages/evidence/src/__tests__/audit-chain-head-db.test.ts
 feature_refs:
   - docs/development/module/audit-protokollierung.md
   - docs/adr/0004-evidence-chain-mit-rfc3161.md
@@ -163,6 +166,7 @@ dass jeder denkbare Schreibpfad bereits ein Audit-Ereignis erzeugt.
 | Schreiber mit festem, veraltetem Snapshot          | am eindeutigen Kettenindex abweisen und Transaktion wiederholen  |
 | Objekt enthält unterschiedlich sortierte Schlüssel | Schlüssel kanonisch sortieren und identisch serialisieren        |
 | Nicht endliche Zahl oder nicht unterstützter Wert  | Kanonisierung ablehnen statt einen mehrdeutigen Hash zu erzeugen |
+| Schreiber sieht das Kettenende nicht               | Ereignis und auslösende Aktion abweisen, nie neu beginnen        |
 | Nachrechnung weicht ab                             | Kettenprüfung als fehlerhaft melden                              |
 | Audit-ID kleiner als 1                             | als eingeschobene Zeile melden; IDs vergibt nur die Sequenz ab 1 |
 
@@ -252,7 +256,11 @@ Tenant bereits zwei Einträge mit demselben Vorgänger enthält; das Vorgehen
 steht in `docs/operations/audit-kette-verzweigt.md`.
 
 `service.ts` setzt Zeitpunkt und Vorgänger unter dem Tenant-Lock und schreibt
-den Audit-Datensatz. `canonical-json.ts` normalisiert den Ereignisinhalt;
+den Audit-Datensatz. Das Kettenende liest er über `app.audit_chain_head` (Nachtrag 28. Dezember 2026, ungeprüfter Entwurf): Ein Portalkontakt braucht dafür kein Leserecht auf
+fremde Ereignisse, er erhält nur die letzte ID und deren Hash, nur für die eigene Kanzlei.
+Die Funktion liefert immer genau eine Zeile, bei leerer Kette mit leeren Werten. Fehlt die
+Zeile, bricht `record()` ab. Zuvor hätte eine verborgene Kette wie eine leere ausgesehen; den
+Neubeginn mit dem Genesis-Wert hätte nur der eindeutige Kettenindex abgewiesen. `canonical-json.ts` normalisiert den Ereignisinhalt;
 `chain.ts` berechnet Genesis- und Folgewerte. Die Verifikation rekonstruiert
 dieselbe Ereignisform aus den gespeicherten Spalten. `verifyChain` rechnet die
 Kette ab Genesis nach. Der tägliche Prüflauf rechnet mit derselben Abbildung
@@ -421,6 +429,9 @@ committen. Der erste Schreiber wird abgewiesen, die Kette bleibt linear und
 Mal und beide Ereignisse stehen in einer Folge. Unter READ COMMITTED genügt ein
 Versuch. Vor der Korrektur ergab dieselbe Probe je einen doppelten Vorgänger
 und eine fehlerhafte Kettenprüfung.
+
+`audit-chain-head-db.test.ts` lässt einen Portalkontakt, der fremde Ereignisse nicht lesen darf,
+an die Kette der Kanzlei anschließen und prüft Ausführungsrechte, fremde Kanzlei und leere Kette.
 
 Die Service- und Hash-Ketten-Tests prüfen Vorgängerbindung, Tenant-Serialisierung
 und Brucherkennung. Der Walker-Test belegt, dass Vollprüfung und

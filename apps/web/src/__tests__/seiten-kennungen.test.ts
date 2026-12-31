@@ -41,15 +41,17 @@ const h = vi.hoisted(() => {
     return null;
   };
   const tx = new Proxy({} as Record<string, unknown>, {
-    get: (_ziel, modell: string) =>
-      modell.startsWith('$')
-        ? async (...args: unknown[]) => antwort(modell, 'raw', args) ?? []
-        : new Proxy({} as Record<string, unknown>, {
-            get:
-              (_modell, methode: string) =>
-              async (...args: unknown[]) =>
-                antwort(modell, methode, args),
-          }),
+    get: (_ziel, modell: string | symbol) =>
+      typeof modell === 'symbol'
+        ? undefined // Akteurmarke der Transaktion (db/transaction-actor.ts)
+        : modell.startsWith('$')
+          ? async (...args: unknown[]) => antwort(modell, 'raw', args) ?? []
+          : new Proxy({} as Record<string, unknown>, {
+              get:
+                (_modell, methode: string) =>
+                async (...args: unknown[]) =>
+                  antwort(modell, methode, args),
+            }),
   });
   const withTenantContext = async (_ctx: unknown, run: (tx: unknown) => unknown) => run(tx);
   return { session, withTenantContext };

@@ -106,11 +106,12 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
   let db: typeof import('@taxtronik/db');
   let tenantId: string;
   let staffId: string;
+  let adminId: string;
   let clientId: string;
   let periode = 0;
   const erwartet = { einspruch: [] as string[], klage: [] as string[] };
   const eingelegt = { einspruch: new Map<string, Date>(), klage: new Map<string, Date>() };
-  const ctx = (): TenantContext => ({ tenantId, actorId: staffId, actorType: 'STAFF' });
+  const ctx = (actorId = staffId): TenantContext => ({ tenantId, actorId, actorType: 'STAFF' });
   const basis = (praefix: string) => ({
     tenantId,
     clientId,
@@ -126,16 +127,20 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
         data: { slug: `fristen-vorab-${randomUUID()}`, name: 'Fristen-Vorabfragen' },
       })
     ).id;
-    staffId = (
-      await db.prismaOwner.staffUser.create({
-        data: {
-          tenantId,
-          email: `${randomUUID()}@example.test`,
-          fullName: 'Fristen Testperson',
-          passwordHash: 'unused',
-        },
-      })
-    ).id;
+    const person = async (role: 'EMPLOYEE' | 'ADMIN') =>
+      (
+        await db.prismaOwner.staffUser.create({
+          data: {
+            tenantId,
+            email: `${randomUUID()}@example.test`,
+            fullName: 'Fristen Testperson',
+            passwordHash: 'unused',
+            roles: { create: { role } },
+          },
+        })
+      ).id;
+    staffId = await person('EMPLOYEE');
+    adminId = await person('ADMIN');
     clientId = (
       await db.prismaOwner.client.create({
         data: { tenantId, kind: 'NATPERS', name: 'Fristen-Testmandant' },
@@ -567,7 +572,7 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
     }
 
     const sessions: Record<string, StaffSession> = {
-      admin: { user: { tenantId, staffId, roles: ['ADMIN'], permissions: [] } },
+      admin: { user: { tenantId, staffId: adminId, roles: ['ADMIN'], permissions: [] } },
       mitarbeiter: { user: { tenantId, staffId, roles: ['EMPLOYEE'], permissions: [] } },
     } as unknown as Record<string, StaffSession>;
     let geprueft = 0;
@@ -578,7 +583,7 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
           for (const [rolle, session] of Object.entries(sessions)) {
             const fall = `${isoTag(referenceDate)} ${tage} ${nurOffene} ${rolle}`;
             await db.withTenantContext(
-              ctx(),
+              ctx(session.user.staffId),
               async (tx) => {
                 const opts = { tage, nurOffene, referenceDate };
                 const voll = await loadKontrollbuch(tx, session, opts);

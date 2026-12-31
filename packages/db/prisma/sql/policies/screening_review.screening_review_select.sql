@@ -2,4 +2,10 @@ CREATE POLICY screening_review_select ON public.screening_review
   AS PERMISSIVE
   FOR SELECT
   TO PUBLIC
-  USING (((tenant_id = app.current_tenant_id()) AND ((app.current_actor_type() = 'SYSTEM'::text) OR ((app.current_actor_type() = 'STAFF'::text) AND app.notification_staff_can_access_client(tenant_id, app.current_actor_id(), client_id)))));
+  USING (((tenant_id = ( SELECT app.current_tenant_id() AS current_tenant_id)) AND
+CASE ( SELECT app.client_scope() AS client_scope)
+    WHEN 'ALL'::text THEN true
+    WHEN 'EXCEPT'::text THEN (client_id <> ALL (( SELECT app.client_scope_list() AS client_scope_list)::uuid[]))
+    WHEN 'ONLY'::text THEN (client_id = ANY (( SELECT app.client_scope_list() AS client_scope_list)::uuid[]))
+    ELSE false
+END));

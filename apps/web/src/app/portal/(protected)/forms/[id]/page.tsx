@@ -13,7 +13,7 @@ import { withTenantContext } from '@taxtronik/db';
 import { renderSafeMarkdown } from '@/server/markdown';
 import { PortalFormFiller } from './filler';
 import { answersRevision } from '@/server/forms/answers-revision';
-import { readFormSchema } from '@/server/forms/schema-snapshot';
+import { frozenFormSchema } from '@/server/forms/schema-snapshot';
 import { portalPage } from '@/components/portal-page';
 import { FormRevisionHistory } from '@/components/form-revision-history';
 import { notFoundUnlessUuid } from '@/lib/page-uuid';
@@ -38,7 +38,6 @@ async function PortalFormFillerPage({ params }: { params: Promise<{ id: string }
         where: { id },
         include: {
           revisions: { include: { files: true }, orderBy: { sequence: 'desc' } },
-          template: { include: { fields: { orderBy: { position: 'asc' } } } },
           requests: {
             where: { tenantId, clientId },
             select: { id: true, status: true },
@@ -59,7 +58,7 @@ async function PortalFormFillerPage({ params }: { params: Promise<{ id: string }
   );
   if (!sub) notFound();
   if (sub.clientId !== clientId) notFound();
-  const formSchema = readFormSchema(sub.schemaSnapshot, sub.template);
+  const formSchema = frozenFormSchema(sub.schemaSnapshot);
 
   const submitted = sub.status === 'SUBMITTED' || sub.status === 'REVIEWED';
   const requestClosed =
@@ -82,16 +81,17 @@ async function PortalFormFillerPage({ params }: { params: Promise<{ id: string }
           . Bitte danach erneut einreichen.
         </p>
       )}
-      {!sub.schemaSnapshot && (
-        <p className="text-sm text-muted">
-          Altbestand: Ein historischer Vorlagenstand ist nicht gespeichert.
+      {!formSchema && (
+        <p className="card p-4 mb-4 text-sm text-secondary">
+          Zu diesem Formular ist kein Vorlagenstand gespeichert. Es lässt sich hier nicht anzeigen.
+          Bitte wenden Sie sich an {instanzName}.
         </p>
       )}
-      {formSchema.description && (
+      {formSchema?.description && (
         <p className="text-muted text-sm mb-4">{formSchema.description}</p>
       )}
 
-      {formSchema.introMd && (
+      {formSchema?.introMd && (
         // W-4: Feld heißt introMd — also auch als Markdown rendern.
         // `renderSafeMarkdown` läuft auf admin-controlled Input (Form-Template-
         // Editor), HTML-escaped vorab, und erzeugt eine kuratierte Tag-Liste
@@ -103,28 +103,30 @@ async function PortalFormFillerPage({ params }: { params: Promise<{ id: string }
         />
       )}
 
-      <PortalFormFiller
-        submissionId={sub.id}
-        submitted={submitted}
-        requestClosed={requestClosed}
-        initialAnswers={(sub.answers as Record<string, unknown>) ?? {}}
-        revision={answersRevision(
-          formSchema.fields,
-          (sub.answers as Record<string, unknown>) ?? {},
-        )}
-        fields={formSchema.fields.map((f) => ({
-          id: f.id,
-          key: f.key,
-          label: f.label,
-          type: f.type,
-          required: f.required,
-          helpText: f.helpText,
-          defaultValue: f.defaultValue,
-          minValue: f.minValue,
-          maxValue: f.maxValue,
-          options: f.options as Array<{ value: string; label: string }> | null,
-        }))}
-      />
+      {formSchema && (
+        <PortalFormFiller
+          submissionId={sub.id}
+          submitted={submitted}
+          requestClosed={requestClosed}
+          initialAnswers={(sub.answers as Record<string, unknown>) ?? {}}
+          revision={answersRevision(
+            formSchema.fields,
+            (sub.answers as Record<string, unknown>) ?? {},
+          )}
+          fields={formSchema.fields.map((f) => ({
+            id: f.id,
+            key: f.key,
+            label: f.label,
+            type: f.type,
+            required: f.required,
+            helpText: f.helpText,
+            defaultValue: f.defaultValue,
+            minValue: f.minValue,
+            maxValue: f.maxValue,
+            options: f.options as Array<{ value: string; label: string }> | null,
+          }))}
+        />
+      )}
       <FormRevisionHistory rows={sub.revisions} surface="portal" />
     </div>
   );

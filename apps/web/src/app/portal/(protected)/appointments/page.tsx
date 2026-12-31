@@ -15,6 +15,7 @@ import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { loadOpenFirstPage, type ListParam } from '@/lib/list-page';
 import { PORTAL_LIST_PAGE_SIZE } from '@/server/portal/list-query';
+import { portalStaffNamesTx, portalStaffOptionsTx } from '@/server/portal/staff';
 import { ListPageNav } from '@/components/offset-pagination';
 import { readPortalFeatures } from '@/server/settings/portal-features';
 import { portalBaseUrl } from '@taxtronik/config';
@@ -24,7 +25,6 @@ import { IcalSubscribe } from './ical-subscribe';
 import { signIcalToken } from '@/server/ical/feed';
 import { portalPage } from '@/components/portal-page';
 import { fmtAppointmentSlot, fmtDateMedium, fmtDateTimeMedium } from '@/lib/fmt';
-import { readAppointmentStaffOptionsTx } from './staff-options';
 import { portalRequestView, type PortalRequestBadge } from './request-view';
 import { CLIENT_VISIBLE_APPOINTMENT_KIND } from '@/lib/appointment-visibility';
 
@@ -75,7 +75,7 @@ async function PortalAppointmentsPage({
             startsAt: true,
             endsAt: true,
             location: true,
-            owner: { select: { fullName: true } },
+            ownerStaffId: true,
           },
         }),
         loadOpenFirstPage(
@@ -93,15 +93,13 @@ async function PortalAppointmentsPage({
                 where,
                 orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
                 include: {
-                  preferredStaff: { select: { fullName: true } },
-                  decidedBy: { select: { fullName: true } },
                   // C1: Stand des daraus entstandenen Termins (verschoben/abgesagt).
                   acceptedAppointment: { select: { status: true, startsAt: true } },
                 },
               }),
           },
         ),
-        readAppointmentStaffOptionsTx(tx, tenantId, clientId),
+        portalStaffOptionsTx(tx),
         // Eigener Kontakt: icalTokenVersion geht in den Feed-Token-HMAC ein
         // (Einzelwiderruf, Audit 2026-06 Befund 3).
         tx.clientContact.findUnique({
@@ -109,7 +107,11 @@ async function PortalAppointmentsPage({
           select: { icalTokenVersion: true },
         }),
       ]);
-      return { appointments, requests, staffList, contact };
+      const staffNames = await portalStaffNamesTx(tx, [
+        ...appointments.map((appointment) => appointment.ownerStaffId),
+        ...requests.rows.map((request) => request.preferredStaffId),
+      ]);
+      return { appointments, requests, staffList, contact, staffNames };
     },
     { isolationLevel: 'RepeatableRead' },
   );
@@ -153,7 +155,7 @@ async function PortalAppointmentsPage({
                     {fmtDateTimeMedium(a.startsAt)} – {fmtDateTimeMedium(a.endsAt)}
                   </p>
                   <p className="text-xs text-muted">
-                    Bearbeiter: {a.owner.fullName}
+                    Bearbeiter: {data.staffNames.get(a.ownerStaffId)}
                     {a.location && <span className="ml-2">· {a.location}</span>}
                   </p>
                 </li>
@@ -205,7 +207,8 @@ async function PortalAppointmentsPage({
                       </p>
                       <p className="text-[11px] text-disabled mt-0.5">
                         {fmtDateMedium(r.createdAt)}
-                        {r.preferredStaff && ` · Wunsch: ${r.preferredStaff.fullName}`}
+                        {r.preferredStaffId &&
+                          ` · Wunsch: ${data.staffNames.get(r.preferredStaffId)}`}
                       </p>
                       <ul className="mt-1 text-xs text-secondary dark:text-disabled space-y-0.5">
                         {slots.map((s, i) => (

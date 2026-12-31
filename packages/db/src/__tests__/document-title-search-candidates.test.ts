@@ -423,21 +423,28 @@ describeWithDatabase('Titelsuche der Dokumentenseite: Datenbank', () => {
       },
       {
         name: 'document_internal_confidential_scope',
-        qual: '((NOT vertraulich) OR app.confidential_document_access(tenant_id))',
+        qual:
+          '((NOT vertraulich) OR ( SELECT app.confidential_document_access(app.current_tenant_id()) ' +
+          'AS confidential_document_access))',
       },
-      { name: 'document_isolation', qual: '(tenant_id = app.current_tenant_id())' },
+      {
+        name: 'document_isolation',
+        qual: '(tenant_id = ( SELECT app.current_tenant_id() AS current_tenant_id))',
+      },
       {
         name: 'document_mandate_artifact_scope',
         qual:
-          '((tenant_id = app.current_tenant_id()) AND ((NOT has_mandate_artifact) OR ' +
-          'app.mandate_artifact_document_allowed(tenant_id, (id)::text)))',
+          '((tenant_id = ( SELECT app.current_tenant_id() AS current_tenant_id)) AND ' +
+          '((NOT has_mandate_artifact) OR app.mandate_artifact_document_allowed(tenant_id, (id)::text)))',
       },
       {
         name: 'document_payroll_restriction',
         qual:
-          "((NOT requires_payroll_access) OR (app.current_actor_type() = 'SYSTEM'::text) OR " +
-          "((app.current_actor_type() = 'STAFF'::text) AND " +
-          "app.expansion_staff_permission(tenant_id, app.current_actor_id(), 'PAYROLL_MANAGE'::text)))",
+          '((NOT requires_payroll_access) OR\n' +
+          'CASE ( SELECT app.current_actor_type() AS current_actor_type)\n' +
+          "    WHEN 'SYSTEM'::text THEN true\n" +
+          "    ELSE ( SELECT app.staff_has_permission('PAYROLL_MANAGE'::text) AS staff_has_permission)\n" +
+          'END)',
       },
     ]);
   });

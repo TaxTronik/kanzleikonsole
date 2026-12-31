@@ -23,6 +23,7 @@ import { portalDashboardVisibility } from '@/server/dashboard/portal-visibility'
 import { readPortalFeatures } from '@/server/settings/portal-features';
 import { countPortalInboxNeedsClientTx } from '@/server/inbox/queries';
 import { isSentInvoicePastDue } from '@/server/invoicing/due-status';
+import { frozenFormSchema } from '@/server/forms/schema-snapshot';
 import { isPortalFormOpen, PORTAL_FORM_OPEN_STATUSES } from '@/server/portal/form-open';
 import { noticeDecisionSnapshot } from '@/server/workflows/interactions';
 import { portalPage } from '@/components/portal-page';
@@ -133,7 +134,8 @@ async function loadPortalDashboard(
               id: true,
               status: true,
               requestId: true,
-              template: { select: { name: true } },
+              name: true,
+              schemaSnapshot: true,
               requests: {
                 where: { tenantId, clientId },
                 select: { id: true, status: true },
@@ -304,7 +306,9 @@ async function PortalDashboardPage() {
                     className="flex items-center gap-3 min-w-0 hover:underline"
                   >
                     <ClipboardList className="h-4 w-4 text-brand-600 shrink-0" />
-                    <span className="text-sm text-primary truncate">{f.template.name}</span>
+                    <span className="text-sm text-primary truncate">
+                      {frozenFormSchema(f.schemaSnapshot)?.name ?? f.name}
+                    </span>
                   </Link>
                   <span className="text-xs text-muted shrink-0">Formular ausfüllen</span>
                 </li>

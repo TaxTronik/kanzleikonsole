@@ -9,6 +9,7 @@ DECLARE
   target_document UUID;
   authorized_delete BOOLEAN := FALSE;
   protected_copy BOOLEAN := FALSE;
+  beleg RECORD;
 BEGIN
   -- Nachtrag des Dateityps: keine Aenderung am Beweisinhalt. Wer ihn setzen darf,
   -- prueft document_version_mime_type_protect.
@@ -33,6 +34,8 @@ BEGIN
   END IF;
   target_document := COALESCE(new_document, old_document);
 
+  -- Verborgene Belege und Zuordnungen zählen mit; ohne Mandantenkontext (Wartung) sind alle Zeilen sichtbar.
+  SELECT * INTO beleg FROM app.gwg_beleg_sperre(old_document, new_document);
   PERFORM d."id"
     FROM public."document" d
    WHERE d."id" = old_document OR d."id" = new_document
@@ -61,22 +64,22 @@ BEGIN
     ), FALSE);
   END IF;
 
-  IF EXISTS (
+  IF (beleg.zugeordnet OR EXISTS (
     SELECT 1
       FROM public."gwg_id_document" gid
       JOIN public."gwg_check" gc ON gc."id" = gid."gwg_check_id"
       JOIN public."tenant" t ON t."id" = gc."tenant_id"
      WHERE gid."document_id" = old_document OR gid."document_id" = new_document
-  ) AND NOT authorized_delete AND NOT protected_copy THEN
+  )) AND NOT authorized_delete AND NOT protected_copy THEN
     RAISE EXCEPTION 'Zugeordneter GwG-Beweisinhalt ist unveraenderlich; neues Dokument anlegen und erneut zuordnen.'
       USING ERRCODE = 'restrict_violation';
   END IF;
 
-  IF EXISTS (
+  IF (beleg.vorgemerkt OR EXISTS (
     SELECT 1 FROM public."document" d
      WHERE (d."id" = old_document OR d."id" = new_document)
        AND d."gwg_destruction_requested_at" IS NOT NULL
-  ) AND NOT authorized_delete THEN
+  )) AND NOT authorized_delete THEN
     RAISE EXCEPTION 'GwG-Dokument befindet sich in Vernichtung; neue Version nicht zulässig.'
       USING ERRCODE = 'restrict_violation';
   END IF;

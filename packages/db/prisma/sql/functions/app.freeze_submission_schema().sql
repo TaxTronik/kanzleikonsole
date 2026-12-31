@@ -1,7 +1,9 @@
 CREATE OR REPLACE FUNCTION app.freeze_submission_schema()
  RETURNS trigger
  LANGUAGE plpgsql
- SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+ SET row_security TO 'off'
 AS $function$
 DECLARE frozen JSONB;
 BEGIN
@@ -11,7 +13,8 @@ BEGIN
    END IF;
    RETURN NEW;
  END IF;
- PERFORM id FROM public.form_template WHERE id = NEW.template_id AND tenant_id = NEW.tenant_id FOR SHARE;
+ PERFORM id FROM public.form_template WHERE id = NEW.template_id AND tenant_id = NEW.tenant_id
+   AND tenant_id = COALESCE(app.current_tenant_id(), tenant_id) FOR SHARE;
  IF NOT FOUND THEN RAISE EXCEPTION 'Invalid form template scope'; END IF;
  SELECT jsonb_build_object('version', 1, 'name', t.name, 'description', t.description, 'introMd', t.intro_md,
    'fields', COALESCE((SELECT jsonb_agg(jsonb_build_object('id',f.id,'key',f.key,'label',f.label,'type',f.type,

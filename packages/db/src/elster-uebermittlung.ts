@@ -90,7 +90,11 @@ export type ElsterProtokollAudit = (
   eintrag: ElsterProtokollPruefeintrag,
 ) => Promise<unknown>;
 
-/** Handelnde Person bzw. Systemakteur (muss dem Kontext der Transaktion entsprechen). */
+/**
+ * Handelnde Person bzw. Systemakteur. Die Datenbank verlangt dieselbe `id` als Akteur der
+ * Transaktion; ein Ereignis einer Person darf auch im Systemkontext entstehen, wenn ihr der
+ * Zugriff während der Übermittlung entzogen wurde.
+ */
 export interface ElsterProtokollAkteur {
   art: 'STAFF' | 'SYSTEM';
   id: string;

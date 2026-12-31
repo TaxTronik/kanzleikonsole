@@ -13,9 +13,7 @@ AS $function$
    EXISTS(SELECT 1 FROM public.client_responsibility r WHERE r.tenant_id=i.tenant_id AND r.client_id=i.client_id AND r.staff_id=s.id AND r.role='HAUPTBEARBEITER') AS main,
    s.id=i.created_by_staff AS creator,
    EXISTS(SELECT 1 FROM public.staff_role r WHERE r.staff_user_id=s.id AND r.role IN ('ADMIN','PARTNER')) AS admin
-  FROM context i JOIN public.client c ON c.id=i.client_id JOIN public.staff_user s ON s.tenant_id=i.tenant_id AND s.active
-  WHERE EXISTS(SELECT 1 FROM public.staff_role r WHERE r.staff_user_id=s.id AND r.role IN ('ADMIN','PARTNER'))
-   OR EXISTS(SELECT 1 FROM public.client_responsibility r WHERE r.tenant_id=i.tenant_id AND r.client_id=i.client_id AND r.staff_id=s.id AND r.role IN ('HAUPTBEARBEITER','BERUFSTRAEGER'))
-   OR (NOT c.vertraulich AND NOT EXISTS(SELECT 1 FROM public.tenant_setting t WHERE t.tenant_id=i.tenant_id AND t.key='access' AND t.value->>'clientAccessMode'='RESTRICTED'))
+  FROM context i JOIN public.staff_user s ON s.tenant_id=i.tenant_id
+  WHERE app.notification_recipient_has_access(i.tenant_id,s.id,i.client_id)
  ) SELECT id FROM candidates WHERE CASE WHEN EXISTS(SELECT 1 FROM candidates WHERE main) THEN main WHEN EXISTS(SELECT 1 FROM candidates WHERE creator) THEN creator ELSE admin END;
 $function$;

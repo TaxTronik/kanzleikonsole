@@ -97,7 +97,6 @@ export const TENANT_REFERENCES: readonly string[] = [
   'payroll_revision.tenant_id',
   'workflow_dependency.tenant_id',
   'workflow_n8n_dispatch.tenant_id',
-  'year_end_campaign_entry.tenant_id',
 ];
 
 /**
@@ -118,7 +117,6 @@ export const KNOWN_UNINDEXED: readonly string[] = [
   'form_submission_revision_file.document_version_id',
   'gwg_onboarding_invite.gwg_check_id',
   'gwg_structure_binding.structure_version_id',
-  'mandate_artifact.client_id',
   'mandate_artifact.offboarding_id',
   'mandate_artifact.structure_version_id',
   'mandate_artifact_source.document_version_id',
@@ -126,17 +124,13 @@ export const KNOWN_UNINDEXED: readonly string[] = [
   'mandate_structure_edge.from_node_id',
   'mandate_structure_edge.to_node_id',
   'mandate_structure_node.linked_client_id',
-  'payroll_employee_invite.intake_id',
   'payroll_export.attachment_id',
-  'payroll_export.intake_id',
   'payroll_guest_session.invite_id',
   'sanctions_source_state.tenant_id,snapshot_id',
   'screening_run.tenant_id,snapshot_id',
-  'vdb_record.client_id',
   'vdb_record.evidence_version_id',
   'workflow_template.default_skill_id',
   'year_end_campaign.template_id',
-  'year_end_campaign_entry.client_id',
 ];
 
 export interface FkIndexReport {

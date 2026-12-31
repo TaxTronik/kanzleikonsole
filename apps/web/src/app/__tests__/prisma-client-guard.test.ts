@@ -62,6 +62,9 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // ACCESS-INTERNAL-DOCUMENT-001: Der Owner legt Personen und Dokumente an, die
   // App-Rolle prüft die Policy vertraulicher Kanzleidokumente je Rolle.
   'packages/db/src/__tests__/document-internal-confidential.test.ts',
+  // ACCESS-TENANT-RLS-001: Der Owner liest den Katalog aller Funktionen mit Rechten
+  // ihres Eigentümers; die Probe mit temporären Tabellen läuft als App-Rolle.
+  'packages/db/src/__tests__/definer-suchpfad.test.ts',
   // DOC-UPLOAD-JOURNAL-001 (K-06): owner journals synthetic upload intents; app
   // transactions settle them per actor context and race a worker-style claim.
   'packages/db/src/__tests__/storage-upload-intent.test.ts',
@@ -223,6 +226,11 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // Production-Provisionierung (Tenant + Admin, keine Demodaten) — läuft als
   // Operator-CLI VOR dem ersten Login, Owner-Verbindung ist hier der Zweck.
   'packages/db/seeds/provision.ts',
+  // Betriebsbefehl, nur lesend: die Zugriffsregel der Anwendung über alle Personen
+  // einer Kanzlei, daher ohne RLS. Die Sicht der Personen liest er über die App-Rolle.
+  'packages/db/scripts/verify-client-access.ts',
+  // Legt dafür in einer eigenen Kopie der Datenbank den Bestand der Probewelt an.
+  'packages/db/src/__tests__/client-access-comparison.test.ts',
   // Idempotente n8n-ACP-Provisionierung im Deploy — läuft als Operator-CLI
   // außerhalb jedes App-Requests und benötigt die systemweite Verbindung.
   'packages/db/seeds/provision-n8n.ts',
@@ -341,7 +349,7 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // Owner-Rolle (SET ROLE) und Superuser, Tabelle gwg_object_lock_extension.
   'packages/db/src/__tests__/tcms-gwg-aufbewahrung.test.ts',
   // F-08 / ACCESS-TENANT-RLS-001: Owner-Fixtures in zwei frischen Tenants; die App-Rolle
-  // belegt Isolation, Paar-Guard und fehlende UPDATE/DELETE-Rechte der Mail-Outbox.
+  // belegt Isolation, Mandantenpaar und fehlende UPDATE/DELETE-Rechte der Mail-Outbox.
   'packages/db/src/__tests__/mail-outbox-rls.test.ts',
   // ACCESS-SEARCH-SCOPE-001 / ACCESS-TENANT-RLS-001: Owner-Fixtures in zwei frischen
   // Tenants; die App-Rolle prüft Tenantgrenze und Indexnutzung der Kandidatensuche (P-10).
@@ -379,9 +387,12 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // Session-Limits: eigene Clients mit und ohne Grenzen beweisen, dass nur der
   // App-Client statement_timeout und idle_in_transaction_session_timeout setzt.
   'packages/db/src/__tests__/app-session-limits.test.ts',
-  // Paar-Guard-Sperre: zwei Owner-Verbindungen halten einen Kind-Insert offen
-  // und beweisen, welche parallelen Zugriffe auf den Mandanten warten.
+  // ACCESS-TENANT-RLS-001: zwei Owner-Verbindungen halten einen Kind-Insert offen und
+  // beweisen, welche parallelen Zugriffe auf den Mandanten warten; dazu Löschregeln.
   'packages/db/src/__tests__/tenant-client-pair-lock.test.ts',
+  // ACCESS-TENANT-RLS-001 / GWG-ACTIVATION-GATE-001: Superuser-Fixtures in frischen Tenants;
+  // zwei App-Verbindungen legen an, während der Mandant gesperrt ist und anonymisiert wird.
+  'packages/db/src/__tests__/mandantensperre.test.ts',
   // B7: Owner-Fixtures in zwei Wegwerf-Tenants; Setzen, Auflisten und Compare-and-Set-
   // Löschen der Widerrufsmarker laufen wie im Worker als Rolle taxtronik_owner.
   'packages/db/src/__tests__/portal-session-revocation-pending.test.ts',
@@ -587,6 +598,12 @@ const ALLOWED_PRISMA_OWNER_IMPORTS = new Set<string>([
   'apps/web/src/components/client-assistance/__tests__/assistance-page-db.test.tsx <- @taxtronik/db',
   'apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx <- @taxtronik/db',
   'apps/web/src/server/poa/__tests__/poa-resend-db.test.ts <- @taxtronik/db',
+  // ACCESS-TENANT-RLS-001: Der Owner legt Kanzleien, Kontakte und Dokumente an und liest
+  // Ergebnisse und Sperren gegen; Profilwechsel, Portalfunktionen und Ablage des
+  // Assistenten laufen als App-Rolle im Kontext des Kontakts.
+  'apps/web/src/server/auth/__tests__/portal-profiles-db.test.ts <- @taxtronik/db',
+  'apps/web/src/server/client-assistance/__tests__/portal-ablage-db.test.ts <- @taxtronik/db',
+  'apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts <- @taxtronik/db',
   // DB-Suite der GwG-Freigabesperre (GWG-SCREENING-001): Der Owner legt nur Fixtures in
   // frischen Tenants an und liest Sperren aus pg_stat_activity; die Prüfung läuft als
   // App-Rolle im Kanzleikontext. Kein App-Request-Pfad.
@@ -643,6 +660,10 @@ const ALLOWED_PRISMA_OWNER_IMPORTS = new Set<string>([
   // WORKFLOW-DEPENDENCY-001: Owner legt Mandanten, Schritte und Verbindungen an; Seite und
   // Action laufen als App-Rolle.
   'apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/abhaengigkeit-gesperrt-db.test.tsx <- @taxtronik/db',
+  // INV-NUMBER-ALLOCATION-001 und FIBU-AKTEUR-001: Owner legt Kanzlei, Rechnungen und
+  // Bindungen an; Vergabe, Ansicht und Download laufen als App-Rolle.
+  'apps/web/src/server/invoicing/__tests__/rechnungsnummern-db.test.ts <- @taxtronik/db',
+  'apps/web/src/app/staff/pruefer/__tests__/ansicht-db.test.tsx <- @taxtronik/db',
   // Installationsbindung der Lizenz: Slug des aeltesten Tenants, sonst nichts.
   'apps/web/src/server/license/state.ts <- @/server/db/prisma-owner',
   // Externe n8n-Callbacks haben vor der Credential-Pruefung noch keinen

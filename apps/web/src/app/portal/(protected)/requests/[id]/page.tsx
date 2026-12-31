@@ -210,10 +210,11 @@ async function PortalRequestDetailPage({ params }: { params: Promise<{ id: strin
                   <span className="text-xs text-disabled">{fmtDateTimeShort(r.createdAt)}</span>
                 </div>
                 <p className="text-sm text-primary whitespace-pre-wrap">{r.message}</p>
-                {r.document && (
+                {/* Ein zurückgezogenes Dokument liest der Kontakt nicht mehr. */}
+                {r.documentId && (
                   <p className="mt-2 text-xs text-muted">
                     Beigefügtes Dokument:{' '}
-                    {r.document.clientId === clientId &&
+                    {r.document?.clientId === clientId &&
                     r.document.sharedWithClientAt &&
                     !r.document.deletedAt
                       ? r.document.title

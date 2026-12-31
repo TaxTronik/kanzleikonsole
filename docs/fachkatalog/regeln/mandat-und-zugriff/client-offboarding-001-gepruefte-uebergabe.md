@@ -40,6 +40,7 @@ code_refs:
   - packages/db/prisma/migrations/20260831180000_mandate_artifacts/migration.sql
   - packages/db/prisma/migrations/20260831200000_mandate_history_integrity/migration.sql
   - packages/db/prisma/migrations/20261222129001_handover_check_per_statement/migration.sql
+  - packages/db/prisma/migrations/20261228150200_bindungswaechter_verborgene_zeilen/migration.sql
 test_refs:
   - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
   - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx
@@ -53,6 +54,7 @@ test_refs:
   - apps/web/src/server/documents/__tests__/pdf-fonts.test.ts
   - packages/db/src/__tests__/mandate-assistance-expansion.test.ts
   - packages/db/src/__tests__/mandate-handover-checks.test.ts
+  - apps/web/src/server/mandate-expansion/__tests__/mandatsende-gleichzeitig-db.test.ts
 feature_refs:
   - docs/development/module/mandate-expansion.md
 related_rules:
@@ -66,6 +68,7 @@ tags:
   - mandatsorganisation
   - arbeitsstand
   - menschliche-pruefung
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # CLIENT-OFFBOARDING-001 — Mandatsübergabe vorbereiten und Mandatsende getrennt bestätigen
@@ -138,5 +141,7 @@ Der Seitentest prüft den letzten Moment vor Berliner Mitternacht, die Sommer-Mi
 `pdf.test.ts` und `artifacts.test.ts` lesen den Text des Protokolls auf Namen, Bezeichnungen und Kanzleizeit und prüfen, dass Manifeste der Fassungen 1 und 2 ihren früheren Text behalten.
 
 `mandate-handover-checks.test.ts` prüft die Datenbankregeln als Anwendungsrolle: jede Ablehnung einer Freigabe oder Quelle samt Meldung, das Ändern und Löschen einzelner Zeilen sowie den Leseaufwand für 200 Fassungen, wenn der Planer die Tabellengröße nicht kennt.
+
+`mandatsende-gleichzeitig-db.test.ts` schließt eine Übergabe ab, während eine zweite Verbindung Dokument, Anforderung, Strukturversion, Formular, GwG-Einladung oder Verweis anlegt: Beide Seiten warten aufeinander und verklemmen sich nicht; eine vorher angelegte Anforderung verlangt eine neue Vorbereitung, eine vorher angelegte Einladung wird widerrufen.
 
 Tests prüfen echte Kalenderdaten, Zukunftsausschluss, PDF-Paginierung sowie die Ausgangsstand-, Rollen- und Umfangsgrenzen. Der technische Hash ersetzt keine fachliche Entscheidung.

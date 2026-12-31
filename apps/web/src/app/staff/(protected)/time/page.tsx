@@ -7,7 +7,7 @@ import { stopTimerAction, deleteTimeEntryAction } from './actions';
 import { ActionForm } from '@/components/action-form';
 import { fmtMinutes, fmtTimeShort } from '@/lib/fmt';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
-import { buildTimePageClientQueries, withoutHiddenClients } from './access';
+import { runningEntryTx, visibleClientsWhere, withVisibleClients } from './access';
 
 export default async function TimeTrackingPage() {
   const session = await requireStaffPage();
@@ -20,43 +20,36 @@ export default async function TimeTrackingPage() {
     async (tx) => {
       const startOfDay = new Date();
       startOfDay.setHours(0, 0, 0, 0);
-      const [runningEntries, entries] = await Promise.all([
-        tx.timeEntry.findMany({ where: { staffId, endedAt: null } }),
+      const [current, entries] = await Promise.all([
+        runningEntryTx(tx),
         tx.timeEntry.findMany({
-          where: { staffId, startedAt: { gte: startOfDay } },
+          where: { staffId, OR: [{ startedAt: { gte: startOfDay } }, { endedAt: null }] },
           orderBy: { startedAt: 'desc' },
         }),
       ]);
       // Namen nur für die heute gebuchten Mandanten — die Auswahl selbst sucht
       // serverseitig (früher: erste 500 Mandanten, danach „Mandant"). Dieselben
       // wenigen IDs entscheiden, welche Einträge gesperrter Mandanten entfallen.
-      const ids = [
-        ...new Set(
-          [...runningEntries, ...entries].flatMap((e) => (e.clientId ? [e.clientId] : [])),
-        ),
-      ];
-      const { visibleWhere, hiddenWhere } = buildTimePageClientQueries(
-        ids,
-        await accessibleClientsWhereFor(tx, session),
-      );
-      const [named, hidden] = ids.length
-        ? await Promise.all([
-            tx.client.findMany({ where: visibleWhere, select: { id: true, name: true } }),
-            hiddenWhere ? tx.client.findMany({ where: hiddenWhere, select: { id: true } }) : [],
-          ])
-        : [[], []];
-      const hiddenIds = new Set(hidden.map((c) => c.id));
-      const current = runningEntries[0];
+      const ids = [...new Set(entries.flatMap((e) => (e.clientId ? [e.clientId] : [])))];
+      const clientAccess = await accessibleClientsWhereFor(tx, session);
+      const named = ids.length
+        ? await tx.client.findMany({
+            where: visibleClientsWhere(ids, clientAccess),
+            select: { id: true, name: true },
+          })
+        : [];
+      const names = new Map(named.map((c) => [c.id, c.name]));
+      const visible = withVisibleClients(entries, clientAccess, names);
       return [
         // Wurde der Mandant während des Laufs gesperrt, bleibt der eigene Eintrag
         // beendbar, aber ohne Angaben zum Mandat.
         current && {
           startedAt: current.startedAt,
           description:
-            withoutHiddenClients([current], hiddenIds)[0]?.description ?? 'Gesperrter Mandant',
+            visible.find((e) => e.id === current.id)?.description ?? 'Gesperrter Mandant',
         },
-        withoutHiddenClients(entries, hiddenIds),
-        new Map(named.map((c) => [c.id, c.name])),
+        visible.filter((e) => e.startedAt >= startOfDay),
+        names,
       ] as const;
     },
   );

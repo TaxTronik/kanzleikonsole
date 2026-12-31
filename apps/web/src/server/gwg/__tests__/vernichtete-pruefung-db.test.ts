@@ -79,7 +79,7 @@ dbSuite('GWG-RETENTION-DESTRUCTION-001: vernichtete Prüfung', () => {
         kind: 'NATPERS',
         name: 'Anna Muster',
         createdAt: OLD,
-        responsibilities: { create: { tenantId, staffId, role: 'BERUFSTRAEGER' } },
+        responsibilities: { create: { staffId, role: 'BERUFSTRAEGER' } },
       },
       select: { id: true },
     });

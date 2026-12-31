@@ -66,7 +66,7 @@ dbSuite('Widget „Letzte Aktivitäten“ gegen PostgreSQL', () => {
           name: `${kontakt} GmbH`,
           vertraulich,
           contacts: {
-            create: { tenantId, fullName: kontakt, email: `${randomUUID()}@example.test` },
+            create: { fullName: kontakt, email: `${randomUUID()}@example.test` },
           },
         },
         include: { contacts: true },

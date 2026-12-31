@@ -289,7 +289,7 @@ describeWithDatabase('GwG-Schranke: allow_active erfordert verifizierten gwg_che
     const checkId = await makeGwgCheck(id, 'VERIFIED', new Date(Date.now() + HOUR));
     await activate(id);
 
-    await owner.gwgCheck.update({ where: { id: checkId }, data: { status: 'IN_REVIEW' } });
+    await owner.gwgCheck.update({ where: { id: checkId }, data: { status: 'EXPIRED' } });
 
     const client = await owner.client.findUnique({ where: { id }, select: { allowActive: true } });
     expect(client?.allowActive).toBe(false);
@@ -307,10 +307,7 @@ describeWithDatabase('GwG-Schranke: allow_active erfordert verifizierten gwg_che
         ?.allowActive,
     ).toBe(true);
 
-    await owner.gwgCheck.update({
-      where: { id: second },
-      data: { validUntil: new Date(Date.now() - HOUR) },
-    });
+    await owner.gwgCheck.update({ where: { id: second }, data: { status: 'EXPIRED' } });
     expect(
       (await owner.client.findUnique({ where: { id }, select: { allowActive: true } }))
         ?.allowActive,

@@ -3,7 +3,7 @@ CREATE OR REPLACE FUNCTION app.payroll_guard_scope()
  LANGUAGE plpgsql
  SET search_path TO 'pg_catalog', 'public', 'pg_temp'
 AS $function$
-DECLARE i public.payroll_intake;
+DECLARE i public.payroll_intake; offen BOOLEAN;
 BEGIN
  IF TG_TABLE_NAME='payroll_intake' THEN
   IF NOT EXISTS(SELECT 1 FROM public.client WHERE id=NEW.client_id AND tenant_id=NEW.tenant_id) THEN RAISE EXCEPTION 'Invalid payroll client scope'; END IF;
@@ -20,6 +20,14 @@ BEGIN
  ELSE
   SELECT * INTO i FROM public.payroll_intake WHERE id=NEW.intake_id;
   IF i.id IS NULL OR i.tenant_id<>NEW.tenant_id THEN RAISE EXCEPTION 'Invalid payroll scope'; END IF;
+  IF TG_TABLE_NAME='payroll_employee_data' THEN
+   -- PAYROLL-INTAKE-001: Angaben der beschäftigten Person nur bis zu deren Abgabe und erst wieder nach Rückgabe.
+   -- Der Status allein genügt nicht: Speichert der Arbeitgeber ohne Abgabe, steht der Fall trotz abgegebenem Teil auf DRAFT.
+   offen:=i.status IN ('DRAFT','RETURNED') AND i.employee_submitted_at IS NULL;
+   IF (TG_OP='INSERT' AND NOT offen AND NEW.answers<>'{}'::jsonb)
+     OR (TG_OP='UPDATE' AND app.festschreibung_abweichungen(to_jsonb(OLD),to_jsonb(NEW),CASE WHEN offen THEN ARRAY['answers'] ELSE '{}'::text[] END)<>'{}')
+   THEN RAISE EXCEPTION 'Submitted employee answers are immutable'; END IF;
+  END IF;
   IF TG_TABLE_NAME='payroll_employer_grant' THEN
    IF NOT EXISTS(SELECT 1 FROM public.client_contact c WHERE c.id=NEW.contact_id AND c.tenant_id=i.tenant_id AND c.client_id=i.client_id) THEN RAISE EXCEPTION 'Invalid employer contact'; END IF;
   END IF;

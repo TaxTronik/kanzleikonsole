@@ -319,6 +319,16 @@ Einen kanzleiweiten Hinweis liest jede Person für sich (`notification_read`,
   Datenbankrollen); mandantenbezogene Worker-Jobs, n8n-Callbacks und der
   iCal-Feed laufen über die App-Rolle im SYSTEM-Kontext
   (`withSystemContext`, S-01); App-Client fail-closed ohne Owner-Fallback.
+- **Policies einmal je Anweisung:** Zugriffsfunktionen stehen in Policies als
+  `(SELECT app.f())` ohne Spalten der Zeile, sonst laufen sie je gelesener Zeile.
+  Den Mandanten der Zeile vergleicht `CASE (SELECT app.client_scope())` mit
+  `app.client_scope_list()`; Vorlage ist `portal_inbox_thread_staff_update`. Bei
+  `client_id` mit NULL gehört die Frage nach NULL davor: `NULL <> ALL ('{}')` ist
+  wahr. `WITH CHECK` verlangt zusätzlich den Mandanten in `public.client`, weil die
+  Liste einen in derselben Anweisung angelegten nicht kennt. Kontakte:
+  `app.contact_client_id()` (aktiver Zugang), `app.contact_open_client_id()`
+  (laufendes Mandat), `app.contact_inbox_client_id()` (Mandantenpost an).
+  `policy-zugriffsfunktionen.test.ts` führt die Ausnahmen je Zeile mit Grund.
 - **Owner ohne Superuser (S-01):** app und worker verbinden für den
   Owner-Client als `taxtronik_owner` (BYPASSRLS, nur DML, Audit-Tabellen
   append-only); der Superuser `taxtronik` bleibt Migrationen und der
@@ -525,6 +535,16 @@ behält bei einem Klick das Layout; gilt es noch für ein anderes Profil, zeigt
 `notFound()` in der Seite. Render-Tests setzen die Seite mit `underPortalLayout` unter
 das Layout. `shown-client-page.test.tsx` meldet eine Seite ohne die Hülle; ausgenommen
 sind die Seiten von taxone (Modul fibu).
+
+Portalcode fragt Personen der Kanzlei, Rollen, Rechte, Zuständigkeiten, Einstellungen,
+Formularvorlagen und Kontakte anderer Mandanten nicht aus den Tabellen ab
+(ACCESS-TENANT-RLS-001). Namen und Auswahl liefert `server/portal/staff.ts`, Empfänger
+`server/notifications/client-recipients.ts`, Einstellungen `readTenantSettingValue`.
+Gemeinsamer Code erkennt die Transaktion eines Kontakts mit `isContactTransaction`
+(`@taxtronik/db/transaction-actor`). Eine Zeile, die der Kontakt nicht ändern darf, sperrt
+nur eine Funktion wie `app.portal_lock_document`; `FOR UPDATE` und `FOR SHARE` fänden sie
+ohne Fehler nicht. Braucht ein neuer Portalweg ein weiteres Recht, gehört es in
+`packages/db/src/testing/portalrechte.ts`; eine DB-Suite mit `portalprobeAn` zeigt, was fehlt.
 
 Angaben im Browser: `LogoutForm` räumt vor dem Abmelden und beim Verlassen der Seite
 `localStorage` und `sessionStorage` (`lib/browser-data.ts`). Was bleiben soll, steht

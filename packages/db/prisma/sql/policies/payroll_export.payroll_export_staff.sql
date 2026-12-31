@@ -2,5 +2,9 @@ CREATE POLICY payroll_export_staff ON public.payroll_export
   AS PERMISSIVE
   FOR ALL
   TO PUBLIC
-  USING (((tenant_id = app.current_tenant_id()) AND app.payroll_staff_intake(intake_id)))
-  WITH CHECK (((tenant_id = app.current_tenant_id()) AND app.payroll_staff_intake(intake_id)));
+  USING (((tenant_id = ( SELECT app.current_tenant_id() AS current_tenant_id)) AND ( SELECT app.staff_has_permission('PAYROLL_MANAGE'::text) AS staff_has_permission) AND (EXISTS ( SELECT 1
+   FROM public.payroll_intake i
+  WHERE (i.id = payroll_export.intake_id)))))
+  WITH CHECK (((tenant_id = ( SELECT app.current_tenant_id() AS current_tenant_id)) AND ( SELECT app.staff_has_permission('PAYROLL_MANAGE'::text) AS staff_has_permission) AND (EXISTS ( SELECT 1
+   FROM public.payroll_intake i
+  WHERE (i.id = payroll_export.intake_id)))));

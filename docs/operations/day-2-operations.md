@@ -456,6 +456,51 @@ Migration das Vor-Migrations-Backup (Disaster-Recovery-Runbook, Abschnitt
 `taxtronik_owner`/`taxtronik_drill` und die beiden `.env`-Werte dürfen
 bleiben; ein späteres Update nutzt sie wieder.
 
+### Zugriff je Person prüfen
+
+`pnpm verify:client-access` vergleicht für jedes aktive Konto, jeden aktiven
+Ansprechpartner und den Systemprozess, was die Datenbank an jeder Tabelle mit
+Mandantenbezug zeigt, mit der Regel der Anwendung (`ACCESS-CLIENT-MODE-001`).
+Gedacht ist der Befehl für Updates, die Zugriffsregeln (RLS-Policies) ändern:
+einmal an einer Kopie vor dem Update und einmal danach. Er liest nur, in
+Transaktionen mit `READ ONLY`, und gibt nur Zahlen und Kennungen aus, keine
+Namen und Inhalte.
+
+Der Befehl braucht Node und den Checkout des neuen Stands sowie in `.env` oder der
+Umgebung `DATABASE_URL` (Rolle `taxtronik_owner`) und `DATABASE_APP_URL` (Rolle
+`taxtronik_app`).
+
+1. Vor dem Update bei gestoppten app und worker eine Kopie auf demselben Server
+   anlegen. Sie enthält alle Mandantendaten und braucht noch einmal den Platz der
+   Datenbank:
+
+   ```bash
+   docker exec -it taxtronik-postgres psql -U taxtronik -d postgres \
+     -c 'CREATE DATABASE taxtronik_vorher TEMPLATE taxtronik;'
+   ```
+
+2. Update ausführen.
+3. `pnpm verify:client-access --alt taxtronik_vorher --json zugriff.json`
+4. Kopie löschen: `DROP DATABASE taxtronik_vorher;`
+
+Zwischen Update und Vergleich gelöschte Zeilen zählen nicht als Verlust. Ohne
+`--alt` prüft der Befehl nur, ob jemand zu viel sieht.
+
+Die Ausgabe nennt je Person die Zahl der sichtbaren Zeilen vorher, nachher und im
+Soll, getrennt auch für Fristen und Aufgaben. Endet der Befehl mit 1, stehen darüber
+die Befunde:
+
+- `zu weit`: Die Person sieht Zeilen, deren Mandanten sie nicht sehen darf.
+- `zu eng`: Zeilen eines zugänglichen Mandanten sind nach dem Update verschwunden.
+
+„Zugewiesen, Mandant aber nicht zugänglich“ ist kein Fehler der Datenbank: Diese
+Personen vertreten einen Mandanten, sind ihm fachlich zugeordnet oder haben dort noch
+Aufgaben, bekommen dadurch aber keinen Zugriff. Je Zeile entscheiden, ob die
+Zuständigkeit oder die Zuweisung geändert werden muss. Die Liste erscheint auch ohne
+`--alt` und lässt sich so vor dem Update abarbeiten. Mit `--json` stehen
+zusätzlich je Person und Tabelle Zahl und Prüfsumme der Kennungen in der Datei,
+dazu die Zahl der Zeilen ohne Mandant, für die eigene Regeln gelten.
+
 ### Recovery des GwG-Migrationsfehlers `03400` (P3018/42883)
 
 Eine vor dem ersten Release kurzzeitig auf `main` vorhandene Fassung von

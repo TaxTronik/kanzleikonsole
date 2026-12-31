@@ -37,6 +37,7 @@ code_refs:
   - apps/web/src/server/gwg-onboarding/submission-transaction.ts
   - apps/web/src/app/staff/(protected)/gwg/actions.ts
   - packages/gwg/src/check-lifecycle.ts
+  - packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql
 test_refs:
   - apps/web/src/server/gwg/__tests__/person-links.test.ts
   - apps/web/src/server/gwg/__tests__/control-list-model.test.ts
@@ -56,6 +57,7 @@ tags:
   - personenverknuepfung
   - mandantenzugriff
   - keine-gemeinsamen-stammdaten
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # GWG-PERSON-LINKS-001 — Personen nur ausdrücklich und ohne gemeinsame Fachdaten mandatsübergreifend verbinden

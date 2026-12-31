@@ -137,8 +137,8 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-10-06T10:00:00.000Z'));
   h.events = [];
   h.seller = { vatId: 'DE123456789' };
-  h.allocate.mockImplementation(async (_tx: unknown, tenantId: string, issueDate: Date) => {
-    h.events.push(['allocate', { tenantId, issueDate: issueDate.toISOString() }]);
+  h.allocate.mockImplementation(async (_tx: unknown, issueDate: Date) => {
+    h.events.push(['allocate', { issueDate: issueDate.toISOString() }]);
     return '2026-0042';
   });
   h.record.mockImplementation(async (_tx: unknown, event: unknown) => {
@@ -357,10 +357,7 @@ describe('Manuelle Rechnung über den Service – unveränderte Anlage', () => {
 
     expect(result).toEqual({ ok: true, invoiceId: 'invoice-1', number: '2026-0042' });
     expect(kinds()).toEqual(['access', 'allocate', 'create', 'audit']);
-    expect(eventOf('allocate')).toEqual({
-      tenantId: TENANT,
-      issueDate: '2026-10-05T00:00:00.000Z',
-    });
+    expect(eventOf('allocate')).toEqual({ issueDate: '2026-10-05T00:00:00.000Z' });
     expect(eventOf('create')).toEqual({
       data: {
         tenantId: TENANT,

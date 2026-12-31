@@ -17,7 +17,7 @@ import {
   ActionError,
   type ActionResult,
 } from '@/server/actions/portal-action';
-import { assertAppointmentStaffOptionTx } from './staff-options';
+import { portalStaffOptionsTx } from '@/server/portal/staff';
 
 const withAppointmentsPortal = withPortalModule('appointments');
 import { berlinWallClockToUtc } from '@/lib/fmt';
@@ -150,9 +150,15 @@ export async function createAppointmentRequestAction(
 
       let createdId = '';
       await withTenantContext(ctx, async (tx) => {
-        // preferredStaffId ist Portal-User-kontrolliert. Der zentrale Helper
-        // prüft Tenant, Aktivstatus und OPEN-/RESTRICTED-/Vertraulichkeits-Policy.
-        await assertAppointmentStaffOptionTx(tx, tenantId, clientId, parsed.data.preferredStaffId);
+        // preferredStaffId ist Portal-User-kontrolliert und muss zur angebotenen
+        // Auswahl gehören: aktive Personen mit Zugriff auf den Mandanten.
+        const { preferredStaffId } = parsed.data;
+        if (
+          preferredStaffId &&
+          !(await portalStaffOptionsTx(tx)).some((person) => person.id === preferredStaffId)
+        ) {
+          throw new ActionError('Die ausgewählte Person ist für diesen Mandanten nicht verfügbar.');
+        }
         const req = await tx.appointmentRequest.create({
           data: {
             tenantId,
@@ -180,7 +186,6 @@ export async function createAppointmentRequestAction(
 
         // An die gewünschte Person, sonst an die Zuständigen, sonst an die Leitung.
         const recipients = await resolveClientEventRecipientsTx(tx, {
-          tenantId,
           clientId,
           preferredStaffId: parsed.data.preferredStaffId,
           roles: BETREUENDE_ROLLEN,

@@ -2,5 +2,5 @@ CREATE POLICY portal_inbox_attachment_contact_update ON public.portal_inbox_atta
   AS PERMISSIVE
   FOR UPDATE
   TO PUBLIC
-  USING (app.portal_inbox_owned_open_batch(batch_id))
-  WITH CHECK (app.portal_inbox_owned_open_batch(batch_id));
+  USING ((batch_id = ANY (( SELECT app.contact_open_batch_ids() AS contact_open_batch_ids)::uuid[])))
+  WITH CHECK ((batch_id = ANY (( SELECT app.contact_open_batch_ids() AS contact_open_batch_ids)::uuid[])));

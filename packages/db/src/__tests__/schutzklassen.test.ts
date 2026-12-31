@@ -1,6 +1,6 @@
 // =============================================================================
 // Ist und Ziel der Rechte je Tabelle (Umbauplan 2.3, Befund B8)
-// Fachkatalog: ACCESS-TENANT-RLS-001, ACCESS-CLIENT-MODE-001
+// Fachkatalog: ACCESS-TENANT-RLS-001, ACCESS-CLIENT-MODE-001, WORKFLOW-DEPENDENCY-001
 //
 // Rot wird der Test, wenn eine Tabelle keine Klasse hat, jemand in der Datenbank
 // mehr oder weniger darf als angegeben, oder eine behobene Abweichung noch in der
@@ -8,35 +8,27 @@
 // =============================================================================
 
 import { beforeAll, describe, expect, it } from 'vitest';
-import { ABWEICHUNGEN, NUR_MIT_EINZELRECHT, SCHUTZKLASSEN } from '../testing/schutzklassen';
+import { SCHUTZKLASSEN, SONDERZEILEN } from '../testing/schutzklassen';
 import { schutzprobe, type Messung, type Schutzbild } from '../testing/schutzprobe';
+import {
+  gemessen,
+  heute,
+  heuteAmOffenen,
+  heuteAnSonderzeile,
+  mandantentabellen,
+  ueberfluessigeAbweichungen,
+} from '../testing/schutzziel';
 
-const vereint = (...rechte: Array<string | undefined>) =>
-  [...'rawd'].filter((recht) => rechte.some((menge) => menge?.includes(recht))).join('');
-
-/** Ziel der Klasse samt bekannter Abweichung. */
-function erwartet(tabelle: string): Schutzbild {
-  const [klasse, kanzlei, portal = ''] = SCHUTZKLASSEN[tabelle]!;
-  const [leitung, zustaendig = leitung, system = leitung] = kanzlei.split('/') as [string];
-  const alle = klasse === 'KANZLEI' || klasse === 'GLOBAL';
-  const global = klasse === 'GLOBAL' ? 'r' : '';
-  const mehr = ABWEICHUNGEN[tabelle] ?? {};
-  return {
-    leitung,
-    zustaendig,
-    system,
-    fremd: vereint(alle ? zustaendig : '', mehr.fremd),
-    kontakt: vereint(portal, mehr.kontakt),
-    kontaktFremd: vereint(alle ? portal : '', mehr.kontaktFremd),
-    andereKanzlei: vereint(global, mehr.andereKanzlei),
-    ohneKontext: vereint(global, mehr.ohneKontext),
-  };
+function erwarte(tabelle: string, bild: Schutzbild, erwartet: Schutzbild) {
+  const [festgelegt, zuweit] = gemessen(tabelle, bild);
+  expect(festgelegt).toEqual(erwartet);
+  expect(zuweit).toEqual([]);
 }
 
 describe('Schutzklassen', () => {
   let messung: Messung;
   beforeAll(async () => {
-    messung = await schutzprobe();
+    messung = await schutzprobe(mandantentabellen(), SONDERZEILEN);
   }, 60_000);
 
   it('jede Tabelle hat genau eine Klasse', () => {
@@ -44,26 +36,28 @@ describe('Schutzklassen', () => {
   });
 
   it.each(Object.keys(SCHUTZKLASSEN))('%s', (tabelle) => {
-    expect(messung.bild[tabelle]).toEqual(erwartet(tabelle));
+    erwarte(tabelle, messung.bild[tabelle]!, heute(tabelle));
   });
 
-  it('ohne ihre Einzelrechte verliert die zuständige Person genau diese Rechte', () => {
-    expect(messung.nurMitEinzelrecht).toEqual(NUR_MIT_EINZELRECHT);
-  });
+  it.each(SONDERZEILEN.map((zeile, nr) => [zeile.fall, zeile, nr] as const))(
+    '%s',
+    (_fall, zeile, nr) => {
+      erwarte(zeile.tabelle, messung.sonder[nr]!, heuteAnSonderzeile(zeile));
+    },
+  );
+
+  // Ein vertraulicher Mandant verhält sich in beiden Modi gleich. Erst der andere zeigt,
+  // ob eine Policy den Modus kennt und mit OPEN niemanden zu viel aussperrt.
+  describe.each(['OPEN', 'RESTRICTED'] as const)(
+    'ACCESS-CLIENT-MODE-001: nicht vertraulicher Mandant im Modus %s',
+    (modus) => {
+      it.each(mandantentabellen())('%s', (tabelle) => {
+        expect(messung.offen[modus][tabelle]).toEqual(heuteAmOffenen(tabelle, modus));
+      });
+    },
+  );
 
   it('eine Abweichung nennt nur Rechte, die das Ziel nicht vorsieht', () => {
-    const doppelt = Object.entries(ABWEICHUNGEN).flatMap(([tabelle, mehr]) => {
-      const [klasse, , portal = ''] = SCHUTZKLASSEN[tabelle]!;
-      const ziel: Record<string, string> = {
-        kontakt: portal,
-        kontaktFremd: klasse === 'KANZLEI' ? portal : '',
-        andereKanzlei: klasse === 'GLOBAL' ? 'r' : '',
-        ohneKontext: klasse === 'GLOBAL' ? 'r' : '',
-      };
-      return Object.entries(mehr)
-        .filter(([person, rechte]) => [...rechte].some((recht) => ziel[person]?.includes(recht)))
-        .map(([person]) => `${tabelle}.${person}`);
-    });
-    expect(doppelt).toEqual([]);
+    expect(ueberfluessigeAbweichungen(SONDERZEILEN)).toEqual([]);
   });
 });

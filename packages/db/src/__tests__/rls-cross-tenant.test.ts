@@ -28,21 +28,6 @@ if (process.env['CI'] === 'true' && !hasDatabase) {
 
 const describeWithDatabase = hasDatabase ? describe : describe.skip;
 
-const EXPANSION_TENANT_CLIENT_PAIR_TABLES = [
-  'client_assistance_case',
-  'client_interaction',
-  'gwg_structure_binding',
-  'mandate_artifact',
-  'mandate_offboarding',
-  'mandate_structure_version',
-  'payroll_intake',
-  'screening_review',
-  'screening_run',
-  'stbvv_quote',
-  'vdb_record',
-  'year_end_campaign_entry',
-] as const;
-
 const TENANT_CLIENT_PAIR_TABLES = [
   'appointment',
   'appointment_request',
@@ -100,6 +85,12 @@ const TENANT_CLIENT_PAIR_TABLES = [
   'workflow_instance',
   'year_end_campaign_entry',
 ] as const;
+
+/** Ohne eigenen Schlüssel am Mandanten: Die Elternzeile trägt dasselbe Paar. */
+const UEBER_ELTERNZEILE = {
+  elster_uebermittlung: ['client_tax_registration'],
+  elster_uebermittlung_ereignis: ['elster_uebermittlung'],
+};
 
 // Owner-Client für Test-Setup (BYPASSRLS)
 const owner = new PrismaClient({
@@ -451,63 +442,79 @@ describeWithDatabase('Cross-Tenant RLS', () => {
     expect(resB.map((c) => c.id)).not.toContain(clientAId);
   });
 
-  it('Test 23: jede tenant_id/client_id-Basistabelle trägt den zentralen Paar-Guard', async () => {
-    const coverage = await owner.$queryRaw<
-      Array<{ table_name: string; guard_count: bigint; enabled_count: bigint }>
-    >`
-      WITH pair_tables AS (
-        SELECT c.table_name
-          FROM information_schema.columns c
-          JOIN information_schema.tables base
-            ON base.table_schema = c.table_schema
-           AND base.table_name = c.table_name
-           AND base.table_type = 'BASE TABLE'
-         WHERE c.table_schema = 'public'
-           AND c.column_name IN ('tenant_id', 'client_id')
-         GROUP BY c.table_name
-        HAVING COUNT(DISTINCT c.column_name) = 2
-      )
-      SELECT pair_tables.table_name,
-             COUNT(t.oid) FILTER (
-               WHERE p.proname = 'enforce_tenant_client_pair_integrity'
-             )::BIGINT AS guard_count,
-             COUNT(t.oid) FILTER (
-               WHERE p.proname = 'enforce_tenant_client_pair_integrity'
-                 AND t.tgenabled <> 'D'
-             )::BIGINT AS enabled_count
-        FROM pair_tables
-        LEFT JOIN pg_class rel
-          ON rel.oid = ('public.' || quote_ident(pair_tables.table_name))::regclass
-        LEFT JOIN pg_trigger t
-          ON t.tgrelid = rel.oid
-         AND NOT t.tgisinternal
-        LEFT JOIN pg_proc p ON p.oid = t.tgfoid
-       GROUP BY pair_tables.table_name
-       ORDER BY pair_tables.table_name
-    `;
+  it('Test 23: jede Tabelle mit tenant_id und client_id ist über beide an den Mandanten gebunden', async () => {
+    const tabellen = await owner.$queryRaw<Array<{ name: string; schluessel: string[] }>>`
+      SELECT c.relname::text AS name,
+             coalesce(array_agg(eltern.relname::text ORDER BY eltern.relname)
+                        FILTER (WHERE eltern.oid IS NOT NULL), '{}') AS schluessel
+        FROM pg_class c
+        LEFT JOIN pg_constraint fk
+          ON fk.conrelid = c.oid AND fk.contype = 'f' AND fk.convalidated AND fk.conenforced
+         -- (tenant_id, client_id) am Mandanten, (tenant_id, client_id, …) an einer Elternzeile,
+         -- jeweils auf die gleichnamigen Spalten.
+         AND fk.conkey[1:2] = ARRAY[
+               (SELECT attnum FROM pg_attribute WHERE attrelid = c.oid AND attname = 'tenant_id'),
+               (SELECT attnum FROM pg_attribute WHERE attrelid = c.oid AND attname = 'client_id')]
+         AND fk.confkey[1:2] = ARRAY[
+               (SELECT attnum FROM pg_attribute
+                 WHERE attrelid = fk.confrelid AND attname = 'tenant_id'),
+               (SELECT attnum FROM pg_attribute
+                 WHERE attrelid = fk.confrelid
+                   AND attname = CASE WHEN fk.confrelid = 'public.client'::regclass
+                                      THEN 'id' ELSE 'client_id' END)]
+        LEFT JOIN pg_class eltern ON eltern.oid = fk.confrelid
+       WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+         AND (SELECT count(*) FROM pg_attribute a
+               WHERE a.attrelid = c.oid AND NOT a.attisdropped
+                 AND a.attname IN ('tenant_id', 'client_id')) = 2
+       GROUP BY c.relname
+       ORDER BY c.relname`;
 
-    expect(coverage.map((row) => row.table_name)).toEqual([...TENANT_CLIENT_PAIR_TABLES]);
-    expect(coverage.filter((row) => row.guard_count !== 1n || row.enabled_count !== 1n)).toEqual(
-      [],
-    );
+    expect(tabellen.map(({ name }) => name)).toEqual([...TENANT_CLIENT_PAIR_TABLES]);
+    expect(
+      Object.fromEntries(
+        tabellen
+          .filter(({ schluessel }) => !schluessel.includes('client'))
+          .map(({ name, schluessel }) => [name, schluessel]),
+      ),
+    ).toEqual(UEBER_ELTERNZEILE);
+    // Ohne NOT NULL ließe eine leere Spalte den Schlüssel zur Elternzeile ungeprüft.
+    const [offen] = await owner.$queryRaw<Array<{ spalten: string[] }>>`
+      SELECT coalesce(array_agg(attrelid::regclass::text || '.' || attname), '{}') AS spalten
+        FROM pg_attribute
+       WHERE attrelid = ANY (${Object.keys(UEBER_ELTERNZEILE)}::regclass[])
+         AND attname IN ('tenant_id', 'client_id', 'tax_registration_id', 'uebermittlung_id')
+         AND NOT attnotnull`;
+    expect(offen!.spalten).toEqual([]);
   });
 
-  it('Test 23a: ACCESS-TENANT-RLS-001 blockiert Cross-Tenant-Paare in allen Ausbauaggregaten', async () => {
-    for (const tableName of EXPANSION_TENANT_CLIENT_PAIR_TABLES) {
-      // Tabellenname stammt aus der statischen Test-Allowlist; Werte sind die
-      // frisch erzeugten UUIDs der beiden isolierten Test-Tenants. Nur ein
-      // Fehler des zentralen Paar-Triggers zaehlt: NOT-NULL/FK-Folgefehler
-      // duerfen einen fehlenden Guard nicht als false positive maskieren.
-      await dbAbgewiesen(
-        owner.$executeRawUnsafe(
-          `INSERT INTO public."${tableName}" ("tenant_id", "client_id") VALUES ('${tenantAId}'::uuid, '${clientBId}'::uuid)`,
-        ),
-        new RegExp(
-          `tenant_id und client_id gehören nicht zum selben Mandanten-Scope \\(${tableName}\\)`,
-        ),
-        tableName,
-      );
-    }
+  it('Test 23a: kein Fremdschlüssel bindet nur client_id, und SET NULL leert nur client_id', async () => {
+    const schluessel = await owner.$queryRaw<
+      Array<{ name: string; regel: string; spalten: string[]; geleert: string[] }>
+    >`
+      SELECT fk.conrelid::regclass::text AS name, fk.confdeltype::text AS regel,
+             (SELECT array_agg(a.attname::text ORDER BY k.n)
+                FROM unnest(fk.conkey) WITH ORDINALITY AS k(attnum, n)
+                JOIN pg_attribute a ON a.attrelid = fk.conrelid AND a.attnum = k.attnum) AS spalten,
+             (SELECT coalesce(array_agg(a.attname::text), '{}')
+                FROM unnest(fk.confdelsetcols) AS k(attnum)
+                JOIN pg_attribute a ON a.attrelid = fk.conrelid AND a.attnum = k.attnum) AS geleert
+        FROM pg_constraint fk
+       WHERE fk.contype = 'f' AND fk.confrelid = 'public.client'::regclass
+       ORDER BY 1`;
+
+    expect(schluessel.filter(({ spalten }) => spalten.join() === 'client_id')).toEqual([]);
+    const paare = schluessel.filter(({ spalten }) => spalten.includes('client_id'));
+    expect(
+      paare.filter(({ regel }) => regel === 'n').map(({ name, geleert }) => ({ name, geleert })),
+    ).toEqual(
+      ['appointment', 'document', 'phone_note', 'risk_analysis'].map((name) => ({
+        name,
+        geleert: ['client_id'],
+      })),
+    );
+    // Ohne Mandant gälte der Eintrag als interne Zeit; mit ihm löschen darf er sich auch nicht.
+    expect(paare.find(({ name }) => name === 'time_entry')?.regel).toBe('a');
   });
 
   it('Test 24: App-Role blockiert Cross-Tenant-Paarung bei INSERT auf zuvor ungeschützten Tabellen', async () => {
@@ -524,11 +531,7 @@ describeWithDatabase('Cross-Tenant RLS', () => {
           },
         }),
       ),
-      {
-        sqlState: '23503',
-        meldung:
-          'Mandant der referenzierten client_id ist im aktuellen DB-Scope nicht vorhanden (phone_note).',
-      },
+      { sqlState: '23503', constraint: 'phone_note_client_id_fkey' },
     );
 
     await dbAbgewiesen(
@@ -543,11 +546,7 @@ describeWithDatabase('Cross-Tenant RLS', () => {
           },
         }),
       ),
-      {
-        sqlState: '23503',
-        meldung:
-          'Mandant der referenzierten client_id ist im aktuellen DB-Scope nicht vorhanden (client_reminder).',
-      },
+      { sqlState: '23503', constraint: 'client_reminder_client_fk' },
     );
   });
 
@@ -573,11 +572,7 @@ describeWithDatabase('Cross-Tenant RLS', () => {
           data: { clientId: clientBId },
         }),
       ),
-      {
-        sqlState: '23503',
-        meldung:
-          'Mandant der referenzierten client_id ist im aktuellen DB-Scope nicht vorhanden (client_reminder).',
-      },
+      { sqlState: '23503', constraint: 'client_reminder_client_fk' },
     );
   });
 

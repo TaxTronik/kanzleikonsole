@@ -1,7 +1,9 @@
 CREATE OR REPLACE FUNCTION app.tcms_document_reference_gwg_retention()
  RETURNS trigger
  LANGUAGE plpgsql
- SET search_path TO 'pg_catalog', 'public', 'app', 'pg_temp'
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+ SET row_security TO 'off'
 AS $function$
 BEGIN
   -- TCMS-NACHWEIS-001 (kk-tcms-s11): Bei der Bindung eines GwG-Belegs als

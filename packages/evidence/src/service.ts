@@ -382,13 +382,13 @@ export class EvidenceService {
     // 2. Vorgänger-Hash erst NACH dem Lock in einem neuen Statement holen.
     //    Unter READ COMMITTED erhält nur dieses zweite Statement einen neuen
     //    MVCC-Snapshot und sieht dadurch den Commit eines vorherigen Writers.
-    const prevRows = await tx.$queryRaw<{ this_hash: Buffer }[]>`
-      SELECT this_hash FROM audit_log
-      WHERE tenant_id = ${event.tenantId}::uuid
-      ORDER BY id DESC
-      LIMIT 1
+    //    Die Funktion liest unabhängig von der Sicht des Akteurs und liefert immer
+    //    eine Zeile; nur ein leerer Hash darin steht für eine leere Kette.
+    const [head] = await tx.$queryRaw<{ last_hash: Buffer | null }[]>`
+      SELECT last_hash FROM app.audit_chain_head(${event.tenantId}::uuid)
     `;
-    const prevHash = prevRows[0]?.this_hash ?? genesisHash(event.tenantId);
+    if (!head) throw new Error('Das Ende der Prüfkette ist nicht lesbar.');
+    const prevHash = head.last_hash ?? genesisHash(event.tenantId);
 
     // 3. Event-Hash über die EINE zentrale Funktion (chain.ts) — dieselbe nutzen
     //    der Live-Verify (unten) UND der Offline-Archiv-Verifier (archive.ts),

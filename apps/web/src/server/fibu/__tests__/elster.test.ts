@@ -168,16 +168,18 @@ function deps(): ElsterAblaufDeps {
       return { daten: await naechste(), requestId: 'r', status: 200 };
     }) as FibuDienst['rufe'],
   };
+  const inTx: ElsterAblaufDeps['inTx'] = async (arbeit) => {
+    m.offeneTx += 1;
+    try {
+      return await arbeit(TX);
+    } finally {
+      m.offeneTx -= 1;
+    }
+  };
   return {
     dienst,
-    inTx: async (arbeit) => {
-      m.offeneTx += 1;
-      try {
-        return await arbeit(TX);
-      } finally {
-        m.offeneTx -= 1;
-      }
-    },
+    inTx,
+    vermerkInTx: inTx,
     audit: vi.fn(),
     bridge: {
       ustva: async (angaben, modus) => {

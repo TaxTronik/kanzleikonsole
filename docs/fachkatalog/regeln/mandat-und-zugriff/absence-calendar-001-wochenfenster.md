@@ -32,10 +32,14 @@ code_refs:
   - apps/web/src/server/absences/coverage.ts
   - apps/web/src/app/staff/(protected)/absences/actions.ts
   - apps/web/src/app/staff/(protected)/absences/page.tsx
+  - apps/web/src/server/absences/team.ts
+  - packages/db/prisma/migrations/20261228160400_abwesenheiten_team_funktion/migration.sql
 test_refs:
   - apps/web/src/app/staff/(protected)/absences/calendar/__tests__/page.test.tsx
   - apps/web/src/app/staff/(protected)/absences/__tests__/abwesenheiten-db.test.tsx
   - apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx
+  - apps/web/src/server/absences/__tests__/coverage.test.ts
+  - apps/web/src/app/staff/(protected)/calendar/__tests__/page-render.test.tsx
 feature_refs:
   - FEATURES.md
 related_rules: []
@@ -75,7 +79,10 @@ beim Beenden einer Abwesenheit und beim Zählen der Werktage eines Urlaubsantrag
 Ein gespeichertes Enddatum begrenzt die Markierung anstelle von heute.
 Das Ende liegt nie vor dem Beginn: Eine für morgen gemeldete Abwesenheit endet
 beim sofortigen Beenden an ihrem ersten Tag.
-Die Darstellung hält die Art der Abwesenheit gegenüber dem Team vertraulich.
+Die Darstellung hält die Art der Abwesenheit gegenüber dem Team vertraulich: Sie
+unterscheidet nur genehmigten Urlaub von gemeldeter Abwesenheit. Art, Notiz, offene
+Anträge und Ablehnungsgründe erreichen nur die Person selbst und
+Entscheidungsberechtigte.
 
 ## Beispiele
 
@@ -96,6 +103,13 @@ Die Vertretungssicht und der Kanzleikalender verwenden bereits den Berliner Tag.
 Die Vertretungssicht zeigt je abwesender Person jede offene Anforderung, auf die Zugriff
 besteht; ab der neunten stehen sie aufklappbar darunter.
 
+Wandkalender, Kanzleikalender und Vertretungssicht lesen die Zeiträume des Teams seit
+dem 28. Dezember 2026 über `app.team_absences` (`server/absences/team.ts`): Person,
+Beginn, Ende und ob es Urlaub ist, nichts weiter. Prüferkonten und gesperrte Personen
+erhalten nichts. Die Zeilen selbst liest die Anwendung nur noch für die eigene Person
+und mit `ABSENCE_DECIDE`. Wer einen fremden Urlaubsantrag zurückziehen will, erhält
+deshalb „Urlaubsantrag nicht gefunden.“ (ungeprüfter Entwurf).
+
 Gezählt wird auf den gespeicherten UTC-Kalendertagen, nicht in Ortszeit. Was
 deaktivierten Personen noch zugewiesen ist, zeigt die Benutzerverwaltung
 (`server/staff/open-work.ts`). Beendete Meldungen der letzten 30 Tage bleiben für
@@ -109,6 +123,8 @@ Ein bereits geöffnetes Wochenfenster wechselt beim erneuten Laden.
 ## Fachliche Prüffragen
 
 - Entspricht die Wochenansicht dem Bedarf der Kanzlei bei der Vertretungsplanung?
+- Soll das ganze Team sehen, ob jemand im Urlaub oder aus anderem Grund abwesend ist, oder
+  genügt „abwesend“?
 
 ## Technische Nachweise
 
@@ -117,4 +133,6 @@ Mitternacht zum 6. Juli. Er prüft die angezeigte Datumszeile, die
 Abfragegrenzen und die letzte markierte Tageszelle einer offenen Abwesenheit.
 Der Datenbanktest `abwesenheiten-db.test.tsx` läuft mit Berliner Zeitzone. Er
 stellt Anträge über beide Zeitumstellungen, beendet Meldungen um 00:30 und
-01:59 Uhr Berlin und lädt die Vertretungssicht mit deaktivierten Personen.
+01:59 Uhr Berlin und lädt die Vertretungssicht mit deaktivierten Personen. Er
+prüft außerdem, was das Team erfährt und was nicht, auch mit einer Probe, die fremde
+Zeilen in der Datenbank verbirgt.

@@ -13,6 +13,8 @@
 //     Steuernummer im Prüfeintrag und nichts davon an fibu.
 //   - Testversand: Testmerker im Protokoll, Transferkennung bei TRANSMITTED.
 //   - fibu nicht erreichbar: Ergebnis ohne Rückmeldung, später nachgeholt.
+//   - Zugriff während der Übermittlung entzogen: Ergebnis mit Transferkennung und
+//     Rückmeldung stehen trotzdem im Protokoll, erfasst von der handelnden Person.
 //   - Steuerverbindung zwischen Vorbereitung und Momentaufnahme archiviert:
 //     der Guard der Datenbank weist ab, keine Bridge, fibu erhält FAILED.
 import { randomUUID } from 'node:crypto';
@@ -40,6 +42,7 @@ import { ActionError } from '@/server/actions/action-error';
 import type { FibuDienst } from '../aktion';
 import {
   ELSTER_TEXTE,
+  elsterProtokollDeps,
   elsterRueckmeldungNachholen,
   elsterUebermitteln,
   elsterVorbereitenTx,
@@ -72,14 +75,18 @@ dbSuite('ELSTER-Übermittlung der Konsole gegen PostgreSQL (F6)', () => {
   let audit: ElsterAblaufDeps['audit'];
   let offeneTx = 0;
 
-  function inTx<T>(staffId: string, arbeit: (tx: TxClient) => Promise<T>): Promise<T> {
+  function inTx<T>(
+    staffId: string,
+    arbeit: (tx: TxClient) => Promise<T>,
+    actorType: 'STAFF' | 'SYSTEM' = 'STAFF',
+  ): Promise<T> {
     return app.$transaction(
       async (tx) => {
         offeneTx += 1;
         try {
           await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${tenantId}, true),
             set_config('app.current_actor_id', ${staffId}, true),
-            set_config('app.current_actor_type', 'STAFF', true)`;
+            set_config('app.current_actor_type', ${actorType}, true)`;
           return await arbeit(tx as unknown as TxClient);
         } finally {
           offeneTx -= 1;
@@ -152,6 +159,7 @@ dbSuite('ELSTER-Übermittlung der Konsole gegen PostgreSQL (F6)', () => {
     return {
       dienst,
       inTx: (arbeit) => inTx(staffId, arbeit),
+      vermerkInTx: (arbeit) => inTx(staffId, arbeit, 'SYSTEM'),
       audit,
       bridge: b,
       jetzt: () => SILVESTER_ABEND,
@@ -168,7 +176,7 @@ dbSuite('ELSTER-Übermittlung der Konsole gegen PostgreSQL (F6)', () => {
     return owner.auditLog.findMany({
       where: { tenantId, resourceType: 'elster_uebermittlung', resourceId: uebermittlungId },
       orderBy: { id: 'asc' },
-      select: { action: true, actorId: true, after: true },
+      select: { action: true, actorId: true, actorType: true, after: true },
     });
   }
 
@@ -389,6 +397,58 @@ dbSuite('ELSTER-Übermittlung der Konsole gegen PostgreSQL (F6)', () => {
     await anwendungAbgewiesen(
       inTx(personId, (tx) => offeneRueckmeldungTx(tx, kontext(personId), ergebnis.uebermittlungId)),
       { klasse: ActionError, meldung: ELSTER_TEXTE.nichtsNachzuholen },
+    );
+  });
+
+  it('Zugriff während der Übermittlung entzogen: Nachweis und Rückmeldung bleiben vollständig', async () => {
+    const zustaendigkeit = await owner.clientResponsibility.create({
+      data: { tenantId, clientId: mandantId, staffId: ohneZugriffId, role: 'HAUPTBEARBEITER' },
+    });
+    const abgabeId = randomUUID();
+    const vorgangId = randomUUID();
+    const attrappe = fibu({
+      elsterVorgangEroeffnen: [eroeffnet(vorgangId, abgabeId)],
+      elsterErgebnisMelden: [
+        () => ({ vorgangId, status: 'TRANSMITTED', snapshotStatus: 'REVIEWED' }),
+      ],
+    });
+    const { ctx } = kontext(ohneZugriffId);
+    const v = await inTx(ohneZugriffId, (tx) => elsterVorbereitenTx(tx, kontext(ohneZugriffId)));
+    const ergebnis = await elsterUebermitteln(
+      {
+        ...deps(ohneZugriffId, attrappe.dienst),
+        // Die Transaktionen der Anwendung, nicht die der Attrappe.
+        ...elsterProtokollDeps(ctx),
+        bridge: {
+          ustva: async (...angaben) => {
+            await owner.clientResponsibility.delete({ where: { id: zustaendigkeit.id } });
+            return bridge().ustva(...angaben);
+          },
+        },
+      },
+      { abgabeId, mode: 'TEST', testmerker: TESTMERKER, pin: 'geheim-1234' },
+      v,
+    );
+    expect(ergebnis).toMatchObject({ status: 'TRANSMITTED', rueckmeldung: 'ANGENOMMEN' });
+    const { ereignisse } = await owner.elsterUebermittlung.findUniqueOrThrow({
+      where: { id: ergebnis.uebermittlungId },
+      include: { ereignisse: { orderBy: { erfasstAm: 'asc' } } },
+    });
+    expect(ereignisse.map((e) => [e.art, e.status, e.transferKennung, e.erfasstVon])).toEqual([
+      ['ERGEBNIS', 'TRANSMITTED', 'TT2027ABC', ohneZugriffId],
+      ['FIBU_GEMELDET', 'ANGENOMMEN', null, ohneZugriffId],
+    ]);
+    // Im Prüfeintrag steht die Person, kein Systemakteur.
+    expect(
+      (await pruefeintraege(ergebnis.uebermittlungId)).map((e) => [e.actorType, e.actorId]),
+    ).toEqual(Array.from({ length: 3 }, () => ['STAFF', ohneZugriffId]));
+    // Lesen und nachholen kann sie danach nicht mehr.
+    expect(await protokoll(ohneZugriffId, abgabeId)).toEqual([]);
+    await anwendungAbgewiesen(
+      inTx(ohneZugriffId, (tx) =>
+        offeneRueckmeldungTx(tx, kontext(ohneZugriffId), ergebnis.uebermittlungId),
+      ),
+      { klasse: ActionError, meldung: ELSTER_TEXTE.uebermittlungFehlt },
     );
   });
 

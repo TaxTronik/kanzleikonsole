@@ -63,6 +63,8 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/subsumtion-workspace.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/marking-panel.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/actions.ts
+  - packages/db/prisma/migrations/20261228150300_vorgangswaechter_verborgene_zeilen/migration.sql
+  - packages/db/prisma/sql/functions/app.guard_risk_marking_archive().sql
 test_refs:
   - apps/web/src/server/n8n/__tests__/research-result-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/guards-tx.test.ts
@@ -96,6 +98,7 @@ tags:
   - snapshot
   - object-lock
   - nachweis
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # RISK-ARCHIVE-SNAPSHOT-001 — Subsumtionsstand als geschützten Snapshot archivieren und Änderungen begrenzen

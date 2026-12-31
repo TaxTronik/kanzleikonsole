@@ -12,6 +12,8 @@ DECLARE
   authorized_document_destruction BOOLEAN := FALSE;
   authorized_check_destruction BOOLEAN := FALSE;
   authorized_document_unlink BOOLEAN := FALSE;
+  beleg_vorgemerkt BOOLEAN;
+  pruefung RECORD;
 BEGIN
   IF TG_OP <> 'INSERT' THEN
     old_check_id := OLD."gwg_check_id";
@@ -22,12 +24,16 @@ BEGIN
     new_document_id := NEW."document_id";
   END IF;
 
+  -- Verborgene Prüfungen und Belege zählen mit; ohne Mandantenkontext (Wartung) sind alle Zeilen sichtbar.
+  SELECT * INTO pruefung FROM app.gwg_check_sperre(old_check_id, new_check_id);
+  beleg_vorgemerkt := app.gwg_beleg_vorgemerkt(old_document_id, new_document_id);
+
   -- Beim Tenant-Cascade koennen Client/Document bereits entfernt sein, waehrend
   -- ein SET-NULL-FK die neue Subject-Referenz am Ausweissnapshot loest. Sobald
   -- der Check keinen noch existierenden Tenant mehr besitzt, ist das keine
   -- fachliche Einzelmutation, sondern ausschliesslich die kontrollierte
   -- Parent-Kaskade. Die normalen FK-Trigger bleiben weiterhin wirksam.
-  IF TG_OP <> 'INSERT' AND NOT EXISTS (
+  IF TG_OP <> 'INSERT' AND NOT pruefung.alt_vorhanden AND NOT EXISTS (
     SELECT 1
       FROM public."gwg_check" gc
       JOIN public."tenant" t ON t."id" = gc."tenant_id"
@@ -63,6 +69,9 @@ BEGIN
        WHERE d."id" = old_document_id
           AND d."gwg_destruction_requested_at" IS NOT NULL
           AND d."gwg_destroyed_at" IS NULL;
+      IF beleg_vorgemerkt THEN
+        old_pending := old_document_id;
+      END IF;
 
       authorized_document_destruction := old_pending IS NOT NULL AND COALESCE((
         current_setting('app.gwg_destroy_document_id', TRUE) = old_pending::TEXT
@@ -105,7 +114,7 @@ BEGIN
     AND NEW."notes" IS NOT DISTINCT FROM OLD."notes"
     AND NEW."created_at" IS NOT DISTINCT FROM OLD."created_at";
 
-  IF EXISTS (
+  IF (pruefung.festgeschrieben OR EXISTS (
     SELECT 1 FROM public."gwg_check" gc
      WHERE gc."id" IN (old_check_id, new_check_id)
        AND EXISTS (SELECT 1 FROM public."tenant" t WHERE t."id" = gc."tenant_id")
@@ -114,7 +123,7 @@ BEGIN
          OR gc."status" = 'VERIFIED'
          OR gc."destroyed_at" IS NOT NULL
        )
-  ) AND NOT authorized_check_destruction AND NOT authorized_document_unlink THEN
+  )) AND NOT authorized_check_destruction AND NOT authorized_document_unlink THEN
     RAISE EXCEPTION 'Verifizierter GwG-Ausweis-Snapshot ist unveränderlich.'
       USING ERRCODE = 'restrict_violation';
   END IF;

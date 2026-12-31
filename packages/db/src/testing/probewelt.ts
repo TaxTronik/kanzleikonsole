@@ -5,13 +5,21 @@
 // ist der Mandant einer zweiten. Verweise zeigen auf die Zeile derselben Welt; so
 // entsteht aus dem Spaltenkatalog ein zusammenhängender Bestand, auch für neue
 // Tabellen. Alles geschieht in einer Transaktion, die am Ende zurückrollt.
+//
+// Der Zugriffsmodus der Kanzlei ist OPEN; `modusSetzen` stellt ihn um.
 // =============================================================================
 
 import { createHash } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { ohneSchutztrigger } from './admin-verbindung';
 
-/** `fremd`, `kontaktFremd`: dieselbe Kanzlei, aber zuständig für den anderen Mandanten. */
+/**
+ * `fremd`, `kontaktFremd`: dieselbe Kanzlei, aber zuständig für den anderen Mandanten.
+ * `vertretung`, `fachlich`: dem vertraulichen Mandanten in einer Rolle zugeordnet, die nach
+ * ACCESS-CLIENT-MODE-001 keinen Zugriff gibt. `gesperrt`, `kontaktGesperrt`: inaktive
+ * Konten mit sonst ausreichender Zuordnung. `kontaktZweitprofil`: dieselbe Adresse wie
+ * `kontakt`, angemeldet im Profil des anderen Mandanten.
+ */
 export const PERSONEN = [
   'leitung',
   'zustaendig',
@@ -21,6 +29,13 @@ export const PERSONEN = [
   'system',
   'andereKanzlei',
   'ohneKontext',
+  'vertretung',
+  'fachlich',
+  'pruefer',
+  'gesperrt',
+  'ohneEinzelrecht',
+  'kontaktZweitprofil',
+  'kontaktGesperrt',
 ] as const;
 export type Person = (typeof PERSONEN)[number];
 
@@ -55,6 +70,35 @@ const kanzlei = (welt: Welt): string =>
   uuid(welt === 'andereKanzlei' ? 'andereKanzlei' : 'kanzlei', 'tenant');
 export const LEITUNG = uuid('vertraulich', 'leitung');
 
+type Abweichend = Readonly<Record<string, string | null>>;
+
+/** Konten neben denen, die jede Welt ohnehin hat. Alle gehören zur Kanzlei von `vertraulich`. */
+const KONTEN: ReadonlyArray<{
+  person: Person;
+  id: string;
+  rolle: 'ADMIN' | 'EMPLOYEE' | null;
+  /** Zuordnung zum vertraulichen Mandanten. */
+  zustaendigkeit: string | null;
+  daten?: Abweichend;
+}> = [
+  { person: 'leitung', id: LEITUNG, rolle: 'ADMIN', zustaendigkeit: null },
+  ...(
+    [
+      ['vertretung', 'EMPLOYEE', 'VERTRETER'],
+      ['fachlich', 'EMPLOYEE', 'FACHLICH'],
+      ['pruefer', null, 'HAUPTBEARBEITER', { account_kind: 'FIBU_AUDITOR' }],
+      ['gesperrt', 'EMPLOYEE', 'HAUPTBEARBEITER', { active: 'false' }],
+      ['ohneEinzelrecht', 'EMPLOYEE', 'HAUPTBEARBEITER'],
+    ] as const
+  ).map(([person, rolle, zustaendigkeit, daten]) => ({
+    person,
+    id: uuid('vertraulich', person),
+    rolle,
+    zustaendigkeit,
+    ...(daten ? { daten } : {}),
+  })),
+];
+
 /** Werte, von denen der Zugriff der Berechtigten abhängt; alles andere ist Füllung. */
 const WERTE: Record<string, (welt: Welt) => string | null> = {
   'client.vertraulich': (welt) => String(welt === 'vertraulich'),
@@ -65,12 +109,16 @@ const WERTE: Record<string, (welt: Welt) => string | null> = {
   'tenant_setting.key': () => 'portal.features',
   'tenant_setting.value': () => '{"clientInbox":true}',
   'payroll_employer_grant.active': () => 'true',
+  // Eindeutig je Kanzlei, vergibt sonst ein Trigger; mit der Vorgabe 0 bliebe `offen` ohne Zeile.
+  'client_reminder.ticket_number': (welt) => String(WELTEN.indexOf(welt) + 1),
   // Mitteilung an alle, die den Mandanten sehen dürfen, statt an eine Person.
   'notification.staff_id': () => null,
   'notification.resource_type': () => 'client',
   'notification.resource_id': (welt) => uuid(welt, 'client'),
   'mandate_artifact.kind': () => 'STRUCTURE',
-  // Ein Einzelrecht, das nur die Anwendung prüft (schutzprobe.ts, nurMitEinzelrecht).
+  // Kontakte ändern nur eigene Planungen (server/bwa/plans.ts, assertPlanWritableBy).
+  'bwa_plan.created_by_type': () => 'CLIENT_CONTACT',
+  // Ein Einzelrecht, das nur die Anwendung prüft (schutzklassen.ts, NUR_MIT_EINZELRECHT).
   'staff_permission.permission': () => 'INVOICE_SEND',
 };
 
@@ -107,20 +155,28 @@ export function wert(s: Spalte, welt: Welt): string | null {
 
 export const text = (w: string): string => `'${w.replaceAll("'", "''")}'`;
 
-export function einfuegen(spalten: readonly Spalte[], welt: Welt): string {
+/** Die Zeile einer Welt; `anders` ersetzt einzelne Werte. */
+export function einfuegen(spalten: readonly Spalte[], welt: Welt, anders: Abweichend = {}): string {
   const besetzt = spalten
     .filter((s) => !s.erzeugt)
-    .map((s) => ({ name: `"${s.spalte}"`, inhalt: wert(s, welt) }))
+    .map((s) => ({
+      name: `"${s.spalte}"`,
+      inhalt: s.spalte in anders ? anders[s.spalte]! : wert(s, welt),
+    }))
     .filter((s) => s.inhalt !== null);
   return `INSERT INTO public."${spalten[0]!.tabelle}" (${besetzt.map((s) => s.name).join(', ')})
     OVERRIDING SYSTEM VALUE VALUES (${besetzt.map((s) => text(s.inhalt!)).join(', ')})`;
 }
 
-/** Bedingung für die Zeile des vertraulichen Mandanten: `id`, sonst ihre Pflichtspalten. */
-export function zeile(spalten: readonly Spalte[]): string {
+/** Bedingung für die Zeile einer Welt: `id`, sonst ihre Pflichtspalten. */
+export function zeile(
+  spalten: readonly Spalte[],
+  welt: Welt = 'vertraulich',
+  anders: Abweichend = {},
+): string {
   const id = spalten.filter((s) => s.spalte === 'id');
   return (id.length ? id : spalten.filter((s) => s.pflicht && s.typ !== 'jsonb'))
-    .map((s) => `"${s.spalte}" = ${text(wert(s, 'vertraulich')!)}`)
+    .map((s) => `"${s.spalte}" = ${text(anders[s.spalte] ?? wert(s, welt)!)}`)
     .join(' AND ');
 }
 
@@ -134,6 +190,17 @@ export const KONTEXT: Record<Person, readonly [string, string, string]> = {
   system: [kanzlei('vertraulich'), '', 'SYSTEM'],
   andereKanzlei: [kanzlei('andereKanzlei'), uuid('andereKanzlei', 'staff_user'), 'STAFF'],
   ohneKontext: ['', '', ''],
+  vertretung: [kanzlei('vertraulich'), uuid('vertraulich', 'vertretung'), 'STAFF'],
+  fachlich: [kanzlei('vertraulich'), uuid('vertraulich', 'fachlich'), 'STAFF'],
+  pruefer: [kanzlei('vertraulich'), uuid('vertraulich', 'pruefer'), 'STAFF'],
+  gesperrt: [kanzlei('vertraulich'), uuid('vertraulich', 'gesperrt'), 'STAFF'],
+  ohneEinzelrecht: [kanzlei('vertraulich'), uuid('vertraulich', 'ohneEinzelrecht'), 'STAFF'],
+  kontaktZweitprofil: [kanzlei('offen'), uuid('offen', 'kontaktZweitprofil'), 'CLIENT_CONTACT'],
+  kontaktGesperrt: [
+    kanzlei('vertraulich'),
+    uuid('vertraulich', 'kontaktGesperrt'),
+    'CLIENT_CONTACT',
+  ],
 };
 
 export interface Probewelt {
@@ -141,6 +208,8 @@ export interface Probewelt {
   /** Führt `lauf` als App-Rolle im Kontext der Person aus, danach wieder ohne beides. */
   als: <T>(person: Person, lauf: () => Promise<T>) => Promise<T>;
   sql: (befehl: string) => Promise<number>;
+  /** Zugriffsmodus der Kanzlei (ACCESS-CLIENT-MODE-001); die Probewelt beginnt mit OPEN. */
+  modusSetzen: (modus: 'OPEN' | 'RESTRICTED') => Promise<unknown>;
   /** Lässt alle Trigger einer Tabelle oder den genannten wirken; sonst sind sie aus. */
   mitTriggern: (tabelle: string, name?: string) => Promise<unknown>;
   tabellen: Map<string, Spalte[]>;
@@ -164,42 +233,90 @@ const TRIGGER = `
     END LOOP;
   END $f$`;
 
+/** Konten, Rollen, Zuordnungen und Einzelrechte über den Bestand der drei Welten hinaus. */
+function kontenAnlegen(tabellen: ReadonlyMap<string, Spalte[]>): string[] {
+  const zeileVon = (tabelle: string, welt: Welt, anders: Abweichend) =>
+    einfuegen(tabellen.get(tabelle)!, welt, anders);
+  const adresse = (name: string) => `${name.toLowerCase()}@example.test`;
+  const kontaktadresse = tabellen.get('client_contact')!.find((s) => s.spalte === 'email')!;
+  return [
+    ...KONTEN.flatMap(({ person, id, rolle, zustaendigkeit, daten }) => [
+      zeileVon('staff_user', 'vertraulich', { id, email: adresse(person), ...daten }),
+      ...(rolle ? [zeileVon('staff_role', 'vertraulich', { staff_user_id: id, role: rolle })] : []),
+      ...(zustaendigkeit
+        ? [
+            zeileVon('client_responsibility', 'vertraulich', {
+              id: uuid('vertraulich', person, 'client_responsibility'),
+              staff_id: id,
+              role: zustaendigkeit,
+            }),
+          ]
+        : []),
+    ]),
+    zeileVon('client_contact', 'offen', {
+      id: uuid('offen', 'kontaktZweitprofil'),
+      email: wert(kontaktadresse, 'vertraulich'),
+    }),
+    zeileVon('client_contact', 'vertraulich', {
+      id: uuid('vertraulich', 'kontaktGesperrt'),
+      email: adresse('kontaktGesperrt'),
+      active: 'false',
+    }),
+    zeileVon('tenant_setting', 'vertraulich', {
+      key: 'access',
+      value: '{"clientAccessMode":"OPEN"}',
+    }),
+    `INSERT INTO staff_permission (staff_user_id, permission)
+       SELECT id, unnest(enum_range(NULL::staff_permission_name)) FROM staff_user
+        WHERE id <> ALL (${text(`{${uuid('vertraulich', 'ohneEinzelrecht')},${uuid('vertraulich', 'pruefer')}}`)}::uuid[])
+     ON CONFLICT DO NOTHING`,
+  ];
+}
+
+/**
+ * Legt die Zeilen der drei Welten an und entfernt dafür alle CHECK-Bedingungen. `tx` muss
+ * ohne Schutztrigger laufen. Festschreiben darf das nur, wem die Datenbank allein gehört.
+ */
+export async function bestandAnlegen(tx: Prisma.TransactionClient): Promise<Map<string, Spalte[]>> {
+  const sql = (befehl: string) => tx.$executeRawUnsafe(befehl);
+  const tabellen = new Map<string, Spalte[]>();
+  for (const s of await tx.$queryRawUnsafe<Spalte[]>(SPALTEN)) {
+    tabellen.set(s.tabelle, [...(tabellen.get(s.tabelle) ?? []), s]);
+  }
+  await sql(OHNE_BEDINGUNGEN);
+  // Tabellen mit einer Zeile je Kanzlei haben für `offen` keine eigene, solche mit
+  // einer Zeile je Installation nur die für `vertraulich`.
+  for (const welt of WELTEN) {
+    for (const s of tabellen.values()) {
+      const angelegt = await sql(`${einfuegen(s, welt)} ON CONFLICT DO NOTHING`);
+      if (angelegt === 0 && welt === 'vertraulich') {
+        // Eine andere Suite hat die Kennung schon vergeben (audit_log zählt ab 1).
+        await sql(`DELETE FROM public."${s[0]!.tabelle}"`);
+        await sql(einfuegen(s, welt));
+      }
+    }
+  }
+  for (const befehl of kontenAnlegen(tabellen)) await sql(befehl);
+  return tabellen;
+}
+
 class Zuruecksetzen extends Error {}
 
 /** Legt die Zeilen an, führt `messen` aus und rollt alles zurück. */
-export async function inProbewelt<T>(messen: (welt: Probewelt) => Promise<T>): Promise<T> {
+export async function inProbewelt<T>(
+  messen: (welt: Probewelt) => Promise<T>,
+  { timeout = 60_000 } = {},
+): Promise<T> {
   let ergebnis: { wert: T } | undefined;
   try {
     await ohneSchutztrigger(
       async (tx) => {
         const sql = (befehl: string) => tx.$executeRawUnsafe(befehl);
-        const spalten = await tx.$queryRawUnsafe<Spalte[]>(SPALTEN);
-        const tabellen = new Map<string, Spalte[]>();
-        for (const s of spalten) tabellen.set(s.tabelle, [...(tabellen.get(s.tabelle) ?? []), s]);
-        await sql(OHNE_BEDINGUNGEN);
+        const tabellen = await bestandAnlegen(tx);
         await sql(TRIGGER);
-        // Tabellen mit einer Zeile je Kanzlei haben für `offen` keine eigene, solche mit
-        // einer Zeile je Installation nur die für `vertraulich`.
-        for (const welt of WELTEN) {
-          for (const s of tabellen.values()) {
-            const angelegt = await sql(`${einfuegen(s, welt)} ON CONFLICT DO NOTHING`);
-            if (angelegt === 0 && welt === 'vertraulich') {
-              // Eine andere Suite hat die Kennung schon vergeben (audit_log zählt ab 1).
-              await sql(`DELETE FROM public."${s[0]!.tabelle}"`);
-              await sql(einfuegen(s, welt));
-            }
-          }
-        }
-        await sql(`INSERT INTO staff_user SELECT (s).* FROM (
-          SELECT jsonb_populate_record(u, jsonb_build_object(
-                   'id', ${text(LEITUNG)}, 'email', 'leitung@example.test')) AS s
-            FROM staff_user u WHERE id = ${text(uuid('vertraulich', 'staff_user'))}) x`);
-        await sql(
-          `INSERT INTO staff_role (staff_user_id, role) VALUES (${text(LEITUNG)}, 'ADMIN')`,
-        );
-        await sql(`INSERT INTO staff_permission (staff_user_id, permission)
-          SELECT id, unnest(enum_range(NULL::staff_permission_name)) FROM staff_user
-          ON CONFLICT DO NOTHING`);
+        const modusSetzen = (modus: string) =>
+          sql(`UPDATE tenant_setting SET value = ${text(JSON.stringify({ clientAccessMode: modus }))}
+                WHERE tenant_id = ${text(kanzlei('vertraulich'))} AND key = 'access'`);
         const mitTriggern = (tabelle: string, name?: string) =>
           tx.$queryRawUnsafe(
             `SELECT pg_temp.trigger_schalten(${text(`public.${tabelle}`)}, true, ${name ? text(name) : 'NULL'})::text`,
@@ -215,10 +332,10 @@ export async function inProbewelt<T>(messen: (welt: Probewelt) => Promise<T>): P
           await setzen("'none'", "''", "''", "''");
           return wert;
         };
-        ergebnis = { wert: await messen({ tx, sql, als, mitTriggern, tabellen }) };
+        ergebnis = { wert: await messen({ tx, sql, als, modusSetzen, mitTriggern, tabellen }) };
         throw new Zuruecksetzen();
       },
-      { timeout: 60_000 },
+      { timeout },
     );
   } catch (fehler) {
     if (!(fehler instanceof Zuruecksetzen)) throw fehler;

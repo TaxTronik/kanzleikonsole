@@ -51,8 +51,15 @@ code_refs:
   - apps/web/src/server/gwg/verification.ts
   - packages/db/prisma/migrations/20261222112000_gwg_confirmed_identity_parity/migration.sql
   - packages/db/prisma/sql/functions/app.gwg_check_has_confirmed_identity(uuid).sql
+  - packages/db/prisma/migrations/20261228140000_mandantensperre_vor_statuspruefung/migration.sql
+  - packages/db/prisma/sql/functions/app.enforce_client_active_for_document().sql
+  - packages/db/prisma/sql/functions/app.enforce_client_active_for_invoice().sql
+  - packages/db/prisma/sql/functions/app.enforce_client_active_for_request().sql
+  - packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql
+  - packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql
 test_refs:
   - packages/db/src/__tests__/gwg-allow-active.test.ts
+  - packages/db/src/__tests__/mandantensperre.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
   - apps/web/src/server/gwg/__tests__/services-db.test.ts
   - apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts
@@ -72,6 +79,7 @@ tags:
   - aktivierung
   - fail-closed
   - sorgfaltspflichten
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # GWG-ACTIVATION-GATE-001 — Operative Aktivierung nur nach gültiger GwG-Freigabe
@@ -176,6 +184,10 @@ Weitere Trigger blockieren neue Anforderungen, Rechnungen und Dokumente bei
 inaktiven Mandanten. Für `GWG_EVIDENCE` gibt es nur den beschriebenen
 vorbereitenden Ausnahmeweg. Statusverlust und Ablauf deaktivieren fail-closed.
 
+Vor dieser Prüfung sperrt der Trigger den Mandanten. Läuft gerade eine Anonymisierung,
+wartet die Neuanlage und wird danach abgewiesen. Einen Mandanten, den der Akteur nicht
+sieht, meldet die Datenbank als nicht vorhanden, nicht als inaktiv.
+
 ## Bekannte Abweichungen und Grenzen
 
 Innerhalb des ausdrücklich beschriebenen Produkt-Gates sind keine bekannten
@@ -190,6 +202,9 @@ Umsetzung des § 10 Abs. 9 GwG:
   Geschäftsbeziehung oder Transaktion begründet.
 - Bestehende Inhalte und externe Kanzleitätigkeiten werden durch das Gate nicht
   vollständig unterbunden.
+- Die Sperre greift nur gegen Vorgänge, die den Mandanten ausdrücklich zum Ändern
+  sperren. Entzieht ein GwG-Vorgang die Aktivierung ohne diese Sperre, etwa der
+  Ablauflauf, kann eine zugleich begonnene Neuanlage noch durchgehen.
 - Kanzleiweite Risikoanalyse, interne Sicherungsmaßnahmen und Verdachtsmeldungen
   liegen außerhalb dieses Gates.
 
@@ -213,6 +228,9 @@ Berufsträger-Entscheidungspfad. `freigabe-gleichstand-db.test.ts` vergleicht f�
 eine gemeinsame Fallliste das Urteil von Anwendung und Datenbank zum
 Identitätsnachweis. Diese Nachweise bestätigen nur das
 Produktverhalten, nicht dessen fachliche Freigabe.
+
+`mandantensperre.test.ts` hält eine Anonymisierung offen und belegt für Dokument, Rechnung
+und Anforderung, dass die Neuanlage wartet und danach abgewiesen wird.
 
 `fibu-mandat-gleichstand-db.test.ts` belegt, dass die Abholung aus fibu nichts zulässt, was
 die Datenbank für ein nicht aktives Mandat abweist. Die Anonymisierung prüft dabei nur die

@@ -78,14 +78,14 @@ import { freezeFormSchema } from '@/server/forms/schema-snapshot';
 import { formAnswerProgress } from '@/server/workflows/dashboard-policy';
 
 // P-19: Jeder Schreibpfad, der Antworten ändert, speichert im selben Update den
-// Fortschritt dieser Antworten. Die Altfixtures hier haben keinen eingefrorenen
-// Schema-Snapshot: gespeichert als „nicht berechenbar“.
-const PROGRESS_NOT_COMPUTABLE = {
+// Fortschritt dieser Antworten. Die Dokument-IDs der Fixtures sind keine UUIDs;
+// das einzige Feld zählt deshalb nie als ausgefüllt.
+const PROGRESS_FILE_MISSING = {
   answerProgressAt: expect.any(Date),
-  answerProgressFilled: null,
-  answerProgressTotal: null,
-  answerProgressRequiredFilled: null,
-  answerProgressRequiredTotal: null,
+  answerProgressFilled: 0,
+  answerProgressTotal: 1,
+  answerProgressRequiredFilled: 0,
+  answerProgressRequiredTotal: 0,
 };
 
 /** F-09: Datei binär als File in FormData; Metadaten vom File. */
@@ -109,6 +109,25 @@ function uploadFile(input: {
 
 const SUBMISSION_ID = '11111111-1111-4111-8111-111111111111';
 
+/** FORM-SCHEMA-SNAPSHOT-001: eingefrorener Stand, wie ihn die Datenbank bei der Anlage bildet. */
+function schemaSnapshot(fields: Array<Record<string, unknown>>) {
+  return {
+    version: 1,
+    name: 'Formular Muster',
+    description: null,
+    introMd: null,
+    fields: fields.map((field) => ({
+      id: String(field['key']),
+      options: null,
+      helpText: null,
+      defaultValue: null,
+      minValue: null,
+      maxValue: null,
+      ...field,
+    })),
+  };
+}
+
 function submission() {
   return {
     id: SUBMISSION_ID,
@@ -116,9 +135,7 @@ function submission() {
     clientId: 'client-1',
     status: 'DRAFT',
     requestId: 'request-1',
-    template: {
-      fields: [{ key: 'name', label: 'Name', required: true, type: 'TEXT' }],
-    },
+    schemaSnapshot: schemaSnapshot([{ key: 'name', label: 'Name', required: true, type: 'TEXT' }]),
   };
 }
 
@@ -126,19 +143,17 @@ function fileSubmission(answers: Record<string, unknown> = {}) {
   return {
     ...submission(),
     answers,
-    template: {
-      fields: [
-        {
-          key: 'beleg',
-          label: 'Beleg',
-          required: false,
-          type: 'FILE',
-          minValue: null,
-          maxValue: null,
-          options: null,
-        },
-      ],
-    },
+    schemaSnapshot: schemaSnapshot([
+      {
+        key: 'beleg',
+        label: 'Beleg',
+        required: false,
+        type: 'FILE',
+        minValue: null,
+        maxValue: null,
+        options: null,
+      },
+    ]),
   };
 }
 
@@ -297,7 +312,7 @@ describe('Formular-Lifecycle', () => {
     });
     expect(result).toEqual({ ok: true });
     expect(tx.formSubmission.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { answers: { beleg: null }, ...PROGRESS_NOT_COMPUTABLE } }),
+      expect.objectContaining({ data: { answers: { beleg: null }, ...PROGRESS_FILE_MISSING } }),
     );
     expect(h.deleteObject).not.toHaveBeenCalled();
     expect(h.deleteObjectVersion).not.toHaveBeenCalled();
@@ -411,23 +426,35 @@ describe('Formular-Lifecycle', () => {
     expect(tx.$queryRaw).toHaveBeenCalledTimes(3); // Submission + beide Requests
   });
 
+  it('nimmt ohne gespeicherten Vorlagenstand weder Entwurf noch Abgabe an (FORM-SCHEMA-SNAPSHOT-001)', async () => {
+    const tx = mockTx();
+    tx.formSubmission.findUnique.mockResolvedValue({ ...submission(), schemaSnapshot: null });
+    const input = { submissionId: SUBMISSION_ID, answers: { name: 'Anna Muster' } };
+    const abgelehnt = {
+      ok: false,
+      error: 'Zu diesem Formular ist kein Vorlagenstand gespeichert.',
+    };
+
+    await expect(submitSubmissionAction(input)).resolves.toEqual(abgelehnt);
+    await expect(saveSubmissionDraftAction(input)).resolves.toEqual(abgelehnt);
+    expect(tx.formSubmission.updateMany).not.toHaveBeenCalled();
+  });
+
   it('validiert Feldtyp, Auswahl und Grenzen serverseitig vor dem Submit', async () => {
     const tx = mockTx();
     tx.formSubmission.findUnique.mockResolvedValue({
       ...submission(),
-      template: {
-        fields: [
-          {
-            key: 'email',
-            label: 'E-Mail',
-            required: true,
-            type: 'EMAIL',
-            minValue: null,
-            maxValue: null,
-            options: null,
-          },
-        ],
-      },
+      schemaSnapshot: schemaSnapshot([
+        {
+          key: 'email',
+          label: 'E-Mail',
+          required: true,
+          type: 'EMAIL',
+          minValue: null,
+          maxValue: null,
+          options: null,
+        },
+      ]),
     });
 
     const result = await submitSubmissionAction({
@@ -579,7 +606,7 @@ describe('Formular-Lifecycle', () => {
           data: {
             status: 'DRAFT',
             answers: { beleg: { documentId: 'document-existing', fileName: 'correction.pdf' } },
-            ...PROGRESS_NOT_COMPUTABLE,
+            ...PROGRESS_FILE_MISSING,
           },
         }),
       );
@@ -702,19 +729,17 @@ describe('Formular-Lifecycle', () => {
     tx.formSubmission.findUnique.mockResolvedValue({
       ...submission(),
       answers: {},
-      template: {
-        fields: [
-          {
-            key: 'beleg',
-            label: 'Beleg',
-            required: false,
-            type: 'FILE',
-            minValue: null,
-            maxValue: null,
-            options: null,
-          },
-        ],
-      },
+      schemaSnapshot: schemaSnapshot([
+        {
+          key: 'beleg',
+          label: 'Beleg',
+          required: false,
+          type: 'FILE',
+          minValue: null,
+          maxValue: null,
+          options: null,
+        },
+      ]),
     });
     const documentCreate = vi.fn().mockResolvedValue({ id: 'document-1' });
     const versionCreate = vi.fn().mockResolvedValue({});
@@ -751,7 +776,7 @@ describe('Formular-Lifecycle', () => {
         answers: {
           beleg: { documentId: 'document-1', fileName: 'beleg.pdf' },
         },
-        ...PROGRESS_NOT_COMPUTABLE,
+        ...PROGRESS_FILE_MISSING,
       },
     });
   });
@@ -766,19 +791,17 @@ describe('Formular-Lifecycle', () => {
           fileName: 'beleg.pdf',
         },
       },
-      template: {
-        fields: [
-          {
-            key: 'beleg',
-            label: 'Beleg',
-            required: false,
-            type: 'FILE',
-            minValue: null,
-            maxValue: null,
-            options: null,
-          },
-        ],
-      },
+      schemaSnapshot: schemaSnapshot([
+        {
+          key: 'beleg',
+          label: 'Beleg',
+          required: false,
+          type: 'FILE',
+          minValue: null,
+          maxValue: null,
+          options: null,
+        },
+      ]),
     });
     const documentFindFirst = vi.fn().mockResolvedValue({
       id: '22222222-2222-4222-8222-222222222222',
@@ -826,7 +849,7 @@ describe('Formular-Lifecycle', () => {
         clientId: 'client-1',
         status: { in: ['PENDING', 'DRAFT'] },
       },
-      data: { answers: { beleg: null }, ...PROGRESS_NOT_COMPUTABLE },
+      data: { answers: { beleg: null }, ...PROGRESS_FILE_MISSING },
     });
     expect(documentDeleteMany).toHaveBeenCalledWith({
       where: expect.objectContaining({

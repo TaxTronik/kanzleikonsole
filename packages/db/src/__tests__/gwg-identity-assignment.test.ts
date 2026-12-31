@@ -540,19 +540,14 @@ describeWithDatabase('GwG-Identitaetszuordnung – DB-Invarianten', () => {
       }),
       /unveränderlich/,
     );
-    // Ein Tenantwechsel allein bricht zuerst die Tenant-/Mandanten-Paarung
-    // (00_tenant_client_pair_integrity). Die Unveränderlichkeit des Scopes gilt
-    // auch für ein in sich stimmiges Paar eines anderen Tenants (kk-tcms-qual:
-    // der frühere Abgleich bestand nur über den Prisma-Codeausschnitt).
+    // Die Unveränderlichkeit des Scopes gilt für den Tenantwechsel allein wie für
+    // ein in sich stimmiges Paar eines anderen Tenants.
     await dbAbgewiesen(
       owner.gwgCheck.update({
         where: { id: predecessor.id },
         data: { tenantId: otherTenant.id },
       }),
-      {
-        sqlState: '23503',
-        meldung: 'tenant_id und client_id gehören nicht zum selben Mandanten-Scope (gwg_check).',
-      },
+      /unveränderlich/,
     );
     const targetClient = await owner.client.create({
       data: { tenantId: otherTenant.id, kind: 'PERSGES', name: 'Lineage Ziel GbR' },

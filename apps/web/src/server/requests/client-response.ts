@@ -96,7 +96,6 @@ export async function notifyClientResponseTx(
   // der Leitung. Dort sind die Zuständigen die richtigen Empfänger.
   const automatic = request.taxDeadlineId !== null || request.linkedGwgIdDocumentId !== null;
   const recipients = await resolveClientEventRecipientsTx(tx, {
-    tenantId,
     clientId,
     preferredStaffId: automatic ? null : request.createdByStaff,
     roles: BETREUENDE_ROLLEN,

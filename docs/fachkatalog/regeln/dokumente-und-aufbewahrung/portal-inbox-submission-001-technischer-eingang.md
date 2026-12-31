@@ -73,6 +73,9 @@ code_refs:
   - apps/worker/src/jobs/storage-orphan-cleanup.ts
   - apps/web/src/server/inbox/staff-mutations.ts
   - apps/web/src/server/fibu/taxone/rueckfragen.ts
+  - packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql
+  - packages/db/prisma/sql/functions/app.portal_inbox_recipients(uuid).sql
+  - apps/web/src/server/portal/staff.ts
 test_refs:
   - apps/web/src/app/staff/(protected)/dashboard/__tests__/page-work-basket.test.tsx
   - apps/web/src/app/staff/(protected)/dashboard/__tests__/my-work-basket.test.tsx
@@ -112,6 +115,7 @@ test_refs:
   - apps/e2e/tests/inbox-composer-state.spec.ts
   - apps/e2e/tests/inbox-read-state.spec.ts
   - apps/web/src/server/fibu/taxone/__tests__/rueckfragen.test.ts
+  - apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts
 feature_refs:
   - docs/development/module/portal-inbox.md
 related_rules:
@@ -345,6 +349,13 @@ einschleusen. Die sichere Funktion
 ungefährliche Metadaten und abgelehnte Reason-Codes. `getPortalInboxThreadTx`
 übernimmt ausschließlich `REJECTED` mit gesperrtem Download in das Portal-DTO;
 die Basistabelle bleibt für abgelehnte und blockierte Downloads geschlossen.
+Wer über eine neue Nachricht des Mandanten informiert wird, bestimmt
+`app.portal_inbox_recipients` in der Datenbank (Nachtrag 28. Dezember 2026, ungeprüfter
+Entwurf): die zugewiesene Person, sonst die Hauptbearbeiter, jeweils mit
+`PORTAL_INBOX_MANAGE` oder als ADMIN/PARTNER und mit aktuellem Mandantenzugriff, sonst
+ADMIN/PARTNER. Der Kontakt liest dafür weder Rechte noch Rollen; die Auswahl ist unverändert.
+Namen von Kanzleipersonen im Verlauf löst `server/portal/staff.ts` auf, die Zuweisung zeigt
+das Portal nicht.
 
 ### Rückfragen aus taxone (Nachtrag 18. Dezember 2026, E3)
 

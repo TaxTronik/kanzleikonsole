@@ -305,8 +305,7 @@ describeWithDatabase('PoA-DB-Invarianten: Versand-Snapshot', () => {
         }),
         {
           sqlState: '23503',
-          meldung:
-            'tenant_id und client_id gehören nicht zum selben Mandanten-Scope (power_of_attorney).',
+          meldung: 'PoA-Mandant gehört nicht zum angegebenen Tenant.',
         },
       );
       await dbAbgewiesen(
@@ -325,8 +324,7 @@ describeWithDatabase('PoA-DB-Invarianten: Versand-Snapshot', () => {
         }),
         {
           sqlState: '23503',
-          meldung:
-            'tenant_id und client_id gehören nicht zum selben Mandanten-Scope (power_of_attorney).',
+          meldung: 'PoA-Mandant gehört nicht zum angegebenen Tenant.',
         },
       );
     } finally {

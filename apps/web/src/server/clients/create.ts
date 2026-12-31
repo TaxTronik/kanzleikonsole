@@ -16,7 +16,7 @@ import type { ActionFailure } from '@/server/actions/action-runner';
 import { audit } from '@/server/actions/audit';
 import { nullableCountryIso } from '@/server/actions/country-iso';
 import { formDefault, formFlag, formList, parseFormData } from '@/server/actions/form-data';
-import { canAccessClientTx } from '@/server/auth/rbac';
+import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { areProfessionalAssigneesEligibleTx } from '@/server/gwg/professional-review';
 import { CLIENT_TEXT_LIMITS as LIMITS } from '@/lib/text-limits';
 import { postalCodeError } from './master-data';
@@ -100,7 +100,8 @@ async function assertAssigneesTx(
 
 /**
  * P2-22: überspringbare Warnung bei gleichem Namen und gleicher PLZ oder gleicher
- * Rechnungs-E-Mail. Einen Treffer ohne Mandantenzugriff nennt sie nicht beim Namen.
+ * Rechnungs-E-Mail. Den Namen liest die Person mit ihrem eigenen Zugriff. Ob es
+ * weitere Treffer gibt, sagt app.client_duplicate_exists für die ganze Kanzlei.
  */
 async function assertNoDuplicateTx(
   tx: TxClient,
@@ -112,47 +113,48 @@ async function assertNoDuplicateTx(
     ...(invoiceEmail ? [{ invoiceEmail: equalsIgnoringCase(invoiceEmail) }] : []),
   ];
   if (criteria.length === 0) return;
-  const matches = await tx.client.findMany({
-    where: { tenantId: g.tenantId, OR: criteria },
-    select: { id: true, name: true },
+  const known = await tx.client.findFirst({
+    where: {
+      AND: [{ tenantId: g.tenantId, OR: criteria }, await accessibleClientsWhereFor(tx, g.session)],
+    },
+    select: { name: true },
     orderBy: { createdAt: 'desc' },
-    take: 20,
   });
-  if (matches.length === 0) return;
-  for (const match of matches) {
-    if (await canAccessClientTx(tx, g.session, match.id)) {
-      throw new ActionError(
-        `Möglicher Doppel-Mandant („${match.name}“). Bitte prüfen und zum Anlegen „Trotzdem anlegen“ bestätigen.`,
-      );
-    }
+  if (known) {
+    throw new ActionError(
+      `Möglicher Doppel-Mandant („${known.name}“). Bitte prüfen und zum Anlegen „Trotzdem anlegen“ bestätigen.`,
+    );
   }
-  throw new ActionError(
-    'Möglicher Doppel-Mandant. Bitte bei der Kanzleileitung nachfragen oder zum Anlegen „Trotzdem anlegen“ bestätigen.',
-  );
+  const [hidden] = await tx.$queryRaw<[{ exists: boolean }]>`
+    SELECT app.client_duplicate_exists(${name}, ${postalCode}, ${invoiceEmail}) AS exists`;
+  if (hidden.exists) {
+    throw new ActionError(
+      'Möglicher Doppel-Mandant. Bitte bei der Kanzleileitung nachfragen oder zum Anlegen „Trotzdem anlegen“ bestätigen.',
+    );
+  }
 }
 
-/** Legt den Mandanten mit geschlossener GwG-Schranke (`allowActive: false`) an. */
+/**
+ * Legt den Mandanten mit geschlossener GwG-Schranke an. Mandant und Zuständigkeiten
+ * schreibt app.client_create zusammen: Vor den Zuständigkeiten hat die anlegende
+ * Person im Modus RESTRICTED noch keinen Zugriff auf den neuen Mandanten.
+ */
 export async function createClientTx(
   tx: TxClient,
   g: StaffCtx,
   input: CreateClientInput,
   auditExtra: Record<string, unknown> = {},
 ): Promise<string> {
-  const { tenantId } = g;
   const { berufstraegerIds, hauptbearbeiterIds, confirmDuplicate, ...fields } = input;
-  await assertAssigneesTx(tx, tenantId, input);
+  await assertAssigneesTx(tx, g.tenantId, input);
   if (!confirmDuplicate) await assertNoDuplicateTx(tx, g, input);
 
-  const client = await tx.client.create({ data: { tenantId, ...fields, allowActive: false } });
-  const responsibilities = [
-    ...berufstraegerIds.map((staffId) => ({ staffId, role: 'BERUFSTRAEGER' as const })),
-    ...hauptbearbeiterIds.map((staffId) => ({ staffId, role: 'HAUPTBEARBEITER' as const })),
-  ];
-  for (const { staffId, role } of responsibilities) {
-    await tx.clientResponsibility.create({
-      data: { tenantId, clientId: client.id, staffId, role },
-    });
-  }
+  const [client] = await tx.$queryRaw<[{ id: string }]>`
+    SELECT app.client_create(
+      ${fields.kind}::public.client_kind, ${fields.name}, ${fields.datevNo}, ${fields.addisonNo},
+      ${fields.street}, ${fields.postalCode}, ${fields.city}, ${fields.countryIso},
+      ${fields.invoiceEmail}, ${berufstraegerIds}::uuid[], ${hauptbearbeiterIds}::uuid[]
+    )::text AS id`;
   await audit(tx, g, {
     action: 'client.created',
     resourceType: 'client',

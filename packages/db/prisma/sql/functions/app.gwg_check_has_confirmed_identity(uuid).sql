@@ -43,6 +43,13 @@ AS $function$
            )
          )
        )
+       -- Eine verborgene Ausweisseite der Pruefung oder des Satzes laesst sich nicht vergleichen.
+       AND app.gwg_ausweisseiten(gc."id", gid."document_set_id") <= (
+         SELECT COUNT(*)
+           FROM public."gwg_id_document" seite
+          WHERE seite."gwg_check_id" = gc."id"
+             OR seite."document_set_id" = gid."document_set_id"
+       )
        AND NOT EXISTS (
          SELECT 1
            FROM public."gwg_id_document" member

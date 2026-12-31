@@ -89,6 +89,8 @@ code_refs:
   - packages/db/prisma/migrations/20261222114003_poa_signed_recipient_fallback/migration.sql
   - packages/db/prisma/migrations/20261222127000_notification_read_per_person/migration.sql
   - packages/db/prisma/migrations/20261228120000_workflow_vorleistung_benennen/migration.sql
+  - packages/db/prisma/migrations/20261228180000_pruefkonten_und_suchpfad/migration.sql
+  - packages/db/prisma/migrations/20261228180200_policies_je_anweisung/migration.sql
   - apps/web/src/server/inbox/client-notification.ts
   - packages/mail/src/dispatch.ts
   - packages/mail/src/markdown.ts
@@ -111,6 +113,14 @@ code_refs:
   - apps/web/src/server/fibu/taxone/benachrichtigung.ts
   - packages/mail/src/outbox-relevance.ts
   - packages/mail/src/outbox-hint.ts
+  - packages/db/prisma/migrations/20261228160800_zugriff_weiterer_personen/migration.sql
+  - packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql
+  - packages/db/prisma/sql/functions/app.client_event_recipients(uuid,uuid,public.client_responsibility_role[]).sql
+  - packages/db/prisma/sql/functions/app.client_management_recipients(uuid).sql
+  - packages/db/prisma/sql/functions/app.portal_inbox_recipients(uuid).sql
+  - packages/db/prisma/sql/functions/app.interaction_notification_recipients(uuid).sql
+  - apps/web/src/server/inbox/portal-mutations.ts
+  - apps/web/src/app/portal/(protected)/interactions/actions.ts
 test_refs:
   - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/abhaengigkeit-gesperrt-db.test.tsx
   - apps/web/src/server/n8n/__tests__/research-result-db.test.ts
@@ -129,6 +139,8 @@ test_refs:
   - packages/db/src/__tests__/notification-client-scope-rls.test.ts
   - packages/db/src/__tests__/notification-write-only-forward.test.ts
   - packages/db/src/__tests__/notification-staff-write-path.test.ts
+  - packages/db/src/__tests__/pruefkonten-zugriff.test.ts
+  - packages/db/src/__tests__/policies-je-anweisung.test.ts
   - packages/db/src/__tests__/rls-resource-uuid-lookup.test.ts
   - apps/web/src/server/notifications/__tests__/staff-producers-db.test.ts
   - apps/web/src/server/notifications/__tests__/portal-producers-db.test.ts
@@ -151,6 +163,9 @@ test_refs:
   - apps/web/src/server/fibu/taxone/__tests__/rueckfragen-db.test.ts
   - packages/mail/src/__tests__/outbox-relevance.test.ts
   - packages/mail/src/__tests__/outbox-hint-db.test.ts
+  - apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts
+  - apps/web/src/server/inbox/__tests__/portal-flow-db.test.ts
+  - apps/web/src/__tests__/regelgleichstand-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/development/module/zugriffsschutz.md
@@ -213,6 +228,7 @@ Kommunikationskanäle außerhalb des Notification-Modells.
 | Kontakt unterschreibt die eigene Vollmacht     | Hinweis nur dazu, an die anlegende Person oder deren Ersatz               | eng gebundenes Portal-Ereignis       |
 | Gewünschte oder anlegende Person fällt aus     | Zuständige, sonst ADMIN/PARTNER, sonst alle Berechtigten benachrichtigen  | kein Ereignis ohne Empfänger         |
 | Portal-Inbox-Aktivität wird gemeldet           | Titel, Link, Ressource und Empfänger serverseitig ableiten                | keine Portal-Freitexte einschleusen  |
+| Ein Kontakt löst einen Hinweis aus             | Empfänger bestimmt die Datenbank; er erfährt nur deren Kennungen          | kein Leserecht auf Personen, Rollen  |
 | Reminder wird erzeugt                          | Fachzeile sperren und Status, Empfängeraktivität sowie Zugriff neu prüfen | Race- und Zuständigkeitskontrolle    |
 | Kandidat ist ein Prüferkonto (F6)              | nie Empfänger, auch bei internen Wiedervorlagen ohne Mandant              | Prüfer sind keine Kanzleipersonen    |
 
@@ -285,9 +301,10 @@ eigenen Abschnitt, jeden in einer eigenen kurzen Transaktion. Darin sperrt er
 die aktuellen Fachzeilen, revalidiert Status und Empfänger, filtert die
 Empfänger mit `filterStaffAccessClientsTx` und legt die verbleibenden Hinweise
 danach über `notify()` mit Tages-Dedupe an. Diese Batch-Variante trifft je
-Mandant/Mitarbeiter-Paar dieselbe Entscheidung wie `filterStaffAccessClientTx`,
-liest Policy, Rollen, Vertraulichkeit und Zuständigkeiten aber einmal je
-Abschnitt. Für
+Mandant/Mitarbeiter-Paar dieselbe Entscheidung wie `filterStaffAccessClientTx`
+und braucht je Abschnitt eine Abfrage. Beide fragen seit dem 28. Dezember 2026
+`app.staff_client_access_pairs`: Wer einen Hinweis erhält, hängt nicht davon ab, ob
+die auslösende Person den Mandanten selbst sieht. Für
 `CLIENT_CONTACT` erkennt der gemeinsame Persistenzhelfer den Akteurtyp und
 delegiert an eine eng freigegebene SECURITY-DEFINER-Funktion. Diese sperrt den
 aktiven Kontakt und validiert Tenant, Ressourcen-Mandant, Empfänger-Tenant sowie
@@ -348,6 +365,9 @@ der persönliche Benachrichtigungsmodus der Wiedervorlagen
 (`server/reminders/service.ts`) die Bedingung `NUR_PERSONAL` selbst auf. Ebenso
 wählt der Hinweis zu einem nicht zugestellten Login-Link
 (`server/auth/magic-link.ts`) seine Empfänger nur unter Personen der Kanzlei.
+Seit dem 28. Dezember 2026 verlangen auch die Datenbankfunktionen die Kontoart `STAFF`,
+die Empfänger der Mandantenpost, der Rückmeldungen und wieder geöffneter Vorleistungen
+bestimmen oder über das Lesen eines Hinweises entscheiden (Befund SP-01).
 
 ### Hinweise von Person zu Person (Nachtrag 22. Dezember 2026)
 
@@ -380,7 +400,10 @@ und führen sie zusammen. So endet das Lesen in der Reihenfolge der Indizes
 `(tenant_id, staff_id, created_at)` und `(tenant_id, staff_id, read_at, created_at)`
 nach den angezeigten Einträgen, unabhängig davon, wie viele Hinweise eine Person
 hat. Die Policies für Lesen und Ändern prüfen Akteursart und Aktivstatus einmal je
-Anweisung; Bedingungen und sichtbare Zeilen sind unverändert.
+Anweisung; Bedingungen und sichtbare Zeilen sind unverändert. Seit dem 28. Dezember
+2026 gilt das auch für das Einzelrecht der Mandantenpost und den Umfang der Mandanten
+(`ACCESS-CLIENT-MODE-001`). Je gelesener Zeile bleibt die Frage, ob der Vorgang zum
+Mandanten des Hinweises gehört.
 
 Der Zähler endet an der Anzeigegrenze: Die Glocke zeigt ab 100 offenen Hinweisen
 „99+“, die Übersicht ab 1.000 „999+“. Der Zeitpunkt des jüngsten offenen Hinweises
@@ -419,7 +442,12 @@ zuerst die gewünschte oder anlegende Person, sofern sie aktiv und für den Mand
 berechtigt ist, sonst die berechtigten Zuständigen, dann ADMIN/PARTNER und zuletzt
 alle Berechtigten. Bei automatisch angelegten Anforderungen (Steuertermin,
 GwG-Ausweis) entfällt die anlegende Person; dort gehen die Hinweise an die
-Zuständigen. Zuvor blieb ein Ereignis ohne Empfänger, wenn der Mandant keine
+Zuständigen. Seit dem 28. Dezember 2026 trifft `app.client_event_recipients` diese Auswahl
+in der Datenbank, weil ein Kontakt weder Zuständigkeiten noch Personen, Rollen und Rechte
+lesen soll (`ACCESS-TENANT-RLS-001`); die Reihenfolge ist unverändert. Ein Kontakt fragt nur
+zum eigenen Mandanten. Neue Mandantenpost geht ebenso über `app.portal_inbox_recipients` an die
+zugewiesene Person, sonst an die Hauptbearbeiter, jeweils mit dem Recht für Mandantenpost, sonst
+an ADMIN/PARTNER. Zuvor blieb ein Ereignis ohne Empfänger, wenn der Mandant keine
 Zuständigen hatte, und Hinweise gingen an ausgeschiedene Personen.
 
 Ein abgegebenes Formular hängt als Ressource `form_submission` am Mandanten und
@@ -463,7 +491,9 @@ Persönliche Bescheidantworten und Feedback mit ein bis zwei Sternen verwenden
 den bestehenden write-only Typ REQUEST_RESPONDED mit der gebundenen Anforderung.
 Eine eng gebundene DB-Funktion liefert nur für den adressierten aktiven Kontakt
 aktuell zugängliche interne Empfänger: Hauptbearbeiter, hilfsweise Ersteller,
-danach Admin/Partner. Nachrichtentext und Bewertung stehen nicht im Hinweis.
+danach Admin/Partner. Seit dem 28. Dezember 2026 schließt sie Prüferkonten wie die übrigen
+Wege aus; zuvor konnte im Modus OPEN ein Prüferkonto mit eingetragener Zuständigkeit
+Empfänger sein. Nachrichtentext und Bewertung stehen nicht im Hinweis.
 Der neue Kanal ist in `docs/development/module/workflow-expansion.md` und der
 Migration `20260831110000_workflow_expansion` beschrieben; die Datenbankabnahme
 dieser Erweiterung bleibt gesondert nachzuweisen.
@@ -533,8 +563,12 @@ Actions für Abwesenheiten, Telefonnotizen, Wiedervorlagen, Termine und
 Risikorecherche mit verschiedenen auslösenden und empfangenden Personen aus, auch
 für vertrauliche Mandanten, und prüft, dass niemand fremde Hinweise lesen kann;
 `portal-producers-db.test.ts` tut dasselbe für die Ereignisse aus dem Portal, auch
-ohne Zuständige und mit ausgeschiedener Person, `inbound-mail-db.test.ts` für den
-Mailweg,
+ohne Zuständige und mit ausgeschiedener Person, und nennt je Auslöser die benachrichtigte
+Person; ein Prüferkonto steht dabei stets als erste zuständige Person bereit. Für
+Mandantenpost tut das `portal-flow-db.test.ts`. Beide laufen, während die Tabellen der
+Kanzlei für den Kontakt gesperrt sind. `inbound-mail-db.test.ts` prüft den Mailweg,
+`regelgleichstand-db.test.ts` vergleicht die Auswahl in SQL über 144 Fälle mit der
+TypeScript-Fassung der Worker,
 `services-db.test.ts` für die GwG-Übergabe an eine zweite Person.
 `notification-staff-write-path.test.ts` belegt die Grenzen der DB-Funktionen
 (anderer Tenant, Prüferkonto, inaktive Person, fehlender Zugriff, vertrauliche

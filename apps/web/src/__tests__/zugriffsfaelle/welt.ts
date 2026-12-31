@@ -9,6 +9,8 @@ export interface Wirkung {
 
 export const welt = {
   sitzung: null as StaffSession | null,
+  /** Sitzung eines Prüferkontos; `staffAuth` weist es ab. */
+  pruefersitzung: null as StaffSession | null,
   /** Wirkungen nach außen seit Beginn des Aufrufs. */
   wirkungen: [] as Wirkung[],
   /** Fehler, die die Anwendung nur protokolliert; für die Meldung der Gegenprobe. */

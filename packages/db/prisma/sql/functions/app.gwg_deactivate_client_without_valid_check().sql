@@ -1,21 +1,24 @@
 CREATE OR REPLACE FUNCTION app.gwg_deactivate_client_without_valid_check()
  RETURNS trigger
  LANGUAGE plpgsql
- SET search_path TO 'pg_catalog', 'public', 'app', 'pg_temp'
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+ SET row_security TO 'off'
 AS $function$
 DECLARE
   affected_client UUID;
 BEGIN
   affected_client := CASE WHEN TG_OP = 'DELETE' THEN OLD.client_id ELSE NEW.client_id END;
 
-  UPDATE "client" c
+  UPDATE public."client" c
      SET "allow_active" = FALSE,
          "updated_at" = CURRENT_TIMESTAMP
    WHERE c."id" = affected_client
+     AND c."tenant_id" = COALESCE(NEW.tenant_id, OLD.tenant_id)
      AND c."allow_active" = TRUE
      AND NOT EXISTS (
        SELECT 1
-         FROM "gwg_check" gc
+         FROM public."gwg_check" gc
         WHERE gc."client_id" = affected_client
           AND gc."tenant_id" = c."tenant_id"
           AND gc."status" = 'VERIFIED'
@@ -41,13 +44,14 @@ BEGIN
 
   -- Defense in Depth für einen theoretischen client_id-Wechsel.
   IF TG_OP = 'UPDATE' AND OLD.client_id IS DISTINCT FROM NEW.client_id THEN
-    UPDATE "client" c
+    UPDATE public."client" c
        SET "allow_active" = FALSE,
            "updated_at" = CURRENT_TIMESTAMP
      WHERE c."id" = OLD.client_id
+       AND c."tenant_id" = OLD.tenant_id
        AND c."allow_active" = TRUE
        AND NOT EXISTS (
-         SELECT 1 FROM "gwg_check" gc
+         SELECT 1 FROM public."gwg_check" gc
          WHERE gc."client_id" = OLD.client_id
             AND gc."tenant_id" = c."tenant_id"
             AND gc."status" = 'VERIFIED'

@@ -114,6 +114,7 @@ code_refs:
   - packages/db/prisma/migrations/20261021171000_tcms_gwg_evidence_retention_lock/migration.sql
   - packages/db/src/restore-security.ts
   - packages/db/prisma/migrations/20261021171200_gwg_object_lock_extension/migration.sql
+  - packages/db/prisma/migrations/20261228130500_dokumentversion_verweise_festschreibung/migration.sql
   - packages/storage/src/object-lock-extension.ts
   - apps/worker/src/jobs/gwg-object-lock-extend.ts
   - packages/db/src/database-error.ts
@@ -122,6 +123,9 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/[did]/ansicht.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/ereignisse/triage.tsx
   - apps/web/src/app/portal/(protected)/tcms/aufgaben/[id]/page.tsx
+  - packages/db/prisma/migrations/20261228150200_bindungswaechter_verborgene_zeilen/migration.sql
+  - packages/db/prisma/migrations/20261228170200_portal_schutztrigger/migration.sql
+  - packages/db/prisma/sql/functions/app.portal_lock_document(uuid).sql
 test_refs:
   - apps/web/src/server/tcms/__tests__/nachweis-verweis-db.test.ts
   - apps/web/src/server/tcms/__tests__/nachweis-freigabe-db.test.ts
@@ -168,6 +172,7 @@ test_refs:
   - apps/web/src/server/backup/__tests__/restore-security.test.ts
   - packages/storage/src/__tests__/object-lock-extension.test.ts
   - apps/worker/src/jobs/__tests__/gwg-object-lock-extend-db.test.ts
+  - apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/anwenderdoku/tax-cms.md
@@ -184,6 +189,7 @@ tags:
   - nachweis
   - dokumente
   - loeschsperre
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # TCMS-NACHWEIS-001 — Nachweise des Tax-CMS nur aus gespeicherten Dokumenten des Mandanten, referenzierte Dokumente nicht still löschen
@@ -386,7 +392,8 @@ Transaktionen; jeder Lesefehler lässt die Verknüpfung offen. Die Tabelle
 `tcms_document_reference` (Migration `20261019180000`) hält die Verknüpfung
 mit RLS je Tenant; ein Trigger lässt nur die neueste saubere Version eines
 Dokuments desselben Mandanten mit gleichem SHA-256 zu und macht Bezug und
-Inhalt unveränderlich. Der Trigger
+Inhalt unveränderlich; nachtragbar sind nur Nachweis-ID, Ereignis-ID und
+Freigabe, jede andere Spalte ist fest. Der Trigger
 `document_tcms_reference_delete_guard` weist jedes Soft-Delete eines
 Dokuments mit offener Verknüpfung ab; die Löschaktion der Ablage
 (`documents/actions.ts`) prüft vorher selbst und nennt den Grund, die
@@ -545,6 +552,11 @@ gesendeten aus demselben Update (`RETURNING`). Ein Schlüssel, unter dem noch
 offene Anlagen eines gesendeten, ohne Annahme gelöschten Vorgangs liegen,
 beginnt keinen neuen Vorgang (`neuBeginnenTx`); ein Schlüssel, dessen Anlagen
 schon eine Ereignis-ID tragen, liefert dieses Ereignis (`angenommen`).
+Verknüpft ein Kontakt im Portal ein Dokument, sperren `verweis.ts` und der Trigger
+`guard_tcms_document_reference` es über `app.portal_lock_document` (Nachtrag 28. Dezember
+2026, ungeprüfter Entwurf): Er darf die Zeile nicht ändern und kann sie unter RLS deshalb nicht
+selbst sperren. Die Prüfungen laufen danach mit seinen eigenen Rechten; Löschen und neue
+Fassungen warten wie bisher. Für die Kanzlei ändert sich nichts.
 Den Dateinamen eines Nachweises bzw. einer Portal-Anlage zeigt die
 kanzleikonsole aus der eigenen Ablage (Titel und Typ des gebundenen
 Dokuments, `nachweisAblageStandTx`; im Portal nur freigegebene Dokumente des

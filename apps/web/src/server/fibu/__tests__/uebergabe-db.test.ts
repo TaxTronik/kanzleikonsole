@@ -394,7 +394,8 @@ dbSuite('FP-A9-10: nicht übergebene Belege', () => {
   it('Upload im Portal: bindet den Beleg als Mandantenkontakt, bevor ein Auftrag entsteht', async () => {
     const kontakt = await kontaktVon(mandantA);
     const wer = { tenantId, actorId: kontakt, actorType: 'CLIENT_CONTACT' } as const;
-    const { document: d, version: v } = await dokument('Aus dem Portal', mandantA);
+    // Ein Upload im Portal ist sofort geteilt.
+    const { document: d, version: v } = await dokument('Aus dem Portal', mandantA, true);
     await alsKontakt(kontakt, (tx) =>
       fibuBelegBindenTx(tx, wer, {
         tenantId,

@@ -10,7 +10,6 @@ import {
   INBOX_MAX_TOTAL_BYTES,
   type InboxTopic,
 } from './constants';
-import { resolveInboxNotificationRecipientsTx } from './routing';
 import { advancePortalInboxReadTx } from './read-state';
 
 // Fachkatalog: PORTAL-INBOX-SUBMISSION-001 (Entwurf),
@@ -159,14 +158,12 @@ async function notifyStaffAboutClientMessageTx(
   tx: TxClient,
   actor: PortalInboxActor,
   threadId: string,
-  assignedStaffId: string | null,
 ): Promise<void> {
-  const recipients = await resolveInboxNotificationRecipientsTx(tx, {
-    tenantId: actor.tenantId,
-    clientId: actor.clientId,
-    assignedStaffId,
-  });
-  for (const staffId of recipients) {
+  // Zugewiesene Person, sonst berechtigte Hauptbearbeiter, sonst die Leitung. Der Kontakt
+  // erfährt nur die Kennung (ACCESS-NOTIFICATION-RECIPIENT-001).
+  const recipients = await tx.$queryRaw<Array<{ staffId: string }>>`
+    SELECT staff_id::text AS "staffId" FROM app.portal_inbox_recipients(${threadId}::uuid)`;
+  for (const { staffId } of recipients) {
     // Dedizierter write-only DB-Pfad: Der Portal-Akteur kann weder Titel,
     // Body noch Link beeinflussen und erhaelt keine Notification-Daten zurueck.
     await tx.$queryRaw`
@@ -489,7 +486,7 @@ export async function createPortalInboxThreadTx(
   // der unveränderlichen Nachricht. Portal-Kontakte erhalten bewusst keine
   // allgemeine UPDATE-Policy auf Thread-Metadaten.
   await advancePortalInboxReadTx(tx, actor, thread.id, message.createdAt);
-  await notifyStaffAboutClientMessageTx(tx, actor, thread.id, thread.assignedStaffId);
+  await notifyStaffAboutClientMessageTx(tx, actor, thread.id);
   await evidenceService.record(tx, {
     tenantId: actor.tenantId,
     actorType: 'CLIENT_CONTACT',
@@ -550,7 +547,7 @@ export async function addPortalInboxMessageTx(
       clientId: actor.clientId,
       status: 'OPEN',
     },
-    select: { id: true, assignedStaffId: true },
+    select: { id: true },
   });
   if (!thread) {
     throw new ActionError('Dieser Verlauf ist erledigt. Bitte beginnen Sie ein neues Anliegen.');
@@ -577,7 +574,7 @@ export async function addPortalInboxMessageTx(
   await recordSubmissionBindingTx(tx, actor, message.id, input.batchId, attachmentCount);
   // Zeit und Aufmerksamkeit stammen atomar aus dem Message-Insert-Trigger.
   await advancePortalInboxReadTx(tx, actor, thread.id, message.createdAt);
-  await notifyStaffAboutClientMessageTx(tx, actor, thread.id, thread.assignedStaffId);
+  await notifyStaffAboutClientMessageTx(tx, actor, thread.id);
   await evidenceService.record(tx, {
     tenantId: actor.tenantId,
     actorType: 'CLIENT_CONTACT',

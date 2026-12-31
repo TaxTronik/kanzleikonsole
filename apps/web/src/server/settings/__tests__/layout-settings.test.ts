@@ -30,7 +30,7 @@ const m = vi.hoisted(() => ({
   tenantFindUnique: vi.fn(),
   staffFindFirst: vi.fn(),
   contactFindFirst: vi.fn(),
-  contactFindMany: vi.fn(),
+  portalProfiles: vi.fn(),
   clientFindUnique: vi.fn(),
   aggregate: vi.fn(),
 }));
@@ -62,7 +62,8 @@ const tx = {
   },
   tenant: { findUnique: m.tenantFindUnique },
   staffUser: { findFirst: m.staffFindFirst },
-  clientContact: { findFirst: m.contactFindFirst, findMany: m.contactFindMany },
+  clientContact: { findFirst: m.contactFindFirst },
+  $queryRaw: m.portalProfiles,
   client: { findUnique: m.clientFindUnique },
   notification: { aggregate: m.aggregate },
 };
@@ -99,7 +100,7 @@ beforeEach(() => {
     accessibleDisplayFontSize: 'standard',
   });
   m.contactFindFirst.mockResolvedValue({ email: 'mandant@example.test', accessibleDisplay: false });
-  m.contactFindMany.mockResolvedValue([]);
+  m.portalProfiles.mockResolvedValue([]);
   m.clientFindUnique.mockResolvedValue({ name: 'Mandant GmbH' });
   m.aggregate.mockImplementation(async ({ where }: { where: { staffId: string | null } }) => ({
     _count: { _all: where.staffId ? 2 : 1 },
@@ -212,13 +213,12 @@ describe('Branding-Prozess-Cache', () => {
 
 describe('Portal-Layout (P-06)', () => {
   it('lädt Mandant, Profile, Einstellungen und Darstellung in genau einer Transaktion', async () => {
-    m.contactFindMany.mockResolvedValue([
+    m.portalProfiles.mockResolvedValue([
       {
-        id: 'contact-a',
+        contactId: 'contact-a',
         clientId: 'client-a',
-        fullName: 'Erika Muster',
-        email: 'mandant@example.test',
-        client: { name: 'Mandant GmbH' },
+        contactName: 'Erika Muster',
+        clientName: 'Mandant GmbH',
       },
     ]);
 

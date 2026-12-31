@@ -10,6 +10,7 @@ import type { ReactNode } from 'react';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { prisma, prismaOwner } from '@taxtronik/db';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
 import { schreibprotokoll, type Schreibprotokoll } from '@taxtronik/db/testing/schreibprotokoll';
 import { addDashboardWidgetAction } from '@/app/staff/(protected)/dashboard/actions';
 import { acknowledgeDocumentAction } from '@/app/staff/(protected)/documents/acknowledge-actions';
@@ -60,7 +61,12 @@ async function vorgaenge(k: Kanzlei): Promise<void> {
   const bald = new Date(Date.now() + 86_400_000);
   const createdByStaff = personen.leitung;
   await k.neuerMandant(true);
-  await owner.gwgCheck.updateMany({ where: { clientId }, data: { validUntil: bald } });
+  await createVerifiedLegalEntityGwgFixture(owner, {
+    tenantId,
+    clientId,
+    verifiedBy: personen.leitung,
+    validUntil: bald,
+  });
   await owner.request.create({
     data: { tenantId, clientId, title: GEHEIM, description: 'Belege', dueAt: bald, createdByStaff },
   });

@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { isContactTransaction } from './transaction-actor';
 
 /**
  * Kleinster gemeinsamer Persistenzbaustein fuer `tenant_setting`.
@@ -6,6 +7,10 @@ import type { Prisma } from '@prisma/client';
  * Der Aufrufer bleibt fuer Tenant-Kontext/RLS, Validierung, Normalisierung und
  * gegebenenfalls Verschluesselung verantwortlich. Hier wird ausschliesslich
  * das immer gleiche zusammengesetzte Key-/Upsert-Protokoll gekapselt.
+ *
+ * Die Tabelle traegt auch Zugangsdaten. Ein Kontakt des Portals liest deshalb ueber
+ * `app.portal_settings` mit fester Schluesselliste; jeder andere Schluessel ist ein Fehler
+ * (ACCESS-TENANT-RLS-001).
  */
 export interface TenantSettingReader {
   tenantSetting: {
@@ -37,11 +42,20 @@ export interface TenantSettingDeleter {
   };
 }
 
+async function readPortalSettings(
+  db: object,
+  keys: readonly string[],
+): Promise<Array<{ key: string; value: unknown }>> {
+  return (db as Pick<Prisma.TransactionClient, '$queryRaw'>).$queryRaw`
+    SELECT key, value FROM app.portal_settings(${[...keys]}::text[])`;
+}
+
 export async function readTenantSettingValue(
   db: TenantSettingReader,
   tenantId: string,
   key: string,
 ): Promise<unknown | undefined> {
+  if (isContactTransaction(db)) return (await readPortalSettings(db, [key]))[0]?.value;
   const row = await db.tenantSetting.findUnique({
     where: { tenantId_key: { tenantId, key } },
     select: { value: true },
@@ -68,10 +82,12 @@ export async function readTenantSettingValues(
   keys: readonly string[],
 ): Promise<Map<string, unknown>> {
   if (keys.length === 0) return new Map();
-  const rows = await db.tenantSetting.findMany({
-    where: { tenantId, key: { in: [...keys] } },
-    select: { key: true, value: true },
-  });
+  const rows = isContactTransaction(db)
+    ? await readPortalSettings(db, keys)
+    : await db.tenantSetting.findMany({
+        where: { tenantId, key: { in: [...keys] } },
+        select: { key: true, value: true },
+      });
   return new Map(rows.map((row) => [row.key, row.value]));
 }
 

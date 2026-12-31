@@ -1,7 +1,7 @@
 CREATE OR REPLACE FUNCTION app.guard_dsgvo_export()
  RETURNS trigger
  LANGUAGE plpgsql
- SET search_path TO 'pg_catalog', 'public', 'app'
+ SET search_path TO 'pg_catalog', 'pg_temp'
 AS $function$
 BEGIN
   -- DSGVO-CONTACT-EXPORT-001 (Welle 15, P-11): Auftrag der Worker-Erzeugung
@@ -39,12 +39,12 @@ BEGIN
     RAISE EXCEPTION 'dsgvo_export: unzulässiger Statuswechsel % -> %', OLD.status, NEW.status
       USING ERRCODE = 'check_violation';
   END IF;
+  -- Nach dem Ende bleibt nur der Vermerk, dass das überholte Paket gelöscht ist.
   IF OLD.status IN ('DONE', 'FAILED')
-     AND (NEW.sha256, NEW.size_bytes, NEW.storage_bucket, NEW.storage_key,
-          NEW.storage_version_id, NEW.finished_at, NEW.error)
-         IS DISTINCT FROM
-         (OLD.sha256, OLD.size_bytes, OLD.storage_bucket, OLD.storage_key,
-          OLD.storage_version_id, OLD.finished_at, OLD.error) THEN
+     AND app.festschreibung_abweichungen(
+           to_jsonb(OLD), to_jsonb(NEW), ARRAY['updated_at'],
+           CASE WHEN OLD.status = 'DONE' THEN ARRAY['object_deleted_at'] ELSE '{}'::text[] END
+         ) <> '{}' THEN
     RAISE EXCEPTION 'dsgvo_export: abgeschlossener Auftrag ist unveränderlich'
       USING ERRCODE = 'check_violation';
   END IF;

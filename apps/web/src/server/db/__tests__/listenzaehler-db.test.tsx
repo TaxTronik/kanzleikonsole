@@ -112,6 +112,7 @@ dbSuite('Listenzähler gegen PostgreSQL', () => {
 
     // Nur die Zählung ist Gegenstand: Bestand ohne den GwG-Aktivierungsweg anlegen.
     await ohneSchutztrigger(async (tx) => {
+      await tx.client.update({ where: { id: eins.id }, data: { allowActive: true } });
       const beleg = (title: string, over: { reminderId?: string; deletedAt?: Date } = {}) =>
         tx.document.create({
           data: {

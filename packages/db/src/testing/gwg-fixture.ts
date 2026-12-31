@@ -10,6 +10,9 @@ type VerifiedLegalEntityFixtureInput = {
   representativeNames?: string[];
   ownershipStructureNotes?: string;
   validUntil?: Date | null;
+  reviewSubmittedBy?: string;
+  /** Endet mit der Ablehnung; aus einer freigegebenen Prüfung wird keine abgelehnte. */
+  abgelehnt?: boolean;
   /** Die erste Vertretung ist zugleich wirtschaftlich berechtigt (Doppelrolle). */
   dualRole?: boolean;
 };
@@ -43,6 +46,8 @@ export async function createVerifiedLegalEntityGwgFixture(
         clientId: input.clientId,
         status: 'DRAFT',
         validUntil: input.validUntil ?? null,
+        reviewSubmittedAt: input.reviewSubmittedBy ? confirmedAt : null,
+        reviewSubmittedBy: input.reviewSubmittedBy ?? null,
         legalForm: input.legalForm ?? 'GmbH',
         registerNumber: input.registerNumber ?? 'HRB TEST',
         registerAuthority: input.registerAuthority ?? 'Amtsgericht Teststadt',
@@ -114,11 +119,21 @@ export async function createVerifiedLegalEntityGwgFixture(
 
     return tx.gwgCheck.update({
       where: { id: check.id },
-      data: {
-        status: 'VERIFIED',
-        verifiedAt: confirmedAt,
-        verifiedBy: input.verifiedBy,
-      },
+      data: input.abgelehnt
+        ? { status: 'REJECTED' }
+        : { status: 'VERIFIED', verifiedAt: confirmedAt, verifiedBy: input.verifiedBy },
     });
   });
+}
+
+/** Mandant mit GwG-Prüfung und Freigabe: Erst danach öffnet sich seinen Kontakten das Portal. */
+export async function openPortalFixture(
+  prisma: PrismaClient,
+  input: { tenantId: string; clientId: string; verifiedBy: string },
+): Promise<void> {
+  await createVerifiedLegalEntityGwgFixture(prisma, {
+    ...input,
+    registerNumber: `HRB-${input.clientId.slice(0, 8)}`,
+  });
+  await prisma.client.update({ where: { id: input.clientId }, data: { allowActive: true } });
 }

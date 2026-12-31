@@ -4,10 +4,8 @@
 // POA-SIGNING-SNAPSHOT-001, PAYROLL-INTAKE-001, DOC-VERSION-IMMUTABILITY-001,
 // DSGVO-REQUEST-EVIDENCE-001
 //
-// Die Schutzfunktionen zählen auf, was gesperrt ist. Eine Spalte, die niemand
-// einträgt, bleibt offen, ohne dass etwas auffällt (Befunde B6, SP-02). Hier steht
-// deshalb umgekehrt, was offen sein darf; alles Übrige muss die Datenbank ablehnen.
-// Soll und bekannte Lücken: testing/festschreibungsfaelle.ts.
+// Hier steht, was nach der Festschreibung offen sein darf; alles Übrige muss die
+// Datenbank ablehnen (Befunde B6, SP-02, SP-08, SP-09). Soll: testing/festschreibungsfaelle.ts.
 // =============================================================================
 
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -50,9 +48,7 @@ describe('Festschreibung: offene Spalten je Zustand', () => {
       expect(Object.keys(spalten)).toEqual(expect.arrayContaining([...fall.fest]));
       expect(fall.fest.filter((spalte) => spalten[spalte]!.aenderbar.length > 0)).toEqual([]);
     } else {
-      expect(offeneSpalten(spalten)).toEqual(
-        [...fall.aenderbar, ...Object.keys(fall.luecken ?? {})].sort(),
-      );
+      expect(offeneSpalten(spalten)).toEqual([...fall.aenderbar].sort());
     }
   });
 });
@@ -67,9 +63,8 @@ it('jede Tabelle, deren UPDATE ein Trigger ablehnen kann, ist eingeordnet', asyn
      WHERE NOT t.tgisinternal
        AND t.tgtype & 2 = 2 AND t.tgtype & 16 = 16
        AND p.prosrc ~* 'raise\\s+exception'
-       -- Prüfen auf jeder Mandantentabelle nur, dass Kanzlei und Mandant zusammengehören.
-       AND p.proname NOT IN ('enforce_tenant_client_pair_integrity',
-                             'notification_derive_client_scope')
+       -- Prüft nur, dass Kanzlei und Mandant zusammengehören.
+       AND p.proname <> 'notification_derive_client_scope'
        AND has_any_column_privilege('taxtronik_app', c.oid, 'UPDATE')
      ORDER BY 1`,
   );

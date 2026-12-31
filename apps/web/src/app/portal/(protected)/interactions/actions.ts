@@ -21,8 +21,7 @@ async function assertNoticeInteractionCurrentTx(
   if (row.kind !== 'NOTICE') return;
   await assertModuleEnabledTx(tx, g.tenantId, 'taxNotices');
   const snapshot = noticeDecisionSnapshot.parse(row.snapshot);
-  await tx.$queryRaw`SELECT id FROM tax_notice WHERE id=${row.sourceId}::uuid FOR SHARE`;
-  await tx.$queryRaw`SELECT id FROM document WHERE id=${snapshot.documentId}::uuid FOR SHARE`;
+  await tx.$queryRaw`SELECT app.portal_lock_notice(${row.id}::uuid)::text`;
   const notice = await tx.taxNotice.findUnique({
     where: { id: row.sourceId },
     include: {

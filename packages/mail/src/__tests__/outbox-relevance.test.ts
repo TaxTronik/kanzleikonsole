@@ -71,19 +71,12 @@ function reader() {
   const findFirst = Object.fromEntries(
     ['client', 'staffUser', ...Object.values(MODEL)].map((name) => [name, vi.fn()]),
   ) as Record<string, ReturnType<typeof vi.fn>>;
-  // Zugriffsregel (filterStaffAccessClientTx): Personal, Einstellung, Zuständigkeiten.
-  const zugriff = {
-    staffUserFindMany: vi.fn(),
-    tenantSettingFindUnique: vi.fn().mockResolvedValue(null),
-    clientResponsibilityFindMany: vi.fn().mockResolvedValue([]),
-  };
+  // Zugriffsregel (filterStaffAccessClientTx): Paare mit Zugriff laut Datenbank.
+  const zugriff = vi.fn().mockResolvedValue([]);
   const models: Record<string, Record<string, ReturnType<typeof vi.fn>>> = Object.fromEntries(
     Object.entries(findFirst).map(([name, fn]) => [name, { findFirst: fn }]),
   );
-  models['staffUser']!['findMany'] = zugriff.staffUserFindMany;
-  models['tenantSetting'] = { findUnique: zugriff.tenantSettingFindUnique };
-  models['clientResponsibility'] = { findMany: zugriff.clientResponsibilityFindMany };
-  const db = models as unknown as MailOutboxRelevanceReader;
+  const db = { ...models, $queryRaw: zugriff } as unknown as MailOutboxRelevanceReader;
   return { db, findFirst, zugriff };
 }
 
@@ -653,9 +646,8 @@ describe('Hinweis an die Betreuung zur taxone-Rückfrage (F6, fail-closed)', () 
   beforeEach(() => {
     h.findFirst['portalInboxThread']!.mockResolvedValue(offen);
     h.findFirst['staffUser']!.mockResolvedValue(person());
-    // Zugriffsregel: Mitarbeiterin ohne Leitungsrolle, OPEN-Modus, nicht vertraulich.
-    h.findFirst['client']!.mockResolvedValue({ anonymizedAt: null, vertraulich: false });
-    h.zugriff.staffUserFindMany.mockResolvedValue([{ id: STAFF, roles: [{ role: 'EMPLOYEE' }] }]);
+    h.findFirst['client']!.mockResolvedValue({ anonymizedAt: null });
+    h.zugriff.mockResolvedValue([{ clientId: CLIENT, staffId: STAFF }]);
   });
 
   it('versendet an eine aktive Person der Kanzlei mit Zugriff, solange die Rückfrage offen ist', async () => {
@@ -674,11 +666,10 @@ describe('Hinweis an die Betreuung zur taxone-Rückfrage (F6, fail-closed)', () 
       where: { id: STAFF, tenantId: TENANT },
       select: { active: true, accountKind: true, email: true },
     });
-    // ACCESS-NOTIFICATION-RECIPIENT-001: gemeinsame Zugriffsregel (nur aktive Personen der Kanzlei).
-    expect(h.zugriff.staffUserFindMany).toHaveBeenCalledWith({
-      where: { id: { in: [STAFF] }, tenantId: TENANT, active: true, accountKind: 'STAFF' },
-      select: { id: true, roles: { select: { role: true } } },
-    });
+    // ACCESS-NOTIFICATION-RECIPIENT-001: gemeinsame Zugriffsregel für genau dieses Paar.
+    const [sql, ...werte] = h.zugriff.mock.calls[0]!;
+    expect(sql.join('?')).toContain('app.staff_client_access_pairs(');
+    expect(werte).toEqual([[CLIENT], [STAFF], TENANT]);
   });
 
   it.each([
@@ -746,13 +737,11 @@ describe('Hinweis an die Betreuung zur taxone-Rückfrage (F6, fail-closed)', () 
     await expect(
       checkMailOutboxRelevanceTx(h.db, row('taxone-rueckfrage', payload()), NOW),
     ).resolves.toEqual({ wanted: false, reason });
-    expect(h.zugriff.staffUserFindMany).not.toHaveBeenCalled();
+    expect(h.zugriff).not.toHaveBeenCalled();
   });
 
   it('verwirft, wenn der Empfänger den Mandanten nicht mehr sehen darf', async () => {
-    // Vertraulicher Mandant, keine Zuständigkeit, keine Leitungsrolle.
-    h.findFirst['client']!.mockResolvedValue({ anonymizedAt: null, vertraulich: true });
-    h.zugriff.clientResponsibilityFindMany.mockResolvedValue([]);
+    h.zugriff.mockResolvedValue([]);
 
     await expect(
       checkMailOutboxRelevanceTx(h.db, row('taxone-rueckfrage', payload()), NOW),
@@ -760,28 +749,10 @@ describe('Hinweis an die Betreuung zur taxone-Rückfrage (F6, fail-closed)', () 
       wanted: false,
       reason: 'Der Empfänger hat keinen Zugriff mehr auf diesen Mandanten.',
     });
-    expect(h.zugriff.clientResponsibilityFindMany).toHaveBeenCalledWith({
-      where: {
-        tenantId: TENANT,
-        clientId: CLIENT,
-        staffId: { in: [STAFF] },
-        role: { in: ['BERUFSTRAEGER', 'HAUPTBEARBEITER'] },
-      },
-      select: { staffId: true },
-    });
-  });
-
-  it('versendet bei vertraulichem Mandanten an zugeordnete Hauptbearbeiter', async () => {
-    h.findFirst['client']!.mockResolvedValue({ anonymizedAt: null, vertraulich: true });
-    h.zugriff.clientResponsibilityFindMany.mockResolvedValue([{ staffId: STAFF }]);
-
-    await expect(
-      checkMailOutboxRelevanceTx(h.db, row('taxone-rueckfrage', payload()), NOW),
-    ).resolves.toEqual({ wanted: true });
   });
 
   it('verwirft jeden Hinweis an einen anonymisierten Mandanten ohne weitere Abfrage', async () => {
-    h.findFirst['client']!.mockResolvedValue({ anonymizedAt: NOW, vertraulich: false });
+    h.findFirst['client']!.mockResolvedValue({ anonymizedAt: NOW });
 
     await expect(
       checkMailOutboxRelevanceTx(h.db, row('taxone-rueckfrage', payload()), NOW),

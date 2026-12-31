@@ -45,6 +45,7 @@ code_refs:
   - packages/db/prisma/migrations/20261222119001_confidential_analysis_reminders/migration.sql
   - packages/db/prisma/migrations/20261222132000_document_folder_reparent_hidden/migration.sql
   - apps/web/src/app/staff/(protected)/documents/folder-actions.ts
+  - packages/db/prisma/migrations/20261228150300_vorgangswaechter_verborgene_zeilen/migration.sql
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/vertrauliche-analyse-db.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/workspace-views.test.tsx
@@ -69,6 +70,7 @@ tags:
   - zugriffsschutz
   - aktenregal
   - wiedervorlage
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # RISK-CONFIDENTIAL-ANALYSIS-001 — Vertrauliche Subsumtionen nur der vollen Stufe und Zugewiesenen auszugsweise zeigen
@@ -165,6 +167,10 @@ Dokumente um, auch die der löschenden Person verborgenen.
 
 Ungeprüfter Entwurf (28. Dezember 2026): Schreibende Aktionen prüfen zuerst den
 Mandantenzugriff und melden erst danach den Stand der Analyse, etwa dass sie archiviert ist.
+
+Ungeprüfter Entwurf (28. Dezember 2026): Die Bereinigung erfasst auch Wiedervorlagen, die
+der handelnden Person verborgen sind. Sie wirkt nur bei gesetztem Kennzeichen und nur für
+Kanzleipersonen mit Zugriff auf den Mandanten.
 
 ## Bekannte Abweichungen und Grenzen
 

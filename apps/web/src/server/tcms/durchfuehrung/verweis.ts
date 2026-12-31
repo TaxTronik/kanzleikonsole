@@ -40,6 +40,7 @@
 import type { TenantContext, TxClient } from '@taxtronik/db';
 import { documentVersionMime } from '@taxtronik/db/document-version-mime';
 import { withTenantContext } from '@taxtronik/db/tenant-context';
+import { isContactTransaction } from '@taxtronik/db/transaction-actor';
 import {
   DF_MAX_NACHWEIS_BYTES,
   gueltigerNachweisDateiname,
@@ -124,16 +125,21 @@ export async function nachweisQuelleTx(
   bezug: Pick<NachweisBezug, 'tenantId' | 'mandantId'>,
   dokumentId: string,
 ): Promise<NachweisQuelle> {
-  const gesperrt = await tx.$queryRaw<Array<{ id: string }>>`
-    SELECT d.id
-      FROM document d
-     WHERE d.id = ${dokumentId}::uuid
-       AND d.tenant_id = ${bezug.tenantId}::uuid
-       AND d.client_id = ${bezug.mandantId}::uuid
-       AND d.deleted_at IS NULL
-     FOR SHARE OF d
-  `;
-  if (gesperrt.length !== 1) throw new NachweisDokumentUnzulaessig();
+  if (isContactTransaction(tx)) {
+    // Ein Kontakt darf die Zeile nicht ändern und deshalb nicht selbst sperren.
+    await tx.$queryRaw`SELECT app.portal_lock_document(${dokumentId}::uuid)::text`;
+  } else {
+    const gesperrt = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT d.id
+        FROM document d
+       WHERE d.id = ${dokumentId}::uuid
+         AND d.tenant_id = ${bezug.tenantId}::uuid
+         AND d.client_id = ${bezug.mandantId}::uuid
+         AND d.deleted_at IS NULL
+       FOR SHARE OF d
+    `;
+    if (gesperrt.length !== 1) throw new NachweisDokumentUnzulaessig();
+  }
   const dokument = await tx.document.findFirst({
     where: { id: dokumentId, ...nachweisDokumentFilter(bezug.tenantId, bezug.mandantId) },
     select: {

@@ -30,20 +30,26 @@ sources:
 code_refs:
   - packages/db/prisma/migrations/20260801001000_iter85_invoice_gob/migration.sql
   - packages/db/prisma/migrations/20261001001000_invoice_position_consistency/migration.sql
+  - packages/db/prisma/migrations/20261228130000_festschreibung_abweichungen/migration.sql
+  - packages/db/prisma/migrations/20261228130100_rechnung_festschreibung/migration.sql
   - apps/web/src/app/staff/(protected)/invoices/actions.ts
   - apps/web/src/server/invoicing/number.ts
   - apps/web/src/server/invoicing/storno.ts
   - apps/web/src/server/invoicing/payment-claim.ts
+  - apps/web/src/server/invoicing/archive.ts
   - apps/web/src/app/staff/(protected)/admin/invoice-categories/actions.ts
+  - packages/db/prisma/migrations/20261228150300_vorgangswaechter_verborgene_zeilen/migration.sql
 test_refs:
   - packages/db/src/__tests__/invoice-festschreibung.test.ts
   - apps/web/src/server/invoicing/__tests__/number.test.ts
   - apps/web/src/server/invoicing/__tests__/storno.test.ts
+  - apps/web/src/server/invoicing/__tests__/archive.test.ts
   - apps/web/src/server/invoicing/__tests__/invoice-actions.test.ts
   - apps/web/src/server/invoicing/__tests__/invoice-concurrency-db.test.ts
   - scripts/tests/db-suites-ci.test.mjs
   - apps/web/src/server/invoicing/__tests__/rechnungsversand-db.test.tsx
   - packages/db/src/__tests__/festschreibung-spalten.test.ts
+  - packages/db/src/__tests__/festschreibung-regeln.test.ts
   - apps/web/src/__tests__/regelgleichstand-db.test.ts
 feature_refs:
   - FEATURES.md
@@ -56,6 +62,7 @@ tags:
   - festschreibung
   - rechnung
   - storno
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # INV-LIFECYCLE-FREEZE-001 — Rechnungsinhalt nach Verlassen des Entwurfs festschreiben
@@ -90,14 +97,16 @@ ausreicht, bleibt eine fachliche Einzelfallfrage.
 | Rechnung ist `DRAFT`                     | Geschäftsfelder und Positionen sind auf Datenbankebene noch änderbar |
 | `DRAFT` soll versendet werden            | Archiv muss zuerst erfolgreich entstehen; danach Wechsel zu `SENT`   |
 | Rechnung hat `DRAFT` verlassen           | Geschäftsfelder und Positionen weder ändern, ergänzen noch löschen   |
+| Archivverweis fehlt nach dem Versand     | Einmal nachtragen; danach weder austauschen noch leeren              |
 | Rechnung soll fachlich korrigiert werden | Storno-/Korrekturprozess und gegebenenfalls Neuausstellung verwenden |
 | Rechnung ist `CANCELLED`                 | Endstatus; kein weiterer Statuswechsel                               |
 
 ## Ausnahmen und Grenzfälle
 
-Lebenszyklusfelder wie Zahlung, Versandzeitpunkt und Archivverknüpfung dürfen
-innerhalb der erlaubten Statusmatrix weiterhin geführt werden. Ein nie
-versendeter Entwurf kann storniert werden, ohne einen bereits kommunizierten
+Nach dem Versand ändern sich nur noch der Status innerhalb der erlaubten Matrix
+und das Zahlungsdatum. Fehlt der Verweis auf das archivierte PDF oder die
+XRechnung, trägt das Archiv ihn einmal nach. Jedes andere Feld ist fest, auch
+der Versandzeitpunkt. Ein nie versendeter Entwurf kann storniert werden, ohne einen bereits kommunizierten
 Beleg zu behaupten. Extern erzeugte Rechnungen folgen bei der Erfassung einem
 anderen Ablauf, behalten aber ihre hochgeladenen Originalbytes.
 
@@ -130,8 +139,10 @@ dieser Regel abgewickelt.
 ## Umsetzung in TaxTronik
 
 Anwendungscode prüft die Statusmatrix und Berechtigungen. Datenbank-Trigger
-sperren nach Verlassen von `DRAFT` die Geschäftsfelder, alle Positionen und das
-Löschen des Belegs unabhängig vom Anwendungspfad. Der Storno-Helfer bildet
+sperren nach Verlassen von `DRAFT` jede Änderung, die sie nicht ausdrücklich
+zulassen, sowie alle Positionen und das Löschen des Belegs, unabhängig vom
+Anwendungspfad. Eine Spalte, die eine spätere Migration ergänzt, ist damit von
+selbst fest. Der Storno-Helfer bildet
 Korrekturpositionen mit Belegbezug.
 
 Der Positionstrigger sperrt vor jeder Änderung die zugehörige Rechnung bis
@@ -149,6 +160,12 @@ den dann aktuellen Status auswertet; gewinnt der Storno zuerst, verliert der
 spätere Zahlungsclaim ohne Zahlungsaudit. Die Sperre verhindert einen Zyklus
 zwischen Originalzeile und tenantweiter Audit-Sperre.
 
+Dokument, Version und Verweis eines Archivbelegs entstehen in einer Transaktion.
+Verweist eine ausgestellte Rechnung trotzdem auf ein Dokument ohne Version,
+bricht der Abruf mit einer Meldung ab. Bis zum 28.12.2026 erzeugte
+`archive.ts` dann einen neuen Beleg und tauschte den Verweis aus. Die Migration
+`20261228130100` bricht ab, solange es solche Verweise gibt.
+
 Der Rechnungstyp gehört zu den festgeschriebenen Feldern. Ein Rechnungstyp, den
 eine versendete, bezahlte oder stornierte Rechnung trägt, lässt sich deshalb
 nicht löschen; die Verwaltung nennt die Zahl der Rechnungen und verweist auf das
@@ -156,10 +173,11 @@ Deaktivieren. Entwürfe verlieren den Typ beim Löschen.
 
 ## Bekannte Abweichungen und Grenzen
 
-Nach dem Versand lassen sich in der Datenbank noch `id`, `document_id`,
-`xrechnung_document_id` und `sent_at` ändern (Befund SP-02). Die Anwendung ändert
-Kennung und Versandzeitpunkt nicht; die Verweise auf PDF und XRechnung setzt sie bei der
-Archivierung. Die aktuelle Oberfläche bietet auch bei Entwürfen keine
+Bis zum 28. Dezember 2026 ließen sich nach dem Versand in der Datenbank noch `id`,
+`document_id`, `xrechnung_document_id` und `sent_at` ändern (Befund SP-02). Das
+Zahlungsdatum (`paid_at`) bleibt in jedem Status änderbar. Dass der Versandzeitpunkt fest
+ist und fehlende Verweise einmal nachgetragen werden dürfen, hat die Kanzlei noch zu
+bestätigen. Die aktuelle Oberfläche bietet auch bei Entwürfen keine
 freie nachträgliche Bearbeitung oder Löschung an, obwohl die Datenbank dies bis
 zum Statuswechsel grundsätzlich zulässt. Die fachliche Ausgestaltung einzelner
 Storno- und Rückzahlungsfälle ist noch nicht berufsträgerlich freigegeben.
@@ -168,6 +186,8 @@ Storno- und Rückzahlungsfälle ist noch nicht berufsträgerlich freigegeben.
 
 - Zu welchem fachlichen Zeitpunkt soll die Festschreibung erfolgen: Ausgabe,
   Versandmarkierung oder ein anderer nachweisbarer Moment?
+- Soll das Zahlungsdatum einer bezahlten oder stornierten Rechnung ebenfalls fest
+  sein?
 - Welche Korrekturarten benötigen neben Storno und Neuausstellung eigene
   Belegtypen?
 - Reicht der Umgang mit bezahlten Rechnungen und externen Rückzahlungen aus?
@@ -176,9 +196,9 @@ Storno- und Rückzahlungsfälle ist noch nicht berufsträgerlich freigegeben.
 
 ## Technische Nachweise
 
-Die Migration enthält die unveränderlichen Feldmengen und Statusmatrix als
-Datenbank-Backstop. Der DB-Test greift Beträge, Daten, Positionen, Löschen und
-privilegierte Verbindungen an; Anwendungs-Tests decken Matrix und
+Die Migration enthält die zulässigen Änderungen und die Statusmatrix als
+Datenbank-Backstop. Der DB-Test greift Beträge, Daten, Versandzeitpunkt,
+Belegverweise, Positionen, Löschen und privilegierte Verbindungen an; Anwendungs-Tests decken Matrix und
 Korrekturpositionen ab.
 Weitere PostgreSQL-Regressionen prüfen Umhängeversuche, beide Reihenfolgen
 konkurrierender Positionsänderung und Versand sowie INSERT, UPDATE und DELETE
@@ -208,5 +228,7 @@ Archiv sowie `invoice-festschreibung.test.ts` und
 (`docs/reviews/2026-12-16-konsole-erechnung-elster-namen.md`).
 
 `festschreibung-spalten.test.ts` versucht im jeweiligen Zustand jede Spalte zu ändern und
-vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Eine neue Spalte ohne
-Schutz macht den Test rot.
+vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Die Probe ergänzt jede
+Tabelle um eine Spalte, die keine Schutzfunktion kennt; auch sie muss fest sein.
+`festschreibung-regeln.test.ts` prüft den gemeinsamen Vergleich und jede Spalte, die eine
+Triggerfunktion nennt, gegen die Tabelle.

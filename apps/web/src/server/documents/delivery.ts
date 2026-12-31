@@ -36,19 +36,52 @@ interface DeliveryCandidate {
   clientId: string | null;
 }
 
-export interface LoadDocumentDeliveryOptions {
+const DELIVERY_SELECT = {
+  id: true,
+  title: true,
+  mimeType: true,
+  classification: true,
+  requiresPayrollAccess: true,
+  clientId: true,
+  versions: {
+    orderBy: { versionNo: 'desc' },
+    take: 1,
+    select: {
+      storageBucket: true,
+      storageKey: true,
+      storageVersionId: true,
+      mimeType: true,
+      sha256: true,
+      sizeBytes: true,
+      scanStatus: true,
+      scanCompletedAt: true,
+    },
+  },
+} as const satisfies Prisma.DocumentSelect;
+
+/** Dokument mit seiner neuesten Fassung, wie es ausgeliefert würde. */
+export type DeliveryDocument = Prisma.DocumentGetPayload<{ select: typeof DELIVERY_SELECT }>;
+
+/**
+ * Woher das Dokument kommt: aus der eigenen Sicht der handelnden Person (`where`) oder,
+ * wo sie keinen Mandantenzugriff hat (Prüferkonto), über eine eigene Abfrage (`load`).
+ */
+type DeliveryQuery =
+  | { where: Prisma.DocumentWhereInput; load?: undefined }
+  | { where?: undefined; load: (tx: TxClient) => Promise<DeliveryDocument | null> };
+
+export type LoadDocumentDeliveryOptions = DeliveryQuery & {
   tenantId: string;
   actorId: string;
   actorType: Extract<ActorType, 'STAFF' | 'CLIENT_CONTACT'>;
   documentId: string;
   action: 'document.download' | 'document.preview';
   request: NextRequest;
-  where: Prisma.DocumentWhereInput;
   /** Surface-spezifisches Mandanten-Zugriffsgate; `false` wird als 404 behandelt. */
   authorize?: (tx: TxClient, document: DeliveryCandidate) => Promise<boolean>;
   /** Staff-Preview bleibt auch bei einem fehlgeschlagenen Audit-Nebeneintrag nutzbar. */
   auditFailure?: 'reject' | 'ignore';
-}
+};
 
 /** Eine Vorschau besteht aus Metadaten-Request (JSON mit Stream-URL) und Byte-Request. */
 function isPreviewStreamRequest(request: NextRequest): boolean {
@@ -78,6 +111,24 @@ async function recordAccess(tx: TxClient, options: LoadDocumentDeliveryOptions):
   });
 }
 
+/** Vollmachten ohne gespeicherten Typ gelten als PDF; ein Kontakt liest nur seine eigenen. */
+async function isPoaDocumentTx(
+  tx: TxClient,
+  { tenantId, actorType }: LoadDocumentDeliveryOptions,
+  documentId: string,
+): Promise<boolean> {
+  if (actorType === 'CLIENT_CONTACT') {
+    const [row] = await tx.$queryRaw<Array<{ vollmacht: boolean }>>`
+      SELECT app.portal_document_is_poa(${documentId}::uuid) AS vollmacht`;
+    return row?.vollmacht === true;
+  }
+  const poa = await tx.powerOfAttorney.findFirst({
+    where: { tenantId, documentId },
+    select: { id: true },
+  });
+  return poa !== null;
+}
+
 /**
  * Gemeinsamer, actor-neutraler Ladepfad fuer Staff- und Portal-Auslieferung.
  * Die aufrufende Surface liefert ihren expliziten `where`-Filter und optional
@@ -97,31 +148,9 @@ export async function loadDocumentDelivery(
   const auditThisRequest = auditsAccess(options);
 
   const document = await withTenantContext(ctx, async (tx) => {
-    const candidate = await tx.document.findFirst({
-      where: options.where,
-      select: {
-        id: true,
-        title: true,
-        mimeType: true,
-        classification: true,
-        requiresPayrollAccess: true,
-        clientId: true,
-        versions: {
-          orderBy: { versionNo: 'desc' },
-          take: 1,
-          select: {
-            storageBucket: true,
-            storageKey: true,
-            storageVersionId: true,
-            mimeType: true,
-            sha256: true,
-            sizeBytes: true,
-            scanStatus: true,
-            scanCompletedAt: true,
-          },
-        },
-      },
-    });
+    const candidate = options.load
+      ? await options.load(tx)
+      : await tx.document.findFirst({ where: options.where, select: DELIVERY_SELECT });
     const version = candidate?.versions[0];
     if (!candidate || !version || !isDocumentVersionReady(version)) return null;
     if (candidate.requiresPayrollAccess) {
@@ -135,10 +164,7 @@ export async function loadDocumentDelivery(
 
     if (auditThisRequest && !ignoreAuditFailure) await recordAccess(tx, options);
 
-    const powerOfAttorney = await tx.powerOfAttorney.findFirst({
-      where: { tenantId: options.tenantId, documentId: candidate.id },
-      select: { id: true },
-    });
+    const isPoaDocument = await isPoaDocumentTx(tx, options, candidate.id);
 
     return {
       title: candidate.title,
@@ -150,7 +176,7 @@ export async function loadDocumentDelivery(
       storageVersionId: version.storageVersionId,
       sha256: version.sha256,
       sizeBytes: version.sizeBytes,
-      isPoaDocument: Boolean(powerOfAttorney),
+      isPoaDocument,
     };
   });
 

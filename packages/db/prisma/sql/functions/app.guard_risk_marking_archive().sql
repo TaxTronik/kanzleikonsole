@@ -1,7 +1,9 @@
 CREATE OR REPLACE FUNCTION app.guard_risk_marking_archive()
  RETURNS trigger
  LANGUAGE plpgsql
- SET search_path TO 'pg_catalog', 'public', 'app'
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+ SET row_security TO 'off'
 AS $function$
 DECLARE
   parent_id UUID;
@@ -24,7 +26,8 @@ BEGIN
   -- Serializes inserts/updates/deletes with snapshot reads and final CAS. After
   -- waiting PostgreSQL reads the committed parent version, including archived_at.
   SELECT archived_at, client_id INTO parent_archived, parent_client
-    FROM public.risk_analysis WHERE id = parent_id AND tenant_id = parent_tenant FOR UPDATE;
+    FROM public.risk_analysis WHERE id = parent_id AND tenant_id = parent_tenant
+     AND tenant_id = COALESCE(app.current_tenant_id(), tenant_id) FOR UPDATE;
   IF NOT FOUND THEN
     IF TG_OP = 'DELETE' THEN RETURN OLD; END IF; -- parent/tenant cascade
     RAISE EXCEPTION 'Risk analysis not found' USING ERRCODE = 'foreign_key_violation';

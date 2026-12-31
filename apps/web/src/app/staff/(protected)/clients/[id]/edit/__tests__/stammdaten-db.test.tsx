@@ -94,7 +94,7 @@ dbSuite('Stammdaten bearbeiten (PostgreSQL)', () => {
           name: 'Max Beispiel GmbH',
           internalNotes: 'alt',
           allowActive: false,
-          responsibilities: { create: { tenantId, staffId: adminId, role: 'BERUFSTRAEGER' } },
+          responsibilities: { create: { staffId: adminId, role: 'BERUFSTRAEGER' } },
         },
       })
     ).id;
@@ -253,8 +253,8 @@ dbSuite('Stammdaten bearbeiten (PostgreSQL)', () => {
   it.each(['VERIFIED', 'REJECTED', 'EXPIRED'] as const)(
     'GWG-REPRESENTATIVE-AUTHORITY-001: stellt nach einer Prüfung mit Status %s auf eine natürliche Person um',
     async (status) => {
-      const { id: vorherId } = await pruefungAbschliessen();
-      if (status !== 'VERIFIED') {
+      const { id: vorherId } = await pruefungAbschliessen(status === 'REJECTED');
+      if (status === 'EXPIRED') {
         await owner.client.update({ where: { id: clientId }, data: { allowActive: false } });
         await owner.gwgCheck.update({ where: { id: vorherId }, data: { status } });
       }
@@ -326,15 +326,16 @@ dbSuite('Stammdaten bearbeiten (PostgreSQL)', () => {
     },
   );
 
-  /** Mandant mit abgeschlossener GwG-Prüfung und Freigabe. */
-  async function pruefungAbschliessen() {
+  /** Mandant mit abgeschlossener GwG-Prüfung und Freigabe, oder mit einer abgelehnten. */
+  async function pruefungAbschliessen(abgelehnt = false) {
     const pruefung = await createVerifiedLegalEntityGwgFixture(owner, {
       tenantId,
       clientId,
       verifiedBy: adminId,
       registerNumber: `HRB-${randomUUID()}`,
+      abgelehnt,
     });
-    await owner.client.update({ where: { id: clientId }, data: { allowActive: true } });
+    await owner.client.update({ where: { id: clientId }, data: { allowActive: !abgelehnt } });
     return pruefung;
   }
 });

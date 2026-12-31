@@ -12,6 +12,7 @@ import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import type { ActorType, TxClient } from '../tenant-context';
 import { anwendungAbgewiesen, dbAbgewiesen } from '../testing/db-fehler';
+import { createVerifiedLegalEntityGwgFixture } from '../testing/gwg-fixture';
 import { sitzung, wartetAufSperre } from '../testing/sperren';
 
 const migration = readFileSync(
@@ -77,17 +78,20 @@ let tenantId: string;
 let otherTenantId: string;
 let staffId: string;
 let documentId: string;
+let contactId: string;
+let contactDocumentId: string;
 
 async function inContext<T>(
   actorType: ActorType,
   work: (tx: TxClient) => Promise<T>,
   tenant: string = tenantId,
 ): Promise<T> {
+  const actorId = { STAFF: staffId, CLIENT_CONTACT: contactId, SYSTEM: '' }[actorType];
   return app.$transaction(async (tx) => {
     await tx.$queryRaw`
       SELECT
         set_config('app.current_tenant_id', ${tenant}, true),
-        set_config('app.current_actor_id', ${actorType === 'SYSTEM' ? '' : staffId}, true),
+        set_config('app.current_actor_id', ${actorId}, true),
         set_config('app.current_actor_type', ${actorType}, true)
     `;
     return work(tx);
@@ -116,10 +120,16 @@ async function journalIntent(input: { key: string; tenant?: string }) {
   });
 }
 
-async function insertVersion(tx: TxClient, key: string, versionNo: number, version = 'v-1') {
+async function insertVersion(
+  tx: TxClient,
+  key: string,
+  versionNo: number,
+  version = 'v-1',
+  ziel = { documentId, createdById: staffId },
+) {
   await tx.documentVersion.create({
     data: {
-      documentId,
+      ...ziel,
       versionNo,
       storageBucket: 'general',
       storageKey: key,
@@ -129,7 +139,6 @@ async function insertVersion(tx: TxClient, key: string, versionNo: number, versi
       immutable: false,
       scanStatus: 'CLEAN',
       scanCompletedAt: new Date(),
-      createdById: staffId,
     },
   });
 }
@@ -195,6 +204,40 @@ beforeAll(async () => {
       },
     })
   ).id;
+  const clientId = (
+    await owner.client.create({
+      data: { tenantId, kind: 'JURPERS', name: 'Speicherabsicht Muster GmbH' },
+    })
+  ).id;
+  // GwG-Schranke: Dokumente eines Mandanten verlangen einen freigegebenen Mandanten.
+  await createVerifiedLegalEntityGwgFixture(owner, {
+    tenantId,
+    clientId,
+    verifiedBy: staffId,
+    registerNumber: `HRB INTENT ${seed}`,
+  });
+  await owner.client.update({ where: { id: clientId }, data: { allowActive: true } });
+  contactId = (
+    await owner.clientContact.create({
+      data: {
+        tenantId,
+        clientId,
+        email: `intent-kontakt-${seed}@example.test`,
+        fullName: 'Kontakt Muster',
+      },
+    })
+  ).id;
+  contactDocumentId = (
+    await owner.document.create({
+      data: {
+        tenantId,
+        clientId,
+        title: 'Dokument des Mandanten',
+        classification: 'GENERAL',
+        mimeType: 'application/pdf',
+      },
+    })
+  ).id;
 });
 
 afterAll(async () => {
@@ -248,8 +291,13 @@ describeWithDatabase('Speicherabsicht: Datenbank', () => {
     async (actorType) => {
       const key = storageKey();
       const intent = await journalIntent({ key });
+      // Der Kontakt lädt zu einem Dokument seines Mandanten hoch.
+      const ziel =
+        actorType === 'CLIENT_CONTACT'
+          ? { documentId: contactDocumentId, createdById: contactId }
+          : { documentId, createdById: staffId };
       await inContext(actorType, async (tx) => {
-        await insertVersion(tx, key, nextVersionNo++);
+        await insertVersion(tx, key, nextVersionNo++, 'v-1', ziel);
         await settle(tx, intent.id, key);
       });
       await expect(

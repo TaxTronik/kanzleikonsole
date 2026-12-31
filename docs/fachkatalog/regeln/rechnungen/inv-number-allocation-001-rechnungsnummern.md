@@ -40,6 +40,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/billing/page.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/billing/billing-form.tsx
   - apps/web/src/app/staff/(protected)/stbvv/actions.ts
+  - packages/db/prisma/migrations/20261228160200_rechnungsnummern_funktionen/migration.sql
 test_refs:
   - apps/web/src/server/invoicing/__tests__/number.test.ts
   - packages/db/src/__tests__/invoice-festschreibung.test.ts
@@ -48,6 +49,7 @@ test_refs:
   - apps/web/src/app/staff/(protected)/invoices/new/__tests__/page.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/billing/__tests__/billing-form-dates.test.tsx
   - apps/web/src/app/staff/(protected)/stbvv/__tests__/actions.test.ts
+  - apps/web/src/server/invoicing/__tests__/rechnungsnummern-db.test.ts
 feature_refs:
   - docs/development/module/fakturierung.md
   - docs/anwenderdoku/rechnungen.md
@@ -146,11 +148,17 @@ Der Server bestimmt beide Werte beim Seitenaufruf. Der vorgeschlagene Betreff
 der Stundenabrechnung verwendet den Monat dieses Rechnungsdatums. Beide Daten
 lassen sich vor der Anlage bearbeiten.
 
-`allocateInvoiceNumber()` sperrt den Schlüssel aus Kanzlei-Tenant und Jahr,
-initialisiert `invoice_number_seq` gegebenenfalls aus dem Bestand, erhöht den
-Zähler und formatiert die Nummer. Das Prisma-Schema erzwingt einen Zähler je
+`allocateInvoiceNumber()` ruft die Datenbankfunktion `app.invoice_number_allocate`
+auf und formatiert die Nummer. Die Funktion verlangt `INVOICE_MANAGE`, sperrt den
+Schlüssel aus Kanzlei-Tenant und Jahr, initialisiert `invoice_number_seq`
+gegebenenfalls aus dem Bestand und erhöht den Zähler. Der Bestand umfasst auch
+Rechnungen gesperrter Mandanten; zurück kommt nur die Zahl. Das Prisma-Schema erzwingt einen Zähler je
 Tenant/Jahr sowie die Eindeutigkeit der Rechnungsnummer je Tenant. Alle
 In-App-Anlagepfade rufen die Vergabe innerhalb ihrer Rechnungs-Transaktion auf.
+
+Ob eine Fremdnummer schon vergeben ist, fragt der EXTERNAL-Upload vor der Ablage
+der PDF über `app.invoice_number_taken` (verlangt `INVOICE_SEND`), ebenfalls über alle
+Mandanten der Kanzlei. Die Antwort ist nur ja oder nein.
 
 Vor der Vergabe prüft `checkDraftInvoice` im gemeinsamen Anlageservice für
 manuelle Rechnungen, Stundenabrechnungen und StBVV-Übernahmen das
@@ -170,9 +178,7 @@ nicht abschließend geklärt. Die Fälligkeitsprüfung wirkt nur in der Anwendun
 Direkt-DB-Pfade und Altbestand können eine Fälligkeit vor dem Rechnungsdatum
 enthalten. Nummernkreise jenseits eines einzigen Tenant-Jahres, Jahreswechsel,
 Migration aus Fremdsystemen, abgebrochene Geschäftsvorfälle und eine mögliche
-organisatorische Begründung von Lücken brauchen eine Berufsträgerregel. Die vorhandenen automatischen Tests prüfen
-Format, Status-Festschreibung und DB-Eindeutigkeit, aber keinen vollständigen
-DB-Regressionstest für parallele Vergabe und Rollback des Zählers.
+organisatorische Begründung von Lücken brauchen eine Berufsträgerregel.
 
 ## Fachliche Prüffragen
 
@@ -205,5 +211,10 @@ Rechnungsdatum vor Nummernvergabe, Zeiteintrags-Claim oder Object-Lock-Ablage
 mit derselben Meldung abgelehnt und eine Fälligkeit am Rechnungsdatum
 angenommen wird. Der Festschreibungs-Integrationstest belegt, dass ausgestellte
 Nummern nicht geändert und versendete Belege nicht gelöscht werden können;
-Unique-Constraints und das Zählermodell stehen im Prisma-Schema. Ein direkter Concurrency- und
-Rollback-Test der Vergabefunktion bleibt als Nachweislücke benannt.
+Unique-Constraints und das Zählermodell stehen im Prisma-Schema.
+
+`rechnungsnummern-db.test.ts` prüft die Vergabe gegen PostgreSQL mit der App-Rolle:
+erste Nummer aus dem Bestand der ganzen Kanzlei, parallele Vergabe ohne Lücke und
+Doppel, Rücknahme mit der Transaktion, fehlendes Recht und die Fremdnummer eines
+gesperrten Mandanten. Start und Fremdnummer laufen auch mit einer Probe, die Rechnungen
+gesperrter Mandanten in der Datenbank verbirgt.

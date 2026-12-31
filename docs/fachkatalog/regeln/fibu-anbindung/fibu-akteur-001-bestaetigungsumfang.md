@@ -159,6 +159,9 @@ code_refs:
   - packages/db/prisma/migrations/20261218150100_staff_auditor_account_guard/migration.sql
   - packages/db/prisma/sql/functions/app.staff_guard_auditor_account().sql
   - packages/db/prisma/sql/triggers/staff_user.staff_user_auditor_account_guard.sql
+  - apps/web/src/server/fibu/pruefer-konsole.ts
+  - apps/web/src/server/documents/delivery.ts
+  - packages/db/prisma/migrations/20261228160500_prueferkonto_funktionen/migration.sql
 test_refs:
   - apps/web/src/server/fibu/__tests__/akteur-db.test.ts
   - apps/web/src/server/fibu/__tests__/akteur.test.ts
@@ -210,6 +213,8 @@ test_refs:
   - apps/web/src/lib/__tests__/navigation-registry.test.ts
   - apps/web/src/app/__tests__/prisma-client-guard.test.ts
   - apps/e2e/tests/29-prueferkonten.spec.ts
+  - apps/web/src/app/staff/pruefer/__tests__/ansicht-db.test.tsx
+  - apps/web/src/app/staff/pruefer/__tests__/datei-db.test.ts
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -331,7 +336,10 @@ Einzelrechte erhalten.
   Freigabe nennt, ob es dem Mandanten der Freigabe gehört, offen an fibu gebunden ist und Fassung
   und SHA-256 passen. Gefragt wird fibu nach dem einen Beleg (`prueferBelegLesen`) oder Export
   (`prueferExportLesen`); die Listen liefern nur eine Seite, spätere Einträge ergäben sonst 404
-  (FP-A3-08). Die Adresse eines Archivs trägt deshalb die ID des Exports. Namen kommen aus der
+  (FP-A3-08). Mandantenname, Belegtitel und Fassung liest die Prüferansicht seit dem 28. Dezember 2026 über drei Datenbankfunktionen (`server/fibu/pruefer-konsole.ts`). Sie antworten
+  nur einem aktiven Prüferkonto: Namen für die angefragten, nicht anonymisierten Mandanten,
+  Dokumente nur mit offener fibu-Bindung beim angefragten Mandanten. Ob eine Freigabe besteht, weiß
+  die Datenbank nicht; das prüft weiter fibu vor jeder Abfrage. Die Adresse eines Archivs trägt deshalb die ID des Exports. Namen kommen aus der
   Konsole, nie aus fibu. Journal, Kontoblatt, Belege und Exporte zeigen je Seite, was fibu liefert
   (100, 2000, 500, 100), dazu Gesamtzahl und Seite, und behalten beim Blättern den Zeitraumfilter;
   Summe und Saldo des Kontoblatts gelten für alle Seiten (FP-A9-08). Ein Konto des Mandanten
@@ -487,7 +495,10 @@ Prüferkonten des Tenants; `aktionen-prueferzugang.test.ts`
 die Reihenfolge Planen → Freigabe in fibu → Konto, den Abbruch vor fibu bei Mitarbeiterkonto
 oder deaktiviertem Prüferkonto und kein Konto bei Ablehnung. `seiten.test.tsx` und `datei.test.ts`
 unter `pruefer/__tests__` prüfen Prüferseiten und Downloads mit Gegenproben (fremde oder
-widerrufene Freigabe, Dokument außerhalb des Umfangs, andere Fassung),
+widerrufene Freigabe, Dokument außerhalb des Umfangs, andere Fassung). `ansicht-db.test.tsx` und
+`datei-db.test.ts` führen Ansicht und Download mit der App-Rolle gegen PostgreSQL aus, auch mit
+einer Probe, die Prüferkonten Mandanten, Dokumente und Bindungen in der Datenbank verbirgt; fibu ist
+dort eine Attrappe. Weiter prüfen
 `fibu-pruefer-page-authz.test.ts`, `fibu-route-authz.test.ts`, `fibu-pruefer-staff-api.test.ts`
 und `protected-layouts.test.tsx` Einstiege, Umleitung und Abweisung unter `/api/staff`.
 `step-up-dialog.test.tsx` prüft Dialog und genau eine Wiederholung, `account-actions.test.ts`

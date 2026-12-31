@@ -42,6 +42,7 @@ code_refs:
   - packages/db/prisma/migrations/20261222137000_gwg_structure_binding_hidden_revision/migration.sql
   - apps/web/src/app/staff/(protected)/mandate-expansion/structure/page.tsx
   - apps/web/src/app/staff/(protected)/mandate-expansion/structure/editor.tsx
+  - packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql
 test_refs:
   - apps/web/src/components/mandate-expansion/__tests__/gwg-structure-panel.test.tsx
   - apps/web/src/server/mandate-expansion/__tests__/service.test.ts
@@ -64,6 +65,7 @@ tags:
   - mandatsorganisation
   - arbeitsstand
   - menschliche-pruefung
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # MANDATE-STRUCTURE-001 — Explizite Mandanten- und Beteiligungsstrukturen getrennt von GwG-Entscheidungen versionieren

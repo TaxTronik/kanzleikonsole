@@ -128,7 +128,7 @@ gemeinsam geführt wird, entscheidet die fachliche Prüfung bei der Umsetzung.
 | `app.tax_notice_guard_partial_relief_evidence`   | entfällt: Ereignisse sind unveränderlich                                   |
 | `app.tax_notice_set_appeal_deadline`             | bleibt; liest die Kontexte und läuft auch bei deren Änderung               |
 | `app.tax_notice_guard_retrieval_legacy_fallback` | bleibt; Spaltenliste ohne Feiertagsfelder                                  |
-| `00_tenant_client_pair_integrity`                | bleibt und kommt auf beide neuen Tabellen                                  |
+| Fremdschlüssel `(tenant_id, client_id)`          | bleibt und kommt auf beide neuen Tabellen (ersetzt den Paar-Trigger)       |
 
 ### Fachkatalog
 

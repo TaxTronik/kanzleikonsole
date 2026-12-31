@@ -15,6 +15,7 @@ AS $function$
       WHERE staff.id = p_staff_id
         AND staff.tenant_id = p_tenant_id
         AND staff.active
+        AND staff.account_kind = 'STAFF'
         AND (
           EXISTS (
             SELECT 1 FROM public.staff_role role

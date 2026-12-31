@@ -143,11 +143,7 @@ describe('TAX-MASTER-DATA-001 PostgreSQL boundaries', () => {
           taxOfficeCode: '1114',
         },
       }),
-      {
-        sqlState: '23503',
-        meldung:
-          'tenant_id und client_id gehören nicht zum selben Mandanten-Scope (client_tax_registration).',
-      },
+      { sqlState: '23503', constraint: 'client_tax_registration_tenant_id_client_id_fkey' },
     );
   });
   it('permits own active portal reads but denies inactive contacts and canonical portal writes', async () => {

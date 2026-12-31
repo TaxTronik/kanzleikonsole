@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ assertPortal: vi.fn(), advance: vi.fn() }));
 vi.mock('../access', () => ({ assertActivePortalInboxIdentityTx: h.assertPortal }));
-vi.mock('../routing', () => ({ resolveInboxNotificationRecipientsTx: vi.fn() }));
 vi.mock('../read-state', () => ({ advancePortalInboxReadTx: h.advance }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: vi.fn() } }));
 

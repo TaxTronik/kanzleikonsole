@@ -1,12 +1,12 @@
 // Fachkatalog: ACCESS-CLIENT-MODE-001
 // Fachkatalog: ACCESS-NOTIFICATION-RECIPIENT-001
 //
-// P-15: filterStaffAccessClientsTx liest Policy, Rollen, Vertraulichkeit und
-// Zuständigkeiten einmal je Aufruf. Für jedes Mitarbeiter/Mandanten-Paar muss
-// sie dieselbe Entscheidung liefern wie filterStaffAccessClientTx je Mandant:
-// geprüft über OPEN und RESTRICTED, vertrauliche Mandanten, ADMIN/PARTNER,
-// Hauptbearbeiter/Berufsträger, andere Zuständigkeitsrollen, inaktive und
-// tenantfremde Mitarbeiter sowie unbekannte Mandanten.
+// P-15: filterStaffAccessClientsTx entscheidet alle Paare in einer Abfrage. Für
+// jedes Mitarbeiter/Mandanten-Paar muss sie dieselbe Entscheidung liefern wie
+// filterStaffAccessClientTx je Mandant: geprüft über OPEN und RESTRICTED,
+// vertrauliche Mandanten, ADMIN/PARTNER, Hauptbearbeiter/Berufsträger, andere
+// Zuständigkeitsrollen, inaktive und tenantfremde Mitarbeiter sowie unbekannte
+// Mandanten. Das Urteil hängt nicht davon ab, was der Aufrufer selbst sieht.
 import { randomUUID } from 'node:crypto';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -14,10 +14,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import { filterStaffAccessClientTx, filterStaffAccessClientsTx } from '../staff-client-access';
+import type { TxClient } from '../tenant-context';
+import { ohneMandantengrenze, setzeMandantengrenze } from '../testing/mandantengrenze';
 
-const hasDatabase = Boolean(process.env['DATABASE_URL']);
+const hasDatabase = Boolean(process.env['DATABASE_URL'] && process.env['DATABASE_APP_URL']);
 if (process.env['CI'] === 'true' && !hasDatabase) {
-  throw new Error('Zugriffsfilter-Batchtest braucht DATABASE_URL in CI.');
+  throw new Error('Zugriffsfilter-Batchtest braucht DATABASE_URL und DATABASE_APP_URL in CI.');
 }
 const describeWithDatabase = hasDatabase ? describe : describe.skip;
 
@@ -25,10 +27,30 @@ const owner = new PrismaClient({
   adapter: createPostgresAdapter(optionalDatabaseUrl(process.env['DATABASE_URL'])),
 });
 
+const app = new PrismaClient({
+  adapter: createPostgresAdapter(optionalDatabaseUrl(process.env['DATABASE_APP_URL'])),
+});
+
 let tenantId = '';
 let foreignTenantId = '';
 const staff: Record<string, string> = {};
 const clients: Record<string, string> = {};
+
+type Aufrufer = readonly [type: 'STAFF' | 'SYSTEM' | 'CLIENT_CONTACT', id: string];
+
+/** Transaktion der Anwendungsrolle mit Kontext, wie withTenantContext. */
+function inTx<T>(
+  tenant: string,
+  [type, id]: Aufrufer,
+  work: (tx: TxClient) => Promise<T>,
+): Promise<T> {
+  return app.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${tenant}, true),
+      set_config('app.current_actor_id', ${id}, true),
+      set_config('app.current_actor_type', ${type}, true)`;
+    return work(tx as TxClient);
+  });
+}
 
 async function createStaff(
   key: string,
@@ -115,18 +137,22 @@ describeWithDatabase('filterStaffAccessClientsTx entspricht der Einzelprüfung',
     for (const id of [tenantId, foreignTenantId]) {
       if (id) await owner.tenant.delete({ where: { id } });
     }
-    await owner.$disconnect();
+    await Promise.all([owner.$disconnect(), app.$disconnect()]);
   });
 
-  async function compare(mode: 'OPEN' | 'RESTRICTED') {
+  async function setMode(mode: 'OPEN' | 'RESTRICTED') {
     await owner.tenantSetting.upsert({
       where: { tenantId_key: { tenantId, key: 'access' } },
       create: { tenantId, key: 'access', value: { clientAccessMode: mode } },
       update: { value: { clientAccessMode: mode } },
     });
+  }
+
+  async function compare(mode: 'OPEN' | 'RESTRICTED', aufrufer: Aufrufer = ['SYSTEM', '']) {
+    await setMode(mode);
     const staffIds = [...Object.values(staff), randomUUID(), ''];
     const clientIds = [...Object.values(clients), randomUUID()];
-    return owner.$transaction(async (tx) => {
+    return inTx(tenantId, aufrufer, async (tx) => {
       const batch = await filterStaffAccessClientsTx(
         tx,
         tenantId,
@@ -164,23 +190,88 @@ describeWithDatabase('filterStaffAccessClientsTx entspricht der Einzelprüfung',
     );
   });
 
-  it('liest Policy, Mitarbeiter, Mandanten und Zuständigkeiten je Aufruf nur einmal', async () => {
+  /** Wer nach Mandanten gefragt wird, je Aufrufer und Transaktion. */
+  const berechtigte = (tenant: string, aufrufer: Aufrufer, fuer = tenant) =>
+    inTx(tenant, aufrufer, async (tx) => {
+      const ergebnis = await filterStaffAccessClientsTx(
+        tx,
+        fuer,
+        new Map(Object.values(clients).map((clientId) => [clientId, Object.values(staff)])),
+      );
+      return Object.fromEntries(
+        Object.entries(clients).map(([key, id]) => [key, names(ergebnis.get(id))]),
+      );
+    });
+
+  describe('ohne eigenen Zugriff des Aufrufers', () => {
+    it.each(['OPEN', 'RESTRICTED'] as const)(
+      'Modus %s: dasselbe Urteil, wenn er Mandant und Zuständigkeiten nicht sieht',
+      async (mode) => {
+        await setMode(mode);
+        const soll = await berechtigte(tenantId, ['SYSTEM', '']);
+        const plain: Aufrufer = ['STAFF', staff['plain']!];
+        await setzeMandantengrenze('client', 'client_responsibility');
+        try {
+          // Gegenprobe: Den vertraulichen Mandanten sieht die Person hier nicht.
+          await expect(
+            inTx(tenantId, plain, (tx) => tx.client.count({ where: { id: clients['secret']! } })),
+          ).resolves.toBe(0);
+          await expect(berechtigte(tenantId, plain)).resolves.toEqual(soll);
+        } finally {
+          await ohneMandantengrenze();
+        }
+      },
+    );
+
+    it('ein Ansprechpartner erfährt nur, wer seinen eigenen Mandanten sieht', async () => {
+      await setMode('OPEN');
+      const { id: kontakt } = await owner.clientContact.create({
+        data: {
+          tenantId,
+          clientId: clients['assignedSecret']!,
+          email: `kontakt-${randomUUID()}@example.test`,
+          fullName: 'Kontakt Beispiel',
+        },
+      });
+      const nurEigener = {
+        open: [],
+        secret: [],
+        assigned: [],
+        assignedSecret: ['admin', 'bt', 'hb', 'partner'],
+      };
+      const aufrufer: Aufrufer = ['CLIENT_CONTACT', kontakt];
+      await expect(berechtigte(tenantId, aufrufer)).resolves.toEqual(nurEigener);
+      // Auch ohne Portalzugang: Eine offene Vollmacht darf der Kontakt noch
+      // unterschreiben, und die Kanzlei erhält den Hinweis (POA-SIGNING-CONFIRMATION-001).
+      await owner.clientContact.update({ where: { id: kontakt }, data: { active: false } });
+      await expect(berechtigte(tenantId, aufrufer)).resolves.toEqual(nurEigener);
+    });
+
+    it('ohne passende Kanzlei und für gesperrte Personen ist niemand berechtigt', async () => {
+      await setMode('OPEN');
+      const niemand = { open: [], secret: [], assigned: [], assignedSecret: [] };
+      await expect(berechtigte('', ['SYSTEM', ''], tenantId)).resolves.toEqual(niemand);
+      await expect(berechtigte(foreignTenantId, ['SYSTEM', ''], tenantId)).resolves.toEqual(
+        niemand,
+      );
+      await expect(berechtigte(foreignTenantId, ['SYSTEM', ''])).resolves.toEqual(niemand);
+      await expect(berechtigte(tenantId, ['STAFF', staff['inactiveAdmin']!])).resolves.toEqual(
+        niemand,
+      );
+    });
+  });
+
+  it('entscheidet alle Paare in einer Abfrage', async () => {
     const queries: string[] = [];
-    await owner.$transaction(async (tx) => {
+    await inTx(tenantId, ['SYSTEM', ''], async (tx) => {
       const counting = new Proxy(tx, {
-        get(target, model: string) {
-          const delegate = (target as unknown as Record<string, unknown>)[model];
-          if (!delegate || typeof delegate !== 'object') return delegate;
-          return new Proxy(delegate as object, {
-            get(inner, method: string) {
-              const fn = (inner as Record<string, unknown>)[method];
-              if (typeof fn !== 'function') return fn;
-              return (...args: unknown[]) => {
-                queries.push(`${model}.${method}`);
-                return (fn as (...a: unknown[]) => unknown).apply(inner, args);
-              };
-            },
-          });
+        get(target, name: string) {
+          const wert = (target as unknown as Record<string, unknown>)[name];
+          if (typeof wert !== 'function') return wert;
+          return (...args: unknown[]) => {
+            queries.push(name);
+            return (wert as (...a: unknown[]) => unknown).apply(target, args);
+          };
         },
       });
       await filterStaffAccessClientsTx(
@@ -189,13 +280,6 @@ describeWithDatabase('filterStaffAccessClientsTx entspricht der Einzelprüfung',
         new Map(Object.values(clients).map((clientId) => [clientId, Object.values(staff)])),
       );
     });
-    expect(queries.sort()).toEqual(
-      [
-        'client.findMany',
-        'clientResponsibility.findMany',
-        'staffUser.findMany',
-        'tenantSetting.findUnique',
-      ].sort(),
-    );
+    expect(queries).toEqual(['$queryRaw']);
   });
 });

@@ -1,13 +1,15 @@
-// Fachkatalog: TAX-CONTROL-STATUS-001, TAX-DEADLINE-AUTOREQUEST-001
+// Fachkatalog: TAX-CONTROL-STATUS-001, TAX-DEADLINE-AUTOREQUEST-001, ACCESS-CLIENT-MODE-001
 // =============================================================================
 // Erledigen eines Steuertermins, während der Tageslauf oder eine Umplanung
-// denselben Termin ändert: echte Actions gegen PostgreSQL (App-Rolle, RLS).
+// denselben Termin ändert, und eine Auswahl mit einem gesperrten oder fehlenden
+// Termin: echte Actions gegen PostgreSQL (App-Rolle, RLS).
 // Ersetzt werden nur Session, Next-Cache und die Warteschlange des Workers.
 // =============================================================================
 
 import { randomUUID } from 'node:crypto';
-import { beforeAll, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { mandantengrenze } from '@taxtronik/db/testing/mandantengrenze';
 
 const h = vi.hoisted(() => ({ session: null as unknown }));
 
@@ -26,7 +28,11 @@ vi.mock('@/server/container', async () => {
 
 import { prismaOwner as owner } from '@taxtronik/db';
 import type { ActionResult } from '@/server/actions/types';
-import { markDeadlineDoneAction, markDeadlinesDoneAction } from '../actions';
+import {
+  markDeadlineDoneAction,
+  markDeadlinesDoneAction,
+  suppressDeadlinesAction,
+} from '../actions';
 
 dbSuite('Erledigen neben Tageslauf und Umplanung', () => {
   let tenantId: string;
@@ -139,6 +145,110 @@ dbSuite('Erledigen neben Tageslauf und Umplanung', () => {
         dueDate: new Date('2027-03-10T00:00:00.000Z'),
       },
       audit: [{ before: { status: 'OVERDUE' }, after: { status: 'DONE' } }],
+    });
+  });
+});
+
+dbSuite.each([
+  ['heutige Sicht', false],
+  ['gesperrte Mandanten verborgen', true],
+] as const)('Auswahl mit einem unzugänglichen Termin (%s)', (_name, verborgen) => {
+  if (verborgen) mandantengrenze('client', 'client_responsibility', 'tax_deadline');
+
+  let tenantId: string;
+  let offen: string;
+  let gesperrt: string;
+
+  beforeAll(async () => {
+    const suffix = randomUUID();
+    tenantId = (
+      await owner.tenant.create({ data: { slug: `auswahl-${suffix}`, name: 'Musterkanzlei' } })
+    ).id;
+    const staffId = (
+      await owner.staffUser.create({
+        data: {
+          tenantId,
+          email: `auswahl-${suffix}@example.test`,
+          fullName: 'Anna Muster',
+          passwordHash: 'x',
+          roles: { create: { role: 'EMPLOYEE' } },
+        },
+      })
+    ).id;
+    const mandant = async (vertraulich: boolean) =>
+      (
+        await owner.client.create({
+          data: { tenantId, kind: 'JURPERS', name: 'Max Beispiel GmbH', vertraulich },
+        })
+      ).id;
+    offen = await mandant(false);
+    gesperrt = await mandant(true);
+    h.session = {
+      user: { tenantId, staffId, roles: ['EMPLOYEE'], permissions: [], email: 'a@example.test' },
+    };
+  });
+
+  let monat = 0;
+  const termin = async (clientId: string) =>
+    (
+      await owner.taxDeadline.create({
+        data: {
+          tenantId,
+          clientId,
+          kind: 'USTA_MONATLICH',
+          period: `2027-${String(++monat).padStart(2, '0')}`,
+          dueDate: new Date('2027-12-10T00:00:00.000Z'),
+        },
+      })
+    ).id;
+
+  const auswahl = (...ids: string[]) => {
+    const form = new FormData();
+    for (const id of ids) form.append('ids', id);
+    return form;
+  };
+  const stand = (id: string) =>
+    owner.taxDeadline.findUniqueOrThrow({
+      where: { id },
+      select: { status: true, autoRequestSuppressedAt: true },
+    });
+
+  describe.each([
+    ['erledigen', markDeadlinesDoneAction],
+    ['Auto-Anforderung stoppen', suppressDeadlinesAction],
+  ])('%s', (_was, action) => {
+    it('ein gesperrter Mandant in der Auswahl: abgelehnt, nichts geändert', async () => {
+      const [eigener, fremder] = [await termin(offen), await termin(gesperrt)];
+
+      const ergebnis = await action(null, auswahl(eigener, fremder));
+
+      expect(ergebnis).toMatchObject({
+        ok: false,
+        error: verborgen
+          ? 'Nicht alle ausgewählten Termine wurden gefunden. Bitte die Seite neu laden.'
+          : expect.stringContaining('Kein Zugriff'),
+      });
+      for (const id of [eigener, fremder]) {
+        expect(await stand(id)).toEqual({ status: 'PLANNED', autoRequestSuppressedAt: null });
+      }
+    });
+
+    it('ein inzwischen gelöschter Termin: abgelehnt, nichts geändert', async () => {
+      const eigener = await termin(offen);
+      expect(await action(null, auswahl(eigener, randomUUID()))).toMatchObject({
+        ok: false,
+        error: 'Nicht alle ausgewählten Termine wurden gefunden. Bitte die Seite neu laden.',
+      });
+      expect(await stand(eigener)).toEqual({ status: 'PLANNED', autoRequestSuppressedAt: null });
+    });
+
+    it('doppelt genannte zugängliche Termine werden ausgeführt', async () => {
+      const eigener = await termin(offen);
+      expect(await action(null, auswahl(eigener, eigener))).toMatchObject({ ok: true });
+      expect(await stand(eigener)).not.toEqual({
+        status: 'PLANNED',
+        autoRequestSuppressedAt: null,
+      });
     });
   });
 });

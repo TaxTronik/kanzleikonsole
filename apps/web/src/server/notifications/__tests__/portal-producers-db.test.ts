@@ -1,13 +1,17 @@
 // Fachkatalog: ACCESS-NOTIFICATION-RECIPIENT-001, ACCESS-CLIENT-MODE-001,
-// ACCESS-TENANT-RLS-001, REQ-LIFECYCLE-001
+// ACCESS-TENANT-RLS-001, REQ-LIFECYCLE-001, TAX-NOTICE-DECISION-001
 //
 // Jede Stelle im Mandantenportal, die der Kanzlei einen Hinweis schreibt, über
 // ihre echte Server-Action gegen PostgreSQL mit der App-Rolle im Kontext
 // CLIENT_CONTACT: Die Aktion läuft durch, der Hinweis erreicht die zuständigen
 // Personen auch beim vertraulichen Mandanten, und der Kontakt kann ihn nicht
 // lesen. Ohne aktive zuständige Person geht er an die Leitung, nie ins Leere.
+// Das Prüferkonto ist überall als erstes zuständig und erhält nie einen Hinweis.
+// Die Probe nimmt dem Kontakt alle Rechte, die kein Portalweg braucht: Personen,
+// Rollen, Zuständigkeiten und Einstellungen der Kanzlei liest er nicht.
 // Ersetzt sind nur Session, Logger, Cache und Ratenbegrenzung. Die
-// Signatur einer Vollmacht prüft sign-contact-db.test.ts.
+// Signatur einer Vollmacht prüft sign-contact-db.test.ts, die Mandantenpost
+// portal-flow-db.test.ts.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
@@ -55,8 +59,11 @@ import { submitMasterChangeAction } from '@/app/portal/(protected)/stammdaten/ac
 import { submitTaxChangeAction } from '@/app/portal/(protected)/stammdaten/tax-actions';
 import { loadTaxMasterDataTx } from '@/server/tax-master-data/service';
 import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
+import { portalprobeAn, portalprobeAus } from '@taxtronik/db/testing/portalrechte';
 
-type Person = 'admin' | 'betreuung' | 'kollegium';
+type Person = 'admin' | 'betreuung' | 'kollegium' | 'pruefer';
+
+const MODULE = { feedbackSurveys: true, noticeDecisions: true, taxNotices: true };
 
 dbSuite.each([
   { fall: 'offener Mandant', vertraulich: false },
@@ -98,9 +105,9 @@ dbSuite.each([
       })
     ).id;
     await owner.tenantSetting.create({
-      data: { tenantId, key: 'modules', value: { feedbackSurveys: true } },
+      data: { tenantId, key: 'modules', value: MODULE },
     });
-    for (const person of ['admin', 'betreuung', 'kollegium'] as const) {
+    for (const person of ['admin', 'betreuung', 'kollegium', 'pruefer'] as const) {
       staff[person] = (
         await owner.staffUser.create({
           data: {
@@ -108,7 +115,9 @@ dbSuite.each([
             email: `${person}-${suffix}@example.test`,
             fullName: `Person ${person}`,
             passwordHash: 'x',
-            roles: { create: { role: person === 'admin' ? 'ADMIN' : 'EMPLOYEE' } },
+            ...(person === 'pruefer'
+              ? { accountKind: 'FIBU_AUDITOR' as const }
+              : { roles: { create: { role: person === 'admin' ? 'ADMIN' : 'EMPLOYEE' } } }),
           },
         })
       ).id;
@@ -126,9 +135,10 @@ dbSuite.each([
       registerNumber: `HRB-PORTAL-${suffix}`,
     });
     await owner.client.update({ where: { id: clientId }, data: { allowActive: true } });
-    await owner.clientResponsibility.create({
-      data: { tenantId, clientId, staffId: staff.betreuung, role: 'HAUPTBEARBEITER' },
-    });
+    for (const staffId of [staff.pruefer, staff.betreuung])
+      await owner.clientResponsibility.create({
+        data: { tenantId, clientId, staffId, role: 'HAUPTBEARBEITER' },
+      });
     contactId = (
       await owner.clientContact.create({
         data: {
@@ -142,6 +152,7 @@ dbSuite.each([
     m.session = {
       user: { contactId, clientId, tenantId, fullName: 'Anna Muster' },
     } as unknown as PortalSession;
+    await portalprobeAn();
   });
 
   beforeEach(async () => {
@@ -157,6 +168,7 @@ dbSuite.each([
 
   afterAll(async () => {
     // Append-only Nachweise: Der synthetische Tenant bleibt in der Wegwerf-DB.
+    await portalprobeAus();
     await Promise.all([owner.$disconnect(), app.$disconnect()]);
   });
 
@@ -224,6 +236,12 @@ dbSuite.each([
     await owner.notification.deleteMany({ where: { tenantId } });
     expect(await request(staff.kollegium)).toMatchObject({ ok: !vertraulich });
     expect(await open()).toEqual(vertraulich ? [] : ['kollegium: APPOINTMENT_REQUESTED']);
+    await owner.notification.deleteMany({ where: { tenantId } });
+    expect(await request(staff.pruefer)).toMatchObject({
+      ok: false,
+      error: 'Die ausgewählte Person ist für diesen Mandanten nicht verfügbar.',
+    });
+    expect(await open()).toEqual([]);
   });
 
   it('meldet die Antwort auf eine Anforderung an die anlegende Person', async () => {
@@ -232,6 +250,9 @@ dbSuite.each([
     await owner.notification.deleteMany({ where: { tenantId } });
     expect(await respond((await createRequest(staff.admin)).id)).toMatchObject({ ok: true });
     await expectWritten(['admin: REQUEST_RESPONDED']);
+    await owner.notification.deleteMany({ where: { tenantId } });
+    expect(await respond((await createRequest(staff.pruefer)).id)).toMatchObject({ ok: true });
+    await expectWritten(['betreuung: REQUEST_RESPONDED']);
   });
 
   it.each(Object.entries(leaveOnlyLeadership))(
@@ -406,14 +427,14 @@ dbSuite.each([
     const { id } = await createRequest(staff.betreuung, form.id);
     const modules = (value: object) =>
       owner.tenantSetting.updateMany({ where: { tenantId, key: 'modules' }, data: { value } });
-    await modules({ feedbackSurveys: true, forms: false });
+    await modules({ ...MODULE, forms: false });
     try {
       expect(await respond(id)).toEqual({ ok: true });
       expect(await submitSubmissionAction({ submissionId: form.id, answers: {} })).toMatchObject({
         ok: false,
       });
     } finally {
-      await modules({ feedbackSurveys: true });
+      await modules(MODULE);
     }
     expect(await owner.request.findUniqueOrThrow({ where: { id } })).toMatchObject({
       status: 'RESPONDED',
@@ -439,7 +460,45 @@ dbSuite.each([
     await expectWritten(['betreuung: CLIENT_MASTER_CHANGE_REQUEST']);
   });
 
-  it('meldet eine kritische Rückmeldung an die zuständige Person', async () => {
+  /** Offene Anfrage der Kanzlei an den Kontakt; `antworten` läuft über die Action. */
+  async function anfrage(
+    kind: 'FEEDBACK' | 'NOTICE',
+    sourceId: string,
+    snapshot: object,
+    createdByStaff: string,
+  ) {
+    const request = await owner.request.create({
+      data: {
+        tenantId,
+        clientId,
+        title: 'Rückmeldung',
+        description: 'Bitte antworten',
+        createdByStaff,
+      },
+    });
+    const { id } = await owner.clientInteraction.create({
+      data: {
+        tenantId,
+        clientId,
+        contactId,
+        kind,
+        sourceId,
+        requestId: request.id,
+        snapshot,
+        expiresAt: new Date(Date.now() + 86_400_000),
+        createdByStaff,
+      },
+    });
+    return { id };
+  }
+  const antworten = (id: string, response: string) => {
+    const data = new FormData();
+    data.set('id', id);
+    data.set('response', response);
+    return respondInteractionAction(data);
+  };
+
+  const rueckmeldung = async (createdByStaff = staff.admin) => {
     const workflow = await owner.workflowInstance.create({
       data: {
         tenantId,
@@ -450,32 +509,117 @@ dbSuite.each([
         startedByStaff: staff.admin,
       },
     });
-    const request = await owner.request.create({
+    return anfrage(
+      'FEEDBACK',
+      workflow.id,
+      { version: 1, title: 'Jahresabschluss' },
+      createdByStaff,
+    );
+  };
+
+  /** Geprüfter Bescheid mit freigegebenem Dokument samt Anfrage an den Kontakt. */
+  async function bescheidAnfrage() {
+    const dokument = await owner.document.create({
       data: {
         tenantId,
         clientId,
-        title: 'Rückmeldung',
-        description: 'Freiwillig',
-        createdByStaff: staff.admin,
+        title: 'Bescheid Muster',
+        classification: 'GENERAL',
+        mimeType: 'application/pdf',
+        sharedWithClientAt: new Date(),
+        versions: {
+          create: {
+            versionNo: 1,
+            storageKey: `probe/${randomUUID()}`,
+            storageBucket: 'quarantine',
+            sha256: Buffer.alloc(32, 1),
+            sizeBytes: 10n,
+            createdById: staff.admin,
+          },
+        },
       },
+      include: { versions: true },
     });
-    const { id } = await owner.clientInteraction.create({
+    const bescheid = await owner.taxNotice.create({
       data: {
         tenantId,
         clientId,
-        contactId,
-        kind: 'FEEDBACK',
-        sourceId: workflow.id,
-        requestId: request.id,
-        snapshot: { version: 1, title: 'Jahresabschluss' },
-        expiresAt: new Date(Date.now() + 86_400_000),
+        kind: 'EST',
+        period: '2025',
+        noticeDate: new Date('2026-10-01T00:00:00Z'),
+        appealDeadline: new Date('2026-11-05T00:00:00Z'),
+        status: 'GEPRUEFT',
+        documentId: dokument.id,
         createdByStaff: staff.admin,
       },
     });
-    const data = new FormData();
-    data.set('id', id);
-    data.set('response', '1');
-    expect(await respondInteractionAction(data)).toMatchObject({ ok: true });
+    const { id } = await anfrage(
+      'NOTICE',
+      bescheid.id,
+      {
+        version: 1,
+        title: 'Bescheid Muster',
+        explanation: 'Bitte prüfen.',
+        noticeUpdatedAt: bescheid.updatedAt.toISOString(),
+        documentId: dokument.id,
+        documentVersionId: dokument.versions[0]!.id,
+        documentSha256: '01'.repeat(32),
+        assessedAmount: null,
+        appealDeadline: '2026-11-05',
+      },
+      staff.admin,
+    );
+    return { id, bescheidId: bescheid.id };
+  }
+
+  it('meldet eine kritische Rückmeldung an die zuständige Person', async () => {
+    const { id } = await rueckmeldung();
+    expect(await antworten(id, '1')).toMatchObject({ ok: true });
     await expectWritten(['betreuung: REQUEST_RESPONDED']);
+  });
+
+  it('meldet eine Rückmeldung ohne aktive zuständige Person der anlegenden, sonst der Leitung', async () => {
+    await leaveOnlyLeadership['zuständige Person inaktiv']();
+    // Ohne Zuständigkeit sieht nur die Leitung den vertraulichen Mandanten.
+    for (const [anlegende, erwartet] of [
+      [staff.kollegium, vertraulich ? 'admin' : 'kollegium'],
+      [staff.pruefer, 'admin'],
+    ] as const) {
+      await owner.notification.deleteMany({ where: { tenantId } });
+      const { id } = await rueckmeldung(anlegende);
+      expect(await antworten(id, '2')).toMatchObject({ ok: true });
+      await expectWritten([`${erwartet}: REQUEST_RESPONDED`]);
+    }
+  });
+
+  it('meldet die Entscheidung zu einem Bescheid an die zuständige Person', async () => {
+    const { id } = await bescheidAnfrage();
+    expect(await antworten(id, 'APPEAL_REQUESTED')).toMatchObject({ ok: true });
+    await expectWritten(['betreuung: REQUEST_RESPONDED']);
+  });
+
+  it('nimmt keine Entscheidung zu einem Bescheid an, den die Kanzlei gerade ändert', async () => {
+    const { id, bescheidId } = await bescheidAnfrage();
+    let antwort: ReturnType<typeof antworten> | undefined;
+    await owner.$transaction(async (tx) => {
+      const [backend] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      await tx.taxNotice.update({ where: { id: bescheidId }, data: { reviewNotes: 'Nachtrag' } });
+      antwort = antworten(id, 'APPEAL_REQUESTED');
+      // Ohne Sperre liest die Antwort den alten Stand und geht durch.
+      await vi.waitFor(
+        async () => {
+          const [wartend] = await owner.$queryRaw<Array<{ n: number }>>`
+            SELECT count(*)::int AS n FROM pg_stat_activity
+             WHERE ${backend!.pid}::int = ANY (pg_blocking_pids(pid))`;
+          expect(wartend?.n).toBeGreaterThan(0);
+        },
+        { timeout: 4_000, interval: 25 },
+      );
+    });
+    expect(await antwort).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('Der Bescheidstand wurde geändert.'),
+    });
+    expect(await open()).toEqual([]);
   });
 });

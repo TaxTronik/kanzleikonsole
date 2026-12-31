@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
   withTenantContext: vi.fn(),
   evidenceRecord: vi.fn(),
   areProfessionalAssigneesEligibleTx: vi.fn(),
-  canAccessClientTx: vi.fn(),
+  accessibleClientsWhereFor: vi.fn(),
   redirect: vi.fn((url: string) => {
     throw new Error(`NEXT_REDIRECT:${url}`);
   }),
@@ -28,7 +28,7 @@ vi.mock('@/server/auth/rbac', async () => {
   return {
     // F-03: echtes Fehler-Mapping statt Nachbau (toActionError, Fehlerklassen).
     ...(await import('@/server/actions/to-action-error')),
-    canAccessClientTx: h.canAccessClientTx,
+    accessibleClientsWhereFor: h.accessibleClientsWhereFor,
   };
 });
 vi.mock('@/server/actions/staff-action', async () => {
@@ -70,6 +70,20 @@ function clientForm(overrides: Record<string, string> = {}): FormData {
   return formData;
 }
 
+/** Transaktion mit Treffern der Doppelprüfung: `known` darf die Person öffnen. */
+function transaction({ assignees = 1, known = null as string | null, duplicate = false } = {}) {
+  const create = vi.fn().mockReturnValue([{ id: 'client-1' }]);
+  const tx = {
+    staffUser: { count: vi.fn().mockResolvedValue(assignees) },
+    client: { findFirst: vi.fn().mockResolvedValue(known && { name: known }) },
+    $queryRaw: vi.fn(async ([sql]: TemplateStringsArray, ...values: unknown[]) =>
+      sql!.includes('app.client_create(') ? create(...values) : [{ exists: duplicate }],
+    ),
+  };
+  h.withTenantContext.mockImplementation(async (_ctx, fn: (txArg: unknown) => unknown) => fn(tx));
+  return { tx, create };
+}
+
 const actions = [
   ['createClientAction', createClientAction, '/staff/clients/'],
   ['createOnboardingClientAction', createOnboardingClientAction, '/staff/clients/onboarding/'],
@@ -86,6 +100,7 @@ describe.each(actions)('%s — Rückkanal statt Redirect/Wurf', (_name, action, 
       session: { user: { id: 'staff-1' } },
     });
     h.areProfessionalAssigneesEligibleTx.mockResolvedValue(true);
+    h.accessibleClientsWhereFor.mockResolvedValue({ vertraulich: false });
   });
 
   it('meldet Eingabefehler mit Feldzuordnung und schreibt nichts', async () => {
@@ -114,22 +129,15 @@ describe.each(actions)('%s — Rückkanal statt Redirect/Wurf', (_name, action, 
   // Review-Befund F-07: Das Einzelrecht CLIENT_CREATE genügt (ADMIN/PARTNER
   // implizit); vorher warf die Action alle Nicht-Admins trotz Grant ab.
   it('verlangt das Einzelrecht CLIENT_CREATE und keine zusätzliche Admin-Rolle', async () => {
-    const tx = {
-      staffUser: { count: vi.fn().mockResolvedValue(1) },
-      client: {
-        findMany: vi.fn().mockResolvedValue([]),
-        create: vi.fn().mockResolvedValue({ id: 'client-2' }),
-      },
-      clientResponsibility: { create: vi.fn() },
-    };
-    h.withTenantContext.mockImplementation(async (_ctx, fn: (txArg: unknown) => unknown) => fn(tx));
+    const { create } = transaction();
 
     await expect(action(null, clientForm())).rejects.toThrow(
-      `NEXT_REDIRECT:${successPath}client-2`,
+      `NEXT_REDIRECT:${successPath}client-1`,
     );
     expect(h.staffActionGuard).toHaveBeenCalledWith({ requirePermission: 'CLIENT_CREATE' });
-    expect(tx.client.create).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ allowActive: false }) }),
+    expect(create).toHaveBeenCalledWith(
+      ...['JURPERS', 'Muster GmbH', null, null, 'Hauptstraße 1', '36304', 'Alsfeld', 'DE'],
+      ...['rechnung@muster.example', [BERUFSTRAEGER], []],
     );
   });
 
@@ -147,37 +155,24 @@ describe.each(actions)('%s — Rückkanal statt Redirect/Wurf', (_name, action, 
   });
 
   it('meldet eine ungültige Zuständigkeit aus der Transaktion ohne Anlage', async () => {
-    const tx = {
-      staffUser: { count: vi.fn().mockResolvedValue(0) },
-      client: { findMany: vi.fn(), create: vi.fn() },
-      clientResponsibility: { create: vi.fn() },
-    };
-    h.withTenantContext.mockImplementation(async (_ctx, fn: (txArg: unknown) => unknown) => fn(tx));
+    const { create } = transaction({ assignees: 0 });
 
     await expect(action(null, clientForm())).resolves.toEqual({
       ok: false,
       error: 'Eine gewählte Zuständigkeit ist nicht mehr aktiv oder hat keine gültige Staff-Rolle.',
     });
-    expect(tx.client.create).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
     expect(h.evidenceRecord).not.toHaveBeenCalled();
     expect(h.redirect).not.toHaveBeenCalled();
   });
 
   it('legt den Mandanten an und leitet wie bisher weiter', async () => {
-    const tx = {
-      staffUser: { count: vi.fn().mockResolvedValue(1) },
-      client: {
-        findMany: vi.fn().mockResolvedValue([]),
-        create: vi.fn().mockResolvedValue({ id: 'client-1' }),
-      },
-      clientResponsibility: { create: vi.fn() },
-    };
-    h.withTenantContext.mockImplementation(async (_ctx, fn: (txArg: unknown) => unknown) => fn(tx));
+    const { tx, create } = transaction();
 
     await expect(action(null, clientForm())).rejects.toThrow(
       `NEXT_REDIRECT:${successPath}client-1`,
     );
-    expect(tx.client.create).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledOnce();
     expect(h.evidenceRecord).toHaveBeenCalledWith(
       tx,
       expect.objectContaining({ action: 'client.created', resourceId: 'client-1' }),
@@ -186,23 +181,15 @@ describe.each(actions)('%s — Rückkanal statt Redirect/Wurf', (_name, action, 
 
   // Vollprüfung 2026-12-21 (M105, N1): gilt für beide Anlagewege.
   it.each([
-    [true, /^Möglicher Doppel-Mandant \(„Muster GmbH“\)/],
-    [false, /^Möglicher Doppel-Mandant\. Bitte bei der Kanzleileitung/],
-  ])('meldet den möglichen Doppel-Mandanten (Zugriff: %s)', async (zugriff, meldung) => {
-    const tx = {
-      staffUser: { count: vi.fn().mockResolvedValue(1) },
-      client: {
-        findMany: vi.fn().mockResolvedValue([{ id: 'client-0', name: 'Muster GmbH' }]),
-        create: vi.fn(),
-      },
-    };
-    h.canAccessClientTx.mockResolvedValue(zugriff);
-    h.withTenantContext.mockImplementation(async (_ctx, fn: (txArg: unknown) => unknown) => fn(tx));
+    ['Muster GmbH', /^Möglicher Doppel-Mandant \(„Muster GmbH“\)/],
+    [null, /^Möglicher Doppel-Mandant\. Bitte bei der Kanzleileitung/],
+  ])('meldet den möglichen Doppel-Mandanten (zugänglich: %s)', async (known, meldung) => {
+    const { create } = transaction({ known, duplicate: true });
 
     await expect(action(null, clientForm())).resolves.toEqual({
       ok: false,
       error: expect.stringMatching(meldung),
     });
-    expect(tx.client.create).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
   });
 });

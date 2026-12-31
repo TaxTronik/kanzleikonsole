@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
+import { mandantengrenze } from '@taxtronik/db/testing/mandantengrenze';
 import type { PrismaClient } from '@taxtronik/db';
 import type { StaffSession } from '@/server/auth/staff';
 
@@ -26,22 +27,38 @@ vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: m.emit }));
 import { withTenantContext } from '@taxtronik/db';
 import { fmtIsoDate } from '@/lib/fmt';
 import { loadAbsenceCoverage } from '@/server/absences/coverage';
+import { loadTeamAbsencesTx } from '@/server/absences/team';
 import {
+  cancelVacationAction,
   createVacationRequestAction,
   decideVacationAction,
   endAbsenceAction,
   reportAbsenceAction,
 } from '../actions';
+import AbsencesCalendarPage from '../calendar/page';
 import AbsencesPage from '../page';
 
-type Person = 'antrag' | 'leitung' | 'ausgeschieden';
+type Person = 'antrag' | 'leitung' | 'ausgeschieden' | 'vertretung' | 'pruefer';
 
-dbSuite('Urlaub und Abwesenheiten', () => {
+// Alles gilt auch, wenn die Datenbank Anträge und Meldungen nur der Person selbst und dem
+// Recht „Abwesenheiten entscheiden“ zeigt.
+dbSuite.each([
+  ['kanzleiweit sichtbar', false],
+  ['nur eigene sichtbar', true],
+])('Urlaub und Abwesenheiten, %s', (_name, grenze) => {
+  if (grenze) mandantengrenze('absence', 'vacation_request');
+
   let owner!: PrismaClient;
   let app!: PrismaClient;
   let tenantId = '';
   let clientId = '';
-  const staff: Record<Person, string> = { antrag: '', leitung: '', ausgeschieden: '' };
+  const staff: Record<Person, string> = {
+    antrag: '',
+    leitung: '',
+    ausgeschieden: '',
+    vertretung: '',
+    pruefer: '',
+  };
 
   const form = (values: Record<string, string>) => {
     const data = new FormData();
@@ -58,7 +75,7 @@ dbSuite('Urlaub und Abwesenheiten', () => {
         name: `Person ${person}`,
         fullName: `Person ${person}`,
         roles: [person === 'leitung' ? 'PARTNER' : 'EMPLOYEE'],
-        permissions: [],
+        permissions: person === 'vertretung' ? ['ABSENCE_DECIDE'] : [],
         accountKind: 'STAFF',
       },
     }) as unknown as StaffSession;
@@ -94,11 +111,17 @@ dbSuite('Urlaub und Abwesenheiten', () => {
             email: `${person}-${suffix}@example.test`,
             fullName: `Person ${person}`,
             passwordHash: 'x',
-            roles: { create: { role: person === 'leitung' ? 'PARTNER' : 'EMPLOYEE' } },
+            // Ein Prüferkonto trägt keine Rollen.
+            ...(person === 'pruefer'
+              ? { accountKind: 'FIBU_AUDITOR' }
+              : { roles: { create: { role: person === 'leitung' ? 'PARTNER' : 'EMPLOYEE' } } }),
           },
         })
       ).id;
     }
+    await owner.staffPermission.create({
+      data: { staffUserId: staff.vertretung, permission: 'ABSENCE_DECIDE' },
+    });
     clientId = (
       await owner.client.create({ data: { tenantId, kind: 'JURPERS', name: 'Max Beispiel GmbH' } })
     ).id;
@@ -343,6 +366,95 @@ dbSuite('Urlaub und Abwesenheiten', () => {
       expect(ergebnis).toMatchObject({ ok: false, fieldErrors: { note: expect.any(Array) } });
       expect(antrag).toMatchObject({ status: 'PENDING', decisionNote: null });
       expect(await hinweise(staff.antrag)).toEqual([]);
+    });
+  });
+
+  describe('Was das Team sieht und was nicht', () => {
+    beforeEach(async () => {
+      uhr('2026-12-21T09:00:00Z');
+      await owner.absence.create({
+        data: {
+          tenantId,
+          staffId: staff.leitung,
+          kind: 'SICKNESS',
+          startDate: new Date('2026-12-21'),
+          notes: 'Vertraulicher Grund',
+        },
+      });
+      await owner.vacationRequest.createMany({
+        data: (['APPROVED', 'PENDING', 'REJECTED'] as const).map((status, i) => ({
+          tenantId,
+          staffId: staff.vertretung,
+          startDate: new Date(`2026-12-2${2 + i}`),
+          endDate: new Date(`2026-12-2${2 + i}`),
+          workdays: 1,
+          reason: 'Vertraulicher Grund',
+          status,
+        })),
+      });
+    });
+    const imTeam = (person: Person, actorType: 'STAFF' | 'CLIENT_CONTACT' | 'SYSTEM' = 'STAFF') =>
+      withTenantContext({ tenantId, actorId: staff[person], actorType }, (tx) =>
+        loadTeamAbsencesTx(tx, new Date('2026-12-21'), new Date('2026-12-27')),
+      );
+
+    it('zeigt allen Personen Zeiträume und genehmigten Urlaub, ohne Art und Grund', async () => {
+      expect(await imTeam('antrag')).toEqual([
+        {
+          staffId: staff.vertretung,
+          fullName: 'Person vertretung',
+          startDate: new Date('2026-12-22'),
+          endDate: new Date('2026-12-22'),
+          vacation: true,
+        },
+        {
+          staffId: staff.leitung,
+          fullName: 'Person leitung',
+          startDate: new Date('2026-12-21'),
+          endDate: null,
+          vacation: false,
+        },
+      ]);
+      const kalender = await as('antrag', async () =>
+        renderToStaticMarkup(await AbsencesCalendarPage({ searchParams: Promise.resolve({}) })),
+      );
+      expect(kalender).toContain('title="Person leitung · 21.12.2026 · abw."');
+      expect(kalender).toContain('title="Person vertretung · 22.12.2026 · Urlaub"');
+      expect(kalender).not.toContain('23.12.2026 · Urlaub');
+      const uebersicht = await seite('antrag');
+      expect(uebersicht).toContain('Vertretung — heute abwesend');
+      expect(uebersicht).toContain('Person leitung');
+      expect(uebersicht).not.toContain('Vertraulicher Grund');
+      expect(uebersicht).not.toContain('Meldungen im Team');
+    });
+
+    it('liefert Prüferkonten, dem Portal und Systemprozessen nichts', async () => {
+      expect(await imTeam('pruefer')).toEqual([]);
+      expect(await imTeam('leitung', 'CLIENT_CONTACT')).toEqual([]);
+      expect(await imTeam('leitung', 'SYSTEM')).toEqual([]);
+      await owner.staffUser.update({ where: { id: staff.antrag }, data: { active: false } });
+      expect(await imTeam('antrag')).toEqual([]);
+    });
+
+    it('lässt mit dem Einzelrecht entscheiden und nur Eigenes zurückziehen', async () => {
+      await owner.vacationRequest.deleteMany({ where: { tenantId } });
+      await beantrage('2026-12-28', '2026-12-30');
+      const { id: requestId } = await letzterAntrag();
+      expect(
+        await as('vertretung', () => cancelVacationAction(null, form({ requestId }))),
+      ).toMatchObject({ ok: false, error: 'Urlaubsantrag nicht gefunden.' });
+      expect(await seite('vertretung')).toContain('Person antrag');
+      expect(
+        await as('vertretung', () => decideVacationAction(null, form({ requestId, approve: '1' }))),
+      ).toMatchObject({ ok: true });
+      expect(await letzterAntrag()).toMatchObject({
+        status: 'APPROVED',
+        decidedBy: staff.vertretung,
+      });
+      expect(
+        await as('antrag', () => cancelVacationAction(null, form({ requestId }))),
+      ).toMatchObject({ ok: true });
+      expect(await letzterAntrag()).toMatchObject({ status: 'CANCELLED' });
     });
   });
 });

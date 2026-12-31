@@ -131,6 +131,7 @@ model Tenant {
   taxFilings                     TaxFiling[]
   taxNotices                     TaxNotice[]
   taxScheduleConfigs             TaxScheduleConfig[]
+  timeEntries                    TimeEntry[]
   taxRegistrations               ClientTaxRegistration[]
   settings                       TenantSetting[]
   workflowInstances              WorkflowInstance[]
@@ -175,7 +176,7 @@ model GwgStructureBinding {
   createdAt          DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
   destroyedAt        DateTime?                @map("destroyed_at") @db.Timestamptz(6)
   tenant             Tenant                   @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: Cascade)
-  client             Client                   @relation(fields: [clientId], references: [id], onDelete: NoAction, onUpdate: Cascade)
+  client             Client                   @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "gwg_structure_binding_client_id_fkey")
   check              GwgCheck                 @relation(fields: [gwgCheckId], references: [id], onDelete: NoAction, onUpdate: Cascade)
   structureVersion   MandateStructureVersion? @relation(fields: [structureVersionId], references: [id], onDelete: NoAction, onUpdate: Cascade)
   creator            StaffUser                @relation(fields: [createdBy], references: [id], onDelete: NoAction, onUpdate: Cascade)
@@ -197,7 +198,7 @@ model MandateStructureVersion {
   createdBy   String                 @map("created_by") @db.Uuid
   createdAt   DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
   tenant      Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  client      Client                 @relation(fields: [clientId], references: [id], onDelete: NoAction)
+  client      Client                 @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "mandate_structure_version_client_id_fkey")
   creator     StaffUser              @relation(fields: [createdBy], references: [id], onDelete: NoAction)
   nodes       MandateStructureNode[]
   edges       MandateStructureEdge[]
@@ -384,7 +385,7 @@ model MandateOffboarding {
   createdAt      DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
   completedAt    DateTime?                    @map("completed_at") @db.Timestamptz(6)
   tenant         Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  client         Client                       @relation(fields: [clientId], references: [id], onDelete: NoAction)
+  client         Client                       @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "mandate_offboarding_client_id_fkey")
   creator        StaffUser                    @relation(fields: [createdBy], references: [id], onDelete: NoAction)
   documents      MandateOffboardingDocument[]
 
@@ -431,7 +432,7 @@ model MandateArtifact {
   createdAt             DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
   completedAt           DateTime?                @map("completed_at") @db.Timestamptz(6)
   tenant                Tenant                   @relation(fields: [tenantId], references: [id], onDelete: NoAction)
-  client                Client                   @relation(fields: [clientId], references: [id], onDelete: NoAction)
+  client                Client                   @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "mandate_artifact_client_id_fkey")
   structureVersion      MandateStructureVersion? @relation(fields: [structureVersionId], references: [id], onDelete: NoAction)
   offboarding           MandateOffboarding?      @relation(fields: [offboardingId], references: [id], onDelete: NoAction)
   document              Document?                @relation(fields: [documentId], references: [id], onDelete: SetNull)
@@ -440,6 +441,7 @@ model MandateArtifact {
   sources               MandateArtifactSource[]
 
   @@unique([tenantId, sourceKey, generatorVersion])
+  @@index([tenantId, clientId])
   @@map("mandate_artifact")
 }
 
@@ -494,7 +496,7 @@ model TcmsDocumentReference {
   /// DISCARDED (Ereignismeldung verworfen, nur EVENT).
   releaseReason     String?         @map("release_reason")
   tenant            Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  client            Client          @relation(fields: [clientId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  client            Client          @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "tcms_document_reference_client_id_fkey")
   document          Document        @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   documentVersion   DocumentVersion @relation(fields: [documentVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
@@ -574,7 +576,7 @@ model FibuDocumentReference {
   erledigtAm        DateTime?       @map("erledigt_am") @db.Timestamptz(6)
   erledigtVon       String?         @map("erledigt_von") @db.Uuid
   tenant            Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  client            Client          @relation(fields: [clientId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  client            Client          @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "fibu_document_reference_client_id_fkey")
   document          Document        @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   documentVersion   DocumentVersion @relation(fields: [documentVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   abholung          FibuAbholung?
@@ -609,7 +611,7 @@ model TcmsPortalReport {
   lastAttemptAt  DateTime?     @map("last_attempt_at") @db.Timestamptz(6)
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
   tenant         Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  client         Client        @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  client         Client        @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "tcms_portal_report_client_id_fkey")
   contact        ClientContact @relation(fields: [contactId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@unique([tenantId, contactId, idempotencyKey])
@@ -633,13 +635,14 @@ model VdbRecord {
   createdBy         String           @map("created_by") @db.Uuid
   createdAt         DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   tenant            Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  client            Client           @relation(fields: [clientId], references: [id], onDelete: NoAction)
+  client            Client           @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "vdb_record_client_id_fkey")
   poa               PowerOfAttorney  @relation(fields: [poaId], references: [id], onDelete: NoAction)
   evidence          DocumentVersion? @relation(fields: [evidenceVersionId], references: [id], onDelete: NoAction)
   creator           StaffUser        @relation(fields: [createdBy], references: [id], onDelete: NoAction)
 
   @@unique([poaId, revision])
   @@index([tenantId, poaId, createdAt])
+  @@index([tenantId, clientId])
   @@map("vdb_record")
 }
 
@@ -664,7 +667,7 @@ model ClientAssistanceCase {
   createdAt                 DateTime                   @default(now()) @map("created_at")
   updatedAt                 DateTime                   @updatedAt @map("updated_at")
   tenant                    Tenant                     @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  client                    Client                     @relation(fields: [clientId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  client                    Client                     @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "client_assistance_case_client_id_fkey")
   history                   ClientAssistanceRevision[]
   sourceDocumentVersion     DocumentVersion?           @relation("assistance_original", fields: [sourceDocumentVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   externalDocumentVersion   DocumentVersion?           @relation("assistance_external", fields: [externalDocumentVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -1061,7 +1064,7 @@ model GwgCheck {
   // RF-15 (iter79): NoAction statt Cascade — ein Client-Hard-Delete darf
   // GwG-Akten (5-Jahres-Pflicht, § 8 GwG) nicht mitlöschen. NoAction (statt
   // Restrict), damit die Tenant-Kaskade weiterhin funktioniert.
-  client                     Client                @relation(fields: [clientId], references: [id], onDelete: NoAction)
+  client                     Client                @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "gwg_check_client_id_fkey")
   tenant                     Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   idDocuments                GwgIdDocument[]
   onboardingInvites          GwgOnboardingInvite[]
@@ -1198,7 +1201,7 @@ model GwgPersonAnchor {
   naturalClientId  String?              @unique @map("natural_client_id") @db.Uuid
   createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
   tenant           Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  client           Client               @relation("gwg_person_client", fields: [clientId], references: [id], onDelete: Cascade)
+  client           Client               @relation("gwg_person_client", fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "gwg_person_anchor_client_id_fkey")
   naturalClient    Client?              @relation("gwg_person_natural_client", fields: [naturalClientId], references: [id], onDelete: Cascade)
   beneficialOwners GwgBeneficialOwner[]
   representatives  GwgRepresentative[]
@@ -1293,7 +1296,7 @@ model PowerOfAttorney {
   signingOtpAttemptsTotal  Int         @default(0) @map("signing_otp_attempts_total")
   // RF-15 (iter79): NoAction statt Cascade — signierte Vollmachten dürfen
   // einen Client-Hard-Delete nicht mitsterben (Aufbewahrung/Beweiswert).
-  client                   Client      @relation(fields: [clientId], references: [id], onDelete: NoAction)
+  client                   Client      @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "power_of_attorney_client_id_fkey")
   tenant                   Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   vdbRecords               VdbRecord[]
 
@@ -1612,7 +1615,7 @@ model Invoice {
   stornoOf            Invoice?           @relation("InvoiceStorno", fields: [stornoOfId], references: [id], onUpdate: NoAction, onDelete: NoAction, map: "invoice_storno_of_fkey")
   stornoBy            Invoice[]          @relation("InvoiceStorno")
   category            InvoiceCategory?   @relation(fields: [categoryId], references: [id], onUpdate: NoAction)
-  client              Client             @relation(fields: [clientId], references: [id])
+  client              Client             @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Restrict, onUpdate: NoAction, map: "invoice_client_id_fkey")
   document            Document?          @relation("InvoicePrimaryDocument", fields: [documentId], references: [id])
   xrechnungDocument   Document?          @relation("InvoiceXrechnungDocument", fields: [xrechnungDocumentId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "invoice_xrechnung_document_fkey")
   tenant              Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -1712,6 +1715,10 @@ model TimeEntry {
   hourlyRate  Decimal?  @map("hourly_rate") @db.Decimal(10, 2)
   invoice     Invoice?  @relation(fields: [invoiceId], references: [id])
   staff       StaffUser @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  // Ohne Mandant zählt der Eintrag als interne Zeit. SetNull machte aus Mandantenzeit
+  // interne Zeit, Cascade löschte aufbewahrungspflichtige Einträge.
+  client      Client?   @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([tenantId, staffId, startedAt])
   @@index([tenantId, clientId, startedAt])
@@ -1735,7 +1742,7 @@ model BwaPeriod {
   sourceRef    String?       @map("source_ref")
   importedById String        @map("imported_by_id") @db.Uuid
   createdAt    DateTime      @default(now()) @map("created_at")
-  client       Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client       Client        @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "bwa_period_client_id_fkey")
   tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   basedPlans   BwaPlan[]     @relation("BwaPlanBasePeriod")
   positions    BwaPosition[]
@@ -1764,7 +1771,7 @@ model BwaPlan {
   updatedBy     String?       @map("updated_by") @db.Uuid
   updatedByType String?       @map("updated_by_type")
   basePeriod    BwaPeriod?    @relation("BwaPlanBasePeriod", fields: [basePeriodId], references: [id], onUpdate: NoAction, map: "bwa_plan_base_period_fk")
-  client        Client        @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "bwa_plan_client_fk")
+  client        Client        @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "bwa_plan_client_fk")
   tenant        Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "bwa_plan_tenant_fk")
   lines         BwaPlanLine[]
 
@@ -2001,7 +2008,7 @@ model Notification {
   resourceId   String?          @map("resource_id")
   readAt       DateTime?        @map("read_at")
   createdAt    DateTime         @default(now()) @map("created_at")
-  client       Client?          @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "notification_client_id_fkey")
+  client       Client?          @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "notification_client_id_fkey")
   staff        StaffUser?       @relation(fields: [staffId], references: [id], onDelete: Cascade)
   tenant       Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   /// Kanzleiweit (staffId null) schließt readAt den Hinweis für alle; wer ihn
@@ -2238,6 +2245,8 @@ model Client {
   // Mandant bleibt aber auf Admin/Partner + die zugeordneten Berufsträger/
   // Hauptbearbeiter beschränkt (Konflikt-/Geheimhaltungsfälle). Nur Admin/Partner
   // setzt das Flag. Siehe canAccessClient (rbac.ts) + access-policy.ts.
+  // Der Teilindex client_confidential_idx (tenant_id, nur vertrauliche) steht nur in der
+  // Migration 20261228180100.
   vertraulich              Boolean                     @default(false) @map("vertraulich")
   // Mandatsende (GwG § 8 Abs. 4): die 5-Jahres-Aufbewahrungsfrist für GwG-Belege
   // beginnt mit dem Schluss des Kalenderjahres, in dem die Geschäftsbeziehung
@@ -2294,6 +2303,7 @@ model Client {
   taxFilings               TaxFiling[]
   taxNotices               TaxNotice[]
   taxScheduleConfigs       TaxScheduleConfig[]
+  timeEntries              TimeEntry[]
   workflowInstances        WorkflowInstance[]
   mandateStructures        MandateStructureVersion[]
   mandateStructureLinks    MandateStructureNode[]
@@ -2359,7 +2369,7 @@ model ClientReminder {
   archivedByStaff     String?                   @map("archived_by_staff") @db.Uuid
   createdAt           DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
-  client              Client?                   @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "client_reminder_client_fk")
+  client              Client?                   @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "client_reminder_client_fk")
   tenant              Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "client_reminder_tenant_fk")
   predecessor         ClientReminder?           @relation("ReminderChain", fields: [predecessorId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "client_reminder_predecessor_fk")
   successors          ClientReminder[]          @relation("ReminderChain")
@@ -2464,7 +2474,7 @@ model PendingBinder {
   createdByStaff   String              @map("created_by_staff") @db.Uuid
   createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
-  client           Client              @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "pending_binder_client_fk")
+  client           Client              @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "pending_binder_client_fk")
   tenant           Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "pending_binder_tenant_fk")
 
   @@index([clientId, status], map: "pending_binder_client_idx")
@@ -2479,7 +2489,7 @@ model ClientResponsibility {
   staffId   String                   @map("staff_id") @db.Uuid
   role      ClientResponsibilityRole @default(HAUPTBEARBEITER)
   createdAt DateTime                 @default(now()) @map("created_at")
-  client    Client                   @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "client_responsibility_client_fkey")
+  client    Client                   @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "client_responsibility_client_fkey")
   staff     StaffUser                @relation(fields: [staffId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "client_responsibility_staff_fkey")
 
   @@unique([clientId, staffId, role])
@@ -2513,7 +2523,7 @@ model ClientContact {
   // vorher ging Revocation nur global über AUTH_SECRET-Rotation.
   icalTokenVersion              Int                         @default(1) @map("ical_token_version")
   appointmentRequests           AppointmentRequest[]
-  client                        Client                      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client                        Client                      @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "client_contact_client_id_fkey")
   tenant                        Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   masterChangeRequests          ClientMasterChangeRequest[]
   magicLinks                    MagicLink[]
@@ -2626,7 +2636,7 @@ model Document {
   documentTypeId              String?                @map("document_type_id") @db.Uuid
   // onUpdate: NoAction — analog zu folder oben (iter55_document_types).
   documentType                DocumentType?          @relation(fields: [documentTypeId], references: [id], onDelete: SetNull, onUpdate: NoAction)
-  client                      Client?                @relation(fields: [clientId], references: [id])
+  client                      Client?                @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: SetNull, onUpdate: NoAction, map: "document_client_id_fkey")
   tenant                      Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   workflowItem                WorkflowItem?          @relation(fields: [workflowItemId], references: [id], onUpdate: NoAction, map: "document_workflow_item_fk")
   analysis                    RiskAnalysis?          @relation("AnalysisAttachedDocs", fields: [analysisId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "document_analysis_fk")
@@ -2726,7 +2736,7 @@ model DocumentFolder {
   // onUpdate: NoAction — iter54_document_folders hat alle drei FKs ohne
   // ON UPDATE-Klausel angelegt; explizit angeben hält den Drift-Check stabil.
   tenant         Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  client         Client?          @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  client         Client?          @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "document_folder_client_id_fkey")
   parent         DocumentFolder?  @relation("FolderTree", fields: [parentId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   children       DocumentFolder[] @relation("FolderTree")
   documents      Document[]
@@ -3011,7 +3021,7 @@ model Request {
   // ähnlichen Namen („Müller" / „Müller-Schmidt") fielen unter denselben
   // Match und der zweite Request wurde nie angelegt.
   linkedGwgIdDocumentId          String?                          @map("linked_gwg_id_document_id") @db.Uuid
-  client                         Client                           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client                         Client                           @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "request_client_id_fkey")
   formSubmission                 FormSubmission?                  @relation(fields: [formSubmissionId], references: [id], onUpdate: NoAction, map: "request_form_submission_fk")
   tenant                         Tenant                           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   workflowItem                   WorkflowItem?                    @relation(fields: [workflowItemId], references: [id], onUpdate: NoAction, map: "request_workflow_item_fk")
@@ -3183,7 +3193,7 @@ model RiskAnalysis {
   llmEnrichedAt     DateTime?             @map("llm_enriched_at") @db.Timestamptz(6)
   createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
   tenant            Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  client            Client?               @relation(fields: [clientId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "risk_analysis_client_fk")
+  client            Client?               @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: SetNull, onUpdate: NoAction, map: "risk_analysis_client_fk")
   document          Document?             @relation("AnalysisSourceDoc", fields: [documentId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "risk_analysis_document_fk")
   markings          RiskMarking[]
   researchRequests  RiskResearchRequest[]
@@ -3341,7 +3351,7 @@ model PhoneNote {
   createdAt      DateTime         @default(now()) @map("created_at")
   doneAt         DateTime?        @map("done_at") @db.Timestamptz(6)
   doneByStaff    String?          @map("done_by_staff") @db.Uuid
-  client         Client?          @relation(fields: [clientId], references: [id])
+  client         Client?          @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: SetNull, onUpdate: NoAction, map: "phone_note_client_id_fkey")
   staff_user     StaffUser?       @relation(fields: [doneByStaff], references: [id], onUpdate: NoAction)
   tenant         Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   reminders      ClientReminder[] @relation("PhoneNoteReminders")
@@ -3393,7 +3403,7 @@ model TaxScheduleConfig {
   createdAt          DateTime        @default(now()) @map("created_at")
   updatedAt          DateTime        @updatedAt @map("updated_at")
   deadlines          TaxDeadline[]
-  client             Client          @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "tax_schedule_config_client_fkey")
+  client             Client          @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "tax_schedule_config_client_fkey")
   tenant             Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "tax_schedule_config_tenant_fkey")
 
   @@unique([tenantId, clientId, kind])
@@ -3437,7 +3447,7 @@ model TaxDeadline {
   autoRequestNotificationEscalatedAt   DateTime?                     @map("auto_request_notification_escalated_at") @db.Timestamptz(6)
   createdAt                            DateTime                      @default(now()) @map("created_at")
   updatedAt                            DateTime                      @updatedAt @map("updated_at")
-  client                               Client                        @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "tax_deadline_client_fkey")
+  client                               Client                        @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "tax_deadline_client_fkey")
   config                               TaxScheduleConfig?            @relation(fields: [configId], references: [id], onUpdate: NoAction, map: "tax_deadline_config_fkey")
   tenant                               Tenant                        @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "tax_deadline_tenant_fkey")
   autoRequest                          Request?                      @relation("TaxDeadlineAutoRequest")
@@ -3499,7 +3509,7 @@ model TaxFiling {
   createdByStaff   String        @map("created_by_staff") @db.Uuid
   createdAt        DateTime      @default(now()) @map("created_at")
   updatedAt        DateTime      @default(now()) @updatedAt @map("updated_at")
-  client           Client        @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "tax_filing_client_fk")
+  client           Client        @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "tax_filing_client_fk")
   document         Document?     @relation(fields: [documentId], references: [id], onUpdate: NoAction, map: "tax_filing_document_fk")
   tenant           Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "tax_filing_tenant_fk")
   notices          TaxNotice[]   @relation("FilingNotices")
@@ -3635,7 +3645,7 @@ model TaxNotice {
   createdAt                                 DateTime                              @default(now()) @map("created_at")
   updatedAt                                 DateTime                              @updatedAt @map("updated_at")
   filingId                                  String?                               @map("filing_id") @db.Uuid
-  client                                    Client                                @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "tax_notice_client_fkey")
+  client                                    Client                                @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "tax_notice_client_fkey")
   document                                  Document?                             @relation(fields: [documentId], references: [id], onUpdate: NoAction, map: "tax_notice_document_fkey")
   filing                                    TaxFiling?                            @relation("FilingNotices", fields: [filingId], references: [id], onUpdate: NoAction, map: "tax_notice_filing_fk")
   tenant                                    Tenant                                @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "tax_notice_tenant_fkey")
@@ -3701,7 +3711,7 @@ model ElsterKontoabfrage {
   errorText         String?                @map("error_text")
   requestedBy       String                 @map("requested_by") @db.Uuid
   createdAt         DateTime               @default(now()) @map("created_at")
-  client            Client                 @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "elster_kontoabfrage_client_fkey")
+  client            Client                 @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "elster_kontoabfrage_client_fkey")
   tenant            Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "elster_kontoabfrage_tenant_fkey")
   taxRegistration   ClientTaxRegistration? @relation(fields: [tenantId, clientId, taxRegistrationId], references: [tenantId, clientId, id], onDelete: NoAction, onUpdate: NoAction, map: "elster_kontoabfrage_tax_registration_fkey")
 
@@ -3808,7 +3818,7 @@ model ClientConsent {
   /// Staff-User, der es erfasst hat (null bei Portal-Selbsterfassung).
   createdBy       String?  @map("created_by") @db.Uuid
   createdAt       DateTime @default(now()) @map("created_at")
-  client          Client   @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "client_consent_client_fkey")
+  client          Client   @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "client_consent_client_fkey")
   tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "client_consent_tenant_fkey")
 
   @@index([tenantId, clientId, createdAt])
@@ -3911,7 +3921,7 @@ model WorkflowInstance {
   // Optionaler Sachverhalts-Bezug: ein aus dem Subsumtions-Tab gestarteter
   // Workflow gehört zu genau dieser Analyse (SET NULL überlebt Analyse-Löschung).
   analysisId        String?                  @map("analysis_id") @db.Uuid
-  client            Client                   @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "workflow_instance_client_fkey")
+  client            Client                   @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "workflow_instance_client_fkey")
   template          WorkflowTemplate?        @relation(fields: [templateId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "workflow_instance_template_fkey")
   tenant            Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "workflow_instance_tenant_fkey")
   analysis          RiskAnalysis?            @relation(fields: [analysisId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "workflow_instance_analysis_fk")
@@ -4056,7 +4066,7 @@ model WorkflowItemComment {
 
 model PayrollIntake {
   tenant              Tenant                  @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  client              Client                  @relation(fields: [clientId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  client              Client                  @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "payroll_intake_client_id_fkey")
   employeeData        PayrollEmployeeData?
   revisions           PayrollRevision[]
   employerGrants      PayrollEmployerGrant[]
@@ -4143,6 +4153,7 @@ model PayrollEmployeeInvite {
   revokedAt  DateTime?             @map("revoked_at")
   createdAt  DateTime              @default(now()) @map("created_at")
 
+  @@index([intakeId])
   @@map("payroll_employee_invite")
 }
 
@@ -4198,6 +4209,7 @@ model PayrollExport {
   createdByStaff String             @map("created_by_staff") @db.Uuid
   createdAt      DateTime           @default(now()) @map("created_at")
 
+  @@index([intakeId])
   @@map("payroll_export")
 }
 
@@ -4238,7 +4250,7 @@ model YearEndCampaign {
 model YearEndCampaignEntry {
   tenant       Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   campaign     YearEndCampaign @relation(fields: [campaignId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  client       Client          @relation(fields: [clientId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  client       Client          @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "year_end_campaign_entry_client_id_fkey")
   submission   FormSubmission  @relation(fields: [submissionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   request      Request         @relation(fields: [requestId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   id           String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -4250,12 +4262,13 @@ model YearEndCampaignEntry {
   createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamp(6)
 
   @@unique([campaignId, clientId])
+  @@index([tenantId, clientId])
   @@map("year_end_campaign_entry")
 }
 
 model ClientInteraction {
   tenant          Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  client          Client        @relation(fields: [clientId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  client          Client        @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "client_interaction_client_id_fkey")
   contact         ClientContact @relation(fields: [contactId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   request         Request       @relation(fields: [requestId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -4353,7 +4366,7 @@ model FormSubmission {
   answerProgressTotal          Int?                     @map("answer_progress_total")
   answerProgressRequiredFilled Int?                     @map("answer_progress_required_filled")
   answerProgressRequiredTotal  Int?                     @map("answer_progress_required_total")
-  client               Client                   @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "form_submission_client_fkey")
+  client               Client                   @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "form_submission_client_fkey")
   template             FormTemplate             @relation(fields: [templateId], references: [id], onUpdate: NoAction, map: "form_submission_template_fkey")
   tenant               Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "form_submission_tenant_fkey")
   workflowItem         WorkflowItem?            @relation(fields: [workflowItemId], references: [id], onUpdate: NoAction, map: "form_submission_workflow_item_fk")
@@ -4467,7 +4480,7 @@ model GwgOnboardingInvite {
   cancellationReason  String?         @map("cancellation_reason")
   createdAt           DateTime        @default(now()) @map("created_at")
   updatedAt           DateTime        @updatedAt @map("updated_at")
-  client              Client          @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "gwg_invite_client_fkey")
+  client              Client          @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "gwg_invite_client_fkey")
   tenant              Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "gwg_invite_tenant_fkey")
   gwgCheck            GwgCheck?       @relation(fields: [gwgCheckId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "gwg_invite_check_fkey")
   uploadedDocuments   Document[]
@@ -4508,7 +4521,7 @@ model ClientMasterChangeRequest {
   decidedAt    DateTime?                @map("decided_at")
   decidedBy    String?                  @map("decided_by") @db.Uuid
   decisionNote String?                  @map("decision_note")
-  client       Client                   @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "client_master_change_request_client_fk")
+  client       Client                   @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "client_master_change_request_client_fk")
   contact      ClientContact            @relation(fields: [contactId], references: [id], onUpdate: NoAction, map: "client_master_change_request_contact_fk")
   staff_user   StaffUser?               @relation(fields: [decidedBy], references: [id], onUpdate: NoAction, map: "client_master_change_request_decided_by_fk")
   tenant       Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "client_master_change_request_tenant_fk")
@@ -4549,7 +4562,7 @@ model ClientCustomFieldValue {
   value     Json?
   updatedAt DateTime             @default(now()) @updatedAt @map("updated_at")
   updatedBy String?              @map("updated_by") @db.Uuid
-  client    Client               @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "client_custom_field_value_client_fk")
+  client    Client               @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "client_custom_field_value_client_fk")
   field     ClientCustomFieldDef @relation(fields: [fieldId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "client_custom_field_value_field_fk")
   tenant    Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "client_custom_field_value_tenant_fk")
 
@@ -4606,7 +4619,7 @@ model Appointment {
   fromRequestId  String?              @map("from_request_id") @db.Uuid
   createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  client         Client?              @relation(fields: [clientId], references: [id], onUpdate: NoAction)
+  client         Client?              @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: SetNull, onUpdate: NoAction, map: "appointment_client_id_fkey")
   createdBy      StaffUser            @relation("appointment_creator", fields: [createdByStaff], references: [id], onUpdate: NoAction)
   fromRequest    AppointmentRequest?  @relation("appointment_from_request", fields: [fromRequestId], references: [id], onUpdate: NoAction, map: "appointment_from_request_fkey")
   owner          StaffUser            @relation("appointment_owner", fields: [ownerStaffId], references: [id], onUpdate: NoAction)
@@ -4638,7 +4651,7 @@ model AppointmentRequest {
   updatedAt             DateTime                 @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   derivedAppointments   Appointment[]            @relation("appointment_from_request")
   acceptedAppointment   Appointment?             @relation("appointment_accepted", fields: [acceptedAppointmentId], references: [id], onUpdate: NoAction, map: "appointment_request_accepted_appointment_fkey")
-  client                Client                   @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  client                Client                   @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "appointment_request_client_id_fkey")
   createdByContactRel   ClientContact?           @relation(fields: [createdByContact], references: [id], onUpdate: NoAction, map: "appointment_request_contact_fkey")
   decidedBy             StaffUser?               @relation("appointment_request_decided", fields: [decidedByStaff], references: [id], onUpdate: NoAction, map: "appointment_request_decided_by_fkey")
   preferredStaff        StaffUser?               @relation("appointment_request_preferred", fields: [preferredStaffId], references: [id], onUpdate: NoAction, map: "appointment_request_preferred_staff_fkey")
@@ -4665,7 +4678,7 @@ model ClientHandover {
   notifiedContactEmail String?        @map("notified_contact_email")
   createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  client               Client         @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  client               Client         @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "client_handover_client_id_fkey")
   staff_user           StaffUser      @relation(fields: [createdByStaff], references: [id], onUpdate: NoAction)
   tenant               Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
@@ -5114,6 +5127,8 @@ enum DocumentOrigin {
   STAFF_UPLOAD
   PORTAL_UPLOAD
   FIBU_PICKUP
+  /// Ausgabe eines Assistentenvorgangs, die ein Kontakt im Portal erstellt.
+  PORTAL_ASSISTANCE
   OTHER
 }
 

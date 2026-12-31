@@ -85,7 +85,7 @@ dbSuite('Ländercode der Stammdaten (PostgreSQL)', () => {
           postalCode: '10115',
           city: 'Berlin',
           allowActive: false,
-          responsibilities: { create: { tenantId, staffId, role: 'BERUFSTRAEGER' } },
+          responsibilities: { create: { staffId, role: 'BERUFSTRAEGER' } },
           ...werte,
         },
       })

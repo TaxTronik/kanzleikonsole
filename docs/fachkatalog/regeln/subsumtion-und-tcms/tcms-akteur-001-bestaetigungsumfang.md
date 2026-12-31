@@ -75,6 +75,8 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/risiken/page.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/kontakte/page.tsx
   - apps/worker/src/jobs/tcms-nachrichten.ts
+  - packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql
+  - apps/web/src/server/portal/staff.ts
 test_refs:
   - apps/web/src/server/tcms/__tests__/seite.test.ts
   - apps/web/src/server/tcms/__tests__/aktion.test.ts
@@ -110,6 +112,7 @@ test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/risiken/__tests__/seite.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/__tests__/seiten.test.tsx
   - apps/worker/src/jobs/__tests__/tcms-nachrichten-db.test.ts
+  - apps/web/src/server/portal/__tests__/enge-funktionen-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/anwenderdoku/tax-cms.md
@@ -211,7 +214,10 @@ Wer als zuständige Berufsträgerin oder Hauptbearbeitung angezeigt oder
 vorbelegt wird (Einrichtung, Profil, Beschreibung, Triage, Portal), bestimmt
 allein `zustaendigePersonenTx` (`server/tcms/kanzlei-personen.ts`): die älteste
 Zuordnung einer aktiven Person, bei Berufsträgern nur mit aktueller
-Berufsträgereigenschaft und Rolle wie bei `bt`.
+Berufsträgereigenschaft und Rolle wie bei `bt`. Im Portal liefert dieselbe Auswahl
+`app.portal_responsible_staff`, Namen zu Kennungen `app.portal_staff_names`: nur Kennung und
+Anzeigename, ohne Leserecht des Kontakts auf Personen und Zuständigkeiten
+(ACCESS-TENANT-RLS-001).
 Personen aus Formularen prüft `server/tcms/personen.ts`, Namen in Antworten
 löst `server/tcms/namen.ts` nur im Tenant bzw. beim Mandanten auf. Name,
 Rechtsform und DATEV-Nummer des Mandantenankers stammen aus
@@ -267,8 +273,8 @@ dieselben Helfer.
 `aktion.test.ts` die der Aktions-Helfer, `zustand.test.ts` die festen
 Meldungen bei Verweigerung. `namen-personen-db.test.ts` prüft gegen
 PostgreSQL Namensauflösung und Personenprüfung, `zustaendigkeit-db.test.ts`
-dieselbe zuständige Person in Einrichtung, Triage und Portal, auch nach dem
-Entzug der Berufsträgereigenschaft, `akteur-db.test.ts` die
+dieselbe zuständige Person in Einrichtung, Triage und Portal (dort als Kontakt über die
+Datenbankfunktion), auch nach dem Entzug der Berufsträgereigenschaft, `akteur-db.test.ts` die
 Akteursabbildung selbst. `client-page-authz.test.ts` erzwingt den
 Zugriffs-Guard als ersten Aufruf auch im Tax-CMS-Helfer. `actions.test.ts`
 belegt, dass die Aktionen den gebundenen Mandanten statt Formularwerten

@@ -114,7 +114,6 @@ dbSuite('Speichermeldung nach dem Neuaufbau (PostgreSQL)', () => {
         name: 'Max Beispiel GmbH',
         gwgChecks: {
           create: {
-            tenantId: f.tenantId,
             status: 'DRAFT',
             representatives: { create: { fullName: 'Anna Muster', position: 0 } },
           },

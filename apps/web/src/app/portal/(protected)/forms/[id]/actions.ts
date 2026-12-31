@@ -15,7 +15,7 @@ import { portalAction, ActionError, type ActionResult } from '@/server/actions/p
 import { runJournaledUpload, uploadFailureCause } from '@/server/documents/journaled-upload';
 import { readUploadFile } from '@/server/documents/upload-file';
 import { validateFormAnswers } from '@/server/forms/validate-answers';
-import { readFormSchema } from '@/server/forms/schema-snapshot';
+import { frozenFormSchema } from '@/server/forms/schema-snapshot';
 import { answerProgressColumns } from '@/server/forms/answer-progress';
 import { answersRevision, assertAnswersUnchanged } from '@/server/forms/answers-revision';
 import {
@@ -56,15 +56,14 @@ async function loadSubmissionAndCheckTx(tx: TxClient, submissionId: string, clie
   `;
   if (locked.length === 0) throw new ActionError('Formular nicht gefunden.');
 
-  const sub = await tx.formSubmission.findUnique({
-    where: { id: submissionId },
-    include: {
-      template: { include: { fields: { orderBy: { position: 'asc' } } } },
-    },
-  });
+  const sub = await tx.formSubmission.findUnique({ where: { id: submissionId } });
   if (!sub || sub.clientId !== clientId) throw new ActionError('Formular nicht gefunden.');
   if (sub.status === 'SUBMITTED' || sub.status === 'REVIEWED') {
     throw new ActionError('Formular wurde bereits übermittelt.');
+  }
+  const template = frozenFormSchema(sub.schemaSnapshot);
+  if (!template) {
+    throw new ActionError('Zu diesem Formular ist kein Vorlagenstand gespeichert.');
   }
 
   // Der Request ist der fachliche Portal-Lifecycle. Wir sperren seine Zeile
@@ -97,7 +96,7 @@ async function loadSubmissionAndCheckTx(tx: TxClient, submissionId: string, clie
     }
     linkedRequests.push(fresh);
   }
-  return { ...sub, template: readFormSchema(sub.schemaSnapshot, sub.template), linkedRequests };
+  return { ...sub, template, linkedRequests };
 }
 
 async function validateAnswersTx(
@@ -229,7 +228,6 @@ async function notifyFormSubmittedTx(
   if (sub.linkedRequests.length > 0) return;
 
   const recipients = await resolveClientEventRecipientsTx(tx, {
-    tenantId,
     clientId,
     preferredStaffId: sub.createdByStaff,
     roles: BETREUENDE_ROLLEN,

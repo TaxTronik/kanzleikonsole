@@ -29,7 +29,7 @@ export async function submitTaxChangeAction(input: TaxMasterSaveInput): Promise<
       if (parsed.data.clientId !== g.clientId) return { ok: false, error: 'Kein Zugriff.' };
       await assertPortalFeature(g.ctx, 'stammdatenSelfService');
       await withTenantContext(g.ctx, async (tx) => {
-        await tx.$queryRaw`SELECT id FROM client WHERE id = ${g.clientId}::uuid AND tenant_id = ${g.tenantId}::uuid FOR UPDATE`;
+        await tx.$queryRaw`SELECT app.portal_lock_client()::text`;
         if (
           await tx.clientMasterChangeRequest.findFirst({
             where: { clientId: g.clientId, status: 'PENDING' },
@@ -70,10 +70,7 @@ export async function submitTaxChangeAction(input: TaxMasterSaveInput): Promise<
             registrationCount: parsed.data.draft.registrations.length,
           },
         });
-        const recipients = await resolveClientEventRecipientsTx(tx, {
-          tenantId: g.tenantId,
-          clientId: g.clientId,
-        });
+        const recipients = await resolveClientEventRecipientsTx(tx, { clientId: g.clientId });
         await notifyMany(tx, recipients, {
           tenantId: g.tenantId,
           kind: 'CLIENT_MASTER_CHANGE_REQUEST',

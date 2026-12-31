@@ -46,6 +46,11 @@ const ARCHIVE_FAILURES: Record<ArchiveRouteFailureCode, { status: number; messag
     message:
       'Die Rechnung wurde zwischenzeitlich geändert oder storniert. Bitte neu laden und erneut versuchen.',
   },
+  archive_damaged: {
+    status: 500,
+    message:
+      'Das Archiv dieser Rechnung ist beschädigt: Zum hinterlegten Beleg fehlt die gespeicherte Fassung. Ein erneuter Versuch hilft nicht; bitte die Administration verständigen.',
+  },
   generation_failed: {
     status: 502,
     message: 'Die E-Rechnung konnte nicht erzeugt oder archiviert werden. Bitte erneut versuchen.',

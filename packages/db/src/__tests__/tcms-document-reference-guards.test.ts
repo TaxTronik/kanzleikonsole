@@ -323,6 +323,7 @@ describeWithDatabase('Bindung an das Tax-CMS in der Datenbank (RT3B-K-01)', () =
     const meldung = 'document: als Nachweis im Tax-CMS verknüpft, Mandantenwechsel gesperrt';
     for (const data of [
       { clientId: null },
+      { tenantId: fremdTenant },
       { tenantId: fremdTenant, clientId: null },
       { tenantId: fremdTenant, clientId: fremdMandant },
     ]) {
@@ -336,26 +337,6 @@ describeWithDatabase('Bindung an das Tax-CMS in der Datenbank (RT3B-K-01)', () =
       owner.$executeRaw`UPDATE document SET client_id = NULL WHERE id = ${d.id}::uuid`,
       { prismaCode: 'P2010', meldung },
       'Raw-SQL',
-    );
-    // Nur tenant_id: Die Paarprüfung (00_tenant_client_pair_integrity) weist
-    // das schon ab; ohne sie (zurückgerollte Superuser-Transaktion) hält der
-    // Scope-Trigger allein.
-    class Rueckrollen extends Error {}
-    await erwarteBindungssperre(
-      owner
-        .$transaction(async (tx) => {
-          await tx.$executeRawUnsafe(
-            'ALTER TABLE public.document DISABLE TRIGGER "00_tenant_client_pair_integrity"',
-          );
-          await tx.$executeRaw`UPDATE document SET tenant_id = ${fremdTenant}::uuid WHERE id = ${d.id}::uuid`;
-          throw new Rueckrollen();
-        })
-        .catch((fehler: unknown) => {
-          if (fehler instanceof Rueckrollen) return 'zurückgerollt ohne Ablehnung';
-          throw fehler;
-        }),
-      { prismaCode: 'P2010', meldung },
-      'nur tenant_id, ohne Paarprüfung',
     );
     expect(await owner.document.findUniqueOrThrow({ where: { id: d.id } })).toMatchObject({
       tenantId,

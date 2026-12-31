@@ -415,8 +415,8 @@ describeWithDatabase('P-01: document.has_mandate_artifact', () => {
       const policies = await policyExpressions(tx);
       for (const expression of [policies.artifactUsing, policies.artifactCheck]) {
         expect(expression).toBe(
-          '((tenant_id = app.current_tenant_id()) AND ((NOT has_mandate_artifact) OR ' +
-            'app.mandate_artifact_document_allowed(tenant_id, (id)::text)))',
+          '((tenant_id = ( SELECT app.current_tenant_id() AS current_tenant_id)) AND ' +
+            '((NOT has_mandate_artifact) OR app.mandate_artifact_document_allowed(tenant_id, (id)::text)))',
         );
       }
     });

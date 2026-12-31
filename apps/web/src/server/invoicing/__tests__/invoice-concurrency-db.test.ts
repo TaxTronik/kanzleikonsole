@@ -141,6 +141,7 @@ dbSuite('invoice payment/correction concurrency against PostgreSQL', () => {
           email: `${suffix}@example.test`,
           fullName: 'Synthetic staff',
           passwordHash: 'x',
+          roles: { create: { role: 'EMPLOYEE' } },
         },
       })
     ).id;

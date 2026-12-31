@@ -25,7 +25,7 @@ BEGIN
     JOIN public.workflow_instance wi ON wi.id=target.instance_id AND wi.tenant_id=current_tenant
     JOIN public.client c ON c.id=wi.client_id AND c.tenant_id=current_tenant AND c.anonymized_at IS NULL
     JOIN public.staff_user s ON s.id=COALESCE(target.assignee_staff_id,wi.started_by_staff)
-      AND s.tenant_id=current_tenant AND s.active
+      AND s.tenant_id=current_tenant AND s.active AND s.account_kind='STAFF'
     WHERE d.tenant_id=current_tenant AND d.predecessor_item_id=NEW.id
       AND (
         EXISTS(SELECT 1 FROM public.staff_role r WHERE r.staff_user_id=s.id AND r.role IN ('ADMIN','PARTNER'))

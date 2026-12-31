@@ -112,6 +112,7 @@ code_refs:
   - packages/mail/src/request-opened.ts
   - apps/web/src/server/backup/restore-outgoing.ts
   - apps/web/src/server/backup/restore.ts
+  - packages/db/prisma/migrations/20261228160700_neuversand_mandantenzugriff/migration.sql
 test_refs:
   - packages/mail/src/__tests__/outbox.test.ts
   - packages/mail/src/__tests__/outbox-relevance.test.ts
@@ -391,7 +392,8 @@ Minutentakt holt verlorene Anstöße nach. Geheime Variablen wie ein
 Einladungslink liegen nur Secret-Box-verschlüsselt und an Kanzlei und Auftrag
 gebunden vor. Die App-Rolle darf Aufträge nur anlegen und lesen; den einzigen
 Statuswechsel aus der Web-App, „Erneut senden“, kapselt die Funktion
-`app.mail_outbox_resend` im Kanzleikontext.
+`app.mail_outbox_resend` im Kanzleikontext. Sie prüft den Zugriff auf den Mandanten
+des Auftrags seit dem 28. Dezember 2026 selbst; ohne Zugriff bleibt er unverändert.
 
 Der Worker beansprucht einen Auftrag per Compare-and-Swap, bevor er den
 Versanddienst kontaktiert, und prüft in derselben Tenant-Transaktion die
@@ -624,7 +626,8 @@ mails, den Versand der Absage und die idempotenten System-Vorlagen. Dieselbe
 Suite und der Worker-Test belegen, dass ein Termin, eine Einladung oder ein Code,
 der während des Stapels beginnt oder abläuft, nicht mehr versendet wird. Die
 Web-Tests belegen Anstoß, Statusanzeige und
-„Erneut senden“ mit Gate, Rückfrage und Audit. Für die Mitteilungen des
+„Erneut senden“ mit Gate, Rückfrage und Audit; `mail-outbox-rls.test.ts` prüft die
+Datenbankfunktion ohne Zugriff, mit Zuständigkeit und mit einem Prüferkonto. Für die Mitteilungen des
 Tax-CMS belegen die Datenbanktests des Workers Empfängerprüfung je Grund,
 Einplanung mit verschlüsseltem Code und Entfernen nach dem Versand, Meldung
 erst nach dem Commit, 404 als erledigt, keine Doppelzustellung (zweiter Lauf,

@@ -18,6 +18,7 @@ const owner = new PrismaClient({
 let tenantId: string;
 let clientId: string;
 let staffId: string;
+let contactId: string;
 let deadlineId: string;
 let requestId: string;
 let internalCommentId: string;
@@ -51,6 +52,16 @@ beforeAll(async () => {
     registerNumber: `HRB TAX LINK ${stamp}`,
   });
   await owner.client.update({ where: { id: clientId }, data: { allowActive: true } });
+  contactId = (
+    await owner.clientContact.create({
+      data: {
+        tenantId,
+        clientId,
+        email: `tax-request-link-kontakt-${stamp}@test.local`,
+        fullName: 'Kontakt Muster',
+      },
+    })
+  ).id;
 
   const deadline = await owner.taxDeadline.create({
     data: {
@@ -531,12 +542,16 @@ describe('TaxDeadline/Request-Pointer-Invariante', () => {
       { tenantId, actorId: staffId, actorType: 'STAFF' },
       (tx) => tx.requestInternalComment.findMany({ where: { id: internalCommentId } }),
     );
-    const portalRows = await withTenantContext(
-      { tenantId, actorId: staffId, actorType: 'CLIENT_CONTACT' },
-      (tx) => tx.requestInternalComment.findMany({ where: { id: internalCommentId } }),
+    const portal = await withTenantContext(
+      { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
+      async (tx) => ({
+        anforderungen: await tx.request.count({ where: { id: requestId } }),
+        kommentare: await tx.requestInternalComment.findMany({ where: { id: internalCommentId } }),
+      }),
     );
 
     expect(staffRows).toHaveLength(1);
-    expect(portalRows).toEqual([]);
+    // Die Anforderung selbst sieht der Kontakt, den internen Kommentar dazu nicht.
+    expect(portal).toEqual({ anforderungen: 1, kommentare: [] });
   });
 });

@@ -175,6 +175,57 @@ describe('PAYROLL-INTAKE-001 getrennte Teile in der Datenbank', () => {
     await owner.$disconnect();
   });
 
+  describe('Angaben der beschäftigten Person (SP-09)', () => {
+    const LOCKED = { meldung: 'Submitted employee answers are immutable' };
+    const answers = { iban: 'DE89370400440532013000' };
+    const store = (intakeId: string) =>
+      owner.payrollEmployeeData.update({ where: { intakeId }, data: { answers } });
+
+    it('ändert und löscht die Kanzlei nie selbst, auch nicht vor der Abgabe', async () => {
+      const id = await intake();
+      await dbAbgewiesen(
+        asStaff((tx) =>
+          tx.payrollEmployeeData.update({ where: { intakeId: id }, data: { answers } }),
+        ),
+        /permission denied/,
+      );
+      await dbAbgewiesen(
+        asStaff((tx) => tx.payrollEmployeeData.deleteMany({ where: { intakeId: id } })),
+        /permission denied/,
+      );
+    });
+
+    it('stehen ab der Abgabe fest und sind erst nach der Rückgabe wieder offen', async () => {
+      const id = await intake();
+      const session = await guestSession(id);
+      expect(await guestSave(session, 0, true)).toBe(true);
+      // Der Arbeitgeber hat noch nicht bestätigt; der Fall steht deshalb weiter auf DRAFT.
+      expect((await owner.payrollIntake.findUniqueOrThrow({ where: { id } })).status).toBe('DRAFT');
+      await dbAbgewiesen(store(id), LOCKED);
+
+      await asStaff((tx) =>
+        tx.payrollIntake.update({
+          where: { id },
+          data: { revision: 2, status: 'RETURNED', employeeSubmittedAt: null },
+        }),
+      );
+      expect(await guestSave(session, 2, true)).toBe(true);
+      await dbAbgewiesen(store(id), LOCKED);
+    });
+
+    it('lassen sich nach der Abgabe auch nicht neu anlegen; die leere Zeile ist erlaubt', async () => {
+      const id = await intake();
+      expect(await guestSave(await guestSession(id), 0, true)).toBe(true);
+      await owner.payrollEmployeeData.delete({ where: { intakeId: id } });
+      const create = (data?: Prisma.InputJsonObject) =>
+        asStaff((tx) =>
+          tx.payrollEmployeeData.create({ data: { tenantId, intakeId: id, answers: data } }),
+        );
+      await dbAbgewiesen(create(answers), LOCKED);
+      await expect(create()).resolves.toMatchObject({ answers: {} });
+    });
+  });
+
   describe('Ersatzlinks', () => {
     it('lässt den Arbeitgeberkontakt ausstellen, solange nichts gespeichert ist', async () => {
       const id = await intake();

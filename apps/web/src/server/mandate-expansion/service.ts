@@ -5,8 +5,12 @@ import type { StaffSession } from '@/server/auth/staff';
 import { ActionError, assertClientAccessTx } from '@/server/auth/rbac';
 import { clientPickerWhereTx, loadClientPickerOptionTx } from '@/server/clients/picker';
 import { evidenceService } from '@/server/container';
-import { StructureSchema, structureHash, type StructureInput, dependencyCyclePath } from './model';
-import { describeDependencyCycleTx, describeWorkflowStepsTx } from './dependencies';
+import { StructureSchema, structureHash, type StructureInput } from './model';
+import {
+  dependencyCycleErrorTx,
+  describeWorkflowStepsTx,
+  listDependenciesTx,
+} from './dependencies';
 
 /** So viele Schritte bietet die Abhängigkeitsübersicht je Auswahlfeld an. */
 export const DEPENDENCY_ITEM_LIMIT = 1000;
@@ -260,16 +264,8 @@ export async function changeDependencyTx(
       throw new ActionError(
         'Beide Workflowvorgänge müssen ausdrücklich demselben Veranlagungsjahr zugeordnet sein.',
       );
-    const existing = await tx.workflowDependency.findMany({
-      where: { tenantId: session.user.tenantId },
-      select: { predecessorItemId: true, successorItemId: true },
-    });
-    const between = dependencyCyclePath(
-      existing.map((e) => ({ from: e.predecessorItemId, to: e.successorItemId })),
-      from,
-      to,
-    );
-    if (between) throw new ActionError(await describeDependencyCycleTx(tx, between));
+    const cycle = await dependencyCycleErrorTx(tx, from, to);
+    if (cycle) throw new ActionError(cycle);
     await tx.workflowDependency.createMany({
       data: {
         tenantId: session.user.tenantId,
@@ -359,21 +355,20 @@ export async function loadDependenciesTx(
   const from = await loadOptions(search.from);
   const to = search.to === search.from ? from : await loadOptions(search.to);
 
-  const connections = await tx.workflowDependency.findMany({
-    where: { tenantId: session.user.tenantId, successor: visible },
-    select: {
-      id: true,
-      predecessorItemId: true,
-      successorItemId: true,
-      successor: { select: DEPENDENCY_STEP_SELECT },
-    },
-    orderBy: { createdAt: 'desc' },
+  const existing = await listDependenciesTx(tx);
+  const loadSteps = async (ids: string[]) => {
+    const rows = await tx.workflowItem.findMany({
+      where: { AND: [visible, { id: { in: ids } }] },
+      select: DEPENDENCY_STEP_SELECT,
+    });
+    return new Map(rows.map((step) => [step.id, step]));
+  };
+  const successors = await loadSteps(existing.map((d) => d.successorItemId));
+  const connections = existing.flatMap((d) => {
+    const successor = successors.get(d.successorItemId);
+    return successor ? [{ ...d, successor }] : [];
   });
-  const predecessors = await tx.workflowItem.findMany({
-    where: { AND: [visible, { id: { in: connections.map((c) => c.predecessorItemId) } }] },
-    select: DEPENDENCY_STEP_SELECT,
-  });
-  const visiblePredecessors = new Map(predecessors.map((step) => [step.id, step]));
+  const visiblePredecessors = await loadSteps(connections.map((c) => c.predecessorItemId));
   const hidden = connections.filter((c) => !visiblePredecessors.has(c.predecessorItemId));
   // Ist der abhängige Vorgang abgebrochen, wartet niemand mehr: Vorleistung ohne Namen.
   const waiting = hidden.filter((c) => c.successor.instance.status !== 'CANCELLED');
@@ -384,9 +379,12 @@ export async function loadDependenciesTx(
   const hiddenLabels = new Map(waiting.map((c) => [c.id, labels.get(c.predecessorItemId)]));
 
   const steps = new Map(
-    [...from.rows, ...to.rows, ...connections.map((c) => c.successor), ...predecessors].map(
-      (step) => [step.id, step],
-    ),
+    [
+      ...from.rows,
+      ...to.rows,
+      ...connections.map((c) => c.successor),
+      ...visiblePredecessors.values(),
+    ].map((step) => [step.id, step]),
   );
   // Namensverzeichnis der Mandanten dieser Schritte (höchstens so viele wie Schritte).
   const names = new Map<string, string>();

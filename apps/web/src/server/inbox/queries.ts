@@ -3,6 +3,7 @@ import type { TxClient } from '@taxtronik/db';
 import { clampListPage, listPageCount, searchTerm } from '@/lib/list-page';
 import type { StaffSession } from '@/server/auth/staff';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
+import { portalStaffNamesTx } from '@/server/portal/staff';
 import {
   assertActivePortalInboxIdentityTx,
   assertInboxFeatureTx,
@@ -103,7 +104,8 @@ function listItem(
     assignedStaffId: string | null;
     lastMessageAt: Date;
     client: { name: string };
-    assignedStaff: { fullName: string } | null;
+    /** Nur in der Kanzleiansicht; das Portal zeigt die Zuweisung nicht. */
+    assignedStaff?: { fullName: string } | null;
     reads?: Array<{ lastReadAt: Date }>;
   },
   pendingAttachmentCount?: number,
@@ -141,7 +143,6 @@ function portalListSelect(contactId: string) {
     assignedStaffId: true,
     lastMessageAt: true,
     client: { select: { name: true } },
-    assignedStaff: { select: { fullName: true } },
     reads: {
       where: { contactId },
       take: 1,
@@ -326,8 +327,7 @@ export async function listStaffInboxThreadsTx(
  * Stufe 1 liefert die jüngsten sichtbaren Treffer mit allen Listenfiltern
  * (höchstens `STAFF_INBOX_SEARCH_CANDIDATE_LIMIT`). Stufe 2 lädt genau diese
  * IDs in EINER Abfrage unter RLS mit dem unveränderten Filter; nur was RLS und
- * Filter zulassen, zählt und erscheint. Unter RLS kostet jede geprüfte Zeile
- * die Policy-Funktionen, deshalb bleiben Zählung und Laden auf die Grenze
+ * Filter zulassen, zählt und erscheint. Zählung und Laden bleiben auf die Grenze
  * begrenzt (Welle 15: vorher bis zu zwei Minuten bei 100.000 Threads).
  * Geblättert wird per Keyset (letzte Aktivität, ID) innerhalb dieser Treffer;
  * ältere Treffer jenseits der Grenze meldet `truncated`.
@@ -408,6 +408,19 @@ function attachmentView(
   };
 }
 
+async function staffNamesTx(
+  tx: TxClient,
+  staffIds: string[],
+  surface: 'portal' | 'staff',
+): Promise<Map<string, string>> {
+  if (surface === 'portal') return portalStaffNamesTx(tx, staffIds);
+  const staff = await tx.staffUser.findMany({
+    where: { id: { in: staffIds } },
+    select: { id: true, fullName: true },
+  });
+  return new Map(staff.map((entry) => [entry.id, entry.fullName]));
+}
+
 async function hydrateMessagesTx(
   tx: TxClient,
   rows: Array<{
@@ -433,12 +446,7 @@ async function hydrateMessagesTx(
   const contactIds = rows
     .filter((row) => row.authorType === 'CLIENT_CONTACT')
     .map((row) => row.authorId);
-  const staff = staffIds.length
-    ? await tx.staffUser.findMany({
-        where: { id: { in: [...new Set(staffIds)] } },
-        select: { id: true, fullName: true },
-      })
-    : [];
+  const staff = staffIds.length ? await staffNamesTx(tx, [...new Set(staffIds)], surface) : [];
   const contacts = contactIds.length
     ? await tx.clientContact.findMany({
         where: { id: { in: [...new Set(contactIds)] } },
@@ -446,7 +454,7 @@ async function hydrateMessagesTx(
       })
     : [];
   const names = new Map([
-    ...staff.map((entry) => [entry.id, entry.fullName] as const),
+    ...staff,
     ...contacts.map((entry) => [entry.id, entry.fullName] as const),
   ]);
   return rows.map((row) => ({
@@ -471,7 +479,6 @@ const DETAIL_SELECT = {
   lastMessageAt: true,
   resolvedAt: true,
   client: { select: { name: true } },
-  assignedStaff: { select: { fullName: true } },
   createdByContact: { select: { fullName: true } },
   messages: {
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
@@ -500,7 +507,9 @@ const DETAIL_SELECT = {
 
 async function detailFromRowTx(
   tx: TxClient,
-  row: Prisma.PortalInboxThreadGetPayload<{ select: typeof DETAIL_SELECT }>,
+  row: Prisma.PortalInboxThreadGetPayload<{ select: typeof DETAIL_SELECT }> & {
+    assignedStaff?: { fullName: string } | null;
+  },
   surface: 'portal' | 'staff',
 ): Promise<InboxThreadDetail> {
   return {
@@ -615,7 +624,7 @@ export async function getStaffInboxThreadTx(
 ): Promise<InboxThreadDetail | null> {
   const row = await tx.portalInboxThread.findFirst({
     where: { id: threadId, tenantId: session.user.tenantId },
-    select: DETAIL_SELECT,
+    select: { ...DETAIL_SELECT, assignedStaff: { select: { fullName: true } } },
   });
   if (!row) return null;
   await assertStaffInboxClientTx(tx, session, row.clientId);

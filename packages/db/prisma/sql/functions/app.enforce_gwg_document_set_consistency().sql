@@ -1,7 +1,9 @@
 CREATE OR REPLACE FUNCTION app.enforce_gwg_document_set_consistency()
  RETURNS trigger
  LANGUAGE plpgsql
- SET search_path TO 'pg_catalog', 'public', 'app', 'pg_temp'
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+ SET row_security TO 'off'
 AS $function$
 BEGIN
   -- Deferred Trigger müssen den finalen Zeilenzustand erneut lesen: NEW ist der Stand des
@@ -24,7 +26,9 @@ BEGIN
                entry."identity_assignment_confirmed_at",
                entry."identity_assignment_confirmed_by"
           FROM public."gwg_id_document" entry
+          JOIN public."gwg_check" gc ON gc."id" = entry."gwg_check_id"
          WHERE entry."document_set_id" = NEW."document_set_id"
+           AND gc."tenant_id" = COALESCE(app.current_tenant_id(), gc."tenant_id")
       ) AS variants
   ) > 1 THEN
     RAISE EXCEPTION 'Ein GwG-Dokumentset muss Check, Typ, Person und alle Ausweisdaten einheitlich abbilden.'

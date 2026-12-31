@@ -341,12 +341,19 @@ describeWithDatabase('fibu_document_reference: Anlegen (FIBU-NACHWEIS-001)', () 
 
   it('weist ein Paar aus Tenant und fremdem Mandanten ab', async () => {
     const d = await dokument();
+    const data = { ...abholung(d), tenantId: fremderTenantId };
     await dbAbgewiesen(
-      alsOwner((tx) =>
-        tx.fibuDocumentReference.create({ data: { ...abholung(d), tenantId: fremderTenantId } }),
-      ),
-      { sqlState: '23503' },
-      'Mandantenpaar',
+      alsOwner((tx) => tx.fibuDocumentReference.create({ data })),
+      { sqlState: '23514', meldung: 'Dokument dieses Mandanten nicht verf체gbar' },
+      'W채chter',
+    );
+    await dbAbgewiesen(
+      alsOwner(async (tx) => {
+        await tx.$executeRaw`ALTER TABLE public.fibu_document_reference DISABLE TRIGGER USER`;
+        await tx.fibuDocumentReference.create({ data });
+      }),
+      { sqlState: '23503', constraint: 'fibu_document_reference_client_id_fkey' },
+      'Fremdschl체ssel allein',
     );
   });
 
@@ -631,9 +638,7 @@ describeWithDatabase('fibu_document_reference: Unver채nderlichkeit, Freigabe, L�
     expect(fremd).toEqual([]);
     await dbAbgewiesen(
       imTenant((tx) => tx.fibuDocumentReference.create({ data: abholung(d) }), fremderTenantId),
-      // Der Mandant ist im fremden Tenant nicht sichtbar: die Paarpr체fung
-      // weist vor RLS ab (23503), sonst RLS selbst (42501).
-      { sqlState: ['23503', '42501'] },
+      { sqlState: '23514', meldung: 'Dokument dieses Mandanten nicht verf체gbar' },
       'Anlegen f체r einen anderen Tenant',
     );
   });

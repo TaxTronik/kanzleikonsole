@@ -17,7 +17,7 @@ const m = vi.hoisted(() => ({
   listeTx: vi.fn(),
   portalAkteurTx: vi.fn(),
   prueferAkteurTx: vi.fn(),
-  tx: { client: { findFirst: vi.fn(), findMany: vi.fn() } },
+  tx: { client: { findFirst: vi.fn() }, $queryRaw: vi.fn() },
   log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
 }));
 
@@ -205,9 +205,9 @@ beforeEach(() => {
   m.reihenfolge.length = 0;
   m.konfiguriert = true;
   m.tx.client.findFirst.mockResolvedValue({ id: MANDANT, name: 'Beispiel GmbH', datevNo: null });
-  // Konsole kennt nur MANDANT; ANONYM ist anonymisiert (Filter anonymizedAt: null).
-  m.tx.client.findMany.mockImplementation(async (args: { where: { id: { in: string[] } } }) =>
-    args.where.id.in.filter((id) => id === MANDANT).map((id) => ({ id })),
+  // app.fibu_auditor_clients: Die Konsole kennt nur MANDANT; ANONYM ist anonymisiert.
+  m.tx.$queryRaw.mockImplementation(async (_sql: unknown, ids: string[]) =>
+    ids.filter((id) => id === MANDANT).map((id) => ({ id, name: 'Beispiel GmbH' })),
   );
   m.kanzleiAkteurTx.mockImplementation(async (_tx, _s, opts: { mandantId?: string }) =>
     opts.mandantId ? { ...AKTEUR, cli: { id: opts.mandantId } } : AKTEUR,
@@ -328,9 +328,7 @@ describe('fibuPrueferSeite', () => {
       params: { freigabeId: FREIGABE },
       akteur: { ...PRUEFER_AKTEUR, pfg: FREIGABE },
     });
-    expect(m.tx.client.findMany.mock.calls[0]![0]).toMatchObject({
-      where: { tenantId: TENANT, id: { in: [MANDANT] }, anonymizedAt: null },
-    });
+    expect(m.tx.$queryRaw).toHaveBeenCalledWith(expect.anything(), [MANDANT]);
     // Lesen bindet die Freigabe der Seite, nie eine aus der Eingabe.
     await fibuLesen(seite, ENDPUNKTE.prueferJournalLesen, { query: { seite: '1' } });
     expect(m.rufe.mock.calls.at(-1)![1]).toEqual({

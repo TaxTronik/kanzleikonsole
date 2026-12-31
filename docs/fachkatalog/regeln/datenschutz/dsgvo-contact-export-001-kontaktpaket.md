@@ -41,6 +41,7 @@ code_refs:
   - apps/web/src/server/privacy/notice.ts
   - packages/db/prisma/migrations/20261012101000_dsgvo_export/migration.sql
   - packages/db/prisma/migrations/20261222113001_dsgvo_contact_export_system_read/migration.sql
+  - packages/db/prisma/migrations/20261228130300_dsgvo_rueckfrage_festschreibung/migration.sql
   - packages/db/prisma/schema.prisma
   - apps/worker/src/jobs/dsgvo-export.ts
   - apps/web/src/server/dsgvo/export-download.ts
@@ -191,7 +192,9 @@ nachweislich als Fehlgeschlagen gespeichert ist. Der Download
 liefert nur das am Antrag gebundene Paket nach Größen- und Hash-Prüfung der
 gespeicherten Objektversion an ADMIN/PARTNER aus und wird auditiert. Ein
 Datenbank-Trigger begrenzt die Statusübergänge des Auftrags und hält dessen
-Antrags-, Kontakt- und Personenbezug unveränderlich.
+Antrags-, Kontakt- und Personenbezug unveränderlich. An einem beendeten Auftrag
+ändert sich nur noch der Vermerk, dass ein überholtes Paket gelöscht ist; er wird
+einmal gesetzt.
 
 ## Bekannte Abweichungen und Grenzen
 

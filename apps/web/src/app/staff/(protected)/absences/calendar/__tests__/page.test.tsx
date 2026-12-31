@@ -4,8 +4,7 @@ import AbsencesCalendarPage from '../page';
 
 const db = vi.hoisted(() => ({
   staffUser: { findMany: vi.fn() },
-  vacationRequest: { findMany: vi.fn() },
-  absence: { findMany: vi.fn() },
+  $queryRaw: vi.fn(),
 }));
 vi.mock('@/server/auth/staff-page', () => ({
   requireStaffPage: async () => ({ user: { tenantId: 'kanzlei', staffId: 'ich' } }),
@@ -40,23 +39,22 @@ describe('Wandkalender der Kanzlei', () => {
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(new Date(instant));
       db.staffUser.findMany.mockResolvedValue([{ id: 'team', fullName: 'Testperson' }]);
-      db.vacationRequest.findMany.mockResolvedValue([]);
-      db.absence.findMany.mockResolvedValue([
-        { staffId: 'team', startDate: new Date('2026-07-03'), endDate: null },
+      db.$queryRaw.mockResolvedValue([
+        {
+          staffId: 'team',
+          fullName: 'Testperson',
+          startDate: new Date('2026-07-03'),
+          endDate: null,
+          vacation: false,
+        },
       ]);
       const page = await AbsencesCalendarPage({ searchParams: Promise.resolve({ weeks: '2' }) });
       const html = renderToStaticMarkup(page);
       expect(html).toContain(first + ' – ');
       expect(html).toContain('title="Testperson · ' + lastAbsent + ' · abw."');
       expect(html).not.toContain('title="Testperson · ' + next + ' · abw."');
-      expect(db.absence.findMany).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({
-            startDate: { lte: new Date(until) },
-            OR: [{ endDate: null }, { endDate: { gte: new Date(from) } }],
-          }),
-        }),
-      );
+      // Zeitraum der Abfrage: Montag der Woche bis letzter sichtbarer Tag.
+      expect(db.$queryRaw.mock.lastCall!.slice(1)).toEqual([from, until]);
     },
   );
 });

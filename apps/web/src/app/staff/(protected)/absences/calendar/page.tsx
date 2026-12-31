@@ -9,6 +9,7 @@
 
 import Link from 'next/link';
 import { Plane } from 'lucide-react';
+import { loadTeamAbsencesTx } from '@/server/absences/team';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { withTenantContext } from '@taxtronik/db';
 import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
@@ -54,29 +55,10 @@ export default async function AbsencesCalendarPage({
           orderBy: { fullName: 'asc' },
           select: { id: true, fullName: true },
         }),
-        tx.vacationRequest.findMany({
-          // staff.active konsistent zum Hauptkalender filtern — die Zellen werden
-          // ohnehin nur für aktive staffList-Zeilen gerendert, aber der Schutz
-          // gehört an die Query (Defense in Depth gegen spätere Render-Änderung).
-          where: {
-            status: 'APPROVED',
-            staff: { active: true },
-            startDate: { lte: end },
-            endDate: { gte: start },
-          },
-          select: { staffId: true, startDate: true, endDate: true },
-        }),
-        tx.absence.findMany({
-          where: {
-            staff: { active: true },
-            startDate: { lte: end },
-            OR: [{ endDate: null }, { endDate: { gte: start } }],
-          },
-          select: { staffId: true, startDate: true, endDate: true },
-        }),
+        loadTeamAbsencesTx(tx, start, end),
       ]),
   );
-  const [staffList, vacations, absences] = data;
+  const [staffList, absences] = data;
 
   // Tag-Index → "U" (Urlaub) oder "A" (abwesend) pro Mitarbeiter. iter87:
   // Krankheit und sonstige Abwesenheit erscheinen einheitlich als „abw." —
@@ -88,13 +70,6 @@ export default async function AbsencesCalendarPage({
     if (!old) cellMap.set(key, kind);
     else if (old !== kind) cellMap.set(key, 'UA');
   }
-  for (const v of vacations) {
-    const s = startOfUtcDay(v.startDate);
-    const e = startOfUtcDay(v.endDate);
-    for (let d = s; d.getTime() <= e.getTime(); d = new Date(d.getTime() + 86400000)) {
-      setCell(v.staffId, d, 'U');
-    }
-  }
   // Offene Abwesenheiten (kein Enddatum) laufen bis HEUTE, nicht bis zum Ende
   // des angezeigten Fensters — sonst erschiene die Person über alle künftigen
   // Wochen abwesend. Identische Konvention wie im Kanzleikalender.
@@ -102,7 +77,7 @@ export default async function AbsencesCalendarPage({
     const s = startOfUtcDay(a.startDate);
     const e = a.endDate ? startOfUtcDay(a.endDate) : today;
     for (let d = s; d.getTime() <= e.getTime(); d = new Date(d.getTime() + 86400000)) {
-      setCell(a.staffId, d, 'A');
+      setCell(a.staffId, d, a.vacation ? 'U' : 'A');
     }
   }
 

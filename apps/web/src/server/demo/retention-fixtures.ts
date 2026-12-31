@@ -126,32 +126,6 @@ async function seedFixture(
     },
   });
 
-  const existingCheck = await prismaOwner.gwgCheck.findFirst({
-    where: { tenantId, clientId: client.id },
-    select: { id: true },
-  });
-  if (existingCheck) {
-    await prismaOwner.gwgCheck.update({
-      where: { id: existingCheck.id },
-      data: {
-        status: 'VERIFIED',
-        verifiedAt: fixture.mandateEndedAt,
-        verifiedBy: staffId,
-        destroyedAt: null,
-      },
-    });
-  } else {
-    await prismaOwner.gwgCheck.create({
-      data: {
-        tenantId,
-        clientId: client.id,
-        status: 'VERIFIED',
-        verifiedAt: fixture.mandateEndedAt,
-        verifiedBy: staffId,
-      },
-    });
-  }
-
   const bytes = pdfBytes(fixture.title);
   const sha256 = createHash('sha256').update(bytes).digest();
   const bucket = getBucketForTier('GWG');
@@ -160,6 +134,27 @@ async function seedFixture(
   const objectLock = await putFixtureObject(bucket, key, bytes, fixture.retainUntil);
 
   await prismaOwner.$transaction(async (tx) => {
+    // Derselbe Weg wie in der Anwendung: Bei beendetem Mandat nimmt die Datenbank einen
+    // GwG-Beleg nur zu einer offenen Prüfung an, und freigeben lässt sich diese erst mit
+    // bestätigtem Ausweis. Danach ist sie unveränderlich; deshalb je Beleg eine eigene.
+    await tx.$queryRaw`SELECT set_config('app.current_tenant_id', ${tenantId}, true),
+      set_config('app.current_actor_id', ${staffId}, true),
+      set_config('app.current_actor_type', 'STAFF', true)`;
+    const fullName = 'Erika Muster';
+    const check = await tx.gwgCheck.create({
+      data: {
+        tenantId,
+        clientId: client.id,
+        status: 'DRAFT',
+        legalForm: 'GmbH',
+        registerNumber: `HRB ${fixture.datevNo}`,
+        registerAuthority: 'Amtsgericht Musterstadt',
+        representativeNames: [fullName],
+        ownershipStructureNotes: `${fullName} hält sämtliche Geschäftsanteile.`,
+        representatives: { create: { fullName, position: 0 } },
+      },
+      include: { representatives: true },
+    });
     const document = await tx.document.create({
       data: {
         tenantId,
@@ -187,6 +182,27 @@ async function seedFixture(
         mimeType: 'application/pdf',
         createdById: staffId,
       },
+    });
+    const confirmedAt = new Date();
+    await tx.gwgIdDocument.create({
+      data: {
+        gwgCheckId: check.id,
+        type: 'PERSONALAUSWEIS',
+        ownerName: fullName,
+        documentId: document.id,
+        representativeSubjectId: check.representatives[0]!.id,
+        identityAssignmentConfirmedAt: confirmedAt,
+        identityAssignmentConfirmedBy: staffId,
+        number: `DEMO-${fixture.datevNo}`,
+        issuedBy: 'Bürgeramt Musterstadt',
+        issueDate: new Date('2017-01-01T00:00:00.000Z'),
+        expiryDate: new Date('2099-12-31T00:00:00.000Z'),
+        verifiedAt: confirmedAt,
+      },
+    });
+    await tx.gwgCheck.update({
+      where: { id: check.id },
+      data: { status: 'VERIFIED', verifiedAt: fixture.mandateEndedAt, verifiedBy: staffId },
     });
     await evidenceService.record(tx, {
       tenantId,

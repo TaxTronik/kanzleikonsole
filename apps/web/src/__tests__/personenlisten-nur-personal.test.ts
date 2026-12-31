@@ -8,8 +8,9 @@
 // Listen, Auswahlen und Empfängermengen fragten nur `active` (und den Tenant),
 // und die gemeinsame Zugriffsregel ließ im Modus OPEN jedes aktive Konto durch.
 // Abhilfe: die Bedingung NUR_PERSONAL aus @taxtronik/db/staff-client-access in
-// jeder solchen Abfrage. Wirkung gegen PostgreSQL: server/db/__tests__/
-// nur-personal-db.test.ts.
+// jeder solchen Abfrage; die gemeinsame Zugriffsregel schließt Prüferkonten in der
+// Datenbank aus (app.notification_recipient_has_access). Wirkung gegen PostgreSQL:
+// server/db/__tests__/nur-personal-db.test.ts, regelgleichstand-db.test.ts.
 //
 // Dieser Guard prüft zweierlei:
 // 1. Die bekannten Einstiege tragen die Bedingung (Anzahl je Datei).
@@ -26,7 +27,6 @@ const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 
 /** Datei (relativ zum Repository) → Anzahl der Abfragen mit `...NUR_PERSONAL`. */
 const EINSTIEGE: Readonly<Record<string, number>> = {
-  'packages/db/src/staff-client-access.ts': 2,
   'apps/worker/src/jobs/reminders-daily.ts': 1,
   'apps/web/src/server/db/assert-tenant.ts': 1,
   'apps/web/src/server/auth/magic-link.ts': 1,
@@ -36,7 +36,6 @@ const EINSTIEGE: Readonly<Record<string, number>> = {
   // Auswahllisten und Zuständigkeit aller Tax-CMS-Bereiche und des Portals.
   'apps/web/src/server/tcms/kanzlei-personen.ts': 1,
   'apps/web/src/server/tcms/programm/zustaendigkeit.ts': 1,
-  'apps/web/src/app/portal/(protected)/appointments/staff-options.ts': 1,
   'apps/web/src/app/staff/(protected)/absences/calendar/page.tsx': 1,
   'apps/web/src/app/staff/(protected)/admin/users/actions.ts': 3,
   'apps/web/src/app/staff/(protected)/calendar/actions.ts': 1,
@@ -111,11 +110,9 @@ describe('F6: Prüferkonten in keiner Personenliste (NUR_PERSONAL)', () => {
   it.each(Object.entries(EINSTIEGE))('%s trägt NUR_PERSONAL', (datei, anzahl) => {
     const quelle = readFileSync(join(ROOT, datei), 'utf8');
     expect(quelle.match(/\.\.\.NUR_PERSONAL\b/g)?.length ?? 0).toBe(anzahl);
-    if (!datei.startsWith('packages/db/')) {
-      expect(quelle).toMatch(
-        /import \{[^}]*\bNUR_PERSONAL\b[^}]*\} from '@taxtronik\/db\/staff-client-access';/,
-      );
-    }
+    expect(quelle).toMatch(
+      /import \{[^}]*\bNUR_PERSONAL\b[^}]*\} from '@taxtronik\/db\/staff-client-access';/,
+    );
   });
 
   it('keine Abfrage nur nach `active` ohne Rolle, Recht, Kontoart oder IDs', () => {

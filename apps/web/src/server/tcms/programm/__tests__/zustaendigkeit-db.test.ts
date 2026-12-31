@@ -25,7 +25,7 @@ vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 
-import { createVerifiedLegalEntityGwgFixture } from '@taxtronik/db/testing/gwg-fixture';
+import { openPortalFixture } from '@taxtronik/db/testing/gwg-fixture';
 import { ActionError } from '@/server/actions/action-error';
 import { zustaendigkeitTx } from '../../ereignisse/personen';
 import { zustaendigePersonenTx } from '../../kanzlei-personen';
@@ -149,20 +149,20 @@ dbSuite('TCMS Bereich A: Personen der kanzleikonsole', () => {
     await zuordnen('vertraulich', 'hb', 'HAUPTBEARBEITER');
     // Für das Portal zugelassen (verlangt eine verifizierte GwG-Prüfung): Die
     // Zielfreigabe geht nur an Kontakte mit aktivem Portalzugang (kk-tcms-s11).
-    await createVerifiedLegalEntityGwgFixture(owner as never, {
-      tenantId,
-      clientId: mandant.vertraulich!,
-      verifiedBy: staff.admin!,
-      registerNumber: `HRB-${randomUUID().slice(0, 8)}`,
-    });
-    await owner.client.update({
-      where: { id: mandant.vertraulich! },
-      data: { allowActive: true },
-    });
+    for (const key of ['vertraulich', 'entzug']) {
+      await openPortalFixture(owner, {
+        tenantId,
+        clientId: mandant[key]!,
+        verifiedBy: staff.admin!,
+      });
+    }
+    await neuerKontakt('vertraulich', tenantId, 'vertraulich');
+    await neuerKontakt('entzug', tenantId, 'entzug');
     await neuerKontakt('aktiv', tenantId, 'vertraulich');
     await neuerKontakt('inaktiv', tenantId, 'vertraulich', false);
     await neuerKontakt('ohnePortal', tenantId, 'vertraulich', true, null);
     await neuerKontakt('andererMandant', tenantId, 'offen');
+    await neuerKontakt('entzug', tenantId, 'entzug');
     await neuerKontakt('fremd', fremderTenant, 'fremd');
   });
 
@@ -174,13 +174,16 @@ dbSuite('TCMS Bereich A: Personen der kanzleikonsole', () => {
     }
   }, 120_000);
 
-  /** Transaktion der App-Rolle im Tenant-Kontext (wie im Request). */
+  /** Transaktion der App-Rolle im Tenant-Kontext (wie im Request); ohne Angabe handelt der Admin. */
   function imTenant<T>(
     tenant: string,
     run: (tx: TxClient) => Promise<T>,
-    actorType: 'STAFF' | 'CLIENT_CONTACT' = 'STAFF',
+    akteur: { actorId: string; actorType: 'STAFF' | 'CLIENT_CONTACT' } = {
+      actorId: staff.admin!,
+      actorType: 'STAFF',
+    },
   ): Promise<T> {
-    return db.withTenantContext({ tenantId: tenant, actorId: null, actorType }, run);
+    return db.withTenantContext({ tenantId: tenant, ...akteur }, run);
   }
 
   const bezug = (key: string) => ({ tenantId, mandantId: mandant[key]! });
@@ -223,13 +226,12 @@ dbSuite('TCMS Bereich A: Personen der kanzleikonsole', () => {
   });
 
   describe('eine Zuständigkeit für Einrichtung, Triage und Portal (N113)', () => {
-    async function dreiSichten(key: string) {
+    async function dreiSichten(key: string, kontaktKey: string) {
       // Das Portal liest in der eigenen Sitzung (RLS als CLIENT_CONTACT).
-      const portal = await imTenant(
-        tenantId,
-        (tx) => zustaendigePersonenTx(tx, bezug(key)),
-        'CLIENT_CONTACT',
-      );
+      const portal = await imTenant(tenantId, (tx) => zustaendigePersonenTx(tx, bezug(key)), {
+        actorId: kontakt[kontaktKey]!,
+        actorType: 'CLIENT_CONTACT',
+      });
       return imTenant(tenantId, async (tx) => {
         const programm = await tcmsZustaendigkeitTx(tx, bezug(key));
         return {
@@ -248,7 +250,7 @@ dbSuite('TCMS Bereich A: Personen der kanzleikonsole', () => {
         berufstraeger: eintrag('bt', 'StB Berta Beruf'),
         hauptbearbeitung: eintrag('hb', 'Hanna Haupt'),
       };
-      expect(await dreiSichten('vertraulich')).toEqual({
+      expect(await dreiSichten('vertraulich', 'aktiv')).toEqual({
         programm: erwartet,
         portal: erwartet,
         triage: { berufstraeger: `K:${staff.bt}`, hauptbearbeitung: `K:${staff.hb}` },
@@ -261,7 +263,7 @@ dbSuite('TCMS Bereich A: Personen der kanzleikonsole', () => {
       await zuordnen('entzug', 'btAlt', 'BERUFSTRAEGER');
       await zuordnen('entzug', 'btNeu', 'BERUFSTRAEGER');
       const sichten = async () => {
-        const s = await dreiSichten('entzug');
+        const s = await dreiSichten('entzug', 'entzug');
         return [s.programm.berufstraeger?.id, s.portal.berufstraeger?.id, s.triage.berufstraeger];
       };
       expect(await sichten()).toEqual([staff.btAlt, staff.btAlt, `K:${staff.btAlt}`]);
@@ -398,6 +400,7 @@ dbSuite('TCMS Bereich A: Personen der kanzleikonsole', () => {
   describe('Grenze des Vertrags (fail closed)', () => {
     let gross = '';
     let grossMandant = '';
+    let grossPerson = '';
 
     beforeAll(async () => {
       gross = await neuerTenant('TCMS S3a Bereich A gross');
@@ -414,6 +417,10 @@ dbSuite('TCMS Bereich A: Personen der kanzleikonsole', () => {
           passwordHash: 'synthetic',
         })),
       });
+      grossPerson = (
+        await owner.staffUser.findFirstOrThrow({ where: { tenantId: gross }, select: { id: true } })
+      ).id;
+      await owner.staffRole.create({ data: { staffUserId: grossPerson, role: 'ADMIN' } });
     }, 120_000);
 
     it('mehr Personen als der Vertrag annimmt: Abbruch mit fester Meldung statt Kürzung', async () => {
@@ -423,7 +430,10 @@ dbSuite('TCMS Bereich A: Personen der kanzleikonsole', () => {
         (tx) => freigabeNamenTx(tx, b),
       ];
       for (const lauf of laeufe) {
-        const fehler = await imTenant(gross, lauf).catch((e: unknown) => e);
+        const fehler = await imTenant(gross, lauf, {
+          actorId: grossPerson,
+          actorType: 'STAFF',
+        }).catch((e: unknown) => e);
         expect(erwarteAnwendungsfehler(fehler, { klasse: ActionError }).message).toBe(
           ZU_VIELE_PERSONEN,
         );

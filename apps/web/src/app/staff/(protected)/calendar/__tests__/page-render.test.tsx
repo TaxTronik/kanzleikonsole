@@ -24,8 +24,7 @@ const h = vi.hoisted(() => ({
     mailOutbox: { findMany: vi.fn(async () => []) },
     appointmentRequest: { findMany: vi.fn() },
     staffUser: { findMany: vi.fn() },
-    vacationRequest: { findMany: vi.fn() },
-    absence: { findMany: vi.fn() },
+    $queryRaw: vi.fn(),
   },
 }));
 
@@ -119,8 +118,7 @@ beforeEach(() => {
     where.status === 'PENDING' ? [] : [decidedRequest],
   );
   h.tx.staffUser.findMany.mockResolvedValue(STAFF_LIST);
-  h.tx.vacationRequest.findMany.mockResolvedValue([]);
-  h.tx.absence.findMany.mockResolvedValue([]);
+  h.tx.$queryRaw.mockResolvedValue([]);
 });
 
 describe('Kalender-Steuertermine (P-20)', () => {
@@ -141,8 +139,13 @@ describe('Kalender-Steuertermine (P-20)', () => {
 describe('Kalender-Termine: Europe/Berlin-Monatsgrenzen', () => {
   it('zeigt offene Abwesenheiten in der Berliner Nacht am neuen Monatsersten', async () => {
     vi.setSystemTime(new Date('2026-03-31T22:30:00Z'));
-    h.tx.absence.findMany.mockResolvedValue([
-      { startDate: new Date('2026-03-30T00:00:00Z'), endDate: null, staff: STAFF_LIST[0] },
+    h.tx.$queryRaw.mockResolvedValue([
+      {
+        ...STAFF_LIST[0],
+        startDate: new Date('2026-03-30T00:00:00Z'),
+        endDate: null,
+        vacation: false,
+      },
     ]);
     const html = await render('2026-00');
     expect(html).toContain('April 2026');
@@ -169,11 +172,12 @@ describe('Kalender-Termine: Europe/Berlin-Monatsgrenzen', () => {
     h.tx.appointment.findMany.mockResolvedValue(
       Array.from({ length: 4 }, (_, i) => ({ ...appointment, id: `appt-${i}` })),
     );
-    h.tx.absence.findMany.mockResolvedValue(
+    h.tx.$queryRaw.mockResolvedValue(
       ['Anna', 'Bert', 'Carla'].map((fullName) => ({
+        fullName,
         startDate: day,
         endDate: day,
-        staff: { fullName },
+        vacation: false,
       })),
     );
     h.loadDayGroups.mockResolvedValue(

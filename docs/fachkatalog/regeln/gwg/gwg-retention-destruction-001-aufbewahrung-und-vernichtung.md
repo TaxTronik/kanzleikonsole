@@ -82,7 +82,10 @@ code_refs:
   - packages/db/prisma/migrations/20261222134000_gwg_document_set_final_state/migration.sql
   - packages/db/prisma/migrations/20261222135000_gwg_identity_confirmation_unchanged/migration.sql
   - packages/db/prisma/migrations/20261222136000_gwg_client_kind_change/migration.sql
+  - packages/db/prisma/migrations/20261228130200_gwg_pruefung_festschreibung/migration.sql
   - packages/db/prisma/sql/functions/app.protect_verified_gwg_representative().sql
+  - packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql
+  - packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql
 test_refs:
   - packages/db/src/__tests__/gwg-open-first-check-retention.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
@@ -134,6 +137,7 @@ tags:
   - vernichtung
   - zehnjahresgrenze
   - object-lock
+  - packages/db/src/__tests__/verborgene-zeilen.test.ts
 ---
 
 # GWG-RETENTION-DESTRUCTION-001 — GwG-Aufzeichnungen fristgerecht aufbewahren und vollständig vernichten
@@ -257,6 +261,8 @@ Die Vernichtung einer Prüfung scheiterte bis zur Migration `20261222134000` am 
 Bis zur Migration `20261222135000` scheiterte auch die Vernichtung eines bestätigten Ausweises, wenn eine natürliche Person als Mandant seit der Bestätigung umbenannt oder in eine andere Mandantenart geändert worden war. Die Dateien waren dann schon gelöscht, Name und Ausweisnummer blieben gespeichert, und die Prüfung ließ sich nicht vernichten. Die Datenbank prüft den Namen seitdem nur noch beim Zuordnen, Umbenennen und Bestätigen. Nach dem Update lässt sich ein so hängen gebliebener Vorgang wiederholen. `actions-db.test.ts` vernichtet in beiden Fällen Beleg und Prüfung.
 
 Bis zur Migration `20261222136000` ließ sich eine Prüfung mit Doppelrolle nicht vernichten, wenn der Mandant inzwischen eine natürliche Person war. Die Vernichtung löscht zuerst die wirtschaftlich Berechtigten und löst damit den Verweis der Vertretung; der Wächter verlangte dafür einen Rechtsträger und brach ab. Er prüft die Mandantenart jetzt nur noch beim Erfassen und inhaltlichen Ändern einer Vertretung. `actions-db.test.ts` vernichtet solche Prüfungen mit Status VERIFIED, REJECTED und EXPIRED.
+
+Seit der Migration `20261228130200` lässt die Datenbank die Vernichtung einer Prüfung nur in genau einer Form zu: Risikoantworten und Aufschlüsselung, Notizen, Ablehnungsgrund, Rechtsform, Registerangaben, Eigentümerstruktur und Vertreternamen sind danach leer; Status, Freigabe, Risikostufe, Punktzahl, Gültigkeit und Einreichung bleiben, wie sie waren. Vorher war während der Vernichtung jede Änderung der Prüfung möglich. `gwg-destruction.test.ts` belegt das mit sechs Abweichungen vom Zielmuster.
 
 Bis zum 22.12.2026 stand hier: „Für nichtterminale vernichtete Skelette wird keine zusätzliche Wiederaufnahmeentscheidung eingeführt.“ In der Umsetzung zählte ein solches Skelett aber als offene Prüfung, die sich nicht bearbeiten ließ. Neue Prüfung, GwG-relevante Stammdatenänderung und Selbstauskunft scheiterten für diesen Mandanten dauerhaft. Ob nach einer Vernichtung eine neue Prüfung beginnen darf, ist damit nur technisch beantwortet; die fachliche Bestätigung steht aus.
 

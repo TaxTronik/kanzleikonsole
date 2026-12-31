@@ -52,8 +52,8 @@ Kanzlei:
   ausblenden.
 
 Alle fünf Inbox-Tabellen verwenden `ENABLE ROW LEVEL SECURITY` und `FORCE ROW
-LEVEL SECURITY`. Clientgebundene Tabellen tragen zusätzlich den zentralen
-Tenant-/Client-Paartrigger. SECURITY-DEFINER-Funktionen binden übergebene IDs an
+LEVEL SECURITY`. Clientgebundene Tabellen verweisen zusätzlich über Tenant und
+Mandant zugleich auf `client`. SECURITY-DEFINER-Funktionen binden übergebene IDs an
 den aktuellen Tenant und Akteur; sie sind kein frei abfragbares
 Existenzorakel.
 
@@ -213,8 +213,9 @@ Es gibt keinen Trigram-/GIN- oder sonstigen globalen Inhaltsindex auf
 `PortalInboxMessage.body`, Anlagenbytes, OCR-Ausgaben oder Scannerdiagnosen.
 
 Unter RLS darf PostgreSQL `ILIKE` nicht als Indexbedingung nutzen (nicht
-LEAKPROOF), und jede geprüfte Thread-Zeile kostet die Policy-Funktionen (rund
-0,5 ms). Die tenantweite Staff-Suche wählt deshalb zuerst Kandidaten über den
+LEAKPROOF) und liest den ganzen Bestand der Kanzlei. Bis Dezember 2026 liefen dabei
+auch die Policy-Funktionen je Zeile (rund 0,5 ms), seither einmal je Abfrage. Die
+tenantweite Staff-Suche wählt deshalb zuerst Kandidaten über den
 Betreff-Trigramindex und die Mandantenfelder aus
 (`app.portal_inbox_staff_search_candidates_v2`, SECURITY DEFINER, Tenant und
 Bearbeiter für „Meine Arbeit“ nur aus dem Kontext, dasselbe Muster wie
@@ -347,7 +348,7 @@ Nachgewiesen:
 
 - Prisma-Validierung und Client-Generierung
 - Migrationen mit getrennten Enum- und Nutzungsschritten
-- ENABLE/FORCE RLS, Policies und Tenant-/Client-Paartrigger
+- ENABLE/FORCE RLS, Policies und Fremdschlüssel über Tenant und Mandant
 - private Drafts, mandantenweite abgesendete Threads und aktiver Kontakt
 - Staff-Permission plus Mandantenzugriff und sofortiger Rechteentzug
 - Hash-/Manifest-/Idempotenz-/Status-/Dokumentannahme-Gates

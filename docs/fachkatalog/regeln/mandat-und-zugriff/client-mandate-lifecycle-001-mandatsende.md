@@ -63,6 +63,8 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/page.tsx
   - apps/web/src/server/n8n/operations.ts
   - apps/web/src/app/staff/(protected)/dashboard/widgets/list-widgets.tsx
+  - packages/db/prisma/migrations/20261228170100_portal_enge_funktionen/migration.sql
+  - packages/db/prisma/sql/functions/app.portal_profiles().sql
 test_refs:
   - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/calendar-dates.test.tsx
   - apps/web/src/app/api/portal/ical/[token]/__tests__/route.test.ts
@@ -83,6 +85,7 @@ test_refs:
   - apps/web/src/server/gwg-onboarding/__tests__/invite-binding.test.ts
   - apps/web/src/server/mandate-expansion/__tests__/service.test.ts
   - apps/web/src/app/staff/(protected)/dashboard/__tests__/gwg-expiring-widget-db.test.ts
+  - apps/web/src/server/auth/__tests__/portal-profiles-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/dsgvo-konzept.md
@@ -255,3 +258,5 @@ Widerruf und Sperre der GwG-Einladungen auf beiden Wegen zum Mandatsende.
 
 Die Portaltests belegen zusätzlich die Ablehnung vorhandener Sitzungen sowie
 die Einschränkung der Profil- und Magic-Link-Auswahl auf nicht beendete Mandate.
+`portal-profiles-db.test.ts` prüft gegen PostgreSQL, dass `app.portal_profiles` beendete
+und gesperrte Mandate weder anbietet noch als Ziel eines Wechsels annimmt.

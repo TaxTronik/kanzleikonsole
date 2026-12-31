@@ -49,6 +49,8 @@ code_refs:
   - apps/web/src/server/screening/gwg-gate.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/decision-forms.tsx
   - packages/db/prisma/migrations/20260831102000_staff_professional/migration.sql
+  - packages/db/prisma/migrations/20261228130000_festschreibung_abweichungen/migration.sql
+  - packages/db/prisma/migrations/20261228130200_gwg_pruefung_festschreibung/migration.sql
   - apps/web/src/server/gwg/risk-score.ts
   - apps/web/src/server/gwg/pep-representatives.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/risk-assessment-form.tsx
@@ -85,6 +87,8 @@ test_refs:
   - apps/web/src/server/gwg/__tests__/services-db.test.ts
   - packages/gwg/src/__tests__/check-lifecycle.test.ts
   - packages/db/src/__tests__/festschreibung-spalten.test.ts
+  - packages/db/src/__tests__/festschreibung-regeln.test.ts
+  - packages/db/src/__tests__/gwg-destruction.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -156,6 +160,7 @@ dieser Score- und Freigaberegel.
 | Vollständiger Entwurf wird eingereicht                                    | Status `IN_REVIEW`, Einreicher und Zeitpunkt speichern                      | Nachvollziehbare Übergabe                     |
 | Nicht zugeordneter Mitarbeiter oder veralteter Snapshot versucht Freigabe | Freigabe blockieren                                                         | Zuständigkeit und Anzeige-CAS                 |
 | Zugeordneter Berufsträger bestätigt den aktuellen vollständigen Snapshot  | `VERIFIED`, Prüfer, Zeitpunkt und Produktgültigkeit speichern               | Ausdrückliche menschliche Produktentscheidung |
+| Freigegebene Prüfung soll geändert werden                                 | Nur das Ablaufen (`EXPIRED`) zulassen; sonst neuen Prüfzyklus beginnen      | Freigabe gilt für den bestätigten Stand       |
 
 ## Ausnahmen und Grenzfälle
 
@@ -242,17 +247,20 @@ Fehlt eine zu sperrende Zeile, wird die Entscheidung abgewiesen. Reine
 UI-Leseprüfungen erwerben diese Sperren nicht. ADMIN/PARTNER oder eine veraltete
 Session ersetzen keine der Voraussetzungen. Auch die
 Empfängerauswahl bei Einreichung und neue Zuordnungen beachten die Qualifikation.
-Ein Entzug sperrt neue Entscheidungen, ändert aber keine früheren Freigaben. Status,
+Ein Entzug sperrt neue Entscheidungen, ändert aber keine früheren Freigaben. Eine
+einmal freigegebene Prüfung hält die Datenbank für jede Rolle fest: Risikoangaben,
+Punktzahl, Stufe, Notizen, Einreichung, Prüfperson, Freigabezeitpunkt und Gültigkeit
+bleiben stehen, nur der Status wechselt noch auf `EXPIRED`. Die Aufbewahrungsvernichtung
+leert davon genau die Angaben aus GWG-RETENTION-DESTRUCTION-001. Status,
 Übergabe, neuester Prüfzyklus, Snapshot-Hash und ausdrückliche Bestätigung werden
 im selben Entscheidungspfad geprüft und auditiert.
 
 ## Bekannte Abweichungen und Grenzen
 
-Nach der Freigabe schützt die Datenbank Rechtsträger, Vertretung und wirtschaftlich
-Berechtigte, nicht aber Risikoangaben, Punktzahl, Stufe, Notizen, Prüfperson,
-Freigabezeitpunkt und Gültigkeit der Prüfung selbst; auch der Status ließe sich
-zurücksetzen (Befund SP-08). Die Anwendung setzt dort nur noch `EXPIRED`. Fachlich bleiben
-wesentliche Grenzen:
+Bis zum 28. Dezember 2026 schützte die Datenbank nach der Freigabe nur Rechtsträger,
+Vertretung und wirtschaftlich Berechtigte; Risikoangaben, Freigabevermerk, Gültigkeit und
+Status ließen sich noch ändern (Befund SP-08). Abgelehnte und ohne Freigabe abgelaufene
+Prüfungen hält sie weiterhin nicht fest. Fachlich bleiben wesentliche Grenzen:
 
 - Die im Kommentar erwähnte Tenant-Konfiguration `gwg.risk_weights` wird vom
   aktuellen Action-Pfad nicht geladen; tatsächlich werden die im Quellcode
@@ -282,6 +290,8 @@ wesentliche Grenzen:
   werden?
 - Wie werden Länder-, PEP- und sonstige Risikoinformationen aktuell gehalten?
 - Sollen Gewichte tatsächlich tenantbezogen konfigurierbar sein?
+- Soll eine abgelehnte oder ohne Freigabe abgelaufene Prüfung ebenfalls unveränderlich
+  werden?
 - Darf das Speichern einer unveränderten Risikobewertung die laufende Einreichung
   bestehen lassen?
 
@@ -318,5 +328,7 @@ Das ist eine Produktannahme; die fachliche Bestätigung steht aus.
 Die ausdrücklich bestätigte Übernahme einer unveränderlichen Strukturversion nach MANDATE-STRUCTURE-001 verwendet denselben GwG-Lifecycle-Lock und Mutationsclaim wie die bisherigen Fachformulare. Eine laufende Einreichung wird auf DRAFT zurückgesetzt und ihre Einreichungsdaten werden geleert. Nur die neueste offene Prüfung ist zugelassen; abgeschlossene Prüfungen werden nicht verändert. Die Übernahme ist eine dokumentierte Arbeitsgrundlage, keine fachliche Freigabe und keine automatische Ermittlung wirtschaftlich Berechtigter.
 
 `festschreibung-spalten.test.ts` versucht im jeweiligen Zustand jede Spalte zu ändern und
-vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Eine neue Spalte ohne
-Schutz macht den Test rot.
+vergleicht das Ergebnis mit der Liste der zulässigen Änderungen. Die Probe ergänzt jede
+Tabelle um eine Spalte, die keine Schutzfunktion kennt; auch sie muss fest sein.
+`festschreibung-regeln.test.ts` prüft den gemeinsamen Vergleich und jede Spalte, die eine
+Triggerfunktion nennt, gegen die Tabelle.

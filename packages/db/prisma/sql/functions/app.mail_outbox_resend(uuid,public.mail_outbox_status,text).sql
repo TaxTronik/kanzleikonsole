@@ -19,6 +19,16 @@ BEGIN
       USING ERRCODE = 'check_violation';
   END IF;
 
+  -- Ein Auftrag eines gesperrten Mandanten gilt wie ein unbekannter: kein Wechsel, FALSE.
+  IF NOT EXISTS (
+    SELECT 1 FROM public."mail_outbox" auftrag
+     WHERE auftrag."id" = p_outbox_id
+       AND auftrag."tenant_id" = v_tenant_id
+       AND app.notification_recipient_has_access(v_tenant_id, app.current_actor_id(), auftrag."client_id")
+  ) THEN
+    RETURN FALSE;
+  END IF;
+
   IF p_skip_reason IS NULL THEN
     UPDATE public."mail_outbox"
        SET "status" = 'QUEUED',

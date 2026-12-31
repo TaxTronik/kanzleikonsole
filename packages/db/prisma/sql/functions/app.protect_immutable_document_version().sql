@@ -8,43 +8,28 @@ DECLARE
   discard_document TEXT;
   inbox_reject_document TEXT;
   failed_upload_document TEXT;
+  erlaubt TEXT[];
+  abweichungen TEXT[];
 BEGIN
   IF (TG_OP = 'UPDATE' AND OLD.immutable = TRUE) THEN
+    -- DOC-VERSION-IMMUTABILITY-001: Jede andere Spalte ist fest. Den Dateityp prüft
+    -- document_version_mime_type_protect.
+    erlaubt := ARRAY['pdf_page_count', 'pdf_page_count_checked_at', 'mime_type'];
+    -- Abschluss eines Uploads: geprüft und mit der Version des Objektspeichers.
     IF (OLD.scan_status = 'PENDING'
         AND OLD.scan_completed_at IS NULL
         AND OLD.storage_version_id IS NULL
         AND NEW.scan_status = 'CLEAN'
         AND NEW.scan_completed_at IS NOT NULL
         AND NEW.storage_version_id IS NOT NULL
-        AND btrim(NEW.storage_version_id) <> ''
-        AND OLD.id IS NOT DISTINCT FROM NEW.id
-        AND OLD.storage_bucket IS NOT DISTINCT FROM NEW.storage_bucket
-        AND OLD.storage_key IS NOT DISTINCT FROM NEW.storage_key
-        AND OLD.sha256 IS NOT DISTINCT FROM NEW.sha256
-        AND OLD.size_bytes IS NOT DISTINCT FROM NEW.size_bytes
-        AND OLD.immutable IS NOT DISTINCT FROM NEW.immutable
-        AND OLD.version_no IS NOT DISTINCT FROM NEW.version_no
-        AND OLD.document_id IS NOT DISTINCT FROM NEW.document_id
-        AND OLD.created_at IS NOT DISTINCT FROM NEW.created_at
-        AND OLD.created_by_id IS NOT DISTINCT FROM NEW.created_by_id) THEN
-      RETURN NEW;
+        AND btrim(NEW.storage_version_id) <> '') THEN
+      erlaubt := erlaubt || ARRAY['scan_status', 'scan_completed_at', 'storage_version_id'];
     END IF;
-
-    IF (OLD.id IS DISTINCT FROM NEW.id
-        OR OLD.storage_bucket IS DISTINCT FROM NEW.storage_bucket
-        OR OLD.storage_key IS DISTINCT FROM NEW.storage_key
-        OR OLD.storage_version_id IS DISTINCT FROM NEW.storage_version_id
-        OR OLD.sha256 IS DISTINCT FROM NEW.sha256
-        OR OLD.size_bytes IS DISTINCT FROM NEW.size_bytes
-        OR OLD.immutable IS DISTINCT FROM NEW.immutable
-        OR OLD.scan_status IS DISTINCT FROM NEW.scan_status
-        OR OLD.scan_completed_at IS DISTINCT FROM NEW.scan_completed_at
-        OR OLD.version_no IS DISTINCT FROM NEW.version_no
-        OR OLD.document_id IS DISTINCT FROM NEW.document_id
-        OR OLD.created_at IS DISTINCT FROM NEW.created_at
-        OR OLD.created_by_id IS DISTINCT FROM NEW.created_by_id) THEN
+    abweichungen := app.festschreibung_abweichungen(to_jsonb(OLD), to_jsonb(NEW), erlaubt);
+    IF abweichungen <> '{}' THEN
       RAISE EXCEPTION 'document_version ist immutable, Inhaltsfelder duerfen nicht geaendert werden'
-        USING ERRCODE = 'restrict_violation';
+        USING ERRCODE = 'restrict_violation',
+              DETAIL = 'Spalten: ' || array_to_string(abweichungen, ', ');
     END IF;
     RETURN NEW;
   END IF;

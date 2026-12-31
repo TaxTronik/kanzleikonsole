@@ -57,7 +57,7 @@ export type ArchiveInputFailure =
 
 /** Alle fachlichen Ablehnungsgründe des Archivpfads (ohne technische Fehler). */
 export type ArchiveFailureCode =
-  'not_found' | 'not_applicable' | ArchiveInputFailure | 'status_conflict';
+  'not_found' | 'not_applicable' | ArchiveInputFailure | 'status_conflict' | 'archive_damaged';
 
 /**
  * Gebundene Archivfassung: Ort plus Größe und SHA-256 der Dokumentversion, gegen
@@ -161,6 +161,18 @@ async function loadArchiveInvoice(ctx: TenantContext, invoiceId: string) {
 }
 
 type LoadedArchiveInvoice = NonNullable<Awaited<ReturnType<typeof loadArchiveInvoice>>>;
+
+/**
+ * Dokument, Version und Verweis entstehen in einer Transaktion; ein Verweis ohne Version
+ * ist ein beschädigter Bestand. Nach dem Versand lässt die Datenbank ihn nicht ersetzen
+ * (INV-LIFECYCLE-FREEZE-001), und ein neu erzeugter Beleg wäre nicht der ausgestellte.
+ */
+function isArchiveDamaged(invoice: LoadedArchiveInvoice): boolean {
+  return (
+    (!!invoice.documentId && !invoice.document?.versions[0]) ||
+    (!!invoice.xrechnungDocumentId && !invoice.xrechnungDocument?.versions[0])
+  );
+}
 
 async function generateInvoiceArtifacts(
   ctx: TenantContext,
@@ -414,14 +426,7 @@ async function commitLazyXrechnungDocument(input: {
           clientId: true,
           status: true,
           sentAt: true,
-          xrechnungDocumentId: true,
-          xrechnungDocument: {
-            select: {
-              id: true,
-              sharedWithClientAt: true,
-              versions: { orderBy: { versionNo: 'desc' }, take: 1 },
-            },
-          },
+          xrechnungDocument: { select: { id: true, sharedWithClientAt: true } },
         },
       });
       if (!fresh) return 'not_found';
@@ -429,7 +434,7 @@ async function commitLazyXrechnungDocument(input: {
 
       const shareable = isInvoiceShareable(fresh);
       const existing = fresh.xrechnungDocument;
-      if (fresh.xrechnungDocumentId && existing?.versions[0]) {
+      if (existing) {
         if (shareable && !existing.sharedWithClientAt) {
           await tx.document.updateMany({
             where: { id: existing.id, sharedWithClientAt: null },
@@ -437,32 +442,6 @@ async function commitLazyXrechnungDocument(input: {
           });
         }
         return 'existing';
-      }
-
-      // Ein kanonischer Pointer ohne Version ist ein DB-Halbzustand. Nicht
-      // titelbasiert auf irgendein anderes XML ausweichen, sondern den kaputten
-      // Link nachvollziehbar lösen und die aus der Hybrid-PDF extrahierten
-      // Bytes als neues kanonisches Dokument materialisieren.
-      if (fresh.xrechnungDocumentId) {
-        const detached = await tx.invoice.updateMany({
-          where: { id: input.invoiceId, xrechnungDocumentId: fresh.xrechnungDocumentId },
-          data: { xrechnungDocumentId: null },
-        });
-        if (detached.count !== 1) throw new Error('XRechnung-Link wurde parallel geändert.');
-        await tx.document.updateMany({
-          where: {
-            id: fresh.xrechnungDocumentId,
-            tenantId: input.ctx.tenantId,
-            deletedAt: null,
-          },
-          data: {
-            deletedAt: new Date(),
-            deletedByStaff: input.actorId,
-            deleteReason: 'Kanonischer XRechnung-Link ohne Dokumentversion wurde ersetzt.',
-            sharedWithClientAt: null,
-            sharedByStaff: null,
-          },
-        });
       }
 
       const xmlDoc = await tx.document.create({
@@ -705,12 +684,7 @@ interface GeneratedArchiveLinkInput extends StoredInvoiceArtifacts {
 
 interface CanonicalXmlInvoice {
   clientId: string;
-  xrechnungDocumentId: string | null;
-  xrechnungDocument: {
-    id: string;
-    sharedWithClientAt: Date | null;
-    versions: unknown[];
-  } | null;
+  xrechnungDocument: { id: string; sharedWithClientAt: Date | null } | null;
 }
 
 async function ensureCanonicalXmlDocumentTx(
@@ -720,33 +694,14 @@ async function ensureCanonicalXmlDocumentTx(
   shareable: boolean,
 ): Promise<{ documentId: string; usedStoredXml: boolean }> {
   const existingXmlDoc = fresh.xrechnungDocument;
-  const canonicalXmlDocumentId = fresh.xrechnungDocumentId;
-  if (canonicalXmlDocumentId && existingXmlDoc?.versions[0]) {
+  if (existingXmlDoc) {
     if (shareable && !existingXmlDoc.sharedWithClientAt) {
       await tx.document.updateMany({
         where: { id: existingXmlDoc.id, sharedWithClientAt: null },
         data: { sharedWithClientAt: new Date(), sharedByStaff: input.actorId },
       });
     }
-    return { documentId: canonicalXmlDocumentId, usedStoredXml: false };
-  }
-
-  if (canonicalXmlDocumentId) {
-    const detached = await tx.invoice.updateMany({
-      where: { id: input.invoiceId, xrechnungDocumentId: canonicalXmlDocumentId },
-      data: { xrechnungDocumentId: null },
-    });
-    if (detached.count !== 1) throw new Error('XRechnung-Link wurde parallel geändert.');
-    await tx.document.updateMany({
-      where: { id: canonicalXmlDocumentId, tenantId: input.ctx.tenantId, deletedAt: null },
-      data: {
-        deletedAt: new Date(),
-        deletedByStaff: input.actorId,
-        deleteReason: 'Kanonischer XRechnung-Link ohne Dokumentversion wurde ersetzt.',
-        sharedWithClientAt: null,
-        sharedByStaff: null,
-      },
-    });
+    return { documentId: existingXmlDoc.id, usedStoredXml: false };
   }
 
   const xmlDoc = await tx.document.create({
@@ -789,17 +744,14 @@ async function linkGeneratedArchiveTx(
     where: { id: input.invoiceId, tenantId: input.ctx.tenantId },
     include: {
       document: { include: { versions: { orderBy: { versionNo: 'desc' }, take: 1 } } },
-      xrechnungDocument: {
-        include: { versions: { orderBy: { versionNo: 'desc' }, take: 1 } },
-      },
+      xrechnungDocument: { select: { id: true, sharedWithClientAt: true } },
     },
   });
   if (!fresh) return { outcome: 'not_found' };
   if (isCancelledDraft(fresh)) return { outcome: 'status_conflict' };
 
   const freshVersion = fresh.document?.versions[0];
-  if (fresh.documentId && freshVersion) {
-    const freshXmlVersion = fresh.xrechnungDocument?.versions[0];
+  if (freshVersion) {
     return {
       outcome: 'ready',
       bucket: freshVersion.storageBucket,
@@ -809,7 +761,7 @@ async function linkGeneratedArchiveTx(
       sizeBytes: freshVersion.sizeBytes,
       usedStoredPdf: false,
       usedStoredXml: false,
-      needsCanonicalXml: !fresh.xrechnungDocumentId || !freshXmlVersion,
+      needsCanonicalXml: !fresh.xrechnungDocumentId,
     };
   }
 
@@ -986,6 +938,8 @@ export async function ensureZugferdArchive(
     const preparation = await prepareDraftArchiveForIssue(ctx, invoiceId, actorId, loaded, options);
     if (preparation) return preparation;
   }
+
+  if (isArchiveDamaged(loaded)) return { ok: false, code: 'archive_damaged' };
 
   // Bereits archiviert? → exakt dieselben Bytes wiederverwenden.
   const existing = await reuseExistingArchive(ctx, invoiceId, actorId, loaded);

@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
+import { openPortalFixture } from '@taxtronik/db/testing/gwg-fixture';
 
 const m = vi.hoisted(() => ({ staff: null as unknown, portal: null as unknown }));
 vi.mock('node:worker_threads', async (original) =>
@@ -128,6 +129,7 @@ dbSuite('BWA-Import und Auswertung (PostgreSQL)', () => {
     clientId = (
       await owner.client.create({ data: { tenantId, kind: 'JURPERS', name: 'Max Beispiel GmbH' } })
     ).id;
+    await openPortalFixture(owner, { tenantId, clientId, verifiedBy: staffId });
     const contact = await owner.clientContact.create({
       data: {
         tenantId,

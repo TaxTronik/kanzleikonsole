@@ -264,11 +264,11 @@ describe('elsterUebermittelnAction (FIBU-ELSTER-USTVA-001)', () => {
       'protokoll:anlegen',
       'tx:ende',
       'bridge:tx=0',
-      'tx:start:STAFF',
+      'tx:start:SYSTEM',
       'protokoll:ergebnis',
       'tx:ende',
       'rufe:elsterErgebnisMelden',
-      'tx:start:STAFF',
+      'tx:start:SYSTEM',
       'protokoll:rueckmeldung',
       'tx:ende',
     ]);

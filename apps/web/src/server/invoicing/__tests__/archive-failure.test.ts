@@ -24,6 +24,7 @@ const EXPECTED: Array<[ArchiveRouteFailureCode, number, RegExp]> = [
   ['reverse_charge_seller_no_vatid', 422, /§ 13b UStG.*eigene USt-IdNr/],
   ['buyer_incomplete', 422, /Straße, PLZ und Ort/],
   ['status_conflict', 409, /geändert oder storniert/],
+  ['archive_damaged', 500, /beschädigt.*fehlt die gespeicherte Fassung/],
   ['generation_failed', 502, /nicht erzeugt oder archiviert/],
   ['archive_failed', 502, /nicht im Archiv verknüpft/],
   ['timeout', 504, /Zeitüberschreitung/],

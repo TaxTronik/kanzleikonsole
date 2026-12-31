@@ -136,7 +136,7 @@ export async function canAccessClientTx(
 
 /**
  * Wie `canAccessClientTx`, aber für einen ANDEREN Mitarbeiter — es liegt also
- * keine Session vor, sondern nur dessen ID. Rollen werden dafür nachgeladen.
+ * keine Session vor, sondern nur dessen ID.
  *
  * Gebraucht beim Zuweisen: wer eine Markierung delegiert, darf sie nicht an
  * jemanden geben, der den Mandanten gar nicht sehen darf. Die Delegation prüfte
@@ -158,13 +158,9 @@ export async function canOtherStaffAccessClientTx(
  * Batch-Variante von `canOtherStaffAccessClientTx`: entscheidet fuer VIELE
  * Mitarbeiter-IDs auf einmal, wer den Mandanten sehen darf.
  *
- * Der Subsumtions-Guard filtert damit die Zuweisungs-Liste — vorher lief das
- * als eine Einzelpruefung PRO Person, also bis zu 4·N Queries pro Seitenaufruf,
- * wobei Policy und Mandant N-fach identisch geladen wurden. Hier sind es
- * hoechstens vier Queries insgesamt, unabhaengig von der Teamgroesse.
- *
- * Bewusst sequentiell (kein Promise.all): die Aufrufe laufen auf einem
- * interaktiven Prisma-Tx, und der serialisiert ohnehin.
+ * Der Subsumtions-Guard filtert damit die Zuweisungs-Liste mit einer Abfrage,
+ * unabhaengig von der Teamgroesse. Das Urteil haengt nicht davon ab, ob die
+ * handelnde Person den Mandanten selbst sieht.
  */
 export async function filterStaffAccessClientTx(
   tx: TxClient,

@@ -1,5 +1,62 @@
 ---
 exceptions:
+  - id: FK-EXC-20261228-142
+    date: '2026-12-28'
+    paths:
+      - 'apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx'
+      - apps/web/src/server/gwg/__tests__/vernichtete-pruefung-db.test.ts
+    rule_ids:
+      - GWG-REPRESENTATIVE-AUTHORITY-001
+      - GWG-RETENTION-DESTRUCTION-001
+    reason: >-
+      Nur die Testdaten sind geändert: Legt ein Test die Zuständigkeit zusammen
+      mit dem Mandanten an, übernimmt Prisma die Kanzlei jetzt vom Mandanten und
+      nimmt sie nicht mehr einzeln an. Angelegt wird dieselbe Zeile; Prüfungen und
+      Sollwerte sind unverändert. Keine fachliche Freigabe.
+    tests:
+      - 'apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx'
+      - apps/web/src/server/gwg/__tests__/vernichtete-pruefung-db.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261228-141
+    date: '2026-12-28'
+    paths:
+      - 'apps/web/src/app/staff/(protected)/reports/data.ts'
+      - apps/worker/src/jobs/fibu-abholung-holen.ts
+      - packages/db/prisma/migrations/20261228140200_fremdschluessel_indizes/migration.sql
+    rule_ids:
+      - ACCESS-CLIENT-MODE-001
+      - ACCESS-TENANT-RLS-001
+      - FIBU-NACHWEIS-001
+    reason: >-
+      In den beiden Programmdateien ist nur der Kommentar geändert: Zeiteinträge
+      haben jetzt eine Beziehung zum Mandanten, und das Mandantenpaar prüft ein
+      Fremdschlüssel statt eines Triggers. Abfragen und Ablauf sind unverändert.
+      Die Migration legt fünf Indizes an; sie ändern keine Zeile, kein Recht und
+      kein Ergebnis. Keine fachliche Freigabe.
+    tests:
+      - 'apps/web/src/app/staff/(protected)/reports/__tests__/top-clients-db.test.ts'
+      - packages/db/src/__tests__/fk-index-gate.test.ts
+  - id: FK-EXC-20261228-180
+    date: '2026-12-28'
+    paths:
+      - packages/db/prisma/sql/policies/elster_privacy_acknowledgement.elster_privacy_acknowledgement_self.sql
+      - packages/db/prisma/sql/policies/elster_uebermittlung.elster_uebermittlung_access.sql
+      - packages/db/prisma/sql/policies/elster_uebermittlung_ereignis.elster_uebermittlung_ereignis_access.sql
+      - packages/db/prisma/sql/policies/gwg_onboarding_draft.gwg_onboarding_draft_isolation.sql
+    rule_ids:
+      - ELSTER-PRIVACY-NOTICE-001
+      - FIBU-ELSTER-USTVA-001
+      - GWG-SELF-ONBOARDING-001
+    reason: >-
+      Die Policies bestimmen Kanzlei, Akteur und Umfang der Mandanten einmal je
+      Anweisung statt je Zeile (ACCESS-CLIENT-MODE-001, ACCESS-TENANT-RLS-001).
+      Wer welche Zeile liest, anlegt, ändert oder löscht, ist gleich geblieben;
+      der Vergleich aller Tabellen mit dem Stand davor zeigte keine Abweichung.
+      Keine fachliche Freigabe.
+    tests:
+      - packages/db/src/__tests__/policies-je-anweisung.test.ts
+      - packages/db/src/__tests__/schutzklassen.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261228-007
     date: '2026-12-28'
     paths:

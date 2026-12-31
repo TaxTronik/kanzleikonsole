@@ -137,6 +137,15 @@ dbSuite('ACCESS-CLIENT-MODE-001 invoice selection with real SQL', () => {
       });
   });
 
+  /** Rolle in Sitzung und Datenbank zugleich: RLS liest `staff_role`, nicht die Sitzung. */
+  async function rolleSetzen(role: 'EMPLOYEE' | 'ADMIN' | 'PARTNER') {
+    fixture.session.user.roles = [role];
+    await owner.$transaction([
+      owner.staffRole.deleteMany({ where: { staffUserId: staffId } }),
+      owner.staffRole.create({ data: { staffUserId: staffId, role } }),
+    ]);
+  }
+
   beforeEach(async () => {
     fixture.mode = 'IN_APP';
     fixture.session = {
@@ -147,6 +156,7 @@ dbSuite('ACCESS-CLIENT-MODE-001 invoice selection with real SQL', () => {
         permissions: ['INVOICE_MANAGE', 'INVOICE_SEND'],
       },
     } as StaffSession;
+    await rolleSetzen('EMPLOYEE');
     await owner.clientResponsibility.deleteMany({ where: { tenantId } });
     await owner.tenantSetting.upsert({
       where: { tenantId_key: { tenantId, key: 'access' } },
@@ -193,15 +203,15 @@ dbSuite('ACCESS-CLIENT-MODE-001 invoice selection with real SQL', () => {
     expect(visible).not.toContain('Confidential fixture');
     expect(visible).not.toContain('Pending fixture');
     expect(visible).not.toContain('Foreign fixture');
-    fixture.session.user.roles = ['ADMIN'];
+    await rolleSetzen('ADMIN');
     expect(await csv({ q: 'Confidential' })).toContain('Confidential fixture');
     expect(await csv({ q: 'fixture', mine: '1' })).not.toContain('fixture');
   });
 
-  it.each(['ADMIN', 'PARTNER'])(
+  it.each(['ADMIN', 'PARTNER'] as const)(
     'ACCESS-CLIENT-MODE-001: %s braucht ein vorhandenes Ziel im Sitzungstenant',
     async (role) => {
-      fixture.session.user.roles = [role];
+      await rolleSetzen(role);
       await fixture.run({}, async (tx) => {
         await expect(canAccessClientTx(tx, fixture.session, confidentialId)).resolves.toBe(true);
         await expect(canWriteClientTx(tx, fixture.session, confidentialId)).resolves.toBe(true);
@@ -253,7 +263,7 @@ dbSuite('ACCESS-CLIENT-MODE-001 invoice selection with real SQL', () => {
     expect(employee).not.toContain('Anderer Betreff');
     expect(employee).not.toContain('geschlossen');
     expect(employee).not.toContain('vertraulich');
-    fixture.session.user.roles = ['ADMIN'];
+    await rolleSetzen('ADMIN');
     expect(await csv(false)).toContain('Auswahl vertraulich');
     expect(await csv(true)).not.toContain('Auswahl vertraulich');
   });
@@ -295,7 +305,7 @@ dbSuite('ACCESS-CLIENT-MODE-001 invoice selection with real SQL', () => {
     // Ohne Filter (z. B. Wiedervorlage): auch GwG-offene, freigegebene zuerst.
     expect(await searchNames({ q: 'fixture' })).toEqual(['Public fixture', 'Pending fixture']);
     expect(await searchNames({ q: 'fixture', filter: 'active' })).toEqual(['Public fixture']);
-    fixture.session.user.roles = ['ADMIN'];
+    await rolleSetzen('ADMIN');
     expect(await searchNames({ q: 'fixture' })).toEqual([
       'Confidential fixture',
       'Public fixture',
@@ -304,7 +314,7 @@ dbSuite('ACCESS-CLIENT-MODE-001 invoice selection with real SQL', () => {
   });
 
   it('preserves the administrator override', async () => {
-    fixture.session.user.roles = ['ADMIN'];
+    await rolleSetzen('ADMIN');
     const html = renderToStaticMarkup(await NewInvoicePage());
     expect(html).toContain('Rechnungsformular');
     expect(html).not.toContain('Kein auswählbarer Mandant');
@@ -335,7 +345,7 @@ dbSuite('ACCESS-CLIENT-MODE-001 invoice selection with real SQL', () => {
     const employee = await suggest();
     expect(employee.get('m1')?.map((c) => c.name)).toEqual(['Public fixture']);
     expect(employee.get('m2')).toEqual([]);
-    fixture.session.user.roles = ['ADMIN'];
+    await rolleSetzen('ADMIN');
     expect((await suggest()).get('m1')?.map((c) => c.name)).toEqual([
       'Confidential fixture',
       'Public fixture',

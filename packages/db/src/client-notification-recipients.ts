@@ -1,14 +1,17 @@
 // =============================================================================
-// Empfänger mandantenbezogener Hinweise aus Worker-Jobs, Portal und Mailweg.
+// Empfänger mandantenbezogener Hinweise aus Worker-Jobs.
 //
 // F-10 (ACCESS-NOTIFICATION-RECIPIENT-001): Zuständigkeiten (`client_responsibility`)
 // überdauern eine Deaktivierung. Wer Empfänger direkt daraus ableitet, schreibt
 // Hinweise an ausgeschiedene Mitarbeiter, und weil die Zuständigkeit formal noch
 // besteht, greift auch kein Admin-Fallback: nach einem Personalwechsel erreicht
-// die Warnung niemanden. Alle Ablauf-/Warnjobs und die Hinweise aus dem
-// Mandantenportal lösen ihre Empfänger deshalb hier auf: nur aktive und aktuell
-// zugriffsberechtigte Zuständige; bleibt niemand, die aktiven, berechtigten
-// ADMIN/PARTNER des Tenants.
+// die Warnung niemanden. Alle Ablauf-/Warnjobs lösen ihre Empfänger deshalb hier
+// auf: nur aktive und aktuell zugriffsberechtigte Zuständige; bleibt niemand, die
+// aktiven, berechtigten ADMIN/PARTNER des Tenants.
+//
+// Dieselbe Regel steht für Portal und Mailweg in app.client_event_recipients, weil
+// ein Kontakt weder Personen noch Zuständigkeiten liest (Gleichstand:
+// regelgleichstand-db.test.ts).
 // =============================================================================
 
 import type { TxClient } from './tenant-context';

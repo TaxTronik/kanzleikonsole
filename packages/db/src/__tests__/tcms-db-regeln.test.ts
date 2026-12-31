@@ -75,6 +75,17 @@ function ohneTrigger(fn: (tx: TxClient) => Promise<unknown>): Promise<void> {
   });
 }
 
+/** Wie `zurueckgerollt`, aber ohne die Trigger von `tabelle`; Fremdschlüssel gelten weiter. */
+function ohneWaechter(
+  tabelle: 'tcms_document_reference' | 'tcms_portal_report',
+  fn: (tx: TxClient) => Promise<unknown>,
+): Promise<void> {
+  return zurueckgerollt(async (tx) => {
+    await tx.$executeRawUnsafe(`ALTER TABLE public.${tabelle} DISABLE TRIGGER USER`);
+    await fn(tx);
+  });
+}
+
 /**
  * Als App-Rolle (ohne BYPASSRLS) mit vorübergehenden Rechten und
  * abgeschalteten Triggern im Tenant `tenant`: nur die Policy entscheidet.
@@ -453,15 +464,16 @@ describeWithDatabase('tcms_document_reference (TCMS-NACHWEIS-001)', () => {
     );
   });
 
-  it('Tenant und Mandant gehören zusammen (00_tenant_client_pair_integrity)', async () => {
+  it('Tenant und Mandant gehören zusammen: Wächter und Fremdschlüssel, jeder für sich', async () => {
     const d = await dokument();
+    const data = { ...verweis(d), clientId: mandantB };
+    await dbAbgewiesen(owner.tcmsDocumentReference.create({ data }), {
+      sqlState: '23514',
+      meldung: 'tcms_document_reference: Dokument dieses Mandanten nicht verfügbar',
+    });
     await dbAbgewiesen(
-      owner.tcmsDocumentReference.create({ data: { ...verweis(d), clientId: mandantB } }),
-      {
-        sqlState: '23503',
-        meldung:
-          'tenant_id und client_id gehören nicht zum selben Mandanten-Scope (tcms_document_reference).',
-      },
+      ohneWaechter('tcms_document_reference', (tx) => tx.tcmsDocumentReference.create({ data })),
+      { sqlState: '23503', constraint: 'tcms_document_reference_client_id_fkey' },
     );
   });
 
@@ -596,7 +608,7 @@ describeWithDatabase('tcms_document_reference (TCMS-NACHWEIS-001)', () => {
       (await owner.tcmsDocumentReference.findUniqueOrThrow({ where: { id: fremd } }))
         .tcmsEvidenceId,
     ).toBeNull();
-    // WITH CHECK allein: Trigger abgeschaltet (sonst lehnt der Paar-Guard vorher
+    // WITH CHECK allein: Trigger abgeschaltet (sonst lehnt der Wächter vorher
     // ab) und Raw-SQL ohne RETURNING (sonst lehnt die SELECT-Policy die
     // zurückgegebene Zeile ab, mit derselben Meldung).
     const rls = {
@@ -1056,16 +1068,14 @@ describeWithDatabase('tcms_portal_report (TCMS-NACHWEIS-001, kk-tcms-s10nach)', 
     ).resolves.toBeTruthy();
   });
 
-  it('Tenant und Mandant gehören zusammen (00_tenant_client_pair_integrity)', async () => {
+  it('Tenant und Mandant gehören zusammen: Wächter und Fremdschlüssel, jeder für sich', async () => {
+    const data = vorgang({ clientId: mandantB, contactId: kontaktB });
+    await dbAbgewiesen(owner.tcmsPortalReport.create({ data }), {
+      meldung: 'tcms_portal_report: Kontakt gehört nicht zu diesem Mandanten',
+    });
     await dbAbgewiesen(
-      owner.tcmsPortalReport.create({
-        data: vorgang({ clientId: mandantB, contactId: kontaktB }),
-      }),
-      {
-        sqlState: '23503',
-        meldung:
-          'tenant_id und client_id gehören nicht zum selben Mandanten-Scope (tcms_portal_report).',
-      },
+      ohneWaechter('tcms_portal_report', (tx) => tx.tcmsPortalReport.create({ data })),
+      { sqlState: '23503', constraint: 'tcms_portal_report_client_id_fkey' },
     );
   });
 

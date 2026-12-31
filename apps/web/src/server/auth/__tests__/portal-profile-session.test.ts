@@ -69,7 +69,7 @@ vi.mock('@/server/db/prisma-owner', () => ({
   },
 }));
 vi.mock('@taxtronik/db', () => ({
-  withTenantContext: async (_ctx: unknown, fn: (tx: unknown) => unknown) => {
+  withTenantContext: async (ctx: { actorId: string }, fn: (tx: unknown) => unknown) => {
     h.onTransaction();
     const matches = (
       contact: (typeof h.contacts)[number],
@@ -89,7 +89,21 @@ vi.mock('@taxtronik/db', () => ({
         }) => h.contacts.find((c) => matches(c, where)) ?? null,
         findMany: async ({ where }: { where: { tenantId: string; email: string } }) =>
           h.contacts.filter((c) => matches(c, where)),
-        update: h.update,
+      },
+      // app.portal_profile_switch: nur Ziele mit der Adresse des Kontakts im Kontext.
+      $queryRaw: async (_sql: TemplateStringsArray, targetId: string) => {
+        const { email } = h.contacts.find((c) => c.id === ctx.actorId)!;
+        const target = h.contacts.find((c) => matches(c, { id: targetId, email }));
+        if (!target) return [];
+        h.update(target.id);
+        return [
+          {
+            contactId: target.id,
+            clientId: target.clientId,
+            contactName: target.fullName,
+            clientName: target.client.name,
+          },
+        ];
       },
     });
   },

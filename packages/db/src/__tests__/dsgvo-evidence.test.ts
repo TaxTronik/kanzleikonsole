@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Prisma } from '@prisma/client';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import { dbAbgewiesen } from '../testing/db-fehler';
@@ -172,5 +173,29 @@ describeWithDatabase('DSGVO-Abschlussnachweis (Migration 03510)', () => {
       }),
       /unveränderlich/i,
     );
+  });
+
+  it('DSGVO-REQUEST-EVIDENCE-001: setzt einen Antrag in Bearbeitung nicht auf Eingegangen zurück', async () => {
+    const { id } = await owner.dsgvoRequest.create({ data: baseData() });
+    const aendern = (data: Prisma.DsgvoRequestUpdateInput) =>
+      owner.dsgvoRequest.update({ where: { id }, data });
+    await aendern({ status: 'IN_PROGRESS' });
+    await dbAbgewiesen(aendern({ status: 'RECEIVED' }), {
+      sqlState: '23001',
+      meldung: 'DSGVO-Antrag: Statuswechsel IN_PROGRESS → RECEIVED ist nicht zulässig.',
+    });
+    await expect(aendern({ notes: 'Rückfrage zur Identität.' })).resolves.toMatchObject({
+      status: 'IN_PROGRESS',
+    });
+    await expect(
+      aendern({
+        status: 'REJECTED',
+        rejectionReason: 'Identität konnte nicht bestätigt werden.',
+        responseSentAt,
+        responseMethod: 'Brief',
+        completedAt: new Date('2026-07-10T10:00:00.000Z'),
+        completedByStaff: staffId,
+      }),
+    ).resolves.toMatchObject({ status: 'REJECTED' });
   });
 });

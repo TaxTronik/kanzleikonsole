@@ -6,7 +6,7 @@ const h = vi.hoisted(() => {
     withTenantContext: vi.fn(),
     assertPortalFeature: vi.fn(),
     checkRateLimit: vi.fn(),
-    canOtherStaffAccessClientTx: vi.fn(),
+    staffOptions: vi.fn(),
     evidenceRecord: vi.fn(),
     recipients: vi.fn(),
     notifyMany: vi.fn(),
@@ -31,8 +31,9 @@ vi.mock('@/server/rate-limit', () => ({ checkRateLimit: h.checkRateLimit }));
 vi.mock('@/server/auth/rbac', async () => ({
   // F-03: echtes Fehler-Mapping statt Nachbau (toActionError, Fehlerklassen).
   ...(await import('@/server/actions/to-action-error')),
-  canOtherStaffAccessClientTx: h.canOtherStaffAccessClientTx,
 }));
+// ACCESS-CLIENT-MODE-001: Wer wählbar ist, belegt portal/__tests__/enge-funktionen-db.test.ts.
+vi.mock('@/server/portal/staff', () => ({ portalStaffOptionsTx: h.staffOptions }));
 vi.mock('@/server/actions/portal-action', async () => ({
   ActionError: (await import('@/server/actions/action-error')).ActionError,
   portalActionGuard: h.portalActionGuard,
@@ -87,20 +88,20 @@ describe('Portal-Terminanfrage: serverseitige Zielprüfung', () => {
   });
 
   it('lehnt eine manipulierte Person ohne Mandantenzugriff vor Persistenz und Notification ab', async () => {
-    h.canOtherStaffAccessClientTx.mockResolvedValue(false);
+    h.staffOptions.mockResolvedValue([{ id: CONTACT_ID, fullName: 'Person Beispiel' }]);
 
     await expect(createAppointmentRequestAction(null, formData())).resolves.toEqual({
       ok: false,
       error: 'Die ausgewählte Person ist für diesen Mandanten nicht verfügbar.',
     });
 
-    expect(h.canOtherStaffAccessClientTx).toHaveBeenCalledWith(tx, TENANT_ID, STAFF_ID, CLIENT_ID);
+    expect(h.staffOptions).toHaveBeenCalledWith(tx);
     expect(tx.appointmentRequest.create).not.toHaveBeenCalled();
     expect(h.notifyMany).not.toHaveBeenCalled();
   });
 
   it('erlaubt eine von der OPEN-Policy freigegebene aktive Person ohne Zuständigkeitsrelation', async () => {
-    h.canOtherStaffAccessClientTx.mockResolvedValue(true);
+    h.staffOptions.mockResolvedValue([{ id: STAFF_ID, fullName: 'Person Beispiel' }]);
     h.recipients.mockResolvedValue([STAFF_ID]);
 
     await expect(createAppointmentRequestAction(null, formData())).resolves.toEqual({
@@ -127,7 +128,7 @@ describe('Portal-Terminanfrage: serverseitige Zielprüfung', () => {
   });
 
   it('nimmt eine Notiz an der Höchstlänge mit Zeilenumbrüchen an (über die Leitung CRLF)', async () => {
-    h.canOtherStaffAccessClientTx.mockResolvedValue(true);
+    h.staffOptions.mockResolvedValue([{ id: STAFF_ID, fullName: 'Person Beispiel' }]);
     h.recipients.mockResolvedValue([STAFF_ID]);
     const notes = `${'x'.repeat(999)}\n${'y'.repeat(1000)}`;
     const form = formData();
