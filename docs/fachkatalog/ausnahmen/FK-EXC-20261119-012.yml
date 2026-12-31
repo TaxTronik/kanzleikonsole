@@ -1,0 +1,18 @@
+id: FK-EXC-20261119-012
+date: '2026-11-19'
+paths:
+  - apps/web/src/server/client-assistance/service.ts
+rule_ids:
+  - CLIENT-ASSISTANCE-001
+reason: >-
+  Vereinheitlichung des Hashvergleichs beim Word-Reimport (SAST-Befund
+  Timing-Vergleich): Der SHA-256-Hex-Hash der gewählten DOCX-Version wird
+  statt mit === über timingSafeEqual mit dem gespeicherten
+  externalDocumentHash verglichen; ein fehlender Hash gilt weiterhin als
+  ungleich. Der Vergleich bleibt ein exakter Stringvergleich, sodass
+  unveränderte Word-Inhalte wie bisher abgelehnt und abweichende als neue
+  eingereichte Revision mit erneuter Prüfpflicht übernommen werden.
+  Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/client-assistance/__tests__/service.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

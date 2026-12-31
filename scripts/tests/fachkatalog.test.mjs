@@ -1,9 +1,19 @@
 // Fachkatalog: ASSURANCE-PROFESSIONAL-REVIEW-001
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import {
+  collectExceptions,
+  EXCEPTION_DIR,
+  EXCEPTION_LOG,
+  loadExceptions,
+  parseExceptionFile,
+  parseExceptionLedger,
+  splitExceptions,
+} from '../fachkatalog/ausnahmen.mjs';
 import {
   assertScopeCoverage,
   checkIndexes,
@@ -24,7 +34,6 @@ import {
   evaluateCatalogDiff,
   isFachPath,
   newExceptions,
-  parseExceptionLedger,
   parseNameStatus,
 } from '../fachkatalog/diff-guard.mjs';
 
@@ -221,9 +230,10 @@ test('erzeugt deterministische Indizes und erkennt Drift', async () => {
     const index = readFileSync(join(root, 'docs', 'fachkatalog', 'INDEX.md'), 'utf8');
     assert.match(index, /Aktive Regeln insgesamt: 1/);
     assert.match(index, /Aktive Regeln im Fachbereich: 1/);
-    const fullExport = JSON.parse(
-      readFileSync(join(root, 'docs', 'fachkatalog', 'fachkatalog-voll.json'), 'utf8'),
-    );
+    const fullPath = join(root, 'docs', 'fachkatalog', 'fachkatalog-voll.json');
+    assert.equal(existsSync(fullPath), false);
+    const fullSource = await renderFullJsonExport(rules, assertScopeCoverage(root, rules));
+    const fullExport = JSON.parse(fullSource);
     assert.equal(fullExport.scope.definition_path, 'docs/fachkatalog/SCOPE.md');
     assert.equal(fullExport.scope.expected_active_rule_count, 1);
     assert.deepEqual(fullExport.scope.active_rule_ids, ['TEST-RULE-001']);
@@ -237,6 +247,9 @@ test('erzeugt deterministische Indizes und erkennt Drift', async () => {
     assert.equal(fullExport.active_rule_count, 1);
     assert.equal(fullExport.historical_rule_count, 0);
     assert.match(fullExport.rules[0].body, /## Entscheidungslogik/);
+    writeFileSync(fullPath, fullSource, 'utf8');
+    await assert.rejects(() => checkIndexes(root, rules), /wird nicht mehr eingecheckt/);
+    rmSync(fullPath);
     writeFileSync(join(root, 'docs', 'fachkatalog', 'INDEX.md'), '# veraltet\n', 'utf8');
     await assert.rejects(() => checkIndexes(root, rules), /INDEX.md ist nicht aktuell/);
   } finally {
@@ -673,7 +686,7 @@ test('fordert für Änderungen an Fachpfaden eine Regel oder dokumentierte Ausna
     evaluateCatalogDiff(
       [
         { status: 'M', path: fachPath },
-        { status: 'M', path: 'docs/fachkatalog/AENDERUNGEN.md' },
+        { status: 'A', path: 'docs/fachkatalog/ausnahmen/FK-EXC-20260823-001.yml' },
       ],
       { newExceptionPaths: [fachPath] },
     ).findings,
@@ -701,56 +714,146 @@ test('überwacht jeden katalogisierten Codepfad auch außerhalb statischer Präf
   assert.match(result.findings[0], /keiner geänderten Regel/);
 });
 
-test('verlangt strukturierte und plausible Ausnahmedatensätze', () => {
-  const valid = `---
-exceptions:
-  - id: FK-EXC-20260823-001
-    date: '2026-08-23'
-    paths:
-      - packages/tax/src/engine.ts
-    rule_ids:
-      - TAX-DEADLINE-WORKDAY-001
-    reason: Diese Umbenennung verändert die fachliche Entscheidung nachweislich nicht.
-    tests:
-      - packages/tax/src/__tests__/engine.test.ts
-    reviewer: Dr. Fachlich
----
-# Ausnahmen
+const NEUTRAL = 'Technische Korrektur ohne Änderung der fachlichen Entscheidungslogik.';
+
+function exceptionSource({ id = 'FK-EXC-20260823-001', path = 'packages/tax/src/engine.ts' } = {}) {
+  return `id: ${id}
+date: '2026-08-23'
+paths:
+  - '${path}'
+rule_ids:
+  - TEST-RULE-001
+reason: >-
+  ${NEUTRAL}
+tests:
+  - packages/example/src/__tests__/rule.test.ts
+reviewer: Technischer Test
 `;
-  assert.equal(parseExceptionLedger(valid).length, 1);
+}
+
+/** Früheres Format: dieselben Datensätze im YAML-Kopf von AENDERUNGEN.md. */
+function ledgerSource(...sources) {
+  const entries = sources.map((source) => `  - ${source.trimEnd().replaceAll('\n', '\n    ')}\n`);
+  return `---\nexceptions:\n${entries.join('')}---\n\n# Ausnahmen\n`;
+}
+
+const exceptionPath = (id) => `${EXCEPTION_DIR}${id}.yml`;
+
+test('verlangt strukturierte und plausible Ausnahmedatensätze', () => {
+  const valid = exceptionSource();
+  const path = exceptionPath('FK-EXC-20260823-001');
+  assert.equal(parseExceptionFile(valid, path).reason, NEUTRAL);
+  assert.equal(parseExceptionLedger(ledgerSource(valid)).length, 1);
+  for (const [from, to, message] of [
+    ['packages/tax/src/engine.ts', '../README.md', /kanonische relative Repository-Pfade/],
+    ["'2026-08-23'", "'2999-01-01'", /heutiges oder früheres ISO-Datum/],
+    ['TEST-RULE-001', 'Regel', /keine gültige Regel-ID/],
+    ['rule.test.ts', 'fixtures/rule.json', /nur ausführbare Repository-Testdateien/],
+    [NEUTRAL, 'Neutral.', /Verhaltensneutralität konkret begründen/],
+    ['reviewer: Technischer Test', 'zusatz: 1', /fehlend: reviewer; unbekannt: zusatz/],
+    ['paths:', 'paths: [', /ungültiges YAML/],
+  ]) {
+    const invalid = valid.replace(from, to);
+    assert.throws(() => parseExceptionFile(invalid, path), message);
+    assert.throws(() => parseExceptionLedger(ledgerSource(invalid)), message);
+  }
+});
+
+test('bindet den Dateinamen an die Ausnahme-ID und lehnt fremde und doppelte Einträge ab', () => {
+  const source = exceptionSource();
+  const path = exceptionPath('FK-EXC-20260823-001');
+  for (const wrong of [
+    exceptionPath('FK-EXC-20260823-002'),
+    `${EXCEPTION_DIR}2026/FK-EXC-20260823-001.yml`,
+    `${EXCEPTION_DIR}FK-EXC-20260823-001.yaml`,
+  ]) {
+    assert.throws(() => parseExceptionFile(source, wrong), /Dateiname muss FK-EXC-20260823-001/);
+  }
   assert.throws(
-    () => parseExceptionLedger(valid.replace('packages/tax/src/engine.ts', '../README.md')),
-    /kanonische relative Repository-Pfade/,
+    () =>
+      collectExceptions([
+        { path, source },
+        { path: EXCEPTION_LOG, source: ledgerSource(source) },
+      ]),
+    /FK-EXC-20260823-001 ist doppelt; zuerst in docs\/fachkatalog\/ausnahmen/,
   );
+  assert.throws(
+    () => collectExceptions([{ path: EXCEPTION_LOG, source: ledgerSource(source, source) }]),
+    /doppelt/,
+  );
+
+  const root = makeRoot();
+  try {
+    assert.deepEqual(loadExceptions(root), []);
+    mkdirSync(join(root, EXCEPTION_DIR, '2026'), { recursive: true });
+    assert.throws(() => loadExceptions(root), /nur Dateien FK-EXC/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('überführt den früheren YAML-Kopf unverändert in einzelne Dateien', () => {
+  const root = makeRoot();
+  try {
+    const log = join(root, EXCEPTION_LOG);
+    const first = exceptionSource();
+    const second = exceptionSource({ id: 'FK-EXC-20260823-002' });
+    const text = (id) => readFileSync(join(root, exceptionPath(id)), 'utf8');
+    writeFileSync(log, ledgerSource(second, first), 'utf8');
+    const before = loadExceptions(root);
+    assert.equal(splitExceptions(root), 2);
+    assert.equal(text('FK-EXC-20260823-001'), first);
+    assert.equal(text('FK-EXC-20260823-002'), second);
+    assert.equal(readFileSync(log, 'utf8'), '# Ausnahmen\n');
+    assert.deepEqual(
+      new Map(loadExceptions(root).map((entry) => [entry.id, entry])),
+      new Map(before.map((entry) => [entry.id, entry])),
+    );
+
+    // Ein anderer Zweig hat noch im alten Kopf ergänzt: nur Neues kommt hinzu.
+    const other = join(root, 'anderer-zweig.md');
+    const third = exceptionSource({ id: 'FK-EXC-20260823-003' });
+    writeFileSync(other, ledgerSource(third, second, first).replaceAll('\n', '\r\n'), 'utf8');
+    assert.equal(splitExceptions(root, other), 1);
+    assert.equal(text('FK-EXC-20260823-003'), third);
+
+    const fourth = exceptionSource({ id: 'FK-EXC-20260823-004' });
+    writeFileSync(
+      other,
+      ledgerSource(fourth, exceptionSource({ path: 'packages/tax/src/anders.ts' })),
+      'utf8',
+    );
+    assert.throws(() => splitExceptions(root, other), /neu nummerieren: FK-EXC-20260823-001/);
+    assert.equal(existsSync(join(root, exceptionPath('FK-EXC-20260823-004'))), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('Ausnahmen überwachen auch Katalogpfade und erhalten unveränderliche Historie', () => {
-  const source = (path) => `---
-exceptions:
-  - id: FK-EXC-20260823-001
-    date: '2026-08-23'
-    paths: ['${path}']
-    rule_ids: [ASSURANCE-PROFESSIONAL-REVIEW-001]
-    reason: Technische Korrektur ohne Änderung der fachlichen Entscheidungslogik.
-    tests: [scripts/tests/fachkatalog.test.mjs]
-    reviewer: Technischer Test
----
-`;
+  const entries = (path) => [
+    {
+      ...parseExceptionFile(exceptionSource({ path }), exceptionPath('FK-EXC-20260823-001')),
+      rule_ids: ['ASSURANCE-PROFESSIONAL-REVIEW-001'],
+      tests: ['scripts/tests/fachkatalog.test.mjs'],
+    },
+  ];
   const ids = ['ASSURANCE-PROFESSIONAL-REVIEW-001'];
   const path = 'apps/web/next.config.mjs';
   assert.equal(isFachPath(path), false);
-  assert.deepEqual(newExceptions(null, source(path), ids, [path]).findings, []);
-  assert.match(newExceptions(null, source(path), ids).findings[0], /nur überwachte Fachpfade/);
+  assert.deepEqual(newExceptions([], entries(path), ids, [path]).findings, []);
+  assert.match(newExceptions([], entries(path), ids).findings[0], /nur überwachte Fachpfade/);
   assert.match(
-    newExceptions(null, source('README.md'), ids, [path]).findings[0],
+    newExceptions([], entries('README.md'), ids, [path]).findings[0],
     /nur überwachte Fachpfade/,
   );
-  assert.deepEqual(newExceptions(source(path), source(path), ids).findings, []);
+  assert.deepEqual(newExceptions(entries(path), entries(path), ids).findings, []);
   assert.match(
-    newExceptions(source(path), source('README.md'), ids).findings[0],
+    newExceptions(entries(path), entries('README.md'), ids).findings[0],
     /nicht gelöscht oder verändert/,
   );
-  const exception = newExceptions(null, source(path), ids, [path]);
+  assert.match(newExceptions(entries(path), [], ids).findings[0], /nicht gelöscht oder verändert/);
+  const exception = newExceptions([], entries(path), ids, [path]);
   assert.deepEqual(
     evaluateCatalogDiff([{ status: 'M', path }], {
       catalogFachPaths: [path],
@@ -759,6 +862,124 @@ exceptions:
     }).findings,
     [],
   );
+});
+
+test('stellt nur reine Teständerungen ohne Regelverweis von der Ausnahmepflicht frei', () => {
+  const unit = 'packages/tax/src/__tests__/frei.test.ts';
+  const evidence = 'packages/tax/src/__tests__/nachweis.test.ts';
+  const findings = (paths, ruleEvidencePaths = [evidence]) =>
+    evaluateCatalogDiff(
+      paths.map((path) => ({ status: 'M', path })),
+      { ruleEvidencePaths },
+    ).findings;
+  assert.deepEqual(findings([unit, 'README.md']), []);
+  for (const paths of [
+    [evidence],
+    [unit, evidence],
+    [unit, 'packages/tax/src/engine.ts'],
+    ['packages/evidence/src/__tests__/fixtures/pruefkette-format.json'],
+    ['scripts/release/tests/verify-tag-checkout.test.sh'],
+  ]) {
+    assert.match(findings(paths)[0], /keiner geänderten Regel/, paths.join(', '));
+  }
+  // Auch ein Nachweis außerhalb der Fachpfade verhindert die Freistellung.
+  assert.match(
+    findings([unit, 'apps/e2e/tests/x.spec.ts'], ['apps/e2e/tests/x.spec.ts'])[0],
+    /frei/,
+  );
+  // Ohne Angabe der Nachweise bleibt es bei der Pflicht.
+  assert.match(findings([unit], null)[0], /keiner geänderten Regel/);
+  const moved = evaluateCatalogDiff(
+    [{ status: 'R100', oldPath: 'packages/tax/src/engine.ts', path: unit }],
+    { ruleEvidencePaths: [] },
+  );
+  assert.match(moved.findings[0], /packages\/tax\/src\/engine\.ts/);
+});
+
+test('vergleicht Commits mit altem und neuem Ausnahmeformat in beiden Richtungen', () => {
+  const root = makeRoot();
+  const git = (...args) =>
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Muster', '-c', 'user.email=muster@example.test', ...args],
+      {
+        cwd: root,
+        encoding: 'utf8',
+      },
+    ).trim();
+  const write = (path, source) => {
+    mkdirSync(join(root, path, '..'), { recursive: true });
+    writeFileSync(join(root, path), source, 'utf8');
+  };
+  const commit = () => {
+    git('add', '-A');
+    git('commit', '-q', '--no-gpg-sign', '-m', 'Stand');
+    return git('rev-parse', 'HEAD');
+  };
+  const guard = (base, head) => {
+    git('checkout', '-q', head);
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      [join(process.cwd(), 'scripts', 'fachkatalog', 'diff-guard.mjs')],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        env: { ...process.env, FACHKATALOG_PR_BASE: '', FACHKATALOG_PUSH_BASE: base },
+      },
+    );
+    return { status, output: stdout + stderr };
+  };
+  const expectOk = (base, head) => {
+    const result = guard(base, head);
+    assert.equal(result.status, 0, result.output);
+  };
+  const expectFinding = (base, head, message) => {
+    const result = guard(base, head);
+    assert.equal(result.status, 1);
+    assert.match(result.output, message);
+  };
+  const fullExport = 'docs/fachkatalog/fachkatalog-voll.json';
+  const added = exceptionSource({ id: 'FK-EXC-20260823-002' });
+  try {
+    git('init', '-q');
+    writeRule(root, ruleSource());
+    write('packages/tax/src/engine.ts', 'export const alt = 1;\n');
+    write(EXCEPTION_LOG, ledgerSource(exceptionSource()));
+    write(fullExport, '{}\n');
+    const old = commit();
+    splitExceptions(root);
+    rmSync(join(root, fullExport));
+    const current = commit();
+    expectOk(old, current);
+    expectOk(current, old);
+
+    // Neue Ausnahme im Ordner, im alten Kopf und gar nicht.
+    git('checkout', '-q', current);
+    write('packages/tax/src/engine.ts', 'export const neu = 1;\n');
+    const undocumented = commit();
+    write(exceptionPath('FK-EXC-20260823-002'), added);
+    const inFolder = commit();
+    git('checkout', '-q', undocumented);
+    write(EXCEPTION_LOG, ledgerSource(added));
+    const inLedger = commit();
+    git('checkout', '-q', old);
+    write('packages/tax/src/engine.ts', 'export const neu = 1;\n');
+    write(EXCEPTION_LOG, ledgerSource(added, exceptionSource()));
+    const oldBranch = commit();
+    for (const base of [old, current]) {
+      expectFinding(base, undocumented, /keiner geänderten Regel/);
+      for (const head of [inFolder, inLedger, oldBranch]) expectOk(base, head);
+    }
+
+    git('checkout', '-q', current);
+    write(exceptionPath('FK-EXC-20260823-001'), exceptionSource().replace('Korrektur', 'Änderung'));
+    const changed = commit();
+    for (const base of [old, current]) {
+      expectFinding(base, changed, /nicht gelöscht oder verändert werden: FK-EXC-20260823-001/);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('verbietet das Löschen historischer Fachregeln und versteht Git-Renames', () => {

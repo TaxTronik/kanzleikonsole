@@ -1,0 +1,19 @@
+id: FK-EXC-20260830-004
+date: '2026-08-30'
+paths:
+  - apps/web/src/app/gwg-onboarding/wizard-steps.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/risk-assessment-form.tsx
+rule_ids:
+  - GWG-SELF-ONBOARDING-001
+  - GWG-RISK-REVIEW-001
+reason: >-
+  Der Onboarding-Wizard und die Risikomaske erhalten ausschließlich
+  programmatisch zugeordnete Labels und Hilfetexte, Live-Statussemantik
+  sowie kontrastfähige semantische Textfarben. Eingabewerte,
+  Dokumentzuordnung, Score, PEP-Override, Einladung, Einreichung,
+  Freigabe, Actions und Persistenz bleiben unverändert.
+tests:
+  - apps/e2e/tests/12-accessibility.spec.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/bound-draft-submit.test.ts
+  - apps/web/src/server/gwg/__tests__/risk-score.test.ts
+reviewer: Codex (automatisierter technischer UI-Abgleich ohne fachliche Freigabe)

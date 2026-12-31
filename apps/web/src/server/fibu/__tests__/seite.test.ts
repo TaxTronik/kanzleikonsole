@@ -124,9 +124,10 @@ import {
 } from '@taxtronik/fibu-client';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { portalAuth } from '@/server/auth/portal';
+import { Einbaufehler } from '@/server/dienstanbindung/anbindung';
+import { SEITE_WARTEZEIT_MS } from '@/server/dienstanbindung/seite';
 import { FibuAkteurVerweigert } from '../akteur';
 import {
-  FibuSeitenFehler,
   fibuKanzleiSeite,
   fibuLesen,
   fibuLesenOptional,
@@ -134,7 +135,6 @@ import {
   fibuPortalSeite,
   fibuPrueferFreigaben,
   fibuPrueferSeite,
-  SEITE_WARTEZEIT_MS,
   type FibuMandantSeite,
   type FibuPortalSeite,
   type FibuPrueferSeite,
@@ -472,7 +472,7 @@ describe('fibuLesen', () => {
       () => fibuLesen(seite, ENDPUNKTE.arbeitslisteLesen),
     ];
     for (const fall of faelle) {
-      await expect(fall()).rejects.toBeInstanceOf(FibuSeitenFehler);
+      await expect(fall()).rejects.toBeInstanceOf(Einbaufehler);
     }
     expect(m.rufe).not.toHaveBeenCalled();
   });

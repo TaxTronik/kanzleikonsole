@@ -14,6 +14,8 @@
 //      Gate (Callback-Token, Signatur, Sitzung) und die Abbrüche des Handlers.
 //   5. Jeder Einstieg der Kanzlei, der den Zugriff einer Person prüft, hat einen Fall in
 //      zugriffsfaelle/: Dort ruft ihn gegen PostgreSQL eine nicht zuständige Person auf.
+//   6. Aktionen auf einem Datensatz prüfen den Mandanten selbst. Wer dort OHNE_MANDANT
+//      angibt, steht mit Grund in mandantenzugriff.ausnahmen.ts.
 //
 // Grenzen: Der Test sieht nicht, ob der richtige Mandant geprüft wird, ob die
 // Prüfung vor dem Zugriff steht und ob ihr Ergebnis richtig wirkt. Das prüfen die
@@ -33,6 +35,7 @@ import {
   aus,
   OHNE_ANMELDUNG,
   OHNE_FALL,
+  OHNE_MANDANT_ERLAUBT,
   OHNE_PRUEFUNG,
   type Ausnahme,
 } from './mandantenzugriff.ausnahmen';
@@ -46,6 +49,7 @@ import {
   type Fundort,
   type Ruf,
 } from './mandantenzugriff-projekt';
+import { bezeichner } from './use-server-sources';
 
 /** Entscheiden über den Zugriff der handelnden Person; eine davon braucht jeder Einstieg. */
 const ZUGRIFF = new Set([
@@ -243,6 +247,22 @@ function vergleiche(ist: string[], ausnahmen: readonly Ausnahme[], hinweis: stri
   expect(unnoetig, 'Ausnahme nicht mehr nötig: Eintrag streichen').toEqual([]);
 }
 
+/** Deklarationen, die OHNE_MANDANT des Datensatz-Bausteins verwenden. */
+const ohneMandant = (dateien: readonly Datei[]): string[] =>
+  dateien.flatMap(({ rel, quelle, importe }) => {
+    const lokal = [...importe].find(
+      ([, { modul, name }]) => name === 'OHNE_MANDANT' && modul.endsWith('/datensatz-aktion'),
+    )?.[0];
+    if (!lokal) return [];
+    return quelle.statements
+      .filter((s) => !ts.isImportDeclaration(s))
+      .filter((s) => new RegExp(`\\b${lokal}\\b`).test(bezeichner(s)))
+      .map((s) => {
+        const d = ts.isVariableStatement(s) ? s.declarationList.declarations[0]! : s;
+        return `${rel}::${(d as ts.FunctionDeclaration).name?.getText()}`;
+      });
+  });
+
 /** Deklarationen, für die ein `fall(<aktion>)` in `datei` steht. */
 function faelleIn(projekt: Projekt, datei: Datei): string[] {
   const ids: string[] = [];
@@ -285,6 +305,20 @@ describe('Mandantenzugriff in Server Actions, Route-Handlern und Bausteinen', ()
       OHNE_FALL,
       'Zugriffsfall in __tests__/zugriffsfaelle ergänzen (Aufbau: pruefe.ts)',
     );
+  });
+
+  it('Aktionen ohne Mandant sind begründet', () => {
+    vergleiche(
+      ohneMandant(projekt.quellen()),
+      OHNE_MANDANT_ERLAUBT,
+      'Mandant des Datensatzes angeben; nur wenn er keinen hat: mit Grund in mandantenzugriff.ausnahmen.ts',
+    );
+    const pfad = join(SRC_DIR, 'server/probe/bearbeiten.ts');
+    const mitProbe = new Projekt({
+      [pfad]: `import { OHNE_MANDANT as intern } from '@/server/actions/datensatz-aktion';
+        export const PROBE = { mandant: () => intern };`,
+    });
+    expect(ohneMandant([mitProbe.datei(pfad)!])).toEqual(['server/probe/bearbeiten.ts::PROBE']);
   });
 
   it('jede Datei mit Zugriffsfällen lädt die ersetzte Umgebung zuerst', () => {

@@ -1,0 +1,14 @@
+id: FK-EXC-20261222-537
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/new/page.tsx
+rule_ids:
+  - RISK-CONFIDENTIAL-ANALYSIS-001
+  - DOC-VERSION-IMMUTABILITY-001
+reason: >-
+  Die Auswahl der Quelldokumente liest den Namen des Dokumenttyps aus
+  der umgestellten Abfrage in queries.ts. Zugriff und Anzeige bleiben
+  gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/vertrauliche-analyse-db.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

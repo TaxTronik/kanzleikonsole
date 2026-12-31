@@ -28,10 +28,13 @@ vi.mock('../../prisma-owner', () => ({
 }));
 vi.mock('../../mailer', () => ({ sendOpsMail: vi.fn() }));
 const logWarn = vi.hoisted(() => vi.fn());
+const pruefeLesedienst = vi.hoisted(() => vi.fn());
+vi.mock('@taxtronik/lesedienst', () => ({ pruefeLesedienst }));
 vi.mock('../../logger', () => ({ log: { info: vi.fn(), warn: logWarn, error: vi.fn() } }));
 
 import {
   checkFailed,
+  checkLesedienst,
   checkN8nEndToEnd,
   evaluateTransitions,
   FAIL_THRESHOLD,
@@ -43,6 +46,7 @@ const allOk = {
   redis: true,
   objectStore: true,
   clamav: true,
+  lesedienst: true,
   backup: true,
   app: true,
   n8n: true,
@@ -136,5 +140,14 @@ describe('checkN8nEndToEnd', () => {
       { component: 'health-alert', check: 'n8nEndToEnd', err: 'db weg' },
       'health-alert: Prüfung fehlgeschlagen',
     );
+  });
+});
+
+describe('checkLesedienst', () => {
+  it('meldet den Dienst nur mit Antwort als gesund', async () => {
+    pruefeLesedienst.mockResolvedValueOnce(undefined);
+    await expect(checkLesedienst()).resolves.toBe(true);
+    pruefeLesedienst.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+    await expect(checkLesedienst()).resolves.toBe(false);
   });
 });

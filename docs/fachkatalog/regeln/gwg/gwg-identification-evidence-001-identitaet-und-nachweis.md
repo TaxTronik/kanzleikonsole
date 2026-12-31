@@ -58,6 +58,8 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/details-toggle.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/conflict-notice.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/identity-review-state.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/record-draft.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/use-page-state.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/discarded-identity-input.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/discarded-input.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/discarded-input-notice.tsx
@@ -121,13 +123,16 @@ test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/identity-review-state.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/ui-state.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/zwei-bearbeiter-db.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/details-toggle.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/own-identity-sets.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/person-general-conflict.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/record-draft.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/conflict-notice.test.tsx
   - apps/web/src/server/gwg/__tests__/person-name.test.ts
   - apps/web/src/server/gwg/__tests__/identity-source.test.ts
+  - apps/web/src/server/gwg/__tests__/identity-pdf-pages.test.ts
   - apps/web/src/app/api/staff/gwg/identity-source/__tests__/route.test.ts
   - apps/web/src/lib/gwg/__tests__/identity-ocr.test.ts
   - apps/web/src/server/gwg/__tests__/verification.test.ts
@@ -280,6 +285,11 @@ Lehnt der Server eine Erfassung ab oder bleibt seine Antwort aus, zeigen die
 Formulare weiter genau die gesendeten Angaben, auch Ausweistyp, zugeordnete
 Person und Auswahlkästchen. Ein erneutes Senden ohne Korrektur überträgt
 dieselben Werte.
+
+Die Seitenzahl einer PDF-Ausweisquelle zählt der Lesedienst
+(`packages/lesedienst`), ein getrennter Prozess. Fällt er aus, bleibt die Zahl an der
+gespeicherten Version offen; der Ausschnitt wird erst angenommen, wenn die Seiten gezählt
+sind. Eine nicht lesbare PDF weist die Erfassung weiter ab.
 
 `verification.ts` bildet das serverseitige Freigabegate. Personalausweis- und
 Reisepassdateien werden nach `documentSetId` gruppiert, auf konsistente
@@ -612,6 +622,11 @@ Ausweisen dabei bleibt und welche Hinweise enden. `invite-identity.test.ts` prü
 der gezeigten Dateien und den Namensvergleich mit dem Mandanten.
 `person-general-conflict.test.ts` belegt, dass ein offenes Personenformular neue Werte
 übernimmt oder nennt, auch nach mehreren fremden Änderungen hinter derselben Eingabe.
+`zwei-bearbeiter-db.test.tsx` lässt zwei Personen dieselbe Prüfung auf je einer eigenen Seite
+gegen PostgreSQL bearbeiten, für allgemeine Angaben, Anteil, Rechtsträger-Angaben, Ausweis und
+Risikobewertung: Das zweite Speichern überschreibt das erste nicht, die Seite zeigt danach
+beide Werte, und von zwei gleichzeitigen Aufrufen gilt genau einer. `record-draft.test.ts`
+prüft den gemeinsamen Zustand dieser Masken.
 
 `gwg-expiry-check.test.ts` belegt, dass ein abgelöster Ausweis weder einen
 Hinweis noch eine Anforderung auslöst. `gwg-expiry-check-db.test.ts` belegt gegen

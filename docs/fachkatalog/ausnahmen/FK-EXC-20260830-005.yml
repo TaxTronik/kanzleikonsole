@@ -1,0 +1,23 @@
+id: FK-EXC-20260830-005
+date: '2026-08-30'
+paths:
+  - apps/web/src/app/staff/(protected)/admin/audit/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/new/page.tsx
+  - apps/web/src/app/staff/(protected)/admin/privacy/config-form.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/privacy/consent-editor.tsx
+rule_ids:
+  - AUDIT-HASH-CHAIN-001
+  - DSGVO-REQUEST-EVIDENCE-001
+  - DSGVO-CONSENT-SNAPSHOT-001
+reason: >-
+  Symbol-Links erhalten zugängliche Namen, Beschriftungen und Hilfetexte
+  werden programmatisch mit den unveränderten Formularfeldern verbunden
+  und vorhandene Rückmeldungen als Status oder Fehler angekündigt.
+  Auditkette, Abschlussnachweise, Einwilligungssnapshots, Formulardaten,
+  Actions und gespeicherte Ergebnisse bleiben unverändert.
+tests:
+  - apps/e2e/tests/12-accessibility.spec.ts
+  - packages/evidence/src/__tests__/hash-chain.test.ts
+  - apps/web/src/server/dsgvo/__tests__/workflow.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/actions.test.ts
+reviewer: Codex (automatisierter technischer UI-Abgleich ohne fachliche Freigabe)

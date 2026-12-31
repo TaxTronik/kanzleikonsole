@@ -3,13 +3,15 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { pathToFileURL, URL } from 'node:url';
-import yaml from 'js-yaml';
 import {
-  assertRepositoryFile,
-  latestPlausibleCalendarDate,
-  loadCatalog,
-  parseRuleSource,
-} from './lib.mjs';
+  collectExceptions,
+  EXCEPTION_DIR,
+  EXCEPTION_LOG,
+  isTestFile,
+  loadExceptions,
+  sameException,
+} from './ausnahmen.mjs';
+import { assertRepositoryFile, loadCatalog, parseRuleSource } from './lib.mjs';
 
 const PATHS_CONFIG = 'docs/fachkatalog/pfade.json';
 const PATHS_CONFIG_KEYS = ['beschreibung', 'praefixe', 'dateien', 'hinweise'];
@@ -95,12 +97,6 @@ function loadPathConfig() {
 
 const { prefixes: FACH_PREFIXES, files: FACH_FILES } = loadPathConfig();
 const CATALOG_RULE_PREFIX = 'docs/fachkatalog/regeln/';
-const EXCEPTION_LOG = 'docs/fachkatalog/AENDERUNGEN.md';
-const EXCEPTION_ID_PATTERN = /^FK-EXC-\d{8}-\d{3}$/;
-const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const RULE_ID_PATTERN = /^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+-\d{3}$/;
-const TEST_PATH_PATTERN =
-  /^(?:apps|packages|scripts)\/.+(?:\/__tests__\/[^/]+|\.(?:test|spec))\.(?:[cm]?[jt]sx?)$/;
 
 export function isFachPath(file) {
   return FACH_FILES.has(file) || FACH_PREFIXES.some((prefix) => file.startsWith(prefix));
@@ -108,6 +104,20 @@ export function isFachPath(file) {
 
 function changePaths(change) {
   return [change.oldPath, change.path].filter((file) => typeof file === 'string');
+}
+
+/**
+ * Reine Teständerung: Kein Fachpfad außer Testdateien ist betroffen, und keine
+ * geänderte Datei ist Nachweis einer Regel. Fixtures und Shell-Tests zählen
+ * nicht dazu, weil eine Regel sie nicht als Nachweis nennen kann.
+ */
+function isUnreferencedTestChange(changes, fachChanges, ruleEvidencePaths) {
+  if (ruleEvidencePaths === null) return false;
+  const evidence = new Set(ruleEvidencePaths);
+  return (
+    fachChanges.every(isTestFile) &&
+    !changes.flatMap(changePaths).some((file) => evidence.has(file))
+  );
 }
 
 export function evaluateCatalogDiff(
@@ -118,6 +128,7 @@ export function evaluateCatalogDiff(
     documentedFachPaths = [],
     newExceptionPaths = [],
     catalogFachPaths = [],
+    ruleEvidencePaths = null,
     extraFindings = [],
   } = {},
 ) {
@@ -138,7 +149,10 @@ export function evaluateCatalogDiff(
   ];
   const removedRuleIds = baseRuleIds.filter((id) => !headRuleIds.includes(id));
   const documented = new Set([...documentedFachPaths, ...newExceptionPaths]);
-  const undocumentedFachChanges = fachChanges.filter((file) => !documented.has(file));
+  const unreferencedTestsOnly = isUnreferencedTestChange(changes, fachChanges, ruleEvidencePaths);
+  const undocumentedFachChanges = unreferencedTestsOnly
+    ? []
+    : fachChanges.filter((file) => !documented.has(file));
   const findings = [...extraFindings];
 
   if (deletedRules.length > 0) {
@@ -159,6 +173,7 @@ export function evaluateCatalogDiff(
   return {
     findings,
     fachChanges,
+    unreferencedTestsOnly,
     undocumentedFachChanges,
     removedRuleIds,
   };
@@ -308,152 +323,61 @@ function resolveDiffContext() {
   };
 }
 
-function catalogRecordsAtCommit(commit) {
+/** Dateien unter den Pfaden in einem Commit, in einem Aufruf statt einem Prozess je Datei. */
+function filesAtCommit(commit, paths) {
   if (!commit) return [];
-  const paths = git(['ls-tree', '-r', '-z', '--name-only', commit, '--', CATALOG_RULE_PREFIX], {
-    raw: true,
-  })
+  const entries = git(['ls-tree', '-r', '-z', commit, '--', ...paths], { raw: true })
     .split('\0')
-    .filter((path) => path.endsWith('.md'));
-  return paths.map((path) => {
-    const { metadata } = parseRuleSource(git(['show', `${commit}:${path}`]), `${commit}:${path}`);
-    if (typeof metadata.id !== 'string') {
-      throw new Error(`${commit}:${path}: Regel-ID fehlt.`);
-    }
-    return { ...metadata, path };
+    .filter(Boolean)
+    .map((line) => {
+      const [meta, path] = line.split('\t');
+      return { path, object: meta.split(' ')[2] };
+    });
+  const output = execFileSync('git', ['cat-file', '--batch'], {
+    input: entries.map(({ object }) => `${object}\n`).join(''),
+    maxBuffer: 256 * 1024 * 1024,
   });
+  let offset = 0;
+  return entries.map(({ path }) => {
+    const headerEnd = output.indexOf('\n', offset);
+    const size = Number(output.toString('utf8', offset, headerEnd).split(' ')[2]);
+    offset = headerEnd + 1 + size + 1;
+    return { path, source: output.toString('utf8', headerEnd + 1, headerEnd + 1 + size) };
+  });
+}
+
+function catalogRecordsAtCommit(commit) {
+  return filesAtCommit(commit, [CATALOG_RULE_PREFIX])
+    .filter(({ path }) => path.endsWith('.md'))
+    .map(({ path, source }) => {
+      const { metadata } = parseRuleSource(source, `${commit}:${path}`);
+      if (typeof metadata.id !== 'string') {
+        throw new Error(`${commit}:${path}: Regel-ID fehlt.`);
+      }
+      return { ...metadata, path };
+    });
 }
 
 function catalogRecordsAtTarget(target) {
   return target === 'WORKTREE' ? loadCatalog(process.cwd()) : catalogRecordsAtCommit(target);
 }
 
-function changedRuleEvidence(changes, baseRules, headRules) {
-  const changedRulePaths = new Set(
-    changes.flatMap(changePaths).filter((path) => path.startsWith(CATALOG_RULE_PREFIX)),
+function ruleEvidence(rules) {
+  return rules.flatMap((rule) =>
+    [rule.code_refs, rule.test_refs].filter((refs) => Array.isArray(refs)).flat(),
   );
-  const changedRules = [...baseRules, ...headRules].filter((rule) =>
-    changedRulePaths.has(rule.path),
-  );
-  return [
-    ...new Set(
-      changedRules.flatMap((rule) => [
-        ...(Array.isArray(rule.code_refs) ? rule.code_refs : []),
-        ...(Array.isArray(rule.test_refs) ? rule.test_refs : []),
-      ]),
-    ),
-  ];
 }
 
-function fileAtCommit(commit, path) {
-  if (!commit) return null;
-  try {
-    return git(['show', `${commit}:${path}`], { ignoreErrors: true });
-  } catch {
-    return null;
-  }
+function exceptionsAtCommit(commit) {
+  return collectExceptions(filesAtCommit(commit, [EXCEPTION_DIR, EXCEPTION_LOG]));
 }
 
-function fileAtTarget(target, path) {
-  if (target === 'WORKTREE') return existsSync(path) ? readFileSync(path, 'utf8') : null;
-  return fileAtCommit(target, path);
-}
-
-export function parseExceptionLedger(source, label = EXCEPTION_LOG) {
-  if (source === null) return [];
-  const match = source.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
-  if (!match) throw new Error(`${label}: strukturierte YAML-Kopfdaten fehlen.`);
-  const metadata = yaml.load(match[1], { schema: yaml.JSON_SCHEMA, json: false });
-  if (
-    metadata === null ||
-    typeof metadata !== 'object' ||
-    Array.isArray(metadata) ||
-    !Array.isArray(metadata.exceptions) ||
-    Object.keys(metadata).some((key) => key !== 'exceptions')
-  ) {
-    throw new Error(`${label}: Kopfdaten müssen ausschließlich exceptions als Liste enthalten.`);
-  }
-  const ids = new Set();
-  return metadata.exceptions.map((entry, index) => {
-    const entryLabel = `${label}: exceptions[${index}]`;
-    const keys = ['id', 'date', 'paths', 'rule_ids', 'reason', 'tests', 'reviewer'];
-    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
-      throw new Error(`${entryLabel} muss ein Objekt sein.`);
-    }
-    const unknown = Object.keys(entry).filter((key) => !keys.includes(key));
-    const missing = keys.filter((key) => !(key in entry));
-    if (unknown.length || missing.length) {
-      throw new Error(
-        `${entryLabel} hat ungültige Felder (fehlend: ${missing.join(', ') || 'keine'}; unbekannt: ${unknown.join(', ') || 'keine'}).`,
-      );
-    }
-    if (typeof entry.id !== 'string' || !EXCEPTION_ID_PATTERN.test(entry.id)) {
-      throw new Error(`${entryLabel}.id muss FK-EXC-YYYYMMDD-001 entsprechen.`);
-    }
-    if (ids.has(entry.id)) throw new Error(`${entryLabel}.id ist doppelt: ${entry.id}.`);
-    ids.add(entry.id);
-    const parsedDate = new Date(`${entry.date}T00:00:00.000Z`);
-    if (
-      typeof entry.date !== 'string' ||
-      !ISO_DATE_PATTERN.test(entry.date) ||
-      Number.isNaN(parsedDate.valueOf()) ||
-      parsedDate.toISOString().slice(0, 10) !== entry.date ||
-      entry.date > latestPlausibleCalendarDate()
-    ) {
-      throw new Error(`${entryLabel}.date muss ein heutiges oder früheres ISO-Datum sein.`);
-    }
-    for (const key of ['paths', 'rule_ids', 'tests']) {
-      if (
-        !Array.isArray(entry[key]) ||
-        entry[key].length === 0 ||
-        entry[key].some((value) => typeof value !== 'string' || value.length === 0)
-      ) {
-        throw new Error(`${entryLabel}.${key} muss eine nicht leere String-Liste sein.`);
-      }
-    }
-    if (
-      entry.paths.some(
-        (path) =>
-          path.startsWith('/') ||
-          path.includes('\\') ||
-          path.includes(':') ||
-          path.split('/').some((part) => !part || part === '.' || part === '..'),
-      )
-    ) {
-      throw new Error(`${entryLabel}.paths muss kanonische relative Repository-Pfade enthalten.`);
-    }
-    if (entry.rule_ids.some((id) => !RULE_ID_PATTERN.test(id))) {
-      throw new Error(`${entryLabel}.rule_ids enthält keine gültige Regel-ID.`);
-    }
-    if (
-      entry.tests.some((path) => !TEST_PATH_PATTERN.test(path) || /\.d\.[cm]?[jt]sx?$/.test(path))
-    ) {
-      throw new Error(`${entryLabel}.tests darf nur ausführbare Repository-Testdateien nennen.`);
-    }
-    if (typeof entry.reason !== 'string' || entry.reason.trim().length < 30) {
-      throw new Error(`${entryLabel}.reason muss die Verhaltensneutralität konkret begründen.`);
-    }
-    if (typeof entry.reviewer !== 'string' || entry.reviewer.trim().length < 3) {
-      throw new Error(`${entryLabel}.reviewer muss die prüfende Person nennen.`);
-    }
-    return entry;
-  });
-}
-
-export function newExceptions(baseSource, headSource, headRuleIds, catalogFachPaths = []) {
-  if (headSource === null) {
-    return {
-      findings: [`${EXCEPTION_LOG} fehlt im Zielstand.`],
-      paths: [],
-    };
-  }
-  const baseEntries = parseExceptionLedger(baseSource, `${EXCEPTION_LOG}@base`);
-  const headEntries = parseExceptionLedger(headSource, `${EXCEPTION_LOG}@head`);
+export function newExceptions(baseEntries, headEntries, headRuleIds, catalogFachPaths = []) {
   const headById = new Map(headEntries.map((entry) => [entry.id, entry]));
   const findings = [];
   for (const baseEntry of baseEntries) {
     const headEntry = headById.get(baseEntry.id);
-    if (!headEntry || JSON.stringify(headEntry) !== JSON.stringify(baseEntry)) {
+    if (!headEntry || !sameException(headEntry, baseEntry)) {
       findings.push(
         `Bestehende Fachkatalog-Ausnahme darf nicht gelöscht oder verändert werden: ${baseEntry.id}`,
       );
@@ -477,13 +401,7 @@ export function newExceptions(baseSource, headSource, headRuleIds, catalogFachPa
     }
     const referenceErrors = [];
     entry.tests.forEach((path, index) =>
-      assertRepositoryFile(
-        process.cwd(),
-        path,
-        `${entry.id}.tests[${index}]`,
-        referenceErrors,
-        EXCEPTION_LOG,
-      ),
+      assertRepositoryFile(process.cwd(), path, `tests[${index}]`, referenceErrors, entry.id),
     );
     findings.push(...referenceErrors);
   }
@@ -497,23 +415,28 @@ export function runDiffGuard() {
   const context = resolveDiffContext();
   const baseRules = catalogRecordsAtCommit(context.base);
   const headRules = catalogRecordsAtTarget(context.target);
+  const rules = [...baseRules, ...headRules];
+  const changedPaths = new Set(context.changes.flatMap(changePaths));
   const baseRuleIds = baseRules.map((rule) => rule.id);
   const headRuleIds = headRules.map((rule) => rule.id);
-  const catalogFachPaths = [...baseRules, ...headRules].flatMap((rule) =>
+  const catalogFachPaths = rules.flatMap((rule) =>
     Array.isArray(rule.code_refs) ? rule.code_refs : [],
   );
   const exceptions = newExceptions(
-    fileAtCommit(context.base, EXCEPTION_LOG),
-    fileAtTarget(context.target, EXCEPTION_LOG),
+    exceptionsAtCommit(context.base),
+    context.target === 'WORKTREE'
+      ? loadExceptions(process.cwd())
+      : exceptionsAtCommit(context.target),
     headRuleIds,
     catalogFachPaths,
   );
   const result = evaluateCatalogDiff(context.changes, {
     baseRuleIds,
     headRuleIds,
-    documentedFachPaths: changedRuleEvidence(context.changes, baseRules, headRules),
+    documentedFachPaths: ruleEvidence(rules.filter((rule) => changedPaths.has(rule.path))),
     newExceptionPaths: exceptions.paths,
     catalogFachPaths,
+    ruleEvidencePaths: ruleEvidence(rules),
     extraFindings: exceptions.findings,
   });
   if (result.findings.length > 0) {
@@ -524,11 +447,12 @@ export function runDiffGuard() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const result = runDiffGuard();
+    const { fachChanges, unreferencedTestsOnly } = runDiffGuard();
+    const scope = unreferencedTestsOnly
+      ? 'nur Tests ohne Regelverweis geändert'
+      : `${fachChanges.length} Fachpfad-Änderungen konkret zugeordnet`;
     console.log(
-      result.fachChanges.length > 0
-        ? `Fachkatalog-Diff-Gate erfüllt: ${result.fachChanges.length} Fachpfad-Änderungen konkret zugeordnet.`
-        : 'Fachkatalog-Diff-Gate erfüllt: keine Fachpfad-Änderungen.',
+      `Fachkatalog-Diff-Gate erfüllt: ${fachChanges.length > 0 ? scope : 'keine Fachpfad-Änderungen'}.`,
     );
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);

@@ -56,6 +56,13 @@ aktueller Einarbeitungs- und Übergabepfad in
   Server Actions je Route in `actions.ts` mit zod-validierten Inputs,
   Datenbankzugriff ausschließlich über `withTenantContext` (RLS-Kontext);
   Ausnahmen sind testseitig gesperrt (siehe Guard-Tests, Abschnitt 4).
+- **Schichten in `src/server/`:** Ein Modul importiert nur aus tieferen
+  Schichten. Die Reihenfolge steht in `SERVER_SCHICHTEN` (`eslint.config.mjs`);
+  Lint und `server-schichten.test.ts` melden Verstöße.
+- **Aktionen auf einem Datensatz** (laden, Mandantenzugriff prüfen, ändern,
+  protokollieren, Seiten neu laden) können `datensatzAktion` und
+  `neuanlageAktion` (`server/actions/datensatz-aktion.ts`) nutzen. Mandantenbezug
+  und Protokoll sind dort Pflichtangaben; das Schreiben steht in `src/server/`.
 - **Formulare und Aktionsaufrufe im Browser:** Formulare mit Server Action nutzen
   `ActionForm` oder `useActionForm` (`components/action-form.tsx`), einzelne
   Aufrufe `callAction` (`lib/call-action.ts`). Eingaben bleiben dadurch nach einem

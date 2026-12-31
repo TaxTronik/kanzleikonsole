@@ -35,6 +35,8 @@ code_refs:
   - packages/mail/src/imap.ts
   - packages/mail/src/inbound-text.ts
   - packages/mail/src/attachments.ts
+  - packages/lesedienst/src/dienst/auftraege/nachricht.ts
+  - packages/lesedienst/src/dienst/auftraege/pdf.ts
   - apps/worker/src/jobs/expansion.ts
   - apps/web/next.config.mjs
   - apps/web/scripts/verify-standalone-trace.mjs
@@ -58,6 +60,7 @@ test_refs:
   - packages/mail/src/__tests__/msal-compat.test.ts
   - packages/mail/src/__tests__/attachments.test.ts
   - packages/mail/src/__tests__/attachment-resource-limits.test.ts
+  - packages/lesedienst/src/__tests__/dateien.test.ts
   - apps/web/src/__tests__/next-workspace-transpilation.test.ts
   - apps/web/src/server/mailbox/__tests__/oauth-cache.test.ts
   - packages/db/src/__tests__/mailbox-oauth-cache.test.ts
@@ -147,13 +150,13 @@ speichert den verschlüsselten Cache im initiierenden Mitarbeiterkontext;
 widerrufene Rechte fallen nicht auf eine SYSTEM-Persistierung zurück.
 Die automatische Token-Erneuerung des Workers behält ihren Systemkontext.
 
-PDF-Vorprüfungen laufen in einem getrennten Worker-Thread mit fünf Sekunden
-Zeitlimit, V8-Speichergrenzen und zusätzlicher RSS-Zuwachsüberwachung.
-Kapazitätsüberschreitungen oder Parserfehler bedeuten gesperrt/nicht prüfbar;
-Originalbytes und Verschlüsselungsprüfung bleiben unverändert. Die RSS-Prüfung
-ist eine konservative Überwachung und keine harte Betriebssystem-Speicherquote.
-Der PDF-Parser bleibt ein externes Node-Modul im Standalone-Paket; der
-Build-Nachweis verwirft einen versehentlichen Rückgriff auf Host-Abhängigkeiten.
+Nachrichten zerlegt und PDF-Anhänge prüft der Lesedienst (`packages/lesedienst`), ein
+eigener Dienst ohne Zugangsdaten und ohne Internet, mit einem Prozess je Datei. Eine
+Prüfung dauert höchstens zehn Sekunden und belegt höchstens 256 MB, eine Nachricht 30
+Sekunden und 512 MB. Eine überschrittene Grenze oder ein Parserfehler bedeutet gesperrt
+beziehungsweise nicht prüfbar; Originalbytes und Verschlüsselungsprüfung bleiben
+unverändert. Ein ausgefallener oder ausgelasteter Dienst ist kein Urteil über die Datei:
+Der Abruf hält an der Nachricht an und nennt die Ursache am Postfach.
 
 Die gemeinsam referenzierte Next.js-Konfiguration transpiliert alle direkt
 eingebundenen Workspace-Laufzeitpakete, einschließlich `@taxtronik/elster`.
@@ -161,7 +164,7 @@ Diese Pakete exportieren TypeScript, das auch aus den von pnpm unter
 `node_modules` injizierten Kopien verarbeitet werden muss. Der Manifestabgleich
 verhindert Auslassungen in der Transpilierungsliste. Diese technische
 Build-Korrektur ändert weder Posteingangszuordnung noch Anhangsprüfung,
-Archivierung oder die externen PDF-Module und Standalone-Tracing-Grenzen.
+Archivierung oder die Standalone-Tracing-Grenzen.
 
 Ungeprüfter Entwurf (22. Dezember 2026) für diesen und die beiden folgenden Absätze:
 Ein Abruf sucht zuerst die UIDs oberhalb des Cursors und lädt Kopfzeilen und
@@ -175,8 +178,8 @@ Betreff, Absender, Dateinamen und Text werden vor dem Speichern von NUL- und
 übrigen Steuerzeichen bereinigt. Beschädigtes MIME, unzulässige Zeichen und
 nachträglich abweichende Anhangsbytes einer bereits erfassten Nachricht sperren
 nur diese Nachricht (`BLOCKED`); früher blieb der Cursor davor stehen und jeder
-Lauf wiederholte denselben Fehler. Scanner-, Speicher- und Datenbankausfälle
-bleiben wiederholbar und halten den Cursor an. Gespeichert werden höchstens
+Lauf wiederholte denselben Fehler. Ausfälle von Scanner, Lesedienst, Speicher und
+Datenbank bleiben wiederholbar und halten den Cursor an. Gespeichert werden höchstens
 20.000 Zeichen Text; `bodyTruncated` hält eine Kürzung fest. Die Migration
 `20261222108000_inbound_message_body_truncated` kennzeichnet Bestandszeilen mit
 genau erreichter alter Grenze.
@@ -211,6 +214,9 @@ Wer erhält das zusätzliche Posteingangsrecht? Welche Aufbewahrung ist für nic
 ## Technische Nachweise
 
 Transporttests belegen Read-only-/TLS-Parameter, Deduplizierung und Cursor-Recovery, Wiederaufnahme nach Scannerfehlern, Malware-/Verschlüsselungssperren, Modul-Aus und UIDVALIDITY-Pause. Echte Datenbanktests prüfen zusätzliche Mitarbeiterrechte, fremde Tenants, Portalidentitäten und unveränderliche Anhanghashes. Diese Nachweise ersetzen weder eine Live-Exchange-Abnahme noch eine fachliche Freigabe.
+
+`imap.test.ts` und `attachments.test.ts` belegen, dass ein ausgefallener Lesedienst weder
+Nachricht noch Anhang sperrt; `dateien.test.ts` prüft das Zerlegen und die Anhangsgrenze.
 
 Gegen PostgreSQL und eine lokale IMAP-Attrappe mit TLS belegen Tests den Abbau
 eines Rückstands über mehrere Pakete, das Laden der Kopfzeilen nur je Paket,

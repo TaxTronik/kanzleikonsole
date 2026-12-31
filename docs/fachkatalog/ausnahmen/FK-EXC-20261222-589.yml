@@ -1,0 +1,19 @@
+id: FK-EXC-20261222-589
+date: '2026-12-22'
+paths:
+  - packages/storage/src/s3-timeouts.ts
+  - packages/storage/src/__tests__/s3-timeouts.test.ts
+rule_ids:
+  - DOC-OBJECT-LOCK-001
+  - DOC-VERSION-IMMUTABILITY-001
+reason: >-
+  Verbindungen zum Object Store enden nach festen Zeitlimits ohne
+  Übertragung, statt unbegrenzt zu warten. Pausiert der Empfänger
+  eines Downloads, zählt das bis zu zehn Minuten nicht als Stille.
+  Ablageort, Objektversion, Prüfsumme, Größe und Aufbewahrungssperre
+  bleiben unverändert und werden weiter bei jedem Lesen geprüft. Keine
+  fachliche Freigabe.
+tests:
+  - packages/storage/src/__tests__/s3-timeouts.test.ts
+  - packages/storage/src/__tests__/verified-read.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

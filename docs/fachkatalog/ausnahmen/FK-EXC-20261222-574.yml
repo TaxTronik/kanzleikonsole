@@ -1,0 +1,13 @@
+id: FK-EXC-20261222-574
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/admin/privacy/consent-options-editor.tsx
+rule_ids:
+  - DSGVO-CONSENT-SNAPSHOT-001
+reason: >-
+  Vertragszeitraum des Dienstleisters in deutscher Schreibweise.
+  Optionen, Pflichtangaben und gespeicherter Nachweis bleiben gleich.
+  Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/privacy/__tests__/consent-policy-ui.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

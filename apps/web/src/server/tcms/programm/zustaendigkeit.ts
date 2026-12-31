@@ -110,20 +110,19 @@ export async function freigabeNamenTx(
   tx: TxClient,
   bezug: TcmsMandantBezug,
 ): Promise<TcmsNamensEintrag[]> {
-  const grenze = MAX_PERSONEN_JE_AUFRUF + 1;
   // Ohne Prüferkonten (NUR_PERSONAL, F6): Sie können im Inhalt nicht vorkommen,
   // ihre Namen gehen nicht an den Dienst und zählen nicht zur Grenze.
   const staff = await tx.staffUser.findMany({
     where: { tenantId: bezug.tenantId, ...NUR_PERSONAL },
     select: { id: true, fullName: true },
     orderBy: { id: 'asc' },
-    take: grenze,
+    take: MAX_PERSONEN_JE_AUFRUF + 1,
   });
   const kontakte = await tx.clientContact.findMany({
     where: { tenantId: bezug.tenantId, clientId: bezug.mandantId },
     select: { id: true, fullName: true },
     orderBy: { id: 'asc' },
-    take: grenze,
+    take: MAX_PERSONEN_JE_AUFRUF + 1,
   });
   const namen = new Map<string, TcmsNamensEintrag>();
   for (const p of [...staff, ...kontakte]) {

@@ -40,7 +40,6 @@ import { withTenantContext } from '@taxtronik/db/tenant-context';
 import { insertStaffStepUpGrant } from '@taxtronik/db/staff-step-up';
 import { ActionError } from '@/server/actions/action-error';
 import { audit } from '@/server/actions/audit';
-import type { StaffCtx } from '@/server/actions/staff-action';
 import { log } from '@/server/logger';
 import {
   checkRateLimit,
@@ -52,6 +51,7 @@ import { isStepUpAction, type StepUpAction, type StepUpMethod } from '@/lib/step
 import { DEV_SKIP_TOTP } from './staff-login';
 import { decryptTotpSecret, verifyTotpCode } from './totp';
 import { consumeTotpCode } from './totp-replay';
+import type { StaffCtx } from './staff';
 import { stepUpSessionRef } from './step-up-grant';
 import {
   beginHardwareModeAssertion,

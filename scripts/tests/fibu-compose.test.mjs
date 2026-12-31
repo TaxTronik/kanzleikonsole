@@ -71,6 +71,9 @@ const BASE_ENV = {
   S3_SECRET_KEY_WEB: 'wegwerfsk-web',
   S3_SECRET_KEY_WORKER: 'wegwerfsk-worker',
   S3_SECRET_KEY_INIT: 'wegwerfsk-init',
+  REDIS_PASSWORD: 'wegwerf-redis-betrieb',
+  REDIS_PASSWORD_WEB: 'wegwerf-redis-web',
+  REDIS_PASSWORD_WORKER: 'wegwerf-redis-worker',
   N8N_ENCRYPTION_KEY: 'wegwerf-n8n-key',
   N8N_RUNNERS_AUTH_TOKEN: 'wegwerf-n8n-runner-token',
   N8N_DB_PASSWORD: 'wegwerf-n8n-db',
@@ -199,7 +202,7 @@ test('Rohdatei: Netze, Mitgliedschaften und Ausgangsnetz getrennt, keine Ports',
   assert.deepEqual(listMembers(doc, 'fibu-frontend'), FRONTEND);
   assert.deepEqual(listMembers(doc, 'fibu-egress'), EGRESS);
   for (const name of ['app', 'worker']) {
-    assert.ok(Object.hasOwn(doc.services[name].networks, 'default'), `${name} behaelt default`);
+    assert.ok(Object.hasOwn(doc.services[name].networks, 'daten'), `${name} behaelt daten`);
   }
   for (const name of FIBU_SERVICES) {
     assert.equal(doc.services[name].ports, undefined, `${name} veroeffentlicht keinen Port`);
@@ -311,8 +314,8 @@ function managedModel(values = { ...BASE_ENV, ...FIBU_ENV }, optionen = undefine
 const networksOf = (service) => Object.keys(service.networks ?? { default: null }).sort();
 // Netze von app und worker ohne angebundene Dienste (netztrennung-compose.test.mjs).
 const KONSOLE_NETZE = {
-  app: ['default', 'dienste', 'n8n', 'proxy'],
-  worker: ['default', 'dienste', 'n8n'],
+  app: ['daten', 'dienste', 'lesedienst', 'n8n', 'proxy'],
+  worker: ['daten', 'dienste', 'lesedienst', 'n8n', 'worker-ausgang'],
 };
 const membersOf = (model, network) =>
   Object.entries(model.services)
@@ -357,7 +360,7 @@ test('extern: nur der Zugang der Konsole, keine fibu-Dienste und -Netze', dynami
 });
 
 test(
-  'verwaltet: Netztrennung, nur der Worker hat Ausgang, Konsole-Dienste ohne fibu-Netz',
+  'verwaltet: Netztrennung, von fibu hat nur der Worker Ausgang, Konsole-Dienste ohne fibu-Netz',
   dynamic,
   () => {
     const { model } = managedModel();
@@ -370,7 +373,7 @@ test(
     assert.deepEqual(networksOf(model.services['fibu-worker']), ['fibu-backend', 'fibu-egress']);
     for (const name of FIBU_SERVICES) {
       assert.ok(
-        !networksOf(model.services[name]).includes('default'),
+        !networksOf(model.services[name]).includes('daten'),
         `${name} nicht im Konsole-Netz`,
       );
       assert.equal(model.services[name].ports, undefined, `${name} ohne Host-Port`);
@@ -966,7 +969,9 @@ test('Doku: Disaster-Recovery 3.8 folgt dem Restore und der Reihenfolge aus dem 
   }
 
   // Genannte Dateien, Datenbanken und doctor-Zeilen gibt es im Code.
-  const cli = lies('scripts/ops/fibu.sh') + lies('scripts/ops-lib.sh');
+  const cli = ['ops/fibu.sh', 'ops/dienst.sh', 'ops-lib.sh']
+    .map((datei) => lies(`scripts/${datei}`))
+    .join('');
   for (const name of [
     '.taxtronik.state',
     '.taxtronik.fibu-backup-stamp',
@@ -982,7 +987,9 @@ test('Doku: Disaster-Recovery 3.8 folgt dem Restore und der Reihenfolge aus dem 
     'FIBU_ZEITSTEMPEL',
     'FIBU_BACKUP_ZEITPLAN',
   ]) {
-    assert.ok(cli.includes(name), `nicht im Code: ${name}`);
+    // dienst.sh bildet die Namen aus dem Dienst: ${p}_BACKUP_ZEITPLAN.
+    const gemeinsam = name.replace(/^FIBU_/, '${p}_');
+    assert.ok(cli.includes(name) || cli.includes(gemeinsam), `nicht im Code: ${name}`);
     assert.ok(schritt.includes(name), `nicht in Schritt 3.8: ${name}`);
   }
 

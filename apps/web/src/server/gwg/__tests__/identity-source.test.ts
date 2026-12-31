@@ -2,6 +2,8 @@
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TxClient } from '@taxtronik/db';
+import { LesedienstFehler } from '@taxtronik/lesedienst';
+import { mitLesedienst } from '@taxtronik/lesedienst/testing';
 import { PDFDocument } from 'pdf-lib';
 const mocks = vi.hoisted(() => ({ fetch: vi.fn() }));
 // R-05: S3 am Storage-Client mocken, damit der echte, immer prüfende Leseweg
@@ -29,6 +31,8 @@ import {
   validateIdentityViewportsTx,
   type IdentitySource,
 } from '../identity-source';
+
+mitLesedienst();
 
 const VERSION_ID = '11111111-1111-4111-8111-111111111111';
 const bytes = Buffer.from('original-identification-evidence');
@@ -359,5 +363,23 @@ describe('F-05 GWG-IDENTIFICATION-EVIDENCE-001: storage failures are not evidenc
     await expect(
       validateIdentityViewportsTx(transaction(doc).tx, { ...input, views: [crop] }, pageCounts),
     ).rejects.toBeInstanceOf(IdentitySourceStorageError);
+  });
+
+  it('keeps a pre-count without Lesedienst retryable instead of calling the PDF unreadable', async () => {
+    const pdfBytes = await pdfWithPages(1);
+    const doc = pdfDocumentFixture(pdfBytes);
+    mocks.fetch.mockResolvedValue(pdfBytes);
+    vi.stubEnv('LESEDIENST_URL', 'http://127.0.0.1:1');
+    const pageCounts = await prepareIdentityPdfPageCounts(async () => [
+      { source: await sourceOf(doc), views: [crop] },
+    ]).finally(() => vi.unstubAllEnvs());
+
+    const error = await validateIdentityViewportsTx(
+      transaction(doc).tx,
+      { ...input, views: [crop] },
+      pageCounts,
+    ).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(LesedienstFehler);
+    expect(error).toMatchObject({ urteil: false });
   });
 });

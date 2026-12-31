@@ -14,6 +14,33 @@ import {
 import { useGwgEditState } from './edit-state-context';
 import { useGwgActionForm } from './conflict-notice';
 import { GwgCheckFields } from './shown-check';
+import {
+  enterInput,
+  openDraft,
+  shownRecord,
+  type PageVersion,
+  type RecordDraft,
+} from './record-draft';
+import { usePageState, usePageVersion } from './use-page-state';
+
+/** Eingaben zur Entscheidung; gespeichert werden sie erst mit ihr. */
+interface Decision {
+  attested: boolean;
+  reason: string;
+}
+
+const NO_DECISION: Decision = { attested: false, reason: '' };
+
+/** GWG-RISK-REVIEW-001: Ein Häkchen gilt nur für den Prüfstand, für den es gesetzt wurde. */
+function adoptSnapshot(
+  draft: RecordDraft<Decision>,
+  { revision }: PageVersion<Decision>,
+): RecordDraft<Decision> {
+  if (revision === draft.revision) return draft;
+  const { attested, ...input } = draft.input;
+  const conflict = attested ? { kind: 'replaced' as const, lost: { attested } } : draft.conflict;
+  return { ...draft, revision, input, conflict };
+}
 
 /** GWG-RISK-REVIEW-001: Hinweis ohne Sperre; die Entscheidung trifft der Berufsträger. */
 function PepRepresentativeNotice({ names = [] }: { names?: readonly string[] }) {
@@ -30,6 +57,49 @@ function PepRepresentativeNotice({ names = [] }: { names?: readonly string[] }) 
         Bewertung zutrifft.
       </p>
     </div>
+  );
+}
+
+/** Gehört per `form` zum Freigabeformular, auch für dessen Pflichtprüfung. */
+function SnapshotAttestation({
+  attested,
+  superseded,
+  onChange,
+}: {
+  attested: boolean;
+  /** Eine frühere Bestätigung ist mit einem neuen Prüfstand entfallen. */
+  superseded: boolean;
+  onChange: (attested: boolean) => void;
+}) {
+  return (
+    <>
+      {superseded && !attested && (
+        <p className="alert-info-sm" role="status">
+          Der Prüfstand hat sich geändert, seit Sie ihn bestätigt haben. Bitte die Angaben erneut
+          prüfen und bestätigen.
+        </p>
+      )}
+      <label className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">
+        <input
+          type="checkbox"
+          name="professionalAttestation"
+          value="confirmed"
+          required
+          form="gwg-verify-form"
+          checked={attested}
+          onChange={(event) => onChange(event.target.checked)}
+          className="switch mt-1"
+        />
+        <span>
+          Ich habe den vollständigen GwG-Prüfsnapshot einschließlich Risikoanalyse, wirtschaftlich
+          Berechtigten, gesetzlicher Vertretung, eindeutiger Ausweiszuordnung und sämtlicher
+          Nachweise persönlich geprüft und verantworte die Freigabe.
+          <span className="mt-1 block text-xs opacity-80">
+            Die Bestätigung wird zusammen mit dem exakten Datenstand revisionssicher protokolliert.
+          </span>
+        </span>
+      </label>
+    </>
   );
 }
 
@@ -59,6 +129,12 @@ export function GwgDecisionForms({
 }) {
   const router = useRouter();
   const { status: liveStatus, markInReview, markVerified, markRejected } = useGwgEditState(status);
+  const [draft, setDraft] = usePageState(
+    usePageVersion(NO_DECISION, reviewSnapshotHash ?? ''),
+    openDraft,
+    adoptSnapshot,
+  );
+  const { attested, reason } = shownRecord(draft);
   // Einreichen, Verifizieren und Ablehnen teilen sich eine Meldung; es gilt die letzte.
   const decision = useId();
   const [latest, setLatest] = useState<ActionResult | null | undefined>(undefined);
@@ -181,33 +257,14 @@ export function GwgDecisionForms({
         (status === 'IN_REVIEW' && reviewSnapshotHash ? (
           /* Bestätigungstext oben in voller Breite; darunter EINE Zeile mit
              Verifizieren-Button, Ablehnungsgrund und Ablehnen-Button auf
-             gleicher Höhe. Die Checkbox gehört per form-Attribut weiterhin zum
-             Verify-Formular (inkl. required-Validierung). */
+             gleicher Höhe. */
           <div className="max-w-3xl space-y-3">
             <PepRepresentativeNotice names={unassessedPepRepresentatives} />
-            {/* Je Prüfstand neu: Ein Häkchen für einen älteren Stand gilt nicht weiter. */}
-            <label
-              key={reviewSnapshotHash}
-              className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100"
-            >
-              <input
-                type="checkbox"
-                name="professionalAttestation"
-                value="confirmed"
-                required
-                form="gwg-verify-form"
-                className="switch mt-1"
-              />
-              <span>
-                Ich habe den vollständigen GwG-Prüfsnapshot einschließlich Risikoanalyse,
-                wirtschaftlich Berechtigten, gesetzlicher Vertretung, eindeutiger Ausweiszuordnung
-                und sämtlicher Nachweise persönlich geprüft und verantworte die Freigabe.
-                <span className="mt-1 block text-xs opacity-80">
-                  Die Bestätigung wird zusammen mit dem exakten Datenstand revisionssicher
-                  protokolliert.
-                </span>
-              </span>
-            </label>
+            <SnapshotAttestation
+              attested={attested}
+              superseded={draft.conflict !== null}
+              onChange={(value) => setDraft((current) => enterInput(current, { attested: value }))}
+            />
             <div className="flex flex-wrap items-center gap-3">
               <form id="gwg-verify-form" {...verifyFormProps} className="shrink-0">
                 <GwgCheckFields checkId={checkId} clientId={clientId} />
@@ -229,6 +286,10 @@ export function GwgDecisionForms({
                   type="text"
                   className="input flex-1"
                   placeholder="Ablehnungsgrund (Pflicht)"
+                  value={reason}
+                  onChange={(event) =>
+                    setDraft((current) => enterInput(current, { reason: event.target.value }))
+                  }
                   required
                   minLength={1}
                   maxLength={2000}

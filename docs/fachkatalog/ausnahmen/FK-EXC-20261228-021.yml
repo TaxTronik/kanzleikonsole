@@ -1,0 +1,40 @@
+id: FK-EXC-20261228-021
+date: '2026-12-28'
+paths:
+  - apps/web/src/app/portal/(protected)/forms/[id]/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/folder-concurrency-db.test.ts
+  - apps/web/src/instrumentation.ts
+  - apps/web/src/server/absences/bearbeiten.ts
+  - apps/web/src/server/actions/staff-action.ts
+  - apps/web/src/server/auth/staff.ts
+  - apps/web/src/server/auth/step-up-grant.ts
+  - apps/web/src/server/auth/step-up.ts
+  - apps/web/src/server/forms/answer-progress.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/document-folders.test.ts
+  - apps/web/src/server/gwg-onboarding/document-folders.ts
+  - apps/web/src/server/gwg/__tests__/document-folders.test.ts
+  - apps/web/src/server/gwg/document-folders.ts
+  - apps/web/src/server/gwg/identity-document-confirmation.ts
+  - apps/web/src/server/gwg/identity-document-sets.ts
+  - apps/web/src/server/workflows/dashboard-policy.ts
+  - apps/web/src/server/workflows/year-end-overview.ts
+rule_ids:
+  - ABSENCE-CALENDAR-001
+  - ACCESS-STAFF-PERMISSION-001
+  - FIBU-AKTEUR-001
+  - GWG-IDENTIFICATION-EVIDENCE-001
+  - YEAR-END-CAMPAIGN-001
+reason: >-
+  Code ist unverändert in das Modul gezogen, dem er gehört, damit Module in
+  server/ nur in eine Richtung voneinander abhängen: Ordner und Widerruf
+  offener Einladungen zur GwG-Prüfung, Bearbeitungsfortschritt zu den
+  Formularen, der Typ der angemeldeten Person zur Anmeldung. Das
+  n8n-Ereignis zum Urlaubsantrag wird wie bisher abgewartet. Regeln,
+  Rechte, Meldungen und Abläufe sind gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/__tests__/server-schichten.test.ts
+  - apps/web/src/server/forms/__tests__/answer-progress.test.ts
+  - apps/web/src/server/gwg/__tests__/document-folders.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/invite-lifecycle.test.ts
+  - apps/web/src/server/n8n/__tests__/emit-callsite-tenant.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

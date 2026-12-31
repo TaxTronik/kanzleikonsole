@@ -3,8 +3,23 @@
 import { generateKeyPairSync, randomBytes, type KeyObject } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { bodySha256, pruefeAkteur, type PruefErgebnis } from '@taxtronik/tcms-contract';
-import type { TcmsClientOptionen } from '../client';
+import type { DienstQuery } from '@taxtronik/http-utils/dienst-client';
+import {
+  AKTEUR_ARTEN,
+  ENDPUNKTE,
+  bodySha256,
+  pruefeAkteur,
+  type Endpunkt,
+  type PruefErgebnis,
+} from '@taxtronik/tcms-contract';
+import { z } from 'zod';
+import {
+  PERSONEN_AKTEURE,
+  TCMS_PROFIL,
+  TcmsClient,
+  type TcmsAkteurAngaben,
+  type TcmsClientOptionen,
+} from '../client';
 
 export interface Empfangen {
   methode: string;
@@ -97,9 +112,51 @@ export function clientOptionen(
 ): TcmsClientOptionen {
   return {
     config: { url, serviceToken: s.token, actorKeyId: s.kid, actorPrivateKey: s.privat },
+    akteurArten: PERSONEN_AKTEURE,
     wiederholung: { retries: 2, baseDelayMs: 0 },
     ...zusatz,
   };
+}
+
+interface Probeaufruf<S extends z.ZodType> extends Partial<
+  Pick<Endpunkt, 'querySchema' | 'bodySchema'>
+> {
+  methode: Endpunkt['methode'];
+  pfad: string;
+  antwortSchema: S;
+  params?: Record<string, string>;
+  query?: DienstQuery;
+  body?: unknown;
+  akteur: TcmsAkteurAngaben;
+  zeitlimitMs?: number;
+  maxAntwortBytes?: number | undefined;
+}
+
+/**
+ * Client des Tax-CMS mit offenem Register: Die Regeln des Transports gelten für
+ * jeden Endpunkt und lassen sich so an kleinen Schemas prüfen.
+ */
+export class ProbeClient extends TcmsClient {
+  constructor(opts: TcmsClientOptionen) {
+    super(opts, { ...TCMS_PROFIL, register: { includes: () => true } as never });
+  }
+
+  aufruf<S extends z.ZodType>(a: Probeaufruf<S>) {
+    const { methode, pfad, antwortSchema, params = {}, ...eingabe } = a;
+    const mitBody = methode !== 'GET' && a.body !== undefined;
+    const endpunkt = {
+      ...ENDPUNKTE.ich,
+      methode,
+      pfad,
+      akteure: AKTEUR_ARTEN,
+      mandantenbezogen: pfad.startsWith('/v1/mandanten/:mandantId'),
+      paramsSchema: z.record(z.string(), z.string()),
+      querySchema: a.querySchema ?? z.record(z.string(), z.string()),
+      bodySchema: a.bodySchema ?? (mitBody ? z.unknown() : null),
+      antwortSchema,
+    };
+    return this.rufe(endpunkt, { params, ...eingabe } as never);
+  }
 }
 
 /** Prüft die empfangene Bestätigung mit dem Code des Dienstes gegen die rohe Anfrage. */

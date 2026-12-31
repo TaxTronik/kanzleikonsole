@@ -244,7 +244,6 @@ async function durchUmplanungUeberfaellig(
       resourceId: configId,
     },
     orderBy: { id: 'desc' },
-    take: 50,
     select: { after: true },
   });
   // Je Periode zählt nur die jüngste Umplanung.

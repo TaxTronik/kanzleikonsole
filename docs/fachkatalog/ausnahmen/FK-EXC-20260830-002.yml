@@ -1,0 +1,16 @@
+id: FK-EXC-20260830-002
+date: '2026-08-30'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/new/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/subsumtion-document.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/compose-editor-structure.test.ts
+rule_ids:
+  - RISK-AI-SUGGESTION-001
+reason: >-
+  Der Anlagemodus nutzt ausschließlich eine größere Schreibfläche und den
+  bereits in der Wissensdatenbank verwendeten Kartenaufbau. Editorinhalt,
+  Plaintext-Serialisierung, Dokumentimport, Analyse-Action, Engine-Eingaben,
+  Vorschlagscharakter und gespeicherte Ergebnisse bleiben unverändert.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/compose-editor-structure.test.ts
+reviewer: Codex (automatisierter technischer UI-Abgleich ohne fachliche Freigabe)

@@ -1,0 +1,14 @@
+id: FK-EXC-20261222-515
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/api/staff/documents/__tests__/bulk-download-filenames.test.ts
+rule_ids:
+  - DOC-VERSION-IMMUTABILITY-001
+reason: >-
+  Der Test prüft zusätzlich, dass lange Titel im ZIP ihre Dateiendung
+  behalten. Auswahl, Fassung und Unveränderbarkeit der Dokumente sind
+  unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/api/staff/documents/__tests__/bulk-download-filenames.test.ts
+  - apps/web/src/server/export/__tests__/zip.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

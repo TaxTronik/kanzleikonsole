@@ -181,100 +181,33 @@ genügt diese Wartezeit vor dem Entfernen.
 
 ## 3. Client (`@taxtronik/tcms-client`)
 
-Reiner Transport ohne Geschäftslogik, ohne DB-Zugriff und ohne Logs.
+Reiner Transport ohne Geschäftslogik, ohne DB-Zugriff und ohne Logs. Ablauf,
+Zeitlimit, Schutzschalter und Fehlerklassen (`Tcms…`) teilt er mit fibu:
+[Gemeinsamer Dienst-Client](dienst-client.md). Hier steht nur, was für das Tax-CMS
+gilt.
 
 ```ts
-const client = new TcmsClient({ config: getTcmsConfig()! }); // einmal je Prozess
-const { daten, requestId } = await client.aufruf({
-  methode: 'GET',
-  pfad: '/v1/mandanten/:mandantId/kontext',
+const client = new TcmsClient({ config: getTcmsConfig()!, akteurArten: PERSONEN_AKTEURE });
+const { daten } = await client.rufe(ENDPUNKTE.kontextLesen, {
   params: { mandantId },
   query: { stand: '2026-10-16' },
-  querySchema: KontextQuerySchema, // optional, lokal geprüft
-  antwortSchema: KontextAntwortSchema,
   akteur, // aus apps/web/src/server/tcms (Abschnitt 4)
 });
 await client.health(); // GET /v1/health, nur Dienst-Token
 ```
 
-Bevorzugter Weg ist das Endpunktregister des Vertrags (`ENDPUNKTE`, eine
-Quelle für Methode, Pfad und Schemas; der Dienst registriert seine Routen
-daraus und startet nicht bei Abweichung):
-
-```ts
-const { daten } = await rufeEndpunkt(client, ENDPUNKTE.kontextLesen, {
-  params: { mandantId },
-  query: { stand: '2026-10-16' },
-  akteur,
-});
-```
-
-`rufeEndpunkt` leitet die Typen von Eingabe und Ergebnis aus den Schemas ab
-und prüft vor dem Senden zusätzlich zum Dienst: Pfadparameter mit dem
-`paramsSchema` des Eintrags (z. B. UUIDs), die Akteursart nur auf Endpunkten,
-deren `akteure` sie nennen (Stufe 4; `portal` ist davon abgeleitet und nur
-noch für bestehende Aufrufer da), `health` nur über `client.health()`.
-
-- **Akteursarten je Client (Stufe 4).** Ein `TcmsClient` bestätigt nur die
-  Arten aus `akteurArten`: Standard `PERSONEN_AKTEURE` (`KANZLEI`,
-  `MANDANT`), `NUR_SYSTEMAKTEUR` (`SYSTEM`) nur allein. Die Web-App baut ihren
-  Client mit `PERSONEN_AKTEURE` (`server/tcms/dienst.ts`) und kann keinen
-  Systemakteur signieren; den bildet allein der Zustell-Worker (Abschnitt 8).
-  Der Guard `apps/web/src/__tests__/tcms-systemakteur-guard.test.ts` sperrt
-  im Quelltext der Web-App Bestätigungen der Art `SYSTEM`, eigene Clients,
-  andere Akteursarten, den Postausgang und Importe aus dem Worker.
-  Abruf, Bestätigung und Meldung „unzustellbar“ des Postausgangs stehen als
-  `holeOffeneNachrichten`/`meldeNachrichtZugestellt`/
-  `meldeNachrichtUnzustellbar` im Client.
-
-- **Bindung.** Target und Body entstehen je Aufruf genau einmal; der Hash
-  läuft über genau die gesendeten Bytes. Pfadparameter werden mit
-  `encodeURIComponent` kodiert und müssen danach ein kanonisches Segment sein
-  (`A-Z a-z 0-9 _ ~ -`); Query-Werte werden zusätzlich in `!'()*` kodiert, weil
-  der URL-Parser von fetch sonst z. B. `'` nachkodiert und das gesendete vom
-  signierten Target abwiche. Vor dem Senden prüft der Client
-  `pathname + search` der URL gegen das signierte Target. Pfade unter
-  `/v1/mandanten/:mandantId/…` verlangen `akteur.cli.id == mandantId`, sonst
-  wird nicht gesendet.
-- **Bestätigung.** `signiereAkteur` aus dem Vertrag, frisches `jti`, `iat`
-  jetzt, Lebensdauer 30 s (höchstens 60 s), neue Bestätigung je Versuch.
-- **Antworten.** `redirect: 'error'`, Zeitlimit je Aufruf (Standard 10 s,
-  Health 3 s), Größe hart begrenzt (Standard 8 MiB, je Aufruf
-  `maxAntwortBytes`; `Content-Length` vorab, sonst gestreamt mit Abbruch), nur
-  `application/json`, strenges JSON, Umschlag und Daten mit dem zod-Schema des
-  Aufrufs (die Schemas des Vertrags sind `strict`: unbekannte Felder sind ein
-  Protokollfehler).
-- **Fehler.** `TcmsUngueltig` (400 mit `felder`, oder `lokal: true`, wenn
-  nicht gesendet), `TcmsNichtAuthentifiziert` (401), `TcmsNichtBerechtigt`
-  (403, `grund` = Text des Dienstes, `verweigerung` = maschinenlesbarer Grund
-  aus `fehler.grund`; ein 403 ohne gültigen Grund ist ein Protokollfehler),
-  `TcmsNichtGefunden` (404), `TcmsKonflikt` (409, `konflikt` =
-  maschinenlesbarer Grund aus `fehler.konflikt`, TCMS s10; `rufeEndpunkt`
-  prüft jede Fehlerantwort mit `fehlerSchemaFuer(endpunkt)`: Ein 409 ohne
-  Grund an einem Endpunkt mit `konflikte`, ein Grund, den der Eintrag nicht
-  nennt, oder ein Grund an einem Endpunkt ohne `konflikte` ist ein
-  Protokollfehler `SCHEMA` mit Pfad `fehler.konflikt`),
-  `TcmsNichtVerfuegbar` (Transport, Zeitlimit, 500/502/503/504, offener
-  Breaker), `TcmsProtokollFehler` (alles Unerwartete). `message` enthält nur
-  Status und Code, nie Antwortkörper; `meldung`/`grund`/`felder` des Dienstes
-  stehen als Eigenschaften bereit. Jeder Fehler trägt die `requestId` der
-  Antwort: Der Dienst erzeugt sie selbst und übernimmt keine des Aufrufers,
-  deshalb reicht der Client die Antwort-ID nach oben weiter.
-- **Wiederholung und Schutzschalter.** Nur `GET` bei Transportfehler oder 503,
-  mit neuer Bestätigung; nie POST/PUT/PATCH/DELETE, nie 401, nie Zeitlimit. Der
-  Client gilt für alle Kanzleien des Prozesses, deshalb pausiert er in zwei
-  Stufen (`@taxtronik/http-utils/mandanten-schutzschalter`). Bleiben fünf
-  Aufrufe eines Mandanten nacheinander ohne Ergebnis (Transport, Zeitlimit,
-  502/503/504), pausiert nur er 30 Sekunden (`grund: 'BREAKER'`); danach geht
-  ein Versuch durch. Alle pausieren erst, wenn fünf verschiedene Mandanten
-  nacheinander gar keine Antwort bekamen (Transport, Zeitlimit, 502/504). Jede
-  Antwort des Dienstes, auch 500 oder ein Vertragsbruch, setzt diese Zählung
-  zurück. Aufrufe ohne Mandant zählen für ihre Kanzlei.
-- **401 und Verbindung.** Der Dienst schließt bei jedem 401 die Verbindung,
-  bei ungültigem Token auch vor dem Lesen des Bodys; dann kann statt der 401
-  ein Transportfehler ankommen. Beides wird nicht wiederholt.
-- **Geheimnisse.** Token und Schlüssel (als `KeyObject`) stehen nur in
-  privaten Feldern; `JSON.stringify(client)` zeigt Origin und kid.
+- **Bindung.** Pfade unter `/v1/mandanten/:mandantId/…` verlangen
+  `akteur.cli.id == mandantId`, sonst wird nicht gesendet.
+- **Akteursarten (Stufe 4).** `PERSONEN_AKTEURE` (`KANZLEI`, `MANDANT`) oder
+  `NUR_SYSTEMAKTEUR` (`SYSTEM`). Die Web-App baut ihren Client mit
+  `PERSONEN_AKTEURE` (`server/tcms/dienst.ts`) und kann keinen Systemakteur
+  signieren; den bildet allein der Zustell-Worker (Abschnitt 8). Der Guard
+  `apps/web/src/__tests__/tcms-systemakteur-guard.test.ts` sperrt im Quelltext der
+  Web-App Bestätigungen der Art `SYSTEM`, eigene Clients, andere Akteursarten, den
+  Postausgang und Importe aus dem Worker.
+- **Postausgang.** Abruf, Bestätigung und Meldung „unzustellbar“ stehen als
+  `holeOffeneNachrichten`/`meldeNachrichtZugestellt`/`meldeNachrichtUnzustellbar`
+  im Client.
 
 ## 4. Akteursabbildung (`apps/web/src/server/tcms/akteur.ts`)
 
@@ -314,14 +247,14 @@ Fehlversuche Dritter einer angemeldeten Person das TCMS sperren.
 - **Modul `tcms`** im Modul-Register (`BOOLEAN_MODULE_KEYS`, Standard aus),
   Tenant-Schalter unter _Einstellungen → Module_ („Tax-CMS“). Aktiv ist das
   TCMS für einen Tenant nur mit Schalter an **und**
-  `TCMS_DEPLOYMENT != disabled` (`istTcmsAktiv` aus
-  `@taxtronik/tcms-client`).
+  `TCMS_DEPLOYMENT != disabled` (`istDienstAktiv` aus
+  `@taxtronik/http-utils/dienst-client`).
 - **Gate für Server-Aktionen:** `assertTcmsAktivTx(tx, tenantId)` aus
   `apps/web/src/server/tcms/dienst.ts` (`TcmsInaktivError` mit UI-Meldung); der Modulschalter allein wirkt
   zusätzlich über die `module`-Option der Action-Guards. **Worker:**
   `isWorkerTcmsActive(tenantId)` aus `apps/worker/src/module-gate.ts`
   (Modulschalter über `isWorkerTenantModuleEnabled`, dieselbe Regel
-  `istTcmsAktiv`).
+  `istDienstAktiv`).
 - **Modulbereich und Navigation (Stufe 3):** Bereich `tcms` im
   Modul-Register (`apps/web/src/lib/module-registry.ts`) mit `/staff/tcms`,
   `/staff/clients/[id]/tcms` und `/portal/tcms` (Layout-Gate und
@@ -338,7 +271,9 @@ Fehlversuche Dritter einer angemeldeten Person das TCMS sperren.
 - **Health-Check:** `checkTcms()` in `apps/web/src/server/health/checks.ts`:
   `GET /v1/health` mit Dienst-Token, Zeitlimit 3 s, ohne Wiederholung und ohne
   Breaker; `null` bei `disabled`. Das Ergebnis enthält nur feste Texte (kein
-  Ausnahmetext, keine URL, keine Version). `/api/health/detail` führt es unter
+  Ausnahmetext, keine URL, keine Version) und nennt bei abweichendem
+  Vertragsstand die ältere Seite
+  ([Vertragsstand](dienst-client.md#4-vertragsstand)). `/api/health/detail` führt es unter
   `services.tcms` und zählt es zum Gesamtstatus, _Einstellungen →
   Integrationen_ zeigt die Zeile „Tax-CMS“. Nicht in `/api/health`: Ein
   Ausfall des Tax-CMS nimmt die Web-App nicht aus dem Betrieb.
@@ -349,14 +284,14 @@ Fehlversuche Dritter einer angemeldeten Person das TCMS sperren.
 `TCMS_CONTRACT_TESTS=1` über `pnpm --filter @taxtronik/tcms-client test:contract`
 (eigene Vitest-Konfiguration, nicht im Unit-Lauf). In der CI führt ihn der Job
 `tcms-vertrag` gegen den Dienst aus dem Commit des vendorten Vertrags aus. Er prüft
-gegen eine laufende TCMS-API: Health; signierter
+gegen eine laufende TCMS-API: Health mit dem Vertragsstand der Kopie; signierter
 `GET /v1/mandanten/:id/kontext` (Demo-Mandant „Talwind“, Demo-Kanzleiperson
 „Anna Muster“, UUIDs aus `packages/db/seeds/demo.ts` des TCMS); `POST
 /v1/portfolio` mit Mandantenliste im Body; eine Query mit Umlauten und
 Sonderzeichen (400 statt 401 belegt die Bindung, weil der Dienst die
 Bestätigung vor der Query prüft); Portal-Endpunkt mit Portal-Akteur; jeder
 GET-Endpunkt des Registers, der nur den Mandanten als Parameter braucht, über
-`rufeEndpunkt` (jede Erfolgsantwort gegen das `antwortSchema` des Registers,
+`client.rufe` (jede Erfolgsantwort gegen das `antwortSchema` des Registers,
 fachliche Abweisungen über das `FehlerSchema`). Negativ:
 falscher Schlüssel, unbekannte kid und falsches Token (401), fremder Mandant
 (404), `cli` ≠ Mandant im Pfad (404), Portal-Akteur auf Kanzlei-Endpunkt

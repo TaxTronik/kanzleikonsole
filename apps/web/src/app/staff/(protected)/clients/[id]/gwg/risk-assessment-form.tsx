@@ -7,6 +7,14 @@ import { pepFactorDenied } from '@/server/gwg/pep-representatives';
 import { saveRiskAnswersAction } from './actions';
 import { useConflictReport } from './conflict-notice';
 import { useGwgEditState } from './edit-state-context';
+import {
+  applySave,
+  discardInput,
+  enterInput,
+  shownRecord,
+  showsOwnSave,
+  type DraftConflict,
+} from './record-draft';
 import { useShownClientKind } from './shown-check';
 import { useRiskAnswers } from './use-risk-answers';
 import { callAction } from '@/lib/call-action';
@@ -149,16 +157,14 @@ function SavedRiskAssessment({
 
 function RiskStateNotices({
   conflict,
-  resetNotice,
   onAdopt,
 }: {
-  conflict: boolean;
-  resetNotice: boolean;
+  conflict: DraftConflict<Record<string, number>>['kind'] | undefined;
   onAdopt: () => void;
 }) {
   return (
     <>
-      {conflict && (
+      {conflict === 'held' && (
         <div
           className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100"
           role="alert"
@@ -173,7 +179,7 @@ function RiskStateNotices({
           </button>
         </div>
       )}
-      {resetNotice && (
+      {conflict === 'reset' && (
         <div
           className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100"
           role="status"
@@ -201,29 +207,23 @@ function EditableRiskAssessment({
   const router = useRouter();
   const shownClientKind = useShownClientKind();
   const { markDraft, riskInvalidationGeneration } = useGwgEditState();
-  const {
-    answers,
-    revision,
-    conflict,
-    resetNotice,
-    hasUnsavedAnswers,
-    setAnswer,
-    adoptStored,
-    markSaved,
-  } = useRiskAnswers({ currentAnswers, currentRevision, riskInvalidationGeneration });
+  const [draft, setDraft] = useRiskAnswers(
+    currentAnswers,
+    currentRevision,
+    riskInvalidationGeneration,
+  );
+  const answers = shownRecord(draft);
+  const conflict = draft.conflict?.kind;
   const [error, setError] = useState<string | null>(null);
-  const [savedRevision, setSavedRevision] = useState<string | null>(null);
   const [reviewReset, setReviewReset] = useState(false);
   const [isPending, startTransition] = useTransition();
   const reportConflict = useConflictReport();
 
-  // Eine Erfolgsmeldung gilt nur für den Stand, den sie bestätigt hat.
-  const saved = savedRevision === revision && !conflict && !hasUnsavedAnswers;
+  const saved = !isPending && !error && showsOwnSave(draft);
 
   function handleSubmit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
-    setSavedRevision(null);
     setReviewReset(false);
     reportConflict(null);
     startTransition(async () => {
@@ -233,15 +233,15 @@ function EditableRiskAssessment({
           clientId,
           shownClientKind,
           answers,
-          expectedRevision: revision,
+          expectedRevision: draft.revision,
         }),
       );
       reportConflict(r);
       if (r.error) {
         setError(r.error);
       } else {
-        markSaved(answers, r.revision);
-        setSavedRevision(r.revision ?? revision);
+        const { revision, savedAt } = r;
+        setDraft((current) => applySave(current, { value: answers, revision, savedAt }, answers));
         if (r.reviewReset) {
           markDraft();
           setReviewReset(true);
@@ -267,7 +267,7 @@ function EditableRiskAssessment({
         factors={factors}
         answers={answers}
         pepRepresentatives={pepRepresentatives}
-        onChange={setAnswer}
+        onChange={(key, value) => setDraft((current) => enterInput(current, { [key]: value }))}
       />
 
       {shownScore !== null && shownLevel !== null && (
@@ -276,9 +276,8 @@ function EditableRiskAssessment({
 
       <RiskStateNotices
         conflict={conflict}
-        resetNotice={resetNotice}
         onAdopt={() => {
-          adoptStored();
+          setDraft(discardInput);
           setError(null);
           reportConflict(null);
         }}
@@ -299,7 +298,7 @@ function EditableRiskAssessment({
         <button
           type="submit"
           className="btn-primary"
-          disabled={isPending || conflict || !allAnswered}
+          disabled={isPending || conflict === 'held' || !allAnswered}
           aria-describedby={!allAnswered ? `gwg-risk-${checkId}-incomplete-hint` : undefined}
         >
           {isPending

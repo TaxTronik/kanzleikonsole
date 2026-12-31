@@ -18,7 +18,6 @@ vi.mock('@/server/bwa/addison-parser', () => ({
   parseAddisonBwaCsv: vi.fn(),
   parseAddisonBwaCompactCsv: vi.fn(),
 }));
-vi.mock('@/server/bwa/datev-thread', () => ({ parseDatevBwaImThread: vi.fn() }));
 vi.mock('@/server/auth/rbac', async () => {
   return {
     assertClientAccessTx: h.assertClientAccessTx,

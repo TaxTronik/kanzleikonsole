@@ -2,15 +2,19 @@
 // Produktions-Bundle des Workers fuer infra/docker/Dockerfile.worker.
 //
 // Das Image startet `node --enable-source-maps dist/index.js` statt tsx.
-// Daneben entsteht dist/env-check.js: die Konfigurationspruefung, die die
-// Operator-CLI vor Backup und Migration im Ziel-Image ausfuehrt (B-05). Beide
-// Einstiege sind eigenstaendige Bundles. Die
+// Daneben entstehen dist/env-check.js (Konfigurationspruefung, die die
+// Operator-CLI vor Backup und Migration im Ziel-Image ausfuehrt, B-05),
+// dist/lesedienst.js mit dist/lesedienst-leser.js (eigener Dienst fuer fremde
+// Dateien, docs/adr/0024) und dist/werkzeug/ mit den Betriebswerkzeugen des
+// Einmal-Containers (ADR 0018, infra/compose/docker-compose.werkzeug.yml). Jeder
+// Einstieg ist ein eigenstaendiges Bundle: Mit gemeinsamen Teilen (splitting) waere
+// nicht gesichert, dass das ENV-Profil als Erstes gewaehlt wird. Die
 // Workspace-Pakete (@taxtronik/*) exportieren TypeScript-Quellen und werden
 // eingebunden. Drittpakete bleiben extern und kommen zur Laufzeit aus dem per
 // `pnpm deploy --prod` befuellten node_modules. Loest das importierende Paket
 // ein Drittpaket anders auf als das Bundle (im flachen Baum verschachtelte
 // Version), wird es eingebunden, damit die deklarierte Version erhalten bleibt.
-// dist/runtime-packages.json haelt fuer jeden externen Import beider Einstiege
+// dist/runtime-packages.json haelt fuer jeden externen Import aller Einstiege
 // Paket und Version fest; scripts/verify-runtime.mjs prueft den Laufzeitbaum
 // dagegen.
 // =============================================================================
@@ -20,12 +24,11 @@ import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'n
 import { isBuiltin } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ENTRY_POINTS } from './entry-points.mjs';
 
 const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const outdir = join(workerRoot, 'dist');
 const SKIP = Symbol('skip');
-// Einstiege des Images: Worker-Prozess und Konfigurationspruefung (B-05).
-const ENTRY_POINTS = { index: 'src/index.ts', 'env-check': 'src/env-check.ts' };
 
 function packageName(specifier) {
   const parts = specifier.split('/');
@@ -51,7 +54,8 @@ const externalThirdParty = {
     bundler.onResolve({ filter: /^[^./]/ }, async (args) => {
       if (args.pluginData === SKIP || args.kind === 'entry-point') return undefined;
       if (isBuiltin(args.path)) return { path: args.path, external: true };
-      if (args.path.startsWith('@taxtronik/')) return undefined;
+      // Workspace-Pakete und der Pfadalias von apps/web werden eingebunden.
+      if (args.path.startsWith('@taxtronik/') || args.path.startsWith('@/')) return undefined;
       const name = packageName(args.path);
       const options = { kind: args.kind, pluginData: SKIP };
       const fromImporter = await bundler.resolve(args.path, {
@@ -106,6 +110,6 @@ writeFileSync(
   `${JSON.stringify(Object.fromEntries([...runtimePackages].sort()), null, 2)}\n`,
 );
 console.log(
-  `[worker-build] dist/index.js + dist/env-check.js: ${runtimePackages.size} externe Importe` +
+  `[worker-build] ${Object.keys(ENTRY_POINTS).length} Bundles: ${runtimePackages.size} externe Importe` +
     (inlined.length > 0 ? `, eingebunden: ${[...new Set(inlined)].sort().join(', ')}` : ''),
 );

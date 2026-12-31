@@ -1,0 +1,12 @@
+id: FK-EXC-20261222-575
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/admin/quantenlos/quantenlos-ziehungen.tsx
+rule_ids:
+  - TCMS-SAMPLE-PROOF-001
+reason: >-
+  Zeitraum einer Ziehung in deutscher Schreibweise. Rahmen, Ziehung
+  und Nachweisprüfung bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/admin/quantenlos/__tests__/quantenlos-ziehungen.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

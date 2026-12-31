@@ -1,0 +1,21 @@
+id: FK-EXC-20261222-581
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/change-requests/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/change-requests/__tests__/selected-request.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/privacy/page.tsx
+  - apps/web/src/app/staff/(protected)/poa/page.tsx
+rule_ids:
+  - DSGVO-REQUEST-DEADLINE-001
+  - TAX-MASTER-DATA-001
+  - DSGVO-CONSENT-SNAPSHOT-001
+  - POA-LIFECYCLE-001
+reason: >-
+  Nur der Umfang der Anzeige ändert sich: Die Listen blättern durch
+  den ganzen Bestand und nennen die Gesamtzahl, offene
+  Stammdaten-Anträge stehen zuerst. Fristen, Statuswechsel, Prüfungen
+  und gespeicherte Daten sind unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/__tests__/listen-umfang-db.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

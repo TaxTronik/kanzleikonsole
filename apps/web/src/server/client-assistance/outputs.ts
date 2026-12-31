@@ -6,7 +6,7 @@ import {
 } from '@taxtronik/storage';
 import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { documentVersionMime } from '@taxtronik/db/document-version-mime';
-import { PDFDocument } from 'pdf-lib';
+import { fuegeBelegZusammen, istBelegtyp, LesedienstFehler } from '@taxtronik/lesedienst';
 import { ActionError } from '@/server/auth/rbac';
 import { evidenceService } from '@/server/container';
 import { checkStaffExportLimit, checkPortalWriteLimit } from '@/server/rate-limit';
@@ -166,32 +166,17 @@ export function reportForSnapshot(snapshot: AssistanceSnapshot, hash: string): A
     reviewNote: snapshot.reviewNote,
   };
 }
-async function mergedReceipt(source: Buffer, mime: string, supplement: Buffer, at: string) {
-  const out = await PDFDocument.create();
-  out.setCreationDate(new Date(at));
-  out.setModificationDate(new Date(at));
-  if (mime === 'application/pdf') {
-    const original = await PDFDocument.load(source);
-    if (original.getPageCount() > 200)
-      throw new ActionError('Originalbeleg umfasst mehr als 200 Seiten.');
-    for (const page of await out.copyPages(original, original.getPageIndices())) out.addPage(page);
-  } else if (mime === 'image/jpeg' || mime === 'image/png') {
-    const image = mime === 'image/jpeg' ? await out.embedJpg(source) : await out.embedPng(source);
-    const scaled = image.scale(Math.min(1, 500 / image.width, 740 / image.height));
-    const page = out.addPage([595.28, 841.89]);
-    page.drawImage(image, {
-      x: 45,
-      y: 841.89 - 45 - scaled.height,
-      width: scaled.width,
-      height: scaled.height,
-    });
-  } else
+async function mergedReceipt(
+  original: Buffer,
+  mime: string,
+  ergaenzung: Buffer,
+  zeitpunkt: string,
+) {
+  if (!istBelegtyp(mime))
     throw new ActionError(
       'Die kombinierte Ansicht unterstützt PDF, JPEG und PNG. Original und Ergänzung bleiben getrennt abrufbar.',
     );
-  const addition = await PDFDocument.load(supplement);
-  for (const page of await out.copyPages(addition, addition.getPageIndices())) out.addPage(page);
-  return Buffer.from(await out.save());
+  return fuegeBelegZusammen({ original, mime, ergaenzung, zeitpunkt });
 }
 export async function archiveAssistance(surface: Surface, raw: unknown) {
   const input = ArchiveInput.parse(raw);
@@ -431,7 +416,12 @@ export async function archiveAssistance(surface: Surface, raw: unknown) {
     });
   } catch (error) {
     if (error instanceof ResumableDocumentUploadError) {
-      if (error.phase === 'prepare' && error.cause instanceof ActionError) throw error.cause;
+      const { cause } = error;
+      if (
+        error.phase === 'prepare' &&
+        (cause instanceof ActionError || cause instanceof LesedienstFehler)
+      )
+        throw cause;
       throw new ActionError(
         error.pendingDocumentId
           ? 'Ausgabe noch nicht vollständig abgelegt. Erneut aufrufen, um dieselbe Speicherabsicht fortzusetzen.'

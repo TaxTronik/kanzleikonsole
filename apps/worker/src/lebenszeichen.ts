@@ -7,7 +7,7 @@
 // Heartbeats (index.ts) schreibt er zusätzlich `WORKER_LEBENSZEICHEN.praefix +
 // workerId` mit Startzeitpunkt und Zeitpunkt der Meldung; der Schlüssel läuft
 // nach sieben Tagen ab. /staff/admin/jobs liest daraus den Stand
-// (server/jobs/worker-lebenszeichen.ts). Im Wert stehen nur Zeitpunkte, in der
+// (server/health/worker-lebenszeichen.ts). Im Wert stehen nur Zeitpunkte, in der
 // Kennung nur Host und Prozessnummer.
 // =============================================================================
 

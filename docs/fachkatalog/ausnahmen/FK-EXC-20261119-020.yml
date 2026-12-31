@@ -1,0 +1,30 @@
+id: FK-EXC-20261119-020
+date: '2026-11-19'
+paths:
+  - apps/web/src/app/poa/sign/page.tsx
+  - apps/web/src/app/staff/(protected)/poa/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-results-block.tsx
+  - apps/web/src/components/knowledge-context.tsx
+  - apps/web/src/app/staff/(protected)/knowledge/context/actions.ts
+rule_ids:
+  - POA-SIGNING-SNAPSHOT-001
+  - POA-LIFECYCLE-001
+  - RISK-AI-SUGGESTION-001
+  - KNOWLEDGE-CONTEXT-001
+reason: >-
+  Bündelung der HTML-Einfügestellen (SAST-Befund dangerouslySetInnerHTML):
+  Vollmachtsumfang auf Unterschrifts- und Staff-Detailseite,
+  Rechercheergebnisse und Kanzleileitfäden rendern ihr Markdown über die
+  neue Komponente MarkdownContent, die denselben unveränderten Renderer
+  renderMarkdown aufruft und dieselbe Ausgabe einfügt. Die
+  Unterschriftsseite zeigt weiterhin ausschließlich den Snapshot-Text aus
+  loadPoaForSigning. Der Leitfaden-Ladepfad liefert statt vorgerendertem
+  HTML den Markdown-Quelltext der weiterhin nur veröffentlichten Artikel;
+  gerendert wird er mit demselben Renderer im Client. Zugriffsprüfung,
+  Modulgates, Artikelauswahl, Snapshot-Bindung und Statusführung bleiben
+  unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/__tests__/html-sinks.test.ts
+  - apps/web/src/components/__tests__/markdown-content.test.tsx
+  - apps/web/src/lib/__tests__/markdown.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

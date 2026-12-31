@@ -15,26 +15,40 @@
 #
 # Lokal:   DATABASE_URL=postgresql://… DATABASE_APP_URL=postgresql://… \
 #            bash scripts/restore-selftest.sh
+# Betrieb: ./taxtronik werkzeug restore-selftest (im Worker-Image, ADR 0018).
 # In CI:   eigener Job `restore` (siehe .forgejo/workflows/ci.yml).
 # =============================================================================
 
-# Das Skript nutzt bash-Features (pipefail, [[ … ]], BASH_SOURCE). Wird es per
-# `sh …` aufgerufen (auf Debian/Ubuntu ist sh = dash), scheitert sonst schon
-# `set -o pipefail`. Daher unter einer Nicht-bash-Shell sofort mit bash neu
-# starten.
-if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
+# Das Skript nutzt pipefail und [[ … ]]. Wird es per `sh …` aufgerufen (auf
+# Debian/Ubuntu ist sh = dash), scheitert sonst schon `set -o pipefail`. Daher
+# unter einer Nicht-bash-Shell sofort mit bash neu starten. Das Worker-Image hat
+# keine bash; dessen sh (BusyBox ash) kann beides, aber keine Arrays, kein
+# (( … )) und kein BASH_SOURCE.
+if [ -z "${BASH_VERSION:-}" ] && command -v bash >/dev/null 2>&1; then exec bash "$0" "$@"; fi
 
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 die() { echo "FEHLER: $*" >&2; exit 1; }
 info() { printf '\n[selftest] %s\n' "$*"; }
 
 require_cmd() { command -v "$1" >/dev/null 2>&1 || die "Command '$1' nicht gefunden."; }
 require_cmd psql
-require_cmd pnpm
 require_cmd node
+
+# werkzeug <Bundle im Worker-Image> <Quelle unter apps/web> [Argumente …]
+# Ohne pnpm (Worker-Image) läuft das Bundle, sonst die Quelle. Dort lädt
+# --env-file-if-exists lokal ../../.env (wie das backup:run-Script); in CI kommen
+# die Werte aus dem Job. DATABASE_URL gibt jeder Aufruf selbst vor.
+werkzeug() {
+  local bundle="$1" quelle="$2"; shift 2
+  if command -v pnpm >/dev/null 2>&1; then
+    ( cd "$ROOT/apps/web" && pnpm exec tsx --env-file-if-exists=../../.env "$quelle" "$@" )
+  else
+    node "$ROOT/apps/worker/dist/werkzeug/$bundle.js" "$@"
+  fi
+}
 
 [[ -n "${DATABASE_URL:-}" ]] || die "DATABASE_URL nicht gesetzt (Quelle des Selbsttests)."
 [[ -n "${DATABASE_APP_URL:-}" ]] || die "DATABASE_APP_URL nicht gesetzt (App-Rollen-Pruefung des Selbsttests)."
@@ -43,9 +57,11 @@ SRC_URL="$DATABASE_URL"
 TARGET_DB="taxtronik_restore_$(node -p 'require("node:crypto").randomBytes(12).toString("hex")')"
 TARGET_CREATED=0
 EXPECTED_HEAD=""
-if (( $# )); then
+if [[ $# != 0 ]]; then
   [[ $# == 2 && $1 == --expect-audit-head ]] || die "Erwartet: [--expect-audit-head Tenant-UUID:SHA256]"
-  [[ $2 =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}:[0-9a-f]{64}$ ]] || die "Ungültige Referenz für Audit-Kettenspitze."
+  # Das Muster steht in einer Variablen: BusyBox ash liest Klammern sonst als Syntax.
+  kettenspitze='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}:[0-9a-f]{64}$'
+  [[ $2 =~ $kettenspitze ]] || die "Ungültige Referenz für Audit-Kettenspitze."
   EXPECTED_HEAD="$2"
 fi
 
@@ -97,7 +113,7 @@ APP_PG_SSLMODE="$(url_part DATABASE_APP_URL sslmode)"
 # Ziel-URL für die Prisma-Seite: gleiche Verbindung + Query, DB-Name TARGET_DB.
 SRC_BASE="${SRC_URL%%\?*}"        # alles vor dem ersten '?'
 SRC_QUERY=""
-if [[ "$SRC_URL" == *\?* ]]; then SRC_QUERY="?${SRC_URL#*\?}"; fi
+case "$SRC_URL" in *\?*) SRC_QUERY="?${SRC_URL#*\?}" ;; esac
 TARGET_URL="${SRC_BASE%/*}/${TARGET_DB}${SRC_QUERY}"
 
 # psql gegen eine benannte DB derselben Verbindung (Teile s. o.).
@@ -126,7 +142,7 @@ DUMP_FILE="$TMP/selftest.dump"
 cleanup() {
   local rc=$?
   rm -rf "$TMP" 2>/dev/null || true
-  if (( TARGET_CREATED )); then
+  if [[ $TARGET_CREATED == 1 ]]; then
     psql_db postgres -q -c "DROP DATABASE $TARGET_DB" || rc=1
   fi
   exit "$rc"
@@ -150,12 +166,7 @@ TARGET_CREATED=1
 # 3. Dump der Quelle erzeugen (echter runner-Code, lokaler Datei-Sink).
 # -----------------------------------------------------------------------------
 info "Dump der Quelle erzeugen (runner.ts --out-file)…"
-# --env-file-if-exists lädt lokal ../../.env (wie das backup:run-Script); in CI
-# kommen die ENV-Werte aus dem Job — die Flag ist dort ein No-Op. DATABASE_URL
-# überschreiben wir bewusst inline auf die jeweilige Quelle/Ziel-DB.
-( cd "$ROOT/apps/web" && DATABASE_URL="$SRC_URL" \
-    pnpm exec tsx --env-file-if-exists=../../.env \
-      src/server/backup/runner.ts --out-file "$DUMP_FILE" )
+werkzeug sicherung scripts/sicherung.ts backup --out-file "$DUMP_FILE"
 [[ -s "$DUMP_FILE" ]] || die "Dump-Datei wurde nicht erzeugt oder ist leer."
 
 # -----------------------------------------------------------------------------
@@ -166,18 +177,18 @@ info "Dump der Quelle erzeugen (runner.ts --out-file)…"
 #    --exit-on-error behandeln nur echte Fehler.
 # -----------------------------------------------------------------------------
 info "Restore in '$TARGET_DB' (restore.ts --file)…"
-( cd "$ROOT/apps/web" && DATABASE_URL="$TARGET_URL" RESTORE_TARGET_URL="$TARGET_URL" \
-    pnpm exec tsx --env-file-if-exists=../../.env \
-      src/server/backup/restore.ts --file "$DUMP_FILE" \
-        --target-url env:RESTORE_TARGET_URL )
+# Ab hier arbeiten die Prisma-Werkzeuge nur noch mit der Ziel-DB.
+export DATABASE_URL="$TARGET_URL" RESTORE_TARGET_URL="$TARGET_URL"
+werkzeug sicherung scripts/sicherung.ts restore --file "$DUMP_FILE" \
+  --target-url env:RESTORE_TARGET_URL
 
 # -----------------------------------------------------------------------------
 # 5. Assertion A — Zeilenzahl-Vergleich für die wichtigsten Tabellen.
 # -----------------------------------------------------------------------------
 info "Assertion A: Zeilenzahlen Quelle ↔ Ziel vergleichen…"
-TABLES=(tenant audit_log client document invoice)
+TABLES="tenant audit_log client document invoice"
 ASSERT_OK=1
-for t in "${TABLES[@]}"; do
+for t in $TABLES; do
   src_n="$(count_rows "$SRC_DBNAME" "$t")"
   dst_n="$(count_rows "$TARGET_DB" "$t")"
   if [[ "$src_n" != "$dst_n" ]]; then
@@ -312,7 +323,7 @@ echo "  ✓ taxtronik_app funktionsfähig; kritische Grants/REVOKEs, RLS und loc
 #    wertlos. Daher harter Fehler.
 # -----------------------------------------------------------------------------
 info "Assertion C: verify:chain auf '$TARGET_DB'…"
-( cd "$ROOT" && DATABASE_URL="$TARGET_URL" pnpm verify:chain )
+werkzeug verify-chain ../../packages/evidence/src/cli/verify.ts
 
 audit_rows="$(count_rows "$TARGET_DB" audit_log)"
 if [[ -n "$EXPECTED_HEAD" ]]; then
@@ -330,7 +341,7 @@ fi
 info "Restore-Selbsttest ERFOLGREICH."
 echo "  Quelle: $SRC_DBNAME → Ziel: $TARGET_DB"
 echo "  Verglichene Tabellen (Zeilen):"
-for t in "${TABLES[@]}"; do
+for t in $TABLES; do
   echo "    $t = $(count_rows "$TARGET_DB" "$t")"
 done
 if [[ "$audit_rows" == 0 ]]; then

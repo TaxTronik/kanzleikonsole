@@ -43,7 +43,6 @@ export async function durchfuehrungKanzleiDatenTx(
     where: { tenantId: bezug.tenantId, clientId: bezug.mandantId, role: 'BERUFSTRAEGER' },
     select: { staffId: true },
     orderBy: [{ createdAt: 'asc' }, { staffId: 'asc' }],
-    take: 5,
   });
   return { abgleich, dateinamen, dokumente, berufstraeger: zustaendig.map((z) => z.staffId) };
 }

@@ -1,5 +1,6 @@
 // Fachkatalog: DSGVO-CONSENT-SNAPSHOT-001, GWG-SELF-ONBOARDING-001
 import { createHash } from 'node:crypto';
+import { mitLesedienst } from '@taxtronik/lesedienst/testing';
 import { PDFDocument } from 'pdf-lib';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { consentForNewDeclaration } from '@/server/privacy/consent';
@@ -76,7 +77,7 @@ vi.mock('@/server/gwg-onboarding/bound-review', () => ({
   canStartUnboundGwgInviteTx: vi.fn(),
   resolveBoundGwgInviteDraftTx: m.resolveBound,
 }));
-vi.mock('@/server/gwg-onboarding/document-folders', () => ({
+vi.mock('@/server/gwg/document-folders', () => ({
   ensureGwgRootFolderTx: m.ensureGwgRootFolder,
   ensureGwgPersonFolderTx: m.ensureGwgPersonFolder,
 }));
@@ -300,6 +301,8 @@ function submissionTx(findDocument: DocumentLookup = imageSource) {
 }
 
 describe('gebundener GwG-DRAFT Submit', () => {
+  mitLesedienst();
+
   beforeEach(() => {
     vi.clearAllMocks();
     m.claimInvite.mockResolvedValue({

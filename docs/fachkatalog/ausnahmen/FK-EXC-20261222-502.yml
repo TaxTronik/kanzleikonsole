@@ -1,0 +1,25 @@
+id: FK-EXC-20261222-502
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/portal/(protected)/forms/page.tsx
+  - apps/web/src/app/portal/(protected)/forms/[id]/page.tsx
+  - apps/web/src/app/portal/(protected)/requests/page.tsx
+  - apps/web/src/app/portal/(protected)/requests/[id]/page.tsx
+  - apps/web/src/app/portal/(protected)/invoices/page.tsx
+  - apps/web/src/app/portal/(protected)/steuer/page.tsx
+  - apps/web/src/app/portal/(protected)/forms/__tests__/page.test.tsx
+  - apps/web/src/app/portal/(protected)/requests/[id]/__tests__/page.test.tsx
+  - apps/web/src/app/portal/(protected)/requests/[id]/__tests__/internal-comment-visibility.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/freigabe-db.test.ts
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+reason: >-
+  Die Portalseiten nennen über die gemeinsame Hülle portalPage Mandant
+  und Kontakt, für die sie gerendert sind. Abfragen, Sichtbarkeit,
+  Beträge und Status der Seiten sind unverändert; die Render-Tests
+  setzen die Seite unter das Layout desselben Mandanten. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/app/portal/(protected)/__tests__/shown-client-page.test.tsx
+  - apps/e2e/tests/30-portal-profilwechsel.spec.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

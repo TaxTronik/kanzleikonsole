@@ -1,0 +1,19 @@
+id: FK-EXC-20261222-517
+date: '2026-12-22'
+paths:
+  - apps/web/src/server/settings/modules.ts
+  - apps/web/src/app/staff/(protected)/admin/settings/modules-actions.ts
+rule_ids:
+  - ACCESS-CLIENT-MODE-001
+  - AUDIT-HASH-CHAIN-001
+  - FIBU-DIENST-001
+reason: >-
+  Nur die beiden nie gelesenen Begleittexte zu Vollmachten und
+  Rechnungen sind aus den Moduleinstellungen entfernt. Modi,
+  Zugriffsregeln, Protokollierung der Änderung und die Einstellungen
+  der Finanzbuchhaltung bleiben unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/admin/settings/__tests__/settings-form-parsing.test.ts
+  - apps/web/src/app/staff/(protected)/admin/settings/__tests__/modules-form.test.tsx
+  - apps/web/src/lib/__tests__/navigation-registry.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

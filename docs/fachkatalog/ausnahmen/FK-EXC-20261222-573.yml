@@ -1,0 +1,13 @@
+id: FK-EXC-20261222-573
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/absences/actions.ts
+rule_ids:
+  - ABSENCE-CALENDAR-001
+reason: >-
+  Datum im Hinweis in deutscher Schreibweise, Einzahl bei einem
+  Werktag. Zählung der Werktage, Empfänger und Freigabe bleiben
+  gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/absences/__tests__/abwesenheiten-db.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

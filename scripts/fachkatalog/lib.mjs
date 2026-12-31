@@ -1163,7 +1163,6 @@ export async function expectedIndexes(rules, scope = FALLBACK_EXPORT_SCOPE) {
   return {
     markdown: renderMarkdownIndex(rules),
     json: await renderJsonIndex(rules, scope),
-    fullJson: await renderFullJsonExport(rules, scope),
   };
 }
 
@@ -1199,7 +1198,6 @@ export async function writeIndexes(rootDir, rules) {
   const expected = await expectedIndexes(rules, scope);
   atomicWrite(safeIndexTarget(rootDir, 'INDEX.md'), expected.markdown);
   atomicWrite(safeIndexTarget(rootDir, 'fachkatalog.json'), expected.json);
-  atomicWrite(safeIndexTarget(rootDir, 'fachkatalog-voll.json'), expected.fullJson);
 }
 
 function normalizeLineEndings(source) {
@@ -1213,7 +1211,6 @@ export async function checkIndexes(rootDir, rules) {
   for (const [name, content] of [
     ['INDEX.md', expected.markdown],
     ['fachkatalog.json', expected.json],
-    ['fachkatalog-voll.json', expected.fullJson],
   ]) {
     const target = safeIndexTarget(rootDir, name);
     if (!existsSync(target)) {
@@ -1226,6 +1223,11 @@ export async function checkIndexes(rootDir, rules) {
   }
   if (findings.length > 0) {
     throw new Error(`${findings.join(' ')} Bitte „pnpm fachkatalog:generate“ ausführen.`);
+  }
+  if (existsSync(safeIndexTarget(rootDir, 'fachkatalog-voll.json'))) {
+    throw new Error(
+      'docs/fachkatalog/fachkatalog-voll.json wird nicht mehr eingecheckt, bitte löschen. Bei Bedarf „pnpm fachkatalog:export <datei>“ mit einem Ziel außerhalb des Katalogs ausführen.',
+    );
   }
   return true;
 }

@@ -1,0 +1,33 @@
+id: FK-EXC-20261014-001
+date: '2026-10-14'
+paths:
+  - apps/web/src/app/staff/(protected)/documents/page.tsx
+  - apps/web/src/server/documents/__tests__/managed-docs.test.ts
+  - apps/web/src/server/documents/__tests__/title-search.test.ts
+  - apps/web/src/server/documents/title-search.ts
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+  - ACCESS-CLIENT-MODE-001
+  - ACCESS-STAFF-PERMISSION-001
+  - DOC-PORTAL-SHARING-001
+reason: >-
+  Die Titelsuche der Dokumentenseite (eine Ebene: Mandant oder
+  Kanzlei-intern, ein Ordner, aktiv oder gelöscht) wählt Kandidaten über
+  app.document_title_search_candidates und den Trigramm-Index vor und lädt
+  nur diese Dokumente unter RLS mit unverändertem Filter (P-10). Die
+  Funktion nimmt Tenant und Akteur nur aus dem Transaktionskontext, lässt nur
+  aktive Kanzleipersonen zu, prüft den Mandantenzugriff wie
+  canAccessClientTx, die Lohn-Sperre und Mandatsartefakte wie die
+  restriktiven Dokument-Policies und kann daher höchstens strenger sein; RLS
+  prüft jede geladene Zeile erneut. Treffer, Reihenfolge und Gesamtzahl
+  bleiben gleich (288 Vergleiche mit der bisherigen Seitenabfrage), bei
+  gleicher Erstellzeit entscheidet die ID. Der Dokument-DTO-Test prüft den
+  gemeinsamen Mapper jetzt über gerenderte Seiten statt Quelltext (B-08).
+  Zugriffs-, Freigabe- und Lohnregeln sind unverändert. Keine fachliche
+  Freigabe.
+tests:
+  - apps/web/src/server/documents/__tests__/title-search-db.test.ts
+  - apps/web/src/server/documents/__tests__/title-search.test.ts
+  - packages/db/src/__tests__/document-title-search-candidates.test.ts
+  - apps/web/src/server/documents/__tests__/managed-docs.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

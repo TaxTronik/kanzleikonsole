@@ -1,0 +1,14 @@
+id: FK-EXC-20261222-587
+date: '2026-12-22'
+paths:
+  - apps/web/src/server/settings/layout-settings.ts
+rule_ids:
+  - TENANT-DISPLAY-NAME-001
+reason: >-
+  Beim Speichern des Brandings liest die Aktion den gespeicherten
+  Stand immer aus der Datenbank statt aus dem Zwischenspeicher.
+  Rangfolge und Verwendung des Namens der Instanz bleiben unverändert.
+  Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/admin/settings/__tests__/stammdaten-veraltet-db.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

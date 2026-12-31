@@ -42,9 +42,15 @@ const DOPPELROLLE = [vertretung('r', 'o'), berechtigt('o', 'r'), berechtigt('x')
 const satz = (assignedKey: string | null) =>
   openIdentityReview({
     revision: 'r1',
-    fields: { type: 'PERSONALAUSWEIS', number: '', issuedBy: '', issueDate: '', expiryDate: '' },
-    assignedKey,
-    ownerName: 'Max Mustermann',
+    value: {
+      type: 'PERSONALAUSWEIS',
+      number: '',
+      issuedBy: '',
+      issueDate: '',
+      expiryDate: '',
+      assignedKey,
+      ownerName: 'Max Mustermann',
+    },
   });
 
 /** Auswahl nach einem Rollenwechsel; `chosen` ist vorher eigens gewählt. */

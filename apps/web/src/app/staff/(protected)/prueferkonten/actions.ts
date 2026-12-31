@@ -5,7 +5,7 @@
 // Fachkatalog: FIBU-AKTEUR-001, ACCESS-STAFF-PERMISSION-001 (ungeprüfte Entwürfe)
 //
 // Nur mit dem Einzelrecht FIBU_AUDITOR_MANAGE (ADMIN und PARTNER implizit).
-// Das Gate läuft vor Eingabeprüfung und bcrypt; Prüferkonten selbst haben
+// Das Gate läuft vor Eingabeprüfung und Passwort-Hash; Prüferkonten selbst haben
 // keine Staff-Sitzung (staffAuth() weist sie ab) und kommen nie bis hierher.
 // Die Arbeit und ihre Grenzen stehen in server/fibu/prueferkonto-verwaltung.ts.
 // =============================================================================

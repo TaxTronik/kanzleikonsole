@@ -1,0 +1,19 @@
+id: FK-EXC-20260830-009
+date: '2026-08-30'
+paths:
+  - packages/db/prisma/migrations/20260830220000_personal_accessible_display/migration.sql
+  - packages/db/prisma/schema.prisma
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+reason: >-
+  Zwei additive Boolean-Spalten speichern ausschließlich die persönliche
+  Anzeigepräferenz an bestehenden StaffUser- und ClientContact-Profilen.
+  Fachentscheidungen, Mandatsdaten, Tabellenzuordnung, RLS-Policies,
+  Grants und Berechtigungen bleiben unverändert. Lesen und Schreiben
+  verwenden den vorhandenen Tenantkontext und ausschließlich das aktive,
+  angemeldete Profil; Portal-Schreibfilter binden zusätzlich den Mandanten.
+tests:
+  - apps/web/src/server/settings/__tests__/accessible-display.test.ts
+  - apps/web/src/server/actions/__tests__/accessible-display.test.ts
+  - apps/e2e/tests/13-accessible-display.spec.ts
+reviewer: Codex (automatisierter technischer UI-Abgleich ohne fachliche Freigabe)

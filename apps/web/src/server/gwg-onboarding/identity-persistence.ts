@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { TxClient } from '@taxtronik/db';
+import { LesedienstFehler } from '@taxtronik/lesedienst/fehler';
 import type { IdentityViewport } from '@/lib/gwg/identity-viewport';
 import { distinctIdentityViews } from '@/lib/gwg/identity-viewport';
 import { Prisma } from '@taxtronik/db/prisma-client';
@@ -18,6 +19,7 @@ export class OnboardingIdentitySetConflictError extends Error {}
 function isInfrastructureError(error: unknown): boolean {
   return (
     error instanceof IdentitySourceStorageError ||
+    error instanceof LesedienstFehler ||
     error instanceof Prisma.PrismaClientKnownRequestError ||
     error instanceof Prisma.PrismaClientUnknownRequestError ||
     error instanceof Prisma.PrismaClientInitializationError
@@ -99,7 +101,7 @@ async function validateOnboardingDocumentViews(
       input.pdfPageCounts ?? NO_IDENTITY_PDF_PAGE_COUNTS,
     );
   } catch (error) {
-    // F-05: Speicher- und Datenbankfehler sind kein geänderter Datenstand; sie
+    // F-05: Speicher-, Lesedienst- und Datenbankfehler sind kein geänderter Datenstand; sie
     // laufen unverändert zum Fehler-Mapping der Action (Log + eigene Meldung).
     if (isInfrastructureError(error)) throw error;
     throw new OnboardingIdentitySetConflictError(

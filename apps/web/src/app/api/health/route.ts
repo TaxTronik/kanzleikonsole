@@ -22,6 +22,11 @@
 // Ohne fibu (disabled) liefert `checkFibu` null, ohne jeden Aufruf: Status und
 // Antwort bleiben wie bisher. Nach außen nur der Gesamtstatus, kein Hinweis
 // auf fibu; die Einzelheiten stehen in /api/health/detail.
+//
+// Der Lesedienst (docs/adr/0024) fehlt hier mit Absicht: Ohne ihn bleiben nur
+// fremde Dateien ungelesen, und die Oberfläche sagt das. Sein Ausfall soll die
+// übrige Anwendung nicht als nicht bereit melden; er steht in
+// /api/health/detail und löst den Betriebsalarm des Workers aus.
 // =============================================================================
 
 import { NextResponse } from 'next/server';

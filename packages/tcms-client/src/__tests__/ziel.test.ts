@@ -1,10 +1,17 @@
 // TCMS Stufe 2: Request-Target, das der Client signiert und sendet.
 import { describe, expect, it } from 'vitest';
+import {
+  baueZiel as ziel,
+  kodiereQueryKomponente,
+  type DienstQuery,
+} from '@taxtronik/http-utils/dienst-client';
+import { TCMS_PROFIL } from '../client';
 import { TcmsUngueltig } from '../fehler';
-import { baueZiel, kodiereQueryKomponente } from '../ziel';
 
 const MANDANT = 'a1000000-0000-4000-8000-000000004711';
 const BASIS = 'http://127.0.0.1:3200';
+const baueZiel = (muster: string, params?: Record<string, string>, query?: DienstQuery) =>
+  ziel(TCMS_PROFIL, muster, params, query);
 
 /** Was fetch tatsächlich sendet: pathname + search nach dem WHATWG-Parser. */
 function gesendet(target: string): string {
@@ -39,15 +46,15 @@ const SONDERWERTE = [
 ];
 
 describe('baueZiel', () => {
-  it('kodiert Pfadparameter mit encodeURIComponent und erkennt den Mandantenpfad', () => {
-    const ziel = baueZiel('/v1/mandanten/:mandantId/kontext', { mandantId: MANDANT });
-    expect(ziel).toEqual({ target: `/v1/mandanten/${MANDANT}/kontext`, mandantId: MANDANT });
-    expect(baueZiel('/v1/portfolio')).toEqual({ target: '/v1/portfolio', mandantId: null });
+  it('kodiert Pfadparameter mit encodeURIComponent', () => {
+    const pfad = baueZiel('/v1/mandanten/:mandantId/kontext', { mandantId: MANDANT });
+    expect(pfad).toBe(`/v1/mandanten/${MANDANT}/kontext`);
+    expect(baueZiel('/v1/portfolio')).toBe('/v1/portfolio');
   });
 
   it('signiertes Target = gesendetes Target, auch mit Sonderzeichen in Query-Werten', () => {
     for (const wert of SONDERWERTE) {
-      const { target } = baueZiel('/v1/audit', {}, { suche: wert, stand: '2026-10-16' });
+      const target = baueZiel('/v1/audit', {}, { suche: wert, stand: '2026-10-16' });
       expect(gesendet(target), wert).toBe(target);
       // Der Dienst liest die Query mit URLSearchParams: derselbe Wert kommt an.
       const query = new URLSearchParams(target.slice(target.indexOf('?') + 1));
@@ -64,10 +71,8 @@ describe('baueZiel', () => {
   });
 
   it('lässt undefined-Werte weg und behält die Reihenfolge', () => {
-    expect(baueZiel('/v1/audit', {}, { b: '2', a: undefined, c: '3' }).target).toBe(
-      '/v1/audit?b=2&c=3',
-    );
-    expect(baueZiel('/v1/audit', {}, { a: undefined }).target).toBe('/v1/audit');
+    expect(baueZiel('/v1/audit', {}, { b: '2', a: undefined, c: '3' })).toBe('/v1/audit?b=2&c=3');
+    expect(baueZiel('/v1/audit', {}, { a: undefined })).toBe('/v1/audit');
   });
 
   it('weist nicht kanonische Pfadparameter ab, statt sie zu senden', () => {
@@ -118,7 +123,7 @@ describe('baueZiel', () => {
         const code = zufall() % 3 === 0 ? 0x20 + (zufall() % 0x60) : 0xa0 + (zufall() % 0x2000);
         wert += String.fromCodePoint(code);
       }
-      const { target } = baueZiel('/v1/audit', {}, { q: wert });
+      const target = baueZiel('/v1/audit', {}, { q: wert });
       expect(gesendet(target)).toBe(target);
       expect(new URLSearchParams(target.split('?')[1]).get('q')).toBe(wert);
     }

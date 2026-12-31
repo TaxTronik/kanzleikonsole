@@ -28,7 +28,7 @@ const EXPORT_TYPES: readonly ExportType[] = ['DATEV_EXTF', 'GOBD_Z3', 'AUDIT_DOS
 /** Wert der Auswahl „Alle Betriebe“; gesendet wird dann kein Betrieb. */
 const ALLE = 'ALLE';
 
-export interface BestandOption {
+interface BestandOption {
   readonly id: string;
   readonly abgelegtAm: string;
 }
@@ -132,14 +132,14 @@ export function ExportRequestForm({
   units,
   defaultFrom,
   defaultTo,
-  bestaende = [],
+  bestaende = { liste: [], gekuerzt: false },
 }: {
   clientId: string;
   units: readonly UnitOption[];
   defaultFrom: string;
   defaultTo: string;
   /** Abgelegte Prüfungsbestände, jüngste zuerst (`jahresabschluss/pruefungsbestaende.ts`). */
-  bestaende?: readonly BestandOption[];
+  bestaende?: { readonly liste: readonly BestandOption[]; readonly gekuerzt: boolean };
 }) {
   const id = useId();
   const { run, busy, feedback } = useFibuAction();
@@ -224,7 +224,7 @@ export function ExportRequestForm({
       {dossier ? (
         <BestandFeld
           id={`${id}-bestand`}
-          bestaende={bestaende}
+          bestaende={bestaende.liste}
           wert={bestandId}
           onChange={setBestandId}
         />
@@ -249,6 +249,9 @@ export function ExportRequestForm({
             Ohne Auswahl enthält das Dossier die Bestände der Vollprüfungen im Zeitraum. Ein
             gewählter Bestand muss ganz im Zeitraum liegen. Seine Kennung steht in der Ablage des
             Mandanten im Dateinamen (bp-snapshot-…).
+            {bestaende.gekuerzt
+              ? ` Zur Auswahl stehen die ${bestaende.liste.length} jüngsten Bestände; es gibt ältere.`
+              : null}
           </p>
         ) : null}
         <ActionFeedback feedback={feedback} />

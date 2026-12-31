@@ -1,0 +1,20 @@
+id: FK-EXC-20261228-141
+date: '2026-12-28'
+paths:
+  - 'apps/web/src/app/staff/(protected)/reports/data.ts'
+  - apps/worker/src/jobs/fibu-abholung-holen.ts
+  - packages/db/prisma/migrations/20261228140200_fremdschluessel_indizes/migration.sql
+rule_ids:
+  - ACCESS-CLIENT-MODE-001
+  - ACCESS-TENANT-RLS-001
+  - FIBU-NACHWEIS-001
+reason: >-
+  In den beiden Programmdateien ist nur der Kommentar geändert: Zeiteinträge
+  haben jetzt eine Beziehung zum Mandanten, und das Mandantenpaar prüft ein
+  Fremdschlüssel statt eines Triggers. Abfragen und Ablauf sind unverändert.
+  Die Migration legt fünf Indizes an; sie ändern keine Zeile, kein Recht und
+  kein Ergebnis. Keine fachliche Freigabe.
+tests:
+  - 'apps/web/src/app/staff/(protected)/reports/__tests__/top-clients-db.test.ts'
+  - packages/db/src/__tests__/fk-index-gate.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

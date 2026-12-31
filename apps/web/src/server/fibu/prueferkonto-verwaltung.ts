@@ -65,7 +65,7 @@ const ZEILE = {
   hardwareOnlyEnabledAt: true,
 } as const;
 
-/** Alle Prüferkonten des Tenants, aktive zuerst (höchstens 500). */
+/** Alle Prüferkonten des Tenants, aktive zuerst. */
 export async function prueferkontenListeTx(
   tx: TxClient,
   tenantId: string,
@@ -74,7 +74,6 @@ export async function prueferkontenListeTx(
     where: { tenantId, accountKind: 'FIBU_AUDITOR' },
     select: ZEILE,
     orderBy: [{ active: 'desc' }, { fullName: 'asc' }, { id: 'asc' }],
-    take: 500,
   });
   return konten.map((k) => ({
     id: k.id,
@@ -140,7 +139,7 @@ export async function prueferkontoZugangNeu(
   ctx: TenantContext,
   id: string,
 ): Promise<{ erstpasswort: string }> {
-  // Erst prüfen, dann bcrypt: ein unbekanntes Konto löst keine teure Arbeit aus.
+  // Erst prüfen, dann hashen: ein unbekanntes Konto löst keine teure Arbeit aus.
   const vorab = await withTenantContext(ctx, (tx) => prueferkontoLadenTx(tx, ctx.tenantId, id));
   if (vorab.hardwareOnlyEnabledAt) {
     throw new ActionError(PRUEFERKONTO_VERWALTUNG_TEXTE.schluessel, 'CONFLICT');

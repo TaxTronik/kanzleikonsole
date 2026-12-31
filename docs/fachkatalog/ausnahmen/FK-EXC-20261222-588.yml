@@ -1,0 +1,14 @@
+id: FK-EXC-20261222-588
+date: '2026-12-22'
+paths:
+  - scripts/ci/scan-service-images.mjs
+rule_ids:
+  - ASSURANCE-RELEASE-EVIDENCE-001
+reason: >-
+  Scheitert der Abruf einer Quelle, nennt die Fehlermeldung zusätzlich
+  den Stand des Anfragelimits. Welche Images geprüft werden, welche
+  Funde sperren und wann der Lauf scheitert, bleibt unverändert. Keine
+  fachliche Freigabe.
+tests:
+  - scripts/tests/service-image-security.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

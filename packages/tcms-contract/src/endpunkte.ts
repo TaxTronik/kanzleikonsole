@@ -444,9 +444,20 @@ export const KeineParamsSchema = z.object({}).strict();
 /** Endpunkte, deren einziger Pfadparameter der Mandant ist. */
 export const MandantPfadSchema = z.object({ mandantId: z.uuid() }).strict();
 
-/** `GET /v1/health` (nur Dienst-Token, ADR 0001 §7). */
+/**
+ * `GET /v1/health` (nur Dienst-Token, ADR 0001 §7). `vertragsstand` ist der
+ * Inhaltshash dieses Vertrags im laufenden Dienst (`apps/api/src/vertragsstand.ts`).
+ * Die Konsole liest das Feld vor der strengen Prüfung der Antwort, damit sie auch
+ * bei verschiedenen Ständen sagen kann, welche Seite älter ist: Name und Format
+ * bleiben.
+ */
+export const VertragsstandSchema = z.string().regex(/^[0-9a-f]{64}$/);
 export const HealthAntwortSchema = z
-  .object({ version: z.string().min(1).max(100), datenbank: z.enum(['ok', 'fehler']) })
+  .object({
+    version: z.string().min(1).max(100),
+    vertragsstand: VertragsstandSchema,
+    datenbank: z.enum(['ok', 'fehler']),
+  })
   .strict();
 export type HealthAntwort = z.infer<typeof HealthAntwortSchema>;
 

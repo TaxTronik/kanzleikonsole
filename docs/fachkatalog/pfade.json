@@ -1,5 +1,5 @@
 {
-  "beschreibung": "Fachpfade des Diff-Gates (scripts/fachkatalog/diff-guard.mjs): Jede Änderung an einem dieser Präfixe oder Dateien braucht eine Regeländerung oder eine dokumentierte Ausnahme in AENDERUNGEN.md. Das Werkzeug ist für alle Repositories gleich; nur diese Datei ist repo-spezifisch.",
+  "beschreibung": "Fachpfade des Diff-Gates (scripts/fachkatalog/diff-guard.mjs): Jede Änderung an einem dieser Präfixe oder Dateien braucht eine Regeländerung oder eine dokumentierte Ausnahme unter ausnahmen/. Das Werkzeug ist für alle Repositories gleich; nur diese Datei ist repo-spezifisch.",
   "praefixe": [
     "packages/tax/",
     "packages/gwg/",

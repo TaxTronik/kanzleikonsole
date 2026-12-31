@@ -69,6 +69,7 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import type { TenantContext, TxClient } from '@taxtronik/db';
 import { withTenantContext } from '@taxtronik/db/tenant-context';
+import { countsBy } from '@/server/db/counts-by';
 import { MELDUNG_WIEDERHOLUNG_FENSTER_MS, TcmsKonflikt } from '@taxtronik/tcms-client';
 import { ENDPUNKTE, PortalMeldungBodySchema } from '@taxtronik/tcms-contract';
 import {
@@ -136,8 +137,13 @@ function fensterBeginn(jetzt: Date): Date {
   return new Date(jetzt.getTime() - MELDUNG_WIEDERHOLUNG_FENSTER_MS);
 }
 
+/** Noch zu klären: nie gesendet oder gesendet und im Wiederholungsfenster. */
+function klaerbar(jetzt: Date) {
+  return { OR: [{ sentAt: null }, { sentAt: { gt: fensterBeginn(jetzt) } }] };
+}
+
 /** Anlagen eines Vorgangs: offene Verknüpfungen mit diesem Schlüssel, ohne Ereignis-ID. */
-function anlagenFilter(b: MeldevorgangBezug, schluessel: string) {
+function anlagenFilter(b: MeldevorgangBezug, schluessel: string | { in: string[] }) {
   return {
     tenantId: b.tenantId,
     clientId: b.mandantId,
@@ -451,14 +457,14 @@ export interface OffenerMeldevorgang {
   faellig: boolean;
 }
 
-/** Offene Vorgänge der Person beim Mandanten (Portal-Seite), älteste zuerst. */
+/** Alle offenen Vorgänge der Person beim Mandanten (Portal-Seite), älteste zuerst. */
 export async function offeneMeldevorgaengeTx(
   tx: TxClient,
   b: MeldevorgangBezug,
   jetzt: Date = new Date(),
 ): Promise<OffenerMeldevorgang[]> {
   const zeilen = await tx.tcmsPortalReport.findMany({
-    where: vorgangFilter(b),
+    where: { ...vorgangFilter(b), ...klaerbar(jetzt) },
     select: {
       id: true,
       idempotencyKey: true,
@@ -468,24 +474,23 @@ export async function offeneMeldevorgaengeTx(
       lastAttemptAt: true,
     },
     orderBy: { createdAt: 'asc' },
-    take: 20,
   });
-  const ergebnis: OffenerMeldevorgang[] = [];
-  for (const z of zeilen) {
-    if (z.sentAt !== null && !imFenster(z.sentAt, jetzt)) continue;
-    const anlagen = await tx.tcmsDocumentReference.count({
-      where: anlagenFilter(b, z.idempotencyKey),
-    });
-    ergebnis.push({
-      id: z.id,
-      gesendetAm: z.sentAt,
-      versuche: z.attempts,
-      letzterVersuch: z.lastAttemptAt,
-      anlagen,
-      faellig: z.leaseUntil === null || z.leaseUntil < jetzt,
-    });
-  }
-  return ergebnis;
+  const anlagen = countsBy(
+    await tx.tcmsDocumentReference.groupBy({
+      by: ['tcmsReportKey'],
+      where: anlagenFilter(b, { in: zeilen.map((z) => z.idempotencyKey) }),
+      _count: { _all: true },
+    }),
+    'tcmsReportKey',
+  );
+  return zeilen.map((z) => ({
+    id: z.id,
+    gesendetAm: z.sentAt,
+    versuche: z.attempts,
+    letzterVersuch: z.lastAttemptAt,
+    anlagen: anlagen(z.idempotencyKey),
+    faellig: z.leaseUntil === null || z.leaseUntil < jetzt,
+  }));
 }
 
 export interface Klaerung {
@@ -526,10 +531,7 @@ async function faelligeBeanspruchen(
     const kandidaten = await tx.tcmsPortalReport.findMany({
       where: {
         ...vorgangFilter(b),
-        AND: [
-          leaseFrei(jetzt),
-          { OR: [{ sentAt: { gt: fensterBeginn(jetzt) } }, { sentAt: null }] },
-        ],
+        AND: [leaseFrei(jetzt), klaerbar(jetzt)],
       },
       select: { id: true, idempotencyKey: true, sentAt: true },
       orderBy: { createdAt: 'asc' },
@@ -709,9 +711,6 @@ export interface UngeklaerteAnlage {
   kontaktId: string;
 }
 
-/** Höchstens so viele ungeklärte Anlagen je Abfrage (Anzeige). */
-export const UNGEKLAERTE_ANLAGEN_MAX = 200;
-
 /**
  * Offene Anlagen von Portal-Meldungen ohne Ereignis-ID, die kein laufender
  * Vorgang mehr klären kann: Vorgang gelöscht (Fenster abgelaufen,
@@ -744,7 +743,6 @@ export async function ungeklaerteMeldungsAnlagenTx(
       document: { select: { title: true } },
     },
     orderBy: { createdAt: 'asc' },
-    take: UNGEKLAERTE_ANLAGEN_MAX,
   });
   const schluessel = [...new Set(offen.flatMap((r) => (r.tcmsReportKey ? [r.tcmsReportKey] : [])))];
   const laufend = schluessel.length
@@ -752,10 +750,7 @@ export async function ungeklaerteMeldungsAnlagenTx(
         where: {
           tenantId: a.tenantId,
           idempotencyKey: { in: schluessel },
-          OR: [
-            { sentAt: null },
-            { sentAt: { gt: new Date(jetzt.getTime() - MELDUNG_WIEDERHOLUNG_FENSTER_MS) } },
-          ],
+          ...klaerbar(jetzt),
         },
         select: { contactId: true, idempotencyKey: true },
       })

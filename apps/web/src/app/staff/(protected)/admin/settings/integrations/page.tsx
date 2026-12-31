@@ -1,5 +1,6 @@
 ﻿import {
   Database,
+  FileSearch,
   HardDrive,
   Zap,
   Scale,
@@ -23,6 +24,7 @@ import {
   checkRedis,
   checkObjectStore,
   checkClamAV,
+  checkLesedienst,
   checkN8nForTenant,
   checkTsaForTenant,
   checkSignalEngine,
@@ -34,6 +36,7 @@ import {
 import { readModules } from '@/server/settings/modules';
 import { SectionCard } from '../section-card';
 import {
+  mitVertragshinweis,
   presentFibuHealth,
   presentN8nHealth,
   type AttentionStatus,
@@ -64,12 +67,14 @@ function tcmsZeile(status: ServiceStatus | null, modulAktiv: boolean): Row[] {
       icon: Scale,
       label: 'Tax-CMS',
       endpoint: status ? 'Dienst (über TCMS_URL)' : '— nicht konfiguriert —',
-      status: status ?? {
-        skipped: true,
-        reason:
-          'Modul aktiv, aber kein Dienst konfiguriert — TCMS_DEPLOYMENT in der Server-.env setzen.',
-      },
-      hint: 'Dienst für Risiken, Kontrollen und Nachweise des Steuer-Compliance-Managements. Geprüft werden Erreichbarkeit, Dienst-Token und Datenbank des Dienstes.',
+      status: status
+        ? mitVertragshinweis(status)
+        : {
+            skipped: true,
+            reason:
+              'Modul aktiv, aber kein Dienst konfiguriert — TCMS_DEPLOYMENT in der Server-.env setzen.',
+          },
+      hint: 'Dienst für Risiken, Kontrollen und Nachweise des Steuer-Compliance-Managements. Geprüft werden Erreichbarkeit, Dienst-Token, Datenbank und Vertragsstand des Dienstes.',
     },
   ];
 }
@@ -84,20 +89,33 @@ export default async function IntegrationsSettingsPage() {
   const session = await requireStaffPage({ admin: true });
   const { tenantId, staffId } = session.user;
 
-  const [pg, redis, objectStore, clamav, n8n, tsa, smtp, modules, signalEngine, tcms, fibu] =
-    await Promise.all([
-      checkPostgres(),
-      checkRedis(),
-      checkObjectStore(),
-      checkClamAV(),
-      checkN8nForTenant(tenantId),
-      checkTsaForTenant(tenantId),
-      getSmtpStatus({ tenantId, actorId: staffId, actorType: 'STAFF' }),
-      readModules({ tenantId, actorId: staffId, actorType: 'STAFF' }),
-      checkSignalEngine(),
-      checkTcms(),
-      fibuDienstStand(),
-    ]);
+  const [
+    pg,
+    redis,
+    objectStore,
+    clamav,
+    lesedienst,
+    n8n,
+    tsa,
+    smtp,
+    modules,
+    signalEngine,
+    tcms,
+    fibu,
+  ] = await Promise.all([
+    checkPostgres(),
+    checkRedis(),
+    checkObjectStore(),
+    checkClamAV(),
+    checkLesedienst(),
+    checkN8nForTenant(tenantId),
+    checkTsaForTenant(tenantId),
+    getSmtpStatus({ tenantId, actorId: staffId, actorType: 'STAFF' }),
+    readModules({ tenantId, actorId: staffId, actorType: 'STAFF' }),
+    checkSignalEngine(),
+    checkTcms(),
+    fibuDienstStand(),
+  ]);
 
   // S3-Endpoint hostname-only zur Anzeige
   const s3Host = (() => {
@@ -107,14 +125,9 @@ export default async function IntegrationsSettingsPage() {
       return env.S3_ENDPOINT;
     }
   })();
-  const redisHost = (() => {
-    try {
-      const u = new URL(env.REDIS_URL);
-      return `${u.hostname}:${u.port || 6379}`;
-    } catch {
-      return env.REDIS_URL;
-    }
-  })();
+  // Nur Host und Port: Die Adresse trägt in Produktion das Passwort des Webdienstes.
+  const { hostname, port } = new URL(env.REDIS_URL);
+  const redisHost = `${hostname}:${port || 6379}`;
 
   const n8nPresentation = presentN8nHealth(n8n);
   let embeddingStatus: EmbeddingStatusResponse | null = null;
@@ -171,6 +184,13 @@ export default async function IntegrationsSettingsPage() {
       endpoint: `${env.CLAMAV_HOST}:${env.CLAMAV_PORT}`,
       status: clamav,
       hint: 'Virenscan vor Object-Lock-Commit eines Uploads.',
+    },
+    {
+      icon: FileSearch,
+      label: 'Lesedienst',
+      endpoint: 'Interner Dienst (LESEDIENST_URL)',
+      status: lesedienst,
+      hint: 'Liest Excel-, PDF-, Word- und Maildateien in einem eigenen Prozess. Fällt er aus, bleiben diese Dateien ungelesen.',
     },
     {
       icon: Workflow,

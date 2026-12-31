@@ -140,10 +140,12 @@ unverändert. Zwei Folgen des Rollouts nennt die CLI als Warnung:
   `docker exec taxtronik-tcms-db psql -X -U tcms -d tcms -tAc 'SELECT count(*) FROM "Nachricht" WHERE "verworfenAm" IS NOT NULL AND ("zugestelltAm" IS NOT NULL OR "unzustellbarAm" IS NOT NULL)'`.
 
 **Passender Vertragsstand.** Dienst und Konsole müssen denselben Vertragsstand
-haben. `doctor` und die Digest-Prüfung stellen eine Abweichung nicht fest: Die
-Verbindungsprüfung bleibt grün, einzelne Seiten melden „derzeit nicht
-erreichbar“. Welche Aufrufe dann scheitern und wie bei `external` gewechselt
-wird, steht in
+haben, sonst melden einzelne Seiten „derzeit nicht erreichbar“. Der Dienst nennt
+seinen Stand in `GET /v1/health`; `doctor` (`TCMS_VERTRAG`), `tcms status` (Zeile
+„Vertragsstand“) und _Einstellungen → Integrationen_ vergleichen ihn mit der
+Konsole und nennen die ältere Seite. Diese aktualisieren. Ein Dienst ohne Angabe
+stammt aus der Zeit vor dem Feld und ist älter. Welche Aufrufe dann scheitern
+und wie bei `external` gewechselt wird, steht in
 [Anbindung, Abschnitt 1](../development/tcms-anbindung.md#1-vendorte-pakete-vertrag-und-domain).
 
 **rollback.** Das Ziel muss das verwaltete Tax-CMS kennen (sonst Abbruch vor
@@ -256,6 +258,9 @@ werden bei `deploy`/`update` als `disabled` festgeschrieben und nie gefragt.
 - `managed`, Datenbank: fehlt, leer trotz früherer Sicherungen, ohne
   Migrationsstand oder nicht lesbar → `FEHLT`; Reste einer Wiederherstellung →
   `WARN` (Abschnitt 7),
+- Vertragsstand (`TCMS_VERTRAG`): gleich → `OK`, sonst `WARN` mit der älteren
+  Seite. Bei `managed` aus der Ausgabe des Healthchecks von `tcms-api`, bei
+  `external` aus derselben Antwort wie `TCMS_HEALTH`,
 - `external`: HTTPS-URL, Token- und Schlüsselformat sowie `GET /v1/health` mit
   Token. Das Token geht nur über stdin an `curl --config -`, nie als Argument.
 
@@ -399,7 +404,8 @@ install|remove|status`. 01:30 Host-Zeit, also nach dem Hauptdump; das
   `0600`, nur Zeitpunkt und Dateiname) die Sicherung fest. `./taxtronik doctor`
   meldet `WARN TCMS_BACKUP`, wenn sie älter als 26 Stunden ist oder keine
   erfasst ist, und `WARN TCMS_BACKUP_ZEITPLAN`, wenn der Zeitplan fehlt oder
-  veraltet ist (bei `TCMS_BACKUP_SCHEDULE=off` nur `INFO`).
+  veraltet ist (bei `TCMS_BACKUP_SCHEDULE=off` nur `INFO`), sowie
+  `WARN TCMS_BACKUP_NODE`, wenn cron kein passendes Node.js findet.
   `backup-full` stoppt `tcms-api` zusammen mit App, Worker und n8n und legt den
   Dump in das verschlüsselte Archiv. Ohne verwaltetes Tax-CMS ändert sich an den
   Backups nichts.
@@ -524,12 +530,14 @@ gewollt.
 | `Code-Schluessel-Rotation laeuft seit …`                                                                            | Ein Start ist schon veröffentlicht; erst `--finish`, dann neu starten.                                                                                                                                                                                                                             |
 | `… muss vor einer Rotation genau das aktuelle … enthalten`                                                          | Liste enthält Fremdeinträge; mit `tcms status` prüfen und die Liste auf den aktuellen Eintrag zurückführen.                                                                                                                                                                                        |
 | doctor: `haengt im TCMS-Backend-Netz`                                                                               | App/Worker wurden außerhalb der CLI mit falschem Netz gestartet; `./taxtronik tcms setup managed` erzeugt sie neu.                                                                                                                                                                                 |
+| doctor: `WARN TCMS_VERTRAG …`                                                                                       | Dienst und Konsole haben verschiedene Vertragsstände. Die genannte ältere Seite aktualisieren (Abschnitt 3, „Passender Vertragsstand“).                                                                                                                                                            |
 | doctor: `TCMS_HEALTH … nicht erreichbar` (external)                                                                 | URL, TLS-Kette oder Token prüfen; das externe Tax-CMS muss das Token in seiner Liste führen.                                                                                                                                                                                                       |
 | _Einstellungen → Integrationen_: „Tax-CMS“ nicht erreichbar                                                         | Dieselbe Prüfung wie `services.tcms` in `/api/health/detail` (Dienst-Token, `GET /v1/health`): Container bzw. URL und Token prüfen. App und Worker laufen weiter; `/api/health` meldet den Ausfall nicht.                                                                                          |
 | App-Log `tcms-abruf: Ablage nicht lesbar`; Anlagen antworten mit 503                                                | Der Objektspeicher der kanzleikonsole ist gestört, nicht das Tax-CMS: Object Store prüfen. An den Verweisen ändert sich nichts.                                                                                                                                                                    |
 | `TCMS-Backup vor der Migration fehlgeschlagen; tcms-migrate laeuft nicht`                                           | Backup-Verzeichnis/S3 prüfen (`./taxtronik tcms backup`); ohne Backup wird nicht migriert.                                                                                                                                                                                                         |
 | doctor: `WARN TCMS_BACKUP … aelter als 26 h` bzw. `keine erfolgreiche TCMS-Sicherung erfasst`                       | Der tägliche Lauf fehlt oder scheitert: `backups/tcms-zeitplan/zeitplan.log` lesen, `./taxtronik tcms backup-schedule status` prüfen, einmal `./taxtronik tcms backup` von Hand ausführen.                                                                                                         |
 | doctor: `WARN TCMS_BACKUP_ZEITPLAN fehlt oder veraltet` bzw. `crontab fehlt`                                        | `./taxtronik tcms backup-schedule install` (nach einem Umzug des Checkouts ebenso); ohne cron auf dem Host selbst planen und `TCMS_BACKUP_SCHEDULE=off` setzen.                                                                                                                                    |
+| doctor: `WARN TCMS_BACKUP_NODE cron findet kein Node.js …`                                                          | Node liegt nur im `PATH` der Anmeldung (etwa nvm); der geplante Lauf kann die `.env` nicht lesen und sichert nichts. Node als root nach `/usr/local/bin/node` verlinken oder eine `PATH`-Zeile oben in die crontab setzen.                                                                         |
 | `TCMS_BACKUP_KEEP muss eine Ganzzahl von 1 bis 365 sein`                                                            | Wert in `.env` korrigieren; der Zeitplan-Lauf sichert vorher nicht.                                                                                                                                                                                                                                |
 | `SHA-256 des Dumps stimmt nicht …` (restore)                                                                        | Dump beschädigt oder falsche Prüfsummendatei; anderen Dump wählen.                                                                                                                                                                                                                                 |
 | `Die bisherige TCMS-Datenbank ist unveraendert; tcms-api ist gestoppt` (restore)                                    | Der Restore brach vor dem Tausch ab; die Ursache steht davor. Beheben und wiederholen oder mit dem genannten Befehl auf dem bisherigen Stand weiterarbeiten.                                                                                                                                       |

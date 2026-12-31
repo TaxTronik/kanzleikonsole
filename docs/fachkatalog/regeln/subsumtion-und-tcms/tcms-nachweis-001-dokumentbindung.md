@@ -516,10 +516,12 @@ Ereignis-ID an allen Anlagen des Schlüssels, gibt nur nach eindeutiger
 Ablehnung des ersten Versuchs frei und löscht den Vorgang samt Inhalt mit
 jeder Klärung. `offeneMeldungenKlaeren` wiederholt fällige Vorgänge der
 angemeldeten Person (Portal-Seite beim Öffnen und „Jetzt erneut
-übermitteln“, `portalMeldungenKlaerenAction`). Der Worker
+übermitteln“, `portalMeldungenKlaerenAction`). Die Portal-Seite zeigt alle
+Vorgänge, die sich noch klären lassen (`offeneMeldevorgaengeTx`); abgelaufene
+zählen nicht mit und verdrängen keinen. Der Worker
 (`meldevorgaengeBereinigen` in `tcms-nachrichten.ts`, echte Zeit, auch ohne
 konfigurierten Dienst) löscht Vorgänge nach dem Fenster; Anlagen fasst er
-nicht an. `ungeklaerteMeldungsAnlagenTx` liefert offene Anlagen ohne
+nicht an. `ungeklaerteMeldungsAnlagenTx` liefert alle offenen Anlagen ohne
 Ereignis-ID, die kein laufender Vorgang mehr klärt, für Arbeitskorb und
 Ereigniseingang; `ungeklaerteAnlageZuordnenAction` setzt die Ereignis-ID nur
 nach `ereignisAnlageLesen`, wenn dessen Antwort dieselbe Dokument-ID und

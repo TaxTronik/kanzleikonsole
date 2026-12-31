@@ -4,7 +4,7 @@
 // Der Mail-Dispatch lebt in packages/mail, damit auch der Worker
 // mandantengerichtete Template-Mails versenden kann. K-10: Logger und
 // n8n-Emitter registriert instrumentation.ts beim Serverstart
-// (server/mail/integrations.ts) — dieser Import hat keine Seiteneffekte mehr.
+// (server/n8n/mail-integration.ts) — dieser Import hat keine Seiteneffekte mehr.
 // =============================================================================
 
 export {

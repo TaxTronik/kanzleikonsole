@@ -1,0 +1,16 @@
+id: FK-EXC-20261222-553
+date: '2026-12-22'
+paths:
+  - packages/storage/src/deploy-readiness.ts
+  - packages/storage/src/__tests__/deploy-readiness.test.ts
+rule_ids:
+  - DOC-OBJECT-LOCK-001
+  - DOC-VERSION-IMMUTABILITY-001
+reason: >-
+  Nur die Bereitschaftsprüfung vor dem Deploy: Ein abgelehntes Löschen
+  des Testobjekts gilt als Fehler. Speicherpfade, Object Lock und
+  Aufbewahrung von Dokumenten bleiben unverändert. Keine fachliche
+  Freigabe.
+tests:
+  - packages/storage/src/__tests__/deploy-readiness.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

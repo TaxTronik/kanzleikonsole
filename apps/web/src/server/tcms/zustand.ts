@@ -388,7 +388,7 @@ export function aktionsFehlerAus(
   if (fehler instanceof TcmsNichtBerechtigt) {
     return {
       ok: false,
-      error: keinRechtText(fehler.verweigerung, abbildung.keinRecht),
+      error: keinRechtText(fehler.grund, abbildung.keinRecht),
       errorCode: 'FORBIDDEN',
     };
   }
@@ -445,18 +445,18 @@ export function tcmsLogFelder(fehler: unknown): Record<string, string | number |
     ...(fehler instanceof TcmsProtokollFehler ? { grund: fehler.grund } : {}),
     ...(fehler instanceof TcmsUngueltig ? { lokal: fehler.lokal ? 1 : 0 } : {}),
     // Grund eines 403 nur als Wert der festen Liste (nie der Text des Dienstes).
-    ...(fehler instanceof TcmsNichtBerechtigt ? { verweigerung: fehler.verweigerung } : {}),
+    ...(fehler instanceof TcmsNichtBerechtigt ? { verweigerung: fehler.grund } : {}),
     // Grund eines 409 ebenso nur als Wert der festen Liste (TCMS s10).
     ...(fehler instanceof TcmsKonflikt ? { konflikt: fehler.konflikt } : {}),
   };
 }
 
 /**
- * Protokolliert einen TCMS-Fehler einer Seite oder Aktion. Erwartbares
+ * Protokolliert einen TCMS-Fehler einer Seite, Aktion oder Route. Erwartbares
  * (404, 403, 409, 400, Verweigerung) als `info`, Störungen als `warn`.
  */
 export function protokolliereTcmsFehler(
-  ort: { komponente: 'tcms-seite' | 'tcms-aktion'; endpunkt: string | null },
+  ort: { komponente: 'tcms-seite' | 'tcms-aktion' | 'tcms-route'; endpunkt: string | null },
   fehler: unknown,
 ): void {
   const stoerung =

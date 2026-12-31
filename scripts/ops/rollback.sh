@@ -203,6 +203,10 @@ cmd_rollback() {
     state_target="$previous"; state_web="$previous_web"; state_worker="$previous_worker"; state_commit="$previous_commit"
   fi
 
+  local bisheriges_werkzeug bisherige_werkzeug_compose
+  local _TAXTRONIK_INTERNAL_WERKZEUG_IMAGE="" _TAXTRONIK_INTERNAL_WERKZEUG_COMPOSE=""
+  bisheriges_werkzeug="$(werkzeug_compose config --images werkzeug)"
+  bisherige_werkzeug_compose="$(<"$WERKZEUG_COMPOSE")"
   export TAXTRONIK_VERSION="$target"
   if [[ $registry_mode -eq 1 ]]; then
     [[ "$target" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Registry-Rollback braucht SemVer X.Y.Z: $target"
@@ -264,7 +268,12 @@ cmd_rollback() {
   export _TAXTRONIK_ROLLBACK_CHECKOUT_CHANGED=wechselt
   (umask 022; trap '' HUP INT; exec setsid --wait git -C "$ROOT" switch --detach "$state_commit")
   export _TAXTRONIK_ROLLBACK_CHECKOUT_CHANGED=1
-  ensure_host_tool_deps
+  # Ein Ziel vor ADR 0018 kennt die Betriebswerkzeuge nicht. Die Abschlusspruefung
+  # laeuft dann mit Image und Definition des bisherigen Stands.
+  if [[ ! -f "$WERKZEUG_COMPOSE" ]]; then
+    _TAXTRONIK_INTERNAL_WERKZEUG_IMAGE="$bisheriges_werkzeug"
+    _TAXTRONIK_INTERNAL_WERKZEUG_COMPOSE="$bisherige_werkzeug_compose"
+  fi
 
   warn "Rollback auf $target — DB-Kompatibilitaet wurde fail-closed aus dem Release-State bestaetigt."
   tcms_rollback_activate

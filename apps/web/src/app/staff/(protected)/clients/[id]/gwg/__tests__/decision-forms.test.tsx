@@ -34,8 +34,8 @@ import { renderGwg as render } from './gwg-seite';
 
 type Props = Parameters<typeof GwgDecisionForms>[0];
 
-function renderForms(props: Partial<Props> = {}) {
-  return render(
+function forms(props: Partial<Props> = {}) {
+  return (
     <GwgEditStateProvider initialStatus={props.status ?? 'IN_REVIEW'}>
       <GwgLiveStatusBadge />
       <GwgDecisionForms
@@ -47,9 +47,10 @@ function renderForms(props: Partial<Props> = {}) {
         reviewSnapshotHash="hash-1"
         {...props}
       />
-    </GwgEditStateProvider>,
+    </GwgEditStateProvider>
   );
 }
+const renderForms = (props?: Partial<Props>) => render(forms(props));
 
 let notificationsChanged: Mock<() => void>;
 let unsubscribe: () => void;
@@ -176,5 +177,36 @@ describe('GwG-Entscheidungsanzeige', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Kein Berufsträger.');
     expect(screen.getByText('In Prüfung')).toBeTruthy();
     expect(notificationsChanged).not.toHaveBeenCalled();
+  });
+});
+
+describe('Entscheidung bei neuem Prüfstand', () => {
+  const haekchen = () => screen.getByRole<HTMLInputElement>('checkbox');
+  const grund = () => screen.getByLabelText<HTMLInputElement>('Ablehnungsgrund');
+  const HINWEIS = /^Der Prüfstand hat sich geändert, seit Sie ihn bestätigt haben\./;
+
+  it('verlangt eine neue Bestätigung und behält den Ablehnungsgrund', async () => {
+    const { container, rerender } = renderForms();
+    fireEvent.click(haekchen());
+    fireEvent.change(grund(), { target: { value: 'Angaben unvollständig' } });
+    rerender(forms({ reviewSubmittedAt: '2026-10-06T09:00:00.000Z' }));
+    expect(haekchen().checked).toBe(true);
+
+    rerender(forms({ reviewSnapshotHash: 'hash-2' }));
+    expect(haekchen().checked).toBe(false);
+    expect(screen.getByText(HINWEIS)).toBeTruthy();
+    expect(grund().value).toBe('Angaben unvollständig');
+    expect(
+      container.querySelector<HTMLInputElement>('input[name="reviewSnapshotHash"]')!.value,
+    ).toBe('hash-2');
+
+    fireEvent.click(haekchen());
+    expect(screen.queryByText(HINWEIS)).toBeNull();
+  });
+
+  it('meldet nichts, wenn noch nichts bestätigt war', () => {
+    const { rerender } = renderForms();
+    rerender(forms({ reviewSnapshotHash: 'hash-2' }));
+    expect(screen.queryByText(HINWEIS)).toBeNull();
   });
 });

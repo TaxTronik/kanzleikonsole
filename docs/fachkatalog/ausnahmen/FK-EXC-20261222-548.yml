@@ -1,0 +1,18 @@
+id: FK-EXC-20261222-548
+date: '2026-12-22'
+paths:
+  - apps/worker/src/jobs/workflow-auto-resume.ts
+  - apps/worker/src/jobs/workflow-feedback.ts
+rule_ids:
+  - WORKFLOW-LIFECYCLE-001
+  - CLIENT-FEEDBACK-001
+reason: >-
+  Nur die Fehlerbehandlung des Laufs: Fehler je Instanz werden
+  gesammelt, der Lauf endet danach als Fehler. Statusübergänge,
+  Pausentermin, Einladung und verzögerter Wiederholungsversuch bleiben
+  gleich. Keine fachliche Freigabe.
+tests:
+  - apps/worker/src/jobs/__tests__/workflow-auto-resume.test.ts
+  - apps/worker/src/jobs/__tests__/workflow-auto-resume-db.test.ts
+  - apps/worker/src/jobs/__tests__/workflow-feedback.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

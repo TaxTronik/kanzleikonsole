@@ -91,7 +91,7 @@ durch einen globalen Schreib-Lock vergrößert.
 
 **Verifikation**:
 
-- `pnpm verify:chain` rechnet die komplette Kette pro Tenant nach,
+- `./taxtronik werkzeug verify-chain` rechnet die komplette Kette pro Tenant nach,
   prüft die externe Anchor-Kette, jeden Tagesstempel und re-hashed jeden
   Archive-Eintrag (U-4). Archivdateien vergleicht es zusätzlich mit
   `audit_log`, Kettenende und Zahl der Tagesstempel mit dem letzten
@@ -144,7 +144,7 @@ Hash ein (R-3 / H-2).
     Integritätsprüfung. Hard-Cap 1 GB (T-4); größere Mandanten-Exporte
     benötigen Datums-Eingrenzung. Belege im Papierkorb und ohne bestandene
     Virenprüfung sind nicht enthalten; `manifest.txt` nennt Anzahl und Titel.
-- **Verify-CLI** für Wirtschaftsprüfer: `pnpm verify:chain` (s. o.).
+- **Verify-CLI** für Wirtschaftsprüfer: `./taxtronik werkzeug verify-chain` (s. o.).
 
 Diese beiden Funktionen sind **kein vollständiger Z1-/Z2-/Z3-Nachweis**.
 Insbesondere existiert derzeit kein dedizierter Nur-Lese-Prüferzugang und kein

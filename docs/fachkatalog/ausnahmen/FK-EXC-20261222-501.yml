@@ -1,0 +1,15 @@
+id: FK-EXC-20261222-501
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/portal/(protected)/forms/page.tsx
+  - apps/web/src/app/portal/(protected)/inbox/page.tsx
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+reason: >-
+  Nur das Rücksprungziel der Umleitung zur Anmeldung ist ergänzt;
+  Abfragen, Sichtbarkeit und Anzeige der Seiten sind durch dieses
+  Paket unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/portal/(protected)/__tests__/login-return-to.test.ts
+  - apps/web/src/lib/__tests__/return-to.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

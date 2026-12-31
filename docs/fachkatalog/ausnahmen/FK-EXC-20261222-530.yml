@@ -1,0 +1,15 @@
+id: FK-EXC-20261222-530
+date: '2026-12-22'
+paths:
+  - apps/web/src/server/documents/__tests__/memory-object-store.ts
+  - apps/web/src/server/documents/__tests__/managed-docs.test.ts
+rule_ids:
+  - DOC-VERSION-IMMUTABILITY-001
+reason: >-
+  Testhilfen: Objektspeicher im Arbeitsspeicher und angepasste
+  Attrappe für den Dateityp je Version. Kein Produktivcode. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/server/documents/__tests__/version-mime-db.test.ts
+  - apps/web/src/server/documents/__tests__/managed-docs.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

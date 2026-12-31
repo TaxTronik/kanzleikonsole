@@ -36,6 +36,14 @@ import { join, posix } from 'node:path';
  */
 
 export const VENDOR_DATEI = 'VENDOR.json';
+/**
+ * Neben `VENDOR.json` eines Vertragspakets: `stand` ist der Vertragsstand der
+ * Kopie, `fruehere` sind die Stände, die der Vertrag vor dem übernommenen Commit
+ * hatte. Damit sagt die Konsole, ob ein Dienst mit anderem Stand älter ist. Eine
+ * eigene Datei, weil `scripts/vertrag-export.mjs` im TCMS-Repo dasselbe
+ * `VENDOR.json` erzeugt wie das Sync-Skript hier.
+ */
+export const VERTRAGSSTAND_DATEI = 'vertragsstand.json';
 
 const SHA256 = /^[0-9a-f]{64}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
@@ -70,6 +78,41 @@ export function istSichererPfad(pfad) {
 
 export function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
+}
+
+/** Nur ein Vertrag hat einen Stand, den der Dienst in `/v1/health` nennt. */
+export function hatVertragsstand(paket) {
+  return paket.name === 'contract';
+}
+
+/**
+ * Vertragsstand aus den Dateien `{ pfad, sha256 }` einer Kopie. Dieselbe
+ * Rechnung wie `apps/api/src/vertragsstand.ts` im TCMS-Repo (fibu führt eine
+ * Kopie): SHA-256 über die Zeilen `<sha256>  <pfad>` der TypeScript-Quellen.
+ */
+export function vertragsstand(dateien) {
+  const quellen = dateien.filter(({ pfad }) => pfad.endsWith('.ts'));
+  return sha256(quellen.map((d) => `${d.sha256}  ${d.pfad}\n`).join(''));
+}
+
+/** Prüft `vertragsstand.json` gegen die Dateien von VENDOR.json; liefert Befunde. */
+function pruefeVertragsstand(paketDir, dateien) {
+  let daten;
+  try {
+    daten = JSON.parse(readFileSync(join(paketDir, VERTRAGSSTAND_DATEI), 'utf8'));
+  } catch {
+    return [`${VERTRAGSSTAND_DATEI} fehlt oder ist kein gültiges JSON`];
+  }
+  if (daten?.stand !== vertragsstand(dateien)) {
+    return [`${VERTRAGSSTAND_DATEI}: stand passt nicht zu den Dateien der Kopie`];
+  }
+  const { fruehere } = daten;
+  const gueltig =
+    Object.keys(daten).join(',') === 'stand,fruehere' &&
+    Array.isArray(fruehere) &&
+    fruehere.every((stand) => SHA256.test(String(stand)) && stand !== daten.stand) &&
+    new Set(fruehere).size === fruehere.length;
+  return gueltig ? [] : [`${VERTRAGSSTAND_DATEI}: fruehere ist keine Liste anderer Stände`];
 }
 
 /**
@@ -173,6 +216,7 @@ export function pruefeVendor(paketDir, paket) {
   }
   const befunde = pruefeVendorDaten(daten, paket);
   if (befunde.length > 0) return befunde;
+  if (hatVertragsstand(paket)) befunde.push(...pruefeVertragsstand(paketDir, daten.dateien));
 
   const srcDir = join(paketDir, 'src');
   if (!existsSync(srcDir)) return ['src/ fehlt'];

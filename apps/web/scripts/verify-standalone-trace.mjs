@@ -1,11 +1,8 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { basename, dirname, extname, relative, resolve, sep } from 'node:path';
+import { dirname, extname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Worker } from 'node:worker_threads';
-import { strToU8, zipSync } from 'fflate';
 
 const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(webRoot, '../..');
@@ -65,53 +62,17 @@ function regularFilesBelow(root) {
 
 const standaloneRoot = resolve(webRoot, '.next/standalone');
 const standaloneAppRoot = resolve(standaloneRoot, relative(repoRoot, webRoot));
-const standaloneRequire = createRequire(resolve(standaloneAppRoot, 'server.js'));
-// A successful build must not silently resolve the isolated workers' parsers
-// from the host checkout. They must remain available after deployment of
-// standalone/ (pdf-lib: PDF preflight and identity page count, P-13;
-// unpdf/mammoth: text extraction, P-22). Traced via outputFileTracingIncludes.
-const workerParsers = ['pdf-lib', 'unpdf', 'mammoth'];
-for (const parser of workerParsers) {
-  const parserPath = standaloneRequire.resolve(parser);
-  if (!isInside(realpathSync(parserPath), realpathSync(standaloneRoot))) {
-    throw new Error(`[standalone-trace] Der Worker-Parser ${parser} fehlt im Standalone-Paket.`);
-  }
-}
-// Load them the way the worker threads do (createRequire from server.js,
-// src/server/util/worker-parser.ts) in a separate process without NODE_PATH:
-// every loaded module, including transitive dependencies, must come from
-// standalone/.
-const parserProbe = spawnSync(
-  process.execPath,
-  [
-    '-e',
-    `
-const { createRequire } = require('node:module');
-const { realpathSync } = require('node:fs');
-const { sep } = require('node:path');
-const [root, base, ...parsers] = process.argv.slice(1);
-const load = createRequire(base);
-for (const parser of parsers) load(parser);
-const outside = Object.keys(require.cache).filter(
-  (file) => !realpathSync(file).startsWith(realpathSync(root) + sep),
+// Fremde Dateien liest nur der Lesedienst (packages/lesedienst). Liegt einer seiner
+// Parser im Web-Paket, hat wieder ein Modul des Webprozesses ihn importiert.
+const foreignParsers = ['mailparser', 'mammoth', 'unpdf'].filter((name) =>
+  existsSync(resolve(standaloneRoot, 'node_modules', name)),
 );
-if (outside.length > 0) {
-  console.error(outside.join('\\n'));
-  process.exit(1);
-}
-`,
-    standaloneRoot,
-    resolve(standaloneAppRoot, 'server.js'),
-    ...workerParsers,
-  ],
-  { cwd: standaloneRoot, encoding: 'utf8', env: { ...process.env, NODE_PATH: '' } },
-);
-if (parserProbe.status !== 0) {
+if (foreignParsers.length > 0) {
   throw new Error(
-    `[standalone-trace] Worker-Parser im Standalone-Paket nicht vollständig ladbar:\n${parserProbe.stderr}`,
+    `[standalone-trace] Parser für fremde Dateien im Web-Paket: ${foreignParsers.join(', ')}`,
   );
 }
-// Ebenso lädt der Worker-Thread-Pool der Staff-Passwortprüfung bcryptjs als
+// Der Worker-Thread-Pool der Staff-Passwortprüfung lädt bcryptjs als
 // echtes Node-Modul (server/auth/password-hash-pool.ts): per ESM-Import relativ
 // zum Arbeitsverzeichnis des Standalone-Servers. Genau diese Auflösung prüfen.
 const bcryptUrl = execFileSync(
@@ -126,37 +87,6 @@ if (
   typeof (bcryptModule.default ?? bcryptModule).compareSync !== 'function'
 ) {
   throw new Error('[standalone-trace] bcryptjs fehlt im Standalone-Paket (Passwort-Pool).');
-}
-// Der DATEV-BWA-Import (server/bwa/datev-thread.ts) startet einen eigenen, von
-// Turbopack gebündelten Einstieg. Erkennt Turbopack die Schreibweise nicht, liegt
-// dort ohne Build-Fehler die unübersetzte Quelle. Deshalb hier eine kleine BWA
-// vom Thread aus dem Standalone-Paket lesen lassen.
-const datevWorker = regularFilesBelow(resolve(standaloneAppRoot, '.next/server/chunks')).find(
-  (path) => basename(path).startsWith('[worker thread]') && basename(path).includes('datev-worker'),
-);
-if (!datevWorker) {
-  throw new Error('[standalone-trace] Einstieg des DATEV-BWA-Threads fehlt im Standalone-Paket.');
-}
-const datevZeile = (cells) =>
-  `<row>${cells.map((text) => `<c t="inlineStr"><is><t>${text}</t></is></c>`).join('')}</row>`;
-const datevMappe = zipSync({
-  'xl/workbook.xml': strToU8('<workbook><sheets><sheet name="BWA"/></sheets></workbook>'),
-  'xl/worksheets/sheet1.xml': strToU8(
-    `<worksheet><sheetData>${datevZeile(['Zeile', 'Konto', 'Bezeichnung', 'Jan/2026'])}` +
-      `${datevZeile(['1020', '-', 'Umsatzerlöse', '1.234,56'])}</sheetData></worksheet>`,
-  ),
-});
-const datevAntwort = await new Promise((done, failed) => {
-  const worker = new Worker(datevWorker, { workerData: { bytes: datevMappe }, env: {} });
-  worker.once('message', (message) => {
-    done(message);
-    void worker.terminate();
-  });
-  worker.once('error', failed);
-  worker.once('exit', () => failed(new Error('[standalone-trace] DATEV-BWA-Thread ohne Antwort.')));
-});
-if (datevAntwort.bwa?.periods[0]?.positions[0]?.amount !== 1234.56) {
-  throw new Error('[standalone-trace] DATEV-BWA-Thread liest die Probe-BWA nicht richtig.');
 }
 const forbiddenStandaloneFiles = [
   // Ein Muster in outputFileTracingExcludes, das nicht trifft, meldet Next nicht.

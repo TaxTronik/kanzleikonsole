@@ -1,0 +1,28 @@
+id: FK-EXC-20261222-549
+date: '2026-12-22'
+paths:
+  - apps/worker/src/jobs/dsgvo-retention.ts
+  - apps/worker/src/jobs/reminders-daily.ts
+  - apps/worker/src/jobs/sanctions-refresh.ts
+  - apps/worker/src/jobs/mail-outbox-retention.ts
+  - apps/worker/src/jobs/storage-orphan-cleanup.ts
+  - apps/worker/src/jobs/gwg-object-lock-extend.ts
+rule_ids:
+  - DSGVO-OPERATIONAL-RETENTION-001
+  - REMINDER-TICKET-001
+  - GWG-SCREENING-001
+  - MAIL-OUTBOX-001
+  - DOC-UPLOAD-JOURNAL-001
+  - GWG-RETENTION-DESTRUCTION-001
+reason: >-
+  Gemeinsame Fehlersammlung über alle Kanzleien; Auswahl, Fristen,
+  Löschung, Verlängerung und Empfänger bleiben gleich. Keine fachliche
+  Freigabe.
+tests:
+  - apps/worker/src/jobs/__tests__/dsgvo-retention.test.ts
+  - apps/worker/src/jobs/__tests__/reminders-daily.test.ts
+  - apps/worker/src/jobs/__tests__/sanctions-refresh.test.ts
+  - apps/worker/src/jobs/__tests__/mail-outbox-retention.test.ts
+  - apps/worker/src/jobs/__tests__/storage-orphan-cleanup.test.ts
+  - apps/worker/src/jobs/__tests__/gwg-object-lock-extend.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

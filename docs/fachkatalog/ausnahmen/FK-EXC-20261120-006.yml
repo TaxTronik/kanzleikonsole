@@ -1,0 +1,16 @@
+id: FK-EXC-20261120-006
+date: '2026-11-20'
+paths:
+  - packages/gwg/package.json
+rule_ids:
+  - GWG-RETENTION-DESTRUCTION-001
+  - DSGVO-MANDATE-ANONYMIZATION-001
+reason: >-
+  Das GwG-Paket verwendet denselben reinen Kalenderhelfer wie die
+  Aufbewahrungs- und Anonymisierungsprüfung. Sein Manifest deklariert
+  dazu den internen Workspace-Link auf config. Es werden weder neue
+  Fremdpakete noch Installations-Hooks eingeführt.
+tests:
+  - packages/gwg/src/__tests__/retention.test.ts
+  - apps/web/src/server/dsgvo/__tests__/client-retention.test.ts
+reviewer: Codex (technischer Abgleich ohne fachliche Freigabe)

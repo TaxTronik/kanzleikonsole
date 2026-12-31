@@ -129,7 +129,7 @@ Tätigkeitsbereichen, Anmeldemodus/2FA-Status, letztem Login und Aktiv-Status.
   Logout bestehen bleiben könnte.
   ADMIN-Konten sind von allen Web-Recovery-Aktionen ausgenommen und werden bei
   Verlust von Passwort, TOTP oder Sicherheitsschlüsseln ausschließlich über
-  `ADMIN_EMAIL=… TENANT_SLUG=… pnpm --filter @taxtronik/db reset-admin-password`
+  `ADMIN_EMAIL=… TENANT_SLUG=… ./taxtronik reset-admin-password`
   wiederhergestellt. Die CLI deaktiviert Hardware-only, sperrt registrierte
   Schlüssel, erhöht die Auth-Revision und startet Passwort/TOTP-Onboarding
   neu. Reset, Schlüsselwiderruf und ein `SYSTEM`-Eintrag im Prüfprotokoll

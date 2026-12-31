@@ -1,0 +1,19 @@
+id: FK-EXC-20261222-586
+date: '2026-12-22'
+paths:
+  - apps/web/src/server/gwg-onboarding/document-folders.ts
+  - apps/web/src/server/documents/__tests__/title-search.test.ts
+rule_ids:
+  - GWG-SELF-ONBOARDING-001
+  - ACCESS-SEARCH-SCOPE-001
+reason: >-
+  Prozentzeichen, Unterstrich und Rückstrich gelten bei der Suche nach
+  einem gleichnamigen Ordner und im Titelfilter wörtlich statt als
+  Platzhalter. Welche Ordner das Onboarding anlegt, wer Dokumente
+  sieht und welche Nachweise nötig sind, bleibt unverändert. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/server/gwg-onboarding/__tests__/document-folders.test.ts
+  - apps/web/src/server/documents/__tests__/title-search.test.ts
+  - packages/db/src/__tests__/like-pattern.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

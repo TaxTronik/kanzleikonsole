@@ -1,0 +1,20 @@
+id: FK-EXC-20261005-015
+date: '2026-10-05'
+paths:
+  - apps/web/src/server/auth/portal.ts
+  - apps/web/src/server/auth/staff.ts
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+  - CLIENT-MANDATE-LIFECYCLE-001
+reason: >-
+  Sitzungen im Kanzlei- und Mandantenportal enden spätestens 24 Stunden nach
+  der ursprünglichen, signierten Anmeldezeit. Die Session-Fabrik begrenzt jede
+  Erneuerung, Profilwechsel und direkte Ausstellung auf diese Grenze und weist
+  ältere Tokens ab; Cookies ohne Anmeldezeit werden nie verlängert. Bisher
+  verlängerte jeder Aufruf des Auth.js-Session-Endpunkts eine Sitzung um volle
+  24 Stunden. Widerrufs-, Revisions- und Mandatsprüfungen bleiben unverändert.
+  Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/auth/__tests__/session-renewal.test.ts
+  - apps/web/src/server/auth/__tests__/session-factory.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

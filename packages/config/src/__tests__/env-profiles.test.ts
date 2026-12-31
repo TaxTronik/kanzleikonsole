@@ -19,6 +19,7 @@ import {
   envProfileKeys,
   envProfileSchema,
   getElsterConfig,
+  getLesedienstUrl,
   getRiskLayerConfig,
   getTcmsConfig,
   parseEnvProfileFrom,
@@ -153,6 +154,7 @@ describe('Zusammensetzung der Profile', () => {
     expect(pflichtwerte('worker')).toEqual(worker);
     expect(pflichtwerte('cli-secret-box')).toEqual(['AUTH_SECRET']);
     expect(pflichtwerte('cli-storage')).toEqual(basis);
+    expect(pflichtwerte('cli-sicherung')).toEqual([...basis, 'DATABASE_URL'].sort());
   });
 });
 
@@ -384,6 +386,16 @@ describe('Profilwahl und Zugriffsschutz (./env.ts)', () => {
 describe('Lazy-Getter für Pakete', () => {
   const TOKEN = 't'.repeat(32);
   const OPERATOR = 'o'.repeat(32);
+
+  it('getLesedienstUrl liest beim Aufruf nur die eigene Adresse', () => {
+    expect(getLesedienstUrl({})).toBe('http://localhost:3400');
+    expect(getLesedienstUrl({ LESEDIENST_URL: 'http://lesedienst:3400' })).toBe(
+      'http://lesedienst:3400',
+    );
+    expect(fehler(() => getLesedienstUrl({ LESEDIENST_URL: 'https://extern.example' }))).toMatch(
+      /ENV-Validierung fehlgeschlagen/,
+    );
+  });
 
   it('getRiskLayerConfig liest beim Aufruf nur den Risk-Layer-Teil', () => {
     expect(getRiskLayerConfig({})).toBeNull();

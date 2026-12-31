@@ -10,7 +10,7 @@ const h = vi.hoisted(() => ({ queues: vi.fn() }));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: async () => ({}) }));
 vi.mock('@/server/jobs/maintenance-backlog', () => ({ describeBacklogThreshold: () => '' }));
 vi.mock('@/server/jobs/queue-status', () => ({ getQueuesStatus: h.queues }));
-vi.mock('@/server/jobs/worker-lebenszeichen', () => ({
+vi.mock('@/server/health/worker-lebenszeichen', () => ({
   fibuWorkerLebenszeichen: async () => null,
   konsoleWorkerLebenszeichen: async () => null,
 }));

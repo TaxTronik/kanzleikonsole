@@ -1,0 +1,38 @@
+id: FK-EXC-20261222-544
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/admin/dsgvo-retention/anonymize-button.tsx
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/[id]/export-button.tsx
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/admin/gwg-retention/delete-button.tsx
+  - apps/web/src/app/staff/(protected)/admin/privacy/config-form.tsx
+  - apps/web/src/app/staff/(protected)/admin/privacy/consent-options-editor.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/add-beneficial-owner-role-form.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/beneficial-owner-form.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/invite-section.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/legal-entity-details-form.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/risk-assessment-form.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/start-check-cycle-form.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/privacy/consent-editor.tsx
+  - apps/web/src/components/mandate-expansion/gwg-structure-panel.tsx
+rule_ids:
+  - DSGVO-CONSENT-SNAPSHOT-001
+  - DSGVO-CONTACT-EXPORT-001
+  - GWG-BENEFICIAL-OWNERS-001
+  - GWG-REPRESENTATIVE-AUTHORITY-001
+  - GWG-RISK-REVIEW-001
+  - GWG-SELF-ONBOARDING-001
+  - MANDATE-STRUCTURE-001
+reason: >-
+  GwG- und Datenschutzformulare senden über die gemeinsame
+  Formularhülle: Eingaben bleiben nach Ablehnung oder
+  Verbindungsabbruch stehen und Ablehnungen erscheinen als Meldung.
+  Server-Actions, Berechtigungen, Prüfungen und gespeicherte Inhalte
+  sind unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/form-input-retention.test.tsx
+  - apps/web/src/app/staff/(protected)/__tests__/eingaben-nach-ablehnung.test.tsx
+  - apps/web/src/app/staff/(protected)/__tests__/abgelehnte-aktionen.test.tsx
+  - apps/web/src/__tests__/action-form-contract.test.ts
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-speichern.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

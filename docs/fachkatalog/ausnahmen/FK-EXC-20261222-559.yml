@@ -1,0 +1,15 @@
+id: FK-EXC-20261222-559
+date: '2026-12-22'
+paths:
+  - apps/web/src/server/storage/storage-failure.ts
+  - apps/web/src/server/storage/__tests__/storage-failure-downloads.test.ts
+rule_ids:
+  - DOC-VERSION-IMMUTABILITY-001
+reason: >-
+  Nur die Antwort bei nicht erreichbarem Objektspeicher ändert sich
+  (503 mit Hinweis statt 500). Welche Fassung ausgeliefert wird,
+  Integritätsprüfung, Zugriffsschutz und Protokoll bleiben
+  unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/storage/__tests__/storage-failure-downloads.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

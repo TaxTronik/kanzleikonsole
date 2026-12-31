@@ -14,14 +14,13 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-// P-22/P-13/P14: Worker-Threads laden diese Pakete zur Laufzeit als echte
-// Node-Module: die Parser (src/server/util/worker-parser.ts,
-// WORKER_PARSER_PACKAGES) und bcryptjs (src/server/auth/password-hash-pool.ts).
-// Kein statischer Import zeigt sie dem Output-Tracing; Paket und Abhängigkeiten
-// gehören deshalb ausdrücklich ins Standalone-Paket. Die Hülle wird beim Build
-// aus den package.json-Dateien bestimmt; scripts/verify-standalone-trace.mjs
-// lädt sie anschließend im Standalone-Paket zur Probe.
-const WORKER_THREAD_PACKAGES = ['pdf-lib', 'unpdf', 'mammoth', 'bcryptjs'];
+// Der Worker-Thread-Pool der Passwortprüfung lädt bcryptjs zur Laufzeit als
+// echtes Node-Modul (src/server/auth/password-hash-pool.ts). Kein statischer
+// Import zeigt es dem Output-Tracing; Paket und Abhängigkeiten gehören deshalb
+// ausdrücklich ins Standalone-Paket. Die Hülle wird beim Build aus den
+// package.json-Dateien bestimmt; scripts/verify-standalone-trace.mjs lädt das
+// Paket anschließend im Standalone-Paket zur Probe.
+const WORKER_THREAD_PACKAGES = ['bcryptjs'];
 
 function findPackageDir(name, fromDir) {
   for (let dir = fromDir; ; dir = path.dirname(dir)) {
@@ -69,8 +68,7 @@ const nextConfig = {
   // nichts mehr aus node_modules separat kopieren.
   outputFileTracingRoot: path.join(__dirname, '../../'),
 
-  // P-22/P-13/P14: Pakete der Worker-Threads samt Abhängigkeiten
-  // (WORKER_THREAD_PACKAGES oben).
+  // Pakete der Worker-Threads samt Abhängigkeiten (WORKER_THREAD_PACKAGES oben).
   // S-10: Die eingebetteten PDF-Schriften (Noto, 18 MB) liest nur der Server.
   // Sie liegen deshalb in assets/ statt public/ und sind ohne Sitzung nicht
   // abrufbar. pdf-fonts.ts öffnet sie über einen variablen Dateinamen, den das
@@ -118,6 +116,7 @@ const nextConfig = {
     '@taxtronik/fibu-contract',
     '@taxtronik/gwg',
     '@taxtronik/http-utils',
+    '@taxtronik/lesedienst',
     '@taxtronik/mail',
     '@taxtronik/n8n-shared',
     '@taxtronik/risk-layer',
@@ -131,14 +130,10 @@ const nextConfig = {
 
   // pdfkit lädt seine Standard-Font-Metriken (.afm) zur Laufzeit aus
   // node_modules — darf NICHT gebündelt werden, sonst fehlen die Fonts.
-  // The bounded PDF preflight worker resolves pdf-lib as a real Node module.
-  // A bundled-only copy cannot be loaded inside that isolated worker thread.
-  // P-22: dasselbe gilt für die Textextraktion (unpdf für PDF, mammoth für
-  // DOCX), die in einem begrenzten Worker-Thread läuft; P-13 zählt PDF-Seiten
-  // von Ausweisquellen ebenso mit pdf-lib. Tracing: WORKER_THREAD_PACKAGES oben.
-  // Same for bcryptjs: every bcrypt computation runs in a worker-thread pool
-  // (server/auth/password-hash-pool.ts) that requires the real module.
-  serverExternalPackages: ['pdfkit', 'pdf-lib', 'unpdf', 'mammoth', 'bcryptjs'],
+  // Same for bcryptjs: password hashes from before argon2id are checked in a
+  // worker-thread pool (server/auth/password-hash-pool.ts) that requires the
+  // real module.
+  serverExternalPackages: ['pdfkit', 'bcryptjs'],
 
   // Die App nutzt next/image nicht. Ohne diese Zeile nähme /_next/image trotzdem
   // Anfragen an und gäbe Bilder an sharp/libvips weiter. Next nimmt sharp auch

@@ -156,6 +156,9 @@ test('jeder Dienst erhält nur seinen eigenen Zugang', () => {
     },
     app: { S3_ACCESS_KEY: 'S3_ACCESS_KEY-web', S3_SECRET_KEY: 'S3_SECRET_KEY_WEB' },
     worker: { S3_ACCESS_KEY: 'S3_ACCESS_KEY-worker', S3_SECRET_KEY: 'S3_SECRET_KEY_WORKER' },
+    // Einmal-Container der Operator-CLI (ADR 0018): Zugang des Betriebs.
+    werkzeug: { S3_ACCESS_KEY: 'S3_ACCESS_KEY', S3_SECRET_KEY: 'S3_SECRET_KEY' },
+    'werkzeug-ausgang': { S3_ACCESS_KEY: 'S3_ACCESS_KEY', S3_SECRET_KEY: 'S3_SECRET_KEY' },
   });
   // env_file gäbe einem Dienst die ganze .env samt fremder Schlüssel.
   assert.deepEqual(

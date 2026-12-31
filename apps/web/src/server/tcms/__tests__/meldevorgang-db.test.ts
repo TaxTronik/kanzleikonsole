@@ -462,7 +462,7 @@ dbSuite('Idempotente Portal-Meldung gegen PostgreSQL', () => {
       inhalt: INHALT,
     });
     for (const fehler of [
-      new TcmsNichtBerechtigt({ status: 403, verweigerung: 'PORTAL_ROLLE' }),
+      new TcmsNichtBerechtigt({ status: 403, grund: 'PORTAL_ROLLE' }),
       new TcmsUngueltig({ datum: ['x'] }, { status: 400 }),
       new TcmsKonflikt({ status: 409, konflikt: 'ZWISCHENZEITLICH_GEAENDERT' }),
     ]) {
@@ -563,6 +563,32 @@ dbSuite('Idempotente Portal-Meldung gegen PostgreSQL', () => {
     // Vor Ablauf noch in Klärung, danach ungeklärt – nie frei.
     expect(await ungeklaertAm()).not.toContain(ref!.id);
     expect(await ungeklaertAm(spaeter)).toContain(ref!.id);
+  });
+
+  it('zeigt jeden offenen Vorgang, auch hinter vielen abgelaufenen', async () => {
+    const zeile = () => ({
+      tenantId,
+      clientId: mandant,
+      contactId: kontakt,
+      idempotencyKey: randomUUID(),
+    });
+    await owner.tcmsPortalReport.createMany({ data: Array.from({ length: 21 }, zeile) });
+    await owner.tcmsPortalReport.updateMany({
+      where: { contactId: kontakt },
+      data: {
+        sentAt: new Date(Date.now() - 24 * 3_600_000),
+        payloadEnc: `v3:${'0'.repeat(16)}:${'A'.repeat(16)}:${'A'.repeat(22)}==:AAAA`,
+      },
+    });
+    const offen = Array.from({ length: 21 }, zeile);
+    await owner.tcmsPortalReport.createMany({ data: offen });
+    await m.ablegen!(ablageFuer(kontakt), datei('letzte.csv'), offen[20]!.idempotencyKey);
+
+    const gezeigt = await withTenantContext(ctxFuer(kontakt), (tx) =>
+      offeneMeldevorgaengeTx(tx, bezug(kontakt)),
+    );
+    expect(gezeigt).toHaveLength(21);
+    expect(gezeigt.map((v) => v.anlagen).sort()).toEqual([...Array<number>(20).fill(0), 1]);
   });
 
   it('nie gesendet (Abbruch vor dem Senden, Lease abgelaufen): die Klärung gibt die Anlagen frei', async () => {

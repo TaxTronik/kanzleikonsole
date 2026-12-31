@@ -1,0 +1,17 @@
+id: FK-EXC-20261120-005
+date: '2026-11-20'
+paths:
+  - apps/web/src/app/staff/(protected)/tax-deadlines/page.tsx
+  - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/page-render.test.tsx
+rule_ids:
+  - TAX-DEADLINE-AUTOREQUEST-001
+  - ACCESS-SEARCH-SCOPE-001
+reason: >-
+  Die Monatsansicht bestimmt die Suchgrenzen aus einem gültigen
+  Kalendermonat. Der Heute-Link verwendet den aktuellen Berliner Monat.
+  Die Änderung betrifft die Datumsauswahl im Kalender. Sie löst keine
+  Anforderung aus und verändert keine Zuständigkeit oder Zugriffsprüfung.
+tests:
+  - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/page-render.test.tsx
+  - apps/web/src/app/staff/(protected)/calendar/__tests__/page-render.test.tsx
+reviewer: Codex (technischer Abgleich ohne fachliche Freigabe)

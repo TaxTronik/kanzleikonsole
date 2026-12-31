@@ -107,6 +107,9 @@ code_refs:
   - apps/web/src/server/fibu/aktion.ts
   - apps/web/src/server/fibu/seite.ts
   - apps/web/src/server/fibu/route.ts
+  - apps/web/src/server/dienstanbindung/aktion.ts
+  - apps/web/src/server/dienstanbindung/seite.ts
+  - apps/web/src/server/dienstanbindung/route.ts
   - apps/web/src/server/fibu/fehlerseite.ts
   - apps/web/src/server/auth/step-up.ts
   - apps/web/src/server/auth/step-up-grant.ts
@@ -180,6 +183,7 @@ test_refs:
   - packages/fibu-client/src/__tests__/vertrag-pruefer.test.ts
   - apps/web/src/__tests__/fibu-pruefer-page-authz.test.ts
   - apps/web/src/__tests__/fibu-route-authz.test.ts
+  - apps/web/src/__tests__/dienstrouten-einstieg.test.ts
   - apps/web/src/server/auth/__tests__/fibu-pruefer-staff-api.test.ts
   - apps/web/src/components/__tests__/step-up-dialog.test.tsx
   - apps/web/src/app/__tests__/protected-layouts.test.tsx
@@ -425,7 +429,8 @@ Mitgliedern der Konsole zugewiesen wird. Umsetzung (Prüfbericht
   ausgeschaltetem Modul). Sperren beendet die Sitzungen. Zugang neu vergeben erzeugt ein neues
   erstes Passwort (einmal angezeigt, nie gespeichert oder protokolliert), setzt den zweiten Faktor
   und den Sperrzähler zurück und beendet die Sitzungen; der Aktivstatus bleibt. Prüfeinträge
-  `fibu.auditor.account_deactivate`, `…_activate`, `…_reset`. Die Kontoaktionen der
+  `fibu.auditor.account_deactivate`, `…_activate`, `…_reset`. Die Liste zeigt alle Prüferkonten,
+  auch gesperrte (bis zum 28. Dezember 2026 höchstens 500). Die Kontoaktionen der
   Benutzerverwaltung (Aktiv-Status, Passwort, 2FA, Hardware-Wiederherstellung) weisen Prüferkonten
   ab; die Seite zeigt Status und Verweis.
 - **Datenbank.** Trigger `staff_user_auditor_account_guard` (Migration

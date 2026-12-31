@@ -15,7 +15,7 @@ veraltete Kettenspitze hängen, wenn im selben Moment ein zweites Ereignis desse
 geschrieben wurde. Betroffen waren der CSV-Export des Fristenkontrollbuchs, der Export der
 GwG-Kontrollliste, der Tagesabschluss der Fristenkontrolle und der Rollout einer
 Jahresabschluss-Kampagne. Die Einträge selbst sind vollständig gespeichert. Die Kettenprüfung
-(`pnpm verify:chain`, Prüflauf im Worker, Prüfseite) meldet ab der Verzweigung eine Abweichung.
+(`./taxtronik werkzeug verify-chain`, Prüflauf im Worker, Prüfseite) meldet ab der Verzweigung eine Abweichung.
 
 Ob eine Verzweigung auf diesem Weg entstanden ist oder eine andere Ursache hat, zeigt die Meldung
 nicht. Das ist im Einzelfall zu prüfen.
@@ -40,7 +40,7 @@ SELECT id, occurred_at, actor_type, actor_id, action, resource_type, resource_id
  ORDER BY id;
 ```
 
-Ergebnis, den Bericht von `pnpm verify:chain` und ein aktuelles Backup zusammen ablegen, wie im
+Ergebnis, den Bericht von `./taxtronik werkzeug verify-chain` und ein aktuelles Backup zusammen ablegen, wie im
 Abschnitt „Audit-Chain-Bruch“ der [Betriebsanleitung](day-2-operations.md) beschrieben.
 
 ## Wie es weitergeht

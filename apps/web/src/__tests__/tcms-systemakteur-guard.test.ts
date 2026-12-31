@@ -124,11 +124,7 @@ describe('Web-App bildet keinen Systemakteur (TCMS Stufe 4)', () => {
         'Systemclient',
       ],
       ['server/x.ts', 'await holeOffeneNachrichten(client, { akteur, limit: 1 });', 'Postausgang'],
-      [
-        'server/x.ts',
-        'await rufeEndpunkt(c, ENDPUNKTE.nachrichtZugestelltMelden, e);',
-        'Postausgang',
-      ],
+      ['server/x.ts', 'await c.rufe(ENDPUNKTE.nachrichtZugestelltMelden, e);', 'Postausgang'],
       ['server/x.ts', 'await fetch(`${url}/v1/nachrichten/offen`);', 'Postausgang'],
       [
         'server/x.ts',

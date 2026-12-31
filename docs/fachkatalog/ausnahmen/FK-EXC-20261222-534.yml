@@ -1,0 +1,16 @@
+id: FK-EXC-20261222-534
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/poa/sign-actions.ts
+  - apps/web/src/app/poa/sign/document/route.ts
+rule_ids:
+  - POA-SIGNING-CONFIRMATION-001
+reason: >-
+  Zwei leere Importe entfallen, und die Token-Prüfsumme kommt aus der
+  gemeinsamen Funktion mit demselben Verfahren (SHA-256, hexadezimal).
+  Signaturablauf und Prüfungen bleiben gleich. Betrifft nur den Anteil
+  des Pakets recherche an diesen Dateien. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/poa/__tests__/otp-concurrency.test.ts
+  - apps/web/src/app/staff/(protected)/poa/__tests__/actions.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

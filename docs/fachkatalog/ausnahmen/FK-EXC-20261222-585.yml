@@ -1,0 +1,27 @@
+id: FK-EXC-20261222-585
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/poa/page.tsx
+  - apps/web/src/app/staff/(protected)/tax-deadlines/_list-data.ts
+  - packages/db/src/elster-privacy.ts
+  - packages/storage/src/client.ts
+  - packages/storage/src/__tests__/lazy-config.test.ts
+rule_ids:
+  - POA-LIFECYCLE-001
+  - TAX-DEADLINE-WORKDAY-001
+  - ELSTER-PRIVACY-NOTICE-001
+  - DOC-OBJECT-LOCK-001
+reason: >-
+  Statusbezeichnungen der Vollmacht, Seitenzahlen und die Prüfung von
+  Kennungen kommen aus gemeinsamen Hilfsfunktionen statt aus eigenen
+  Kopien. Eine nicht mehr aufgerufene Zuordnung von Dokumentklasse zu
+  Bucket ist samt Testzeilen entfernt; die Ablage wählt den Bucket
+  unverändert über die Schutzstufe. Texte, Fristen, Bindung der
+  Kenntnisnahme und Object Lock bleiben gleich. Keine fachliche
+  Freigabe.
+tests:
+  - apps/web/src/lib/__tests__/domain-labels.test.ts
+  - apps/web/src/lib/__tests__/list-page.test.ts
+  - packages/db/src/__tests__/elster-privacy-acknowledgement.test.ts
+  - packages/storage/src/__tests__/lazy-config.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

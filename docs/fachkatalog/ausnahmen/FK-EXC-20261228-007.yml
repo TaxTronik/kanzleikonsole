@@ -1,0 +1,15 @@
+id: FK-EXC-20261228-007
+date: '2026-12-28'
+paths:
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/change-requests/__tests__/notiz.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/change-requests/row.tsx'
+rule_ids:
+  - ACCESS-CLIENT-MODE-001
+reason: >-
+  Nur die Beschriftung des Notizfelds ist geändert. Sie sagt jetzt, dass der
+  Mandant die Notiz im Portal liest; das war schon vorher so. Entscheidung,
+  Speicherung, Anzeige im Portal und Zugriff sind unverändert. Keine
+  fachliche Freigabe.
+tests:
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/change-requests/__tests__/notiz.test.tsx'
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

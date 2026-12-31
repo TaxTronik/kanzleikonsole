@@ -174,6 +174,13 @@ Verfügbare Backups (12, neueste zuerst):
 
 ### Schritt 3.2 — Restore (neueste Sicherung)
 
+Der Restore läuft in einem Einmal-Container
+([ADR 0018](../adr/0018-betriebswerkzeuge-im-container.md)). `localhost:5432` in
+`--target-url` meint dabei die Datenbank des Stacks; ein anderer Port auf
+`localhost` wird abgelehnt. Eine Datenbank auf einem anderen Host erreicht der
+Restore unter deren Adresse. Passwort und Adresse stehen nicht in den Argumenten
+des Containers.
+
 ```bash
 ./taxtronik restore --latest --target-url postgresql://taxtronik:...@localhost:5432/taxtronik_restore
 ```
@@ -267,10 +274,11 @@ Nach dem Restore prüft das Skript automatisch (kann mit `--no-smoke-test`
 - Anzahl Tenants + Audit-Einträge erreichbar
 - Letzten Audit-Eintrag mit Hash dargestellt
 
-Zusätzlich manuell:
+Zusätzlich manuell die Audit-Kette der eingespielten Datenbank; ohne
+`--target-url` prüft der Befehl die des Betriebs:
 
 ```bash
-pnpm verify:chain
+./taxtronik werkzeug verify-chain --target-url postgresql://taxtronik:...@localhost:5432/taxtronik_restore
 ```
 
 Erwartete Ausgabe:
@@ -462,7 +470,7 @@ referenziert Tenant-, Personen- und Mandanten-IDs der Konsole, und Dateien aus
 fibu übernimmt die Konsole über die Abholtabelle. Reihenfolge:
 
 1. Auf einem neuen Host zuerst die Werkzeuge selbst installieren: Docker Engine
-   mit Compose v2, Git, Node.js, pnpm und `curl`
+   mit Compose v2, Git, Node.js und `curl`
    ([Voraussetzungen](initial-deploy.md#voraussetzungen)), dazu `cron` für die
    tägliche Sicherung. Mit zurückgelegtem `.taxtronik.state` prüft `deploy` sie
    nur noch, auch beim 1-Klick-Weg mit Traefik.
@@ -647,7 +655,7 @@ set -a
 . ./.env
 set +a
 
-docker run --rm --network taxtronik \
+docker run --rm --network taxtronik-daten \
   -e AWS_ACCESS_KEY_ID="$S3_ACCESS_KEY" \
   -e AWS_SECRET_ACCESS_KEY="$S3_SECRET_KEY" \
   -e AWS_DEFAULT_REGION="${S3_REGION:-us-east-1}" \
@@ -754,7 +762,8 @@ Mindestens vierteljährlich auf einem vollständig isolierten Zielhost:
 2. Leere Named Volumes anlegen und alle drei Cold-Snapshots rehydrieren.
 3. TaxTronik- und n8n-Dump in eine frische Postgres-Instanz einspielen.
 4. Exakt die im Manifest gebundene Release-Version starten.
-5. `pnpm verify:chain`, Health und Deploy-Readiness ausführen.
+5. `./taxtronik werkzeug verify-chain`, Health und
+   `./taxtronik werkzeug verify-deploy` ausführen.
 6. Manuellen Passwort/TOTP-Login und, sofern eingesetzt, einen Hardware-only-
    Login mit beiden getrennt verwahrten Testschlüsseln durchführen. Dabei
    prüfen, dass `NEXTAUTH_URL` weiterhin zur registrierten WebAuthn-RP-ID und
@@ -780,12 +789,13 @@ Mindestens vierteljährlich auf einem vollständig isolierten Zielhost:
 Der Lauf gilt nur als bestanden, wenn alle Schritte erfolgreich waren. Eine
 reine `backup-verify`-/TAR-Strukturprüfung ist noch kein Restore-Drill.
 
-Zusätzlich kann für häufigere DB-only-Prüfungen eine frische
-Postgres-Instanz genutzt werden:
+Für häufigere Prüfungen nur der Datenbank:
 
-1. `./taxtronik restore --latest --target-url postgres://test/test --no-smoke-test`
-2. `pnpm verify:chain` gegen Test-DB
-3. Ergebnis als eingeschränkten **DB-Drill** (nicht Vollsystem) eindeutig
+1. `./taxtronik werkzeug restore-selftest` ausführen: Er sichert die Datenbank des
+   Betriebs, spielt die Sicherung in eine Wegwerf-Datenbank ein und prüft dort
+   Zeilenzahlen, Rechte und Audit-Kette ([Abschnitt 7.1](#71-automatisierter-restore-selbsttest-ci)).
+   Er braucht vorübergehend Platz für Dump und zweite Datenbank.
+2. Ergebnis als eingeschränkten **DB-Drill** (nicht Vollsystem) eindeutig
    dokumentieren
 
 ### 7.1 Automatisierter Restore-Selbsttest (CI)
@@ -838,9 +848,10 @@ einen beschädigten Dump und die Datenbank einer Erstinstallation (Artefakt
 > harmlose Notices (`DROP … IF EXISTS` auf noch nicht existente Objekte). Das
 > ist normal; nur echte Fehler brechen den Restore via `--exit-on-error`.
 
-**Lokal ausführen**. Der Test liest die angegebene Dev- oder Test-DB, erstellt
-ein zufällig benanntes Ziel und entfernt es nach seinem Lauf. Bei leerem
-Audit-Log weist der Bericht die fehlende Nachweismöglichkeit für die Kette aus.
+**Auf dem Server** läuft derselbe Test mit `./taxtronik werkzeug restore-selftest`,
+**lokal** aus dem Checkout. Er liest die angegebene Datenbank, erstellt ein
+zufällig benanntes Ziel und entfernt es nach seinem Lauf. Bei leerem Audit-Log
+weist der Bericht die fehlende Nachweismöglichkeit für die Kette aus.
 
 ```bash
 DATABASE_URL=postgresql://taxtronik:…@localhost:5432/taxtronik \
@@ -848,15 +859,11 @@ DATABASE_APP_URL=postgresql://taxtronik_app:…@localhost:5432/taxtronik \
   bash scripts/restore-selftest.sh
 ```
 
-**Air-Gapped-/manuelle Sicherung:** Der `--out-file`/`--file`-Modus taugt auch
-für Backups ohne Object-Store. Dump exportieren, Datei auf ein getrenntes
-Medium transferieren, später per `--file` wiederherstellen:
+**Sicherung ohne Object-Store:** `./taxtronik backup` schreibt den Dump auch dann
+nach `backups/` bzw. `BACKUP_HOST_DIR`, wenn der Object-Store ausfällt. Die Datei
+auf ein getrenntes Medium übertragen und später per `--file` wiederherstellen:
 
 ```bash
-# Export (kein S3, kein BackupRecord, reiner Dump):
-pnpm --filter @taxtronik/web exec tsx src/server/backup/runner.ts \
-  --out-file /sicher/taxtronik.dump
-
 # Restore aus der lokalen Datei (DB-Hash-Verifikation entfällt — Datei-Quelle):
 ./taxtronik restore --file /sicher/taxtronik.dump \
   --target-url postgresql://taxtronik:...@localhost:5432/taxtronik_restore \
@@ -885,12 +892,11 @@ pnpm --filter @taxtronik/web exec tsx src/server/backup/runner.ts \
       nur so verwendet Compose die rehydrierten Volumes
 - [ ] `./taxtronik revoke-all-sessions` nach dem Rehydrieren von `redis_data`
       ([Redis-Stand und Sitzungen](#redis-stand-und-sitzungen))
-- [ ] `pnpm install`
 - [ ] `./taxtronik restore --latest --target-url <postgres-url>` mit
       `--expect-sha256 <hex>` aus dem getrennten Manifest. Das Schema kommt aus
       dem Dump; vorher keine Migrationen ausführen
-- [ ] Erst danach `pnpm db:migrate:deploy`, falls das Release neuer ist als der
-      Dump
+- [ ] Ist das Release neuer als der Dump, holt `./taxtronik deploy` (unten) die
+      fehlenden Migrationen nach
 - [ ] Rolleneinstellung `lock_timeout=5s` für `taxtronik_app` gesetzt: Sie
       liegt im Cluster, nicht im Dump. `./taxtronik restore` setzt und prüft sie
       seit Welle 15 selbst (Ausgabe „Rolleneinstellungen gesetzt“ oder „bereits
@@ -906,7 +912,7 @@ pnpm --filter @taxtronik/web exec tsx src/server/backup/runner.ts \
       zurückgelegt, dann fibu-Dump desselben Recovery Points mit
       `./taxtronik fibu restore` eingespielt; doctor ohne `FEHLT FIBU_SIEGEL` (Schritt 3.8)
 - [ ] SeaweedFS-Cold-Snapshot gestartet; Byte-Export nur als Notfallalternative
-- [ ] `pnpm verify:chain` läuft sauber durch
+- [ ] `./taxtronik werkzeug verify-chain` läuft sauber durch
 - [ ] App + Worker starten: `./taxtronik deploy`
 - [ ] Angehaltenen Versand laut Ausgabe des Restores mit der Kanzlei geklärt
       ([Wartender Versand](#wartender-versand))
@@ -948,7 +954,7 @@ N−1-Code.
    Datenbank erhalten ([Einzelheiten](#gefüllte-zieldatenbank))
 2. `./taxtronik rollback <vorherige-version>` explizit ausführen; die CLI prüft Tag,
    Commit sowie Web- und Worker-Digest gemeinsam und startet keine Migration
-3. `pnpm verify:chain` — Audit-Kette muss intakt sein
+3. `./taxtronik werkzeug verify-chain` — Audit-Kette muss intakt sein
 4. Angehaltenen Versand mit der Kanzlei klären
    ([Wartender Versand](#wartender-versand))
 
@@ -976,6 +982,32 @@ braucht weder Backup noch Rollback der App.
 
 Wieder vorwärts geht es mit der `migration.sql` derselben Migration. Sobald eine spätere
 Migration eine dieser Policies ändert, gilt die Datei nicht mehr.
+
+### 9.4 Zurück auf `v0.2.1`
+
+Der aktuelle Stand lehnt Sicherungen von vor der Trennung der Datenbankrollen
+(S-01) ab. Den Dump von vor dem Update spielt deshalb die CLI von `v0.2.1` ein. Sie
+braucht pnpm 11.20.0 auf dem Host, übergibt die Optionen des Restores falsch und kann
+eine Datenbank mit neueren Migrationen nicht ersetzen. Der Weg legt deshalb eine leere
+Datenbank an; die bisherige bleibt unter neuem Namen erhalten:
+
+```bash
+docker stop taxtronik-app taxtronik-worker taxtronik-n8n
+docker exec taxtronik-postgres psql -U taxtronik -d postgres \
+  -c 'ALTER DATABASE taxtronik RENAME TO taxtronik_nach_update' \
+  -c 'CREATE DATABASE taxtronik'
+git switch --detach v0.2.1
+sed -i 's/backup:restore -- "\$@"/backup:restore "$@"/' scripts/ops-lib.sh
+./taxtronik restore --file "$PWD/backups/<dump-vor-dem-update>" \
+  --production-target --confirm-overwrite \
+  --confirm-production-restore RESTORE_TAXTRONIK_PRODUCTION_DATABASE \
+  --release-version 0.2.1
+git restore scripts/ops-lib.sh
+./taxtronik rollback 0.2.1
+```
+
+Danach laufen wieder alle Dienste mit den Netzen und Host-Ports von `v0.2.1`. Der
+n8n-Runner des neueren Stands bleibt übrig: `docker rm -f taxtronik-n8n-runner`.
 
 ## Volume-Inventar & Backup-Status
 

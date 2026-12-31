@@ -5,11 +5,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   answerProgressColumns,
+  formAnswerProgress,
   storedAnswerProgress,
   type AnswerProgressColumns,
 } from '../answer-progress';
 import { freezeFormSchema } from '../schema-snapshot';
-import { formAnswerProgress } from '@/server/workflows/dashboard-policy';
 
 type FieldType = Parameters<typeof freezeFormSchema>[0]['fields'][number]['type'];
 

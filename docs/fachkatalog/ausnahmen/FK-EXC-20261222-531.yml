@@ -1,0 +1,34 @@
+id: FK-EXC-20261222-531
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/_ui.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/export-panel.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/herkunft-legende.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/marking-list.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/marking-style.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/new-marking-panel.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/norm-ref-editor.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/subsumtion-document.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/workspace-types.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/marking-drafts.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/marking-form.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/document-surface.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/marking-style.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/bewertungsentwurf.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/export-panel.test.tsx
+rule_ids:
+  - RISK-ARCHIVE-SNAPSHOT-001
+  - RISK-AI-SUGGESTION-001
+reason: >-
+  Oberfläche der Subsumtion: Entwürfe einer Bewertung bleiben bei
+  Textauswahl erhalten, eigene Farben wirken, eine Teilauswahl wird
+  nicht mehr in der Adresse übertragen, und bloßes Öffnen speichert
+  nichts. Bewertung, Archivstand und Rechte entscheidet unverändert
+  der Server. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/bewertungsentwurf.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/marking-style.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/export-panel.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/document-surface.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/workspace-views.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

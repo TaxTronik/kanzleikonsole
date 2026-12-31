@@ -67,7 +67,9 @@ const LAGEN: Record<string, { aendern?: string[]; nur?: RegExp }> = {
     nur: /payroll|portal_inbox|assistance|interaction|appointment/,
   },
   'Mandantenpost aus': {
-    aendern: [`UPDATE tenant_setting SET value = '{"clientInbox":false}' WHERE key = 'portal.features'`],
+    aendern: [
+      `UPDATE tenant_setting SET value = '{"clientInbox":false}' WHERE key = 'portal.features'`,
+    ],
     nur: /portal_inbox/,
   },
   'Fristen abgelaufen': {

@@ -1,0 +1,14 @@
+id: FK-EXC-20261222-582
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/gwg-page-data.ts
+rule_ids:
+  - GWG-SELF-ONBOARDING-001
+  - GWG-RISK-REVIEW-001
+reason: >-
+  Die GwG-Seite lädt alle Einladungen und Prüfungen des Mandanten
+  statt der zehn neuesten. Zustände, Freigaben und Ablauf der
+  Einladungen sind unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/__tests__/cockpit-umfang-db.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

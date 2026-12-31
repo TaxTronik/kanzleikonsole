@@ -1,0 +1,23 @@
+id: FK-EXC-20261228-002
+date: '2026-12-28'
+paths:
+  - apps/web/next.config.mjs
+  - apps/web/scripts/verify-standalone-trace.mjs
+  - apps/web/src/app/staff/(protected)/dashboard/page.tsx
+rule_ids:
+  - INV-DUE-OVERDUE-001
+  - INV-STORNO-REFERENCE-001
+  - MAIL-INBOX-001
+  - PORTAL-INBOX-SUBMISSION-001
+reason: >-
+  Technische Änderungen ohne Regelwirkung. Next bietet /_next/image nicht
+  mehr an, und sharp fehlt im Standalone-Paket; die App nutzt next/image
+  nicht. Die Prüfung des Pakets startet zusätzlich den Thread des
+  BWA-Imports. Das Dashboard liest zuerst, ob die Checkliste zur
+  Inbetriebnahme ausgeblendet ist, und lässt dann ihre übrigen Abfragen weg;
+  sichtbar ist dasselbe. Rechnungsanzeige, Portal-Eingang und Mail-Eingang
+  sind nicht berührt. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/setup/__tests__/status-transaction.test.ts
+  - apps/web/src/app/staff/(protected)/dashboard/__tests__/page-work-basket.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

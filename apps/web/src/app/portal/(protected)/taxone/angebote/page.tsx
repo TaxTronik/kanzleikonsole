@@ -18,8 +18,8 @@ async function TaxoneOffersPage({ searchParams }: { searchParams: Promise<Suchpa
   const { state, year, page } = readDocumentList(await searchParams);
   const documents = await taxoneLesen(seite, 'portalBelegeLesen', {
     query: {
-      kind: 'offer',
       ...queryAus(BelegartQuerySchema, { zustand: state, jahr: year, seite: page }),
+      kind: 'offer',
     },
   });
   if (!documents.ok) return <TaxoneZustand zustand={documents.zustand} />;

@@ -1,0 +1,27 @@
+id: FK-EXC-20261228-050
+date: '2026-12-28'
+paths:
+  - apps/web/next.config.mjs
+  - 'apps/web/src/app/staff/(protected)/prueferkonten/actions.ts'
+  - apps/web/src/server/audit/labels.ts
+  - apps/web/src/server/fibu/__tests__/prueferkonto-verwaltung-db.test.ts
+  - apps/web/src/server/fibu/__tests__/prueferkonto-verwaltung.test.ts
+  - apps/web/src/server/fibu/__tests__/prueferkonto.test.ts
+  - apps/web/src/server/fibu/prueferkonto-verwaltung.ts
+  - packages/db/src/like-pattern.ts
+rule_ids:
+  - ACCESS-SEARCH-SCOPE-001
+reason: >-
+  Prüferkonten bekommen ihr erstes Passwort über dieselbe Funktion wie
+  Kanzleikonten; seit deren Umstellung auf argon2id prüfen ihre Tests das neue
+  Verfahren, und Kommentare nennen es nicht mehr bcrypt. Der Prüfeintrag
+  auth.password_hash.renew hat eine deutsche Bezeichnung. Anlage, Sperre,
+  Rechte und Rücksetzen der Prüferkonten sind unverändert. Die Maskierung für
+  LIKE bekommt einen Filter für den Textanfang; die Suche nutzt ihn nicht. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/server/fibu/__tests__/prueferkonto-verwaltung-db.test.ts
+  - apps/web/src/server/fibu/__tests__/prueferkonto-verwaltung.test.ts
+  - apps/web/src/server/fibu/__tests__/prueferkonto.test.ts
+  - packages/db/src/__tests__/like-pattern.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

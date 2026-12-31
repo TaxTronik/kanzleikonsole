@@ -98,16 +98,6 @@ export const OHNE_PRUEFUNG: readonly Ausnahme[] = [
   },
   {
     grund:
-      'Eigene Abwesenheit: `staffId` der Sitzung steht im `where` bzw. im Datensatz. Mandantendaten enthält das Modell nicht, nur eine Relation dorthin.',
-    einstiege: aus(
-      'app/staff/(protected)/absences/actions.ts',
-      'deleteAbsenceAction',
-      'endAbsenceAction',
-      'reportAbsenceAction',
-    ),
-  },
-  {
-    grund:
       'Wissensanhänge gelten kanzleiweit und gehören keinem Mandanten; Entwürfe findet nur, wer sie hochgeladen hat (`uploadedBy`, `draftToken`).',
     einstiege: [
       'app/api/staff/knowledge/attachments/[id]/route.ts::GET',
@@ -188,4 +178,48 @@ export const OHNE_ANMELDUNG: readonly Ausnahme[] = [
 ];
 
 /** Ohne Fall in zugriffsfaelle/ (Regel 5), obwohl der Einstieg eine Person prüft. */
-export const OHNE_FALL: readonly Ausnahme[] = [];
+export const OHNE_FALL: readonly Ausnahme[] = [
+  {
+    grund:
+      'Legt nur einen eigenen Antrag oder eine eigene Meldung an (`staffId` der Sitzung); einen fremden Datensatz kann niemand angeben.',
+    einstiege: aus(
+      'app/staff/(protected)/absences/actions.ts',
+      'createVacationRequestAction',
+      'reportAbsenceAction',
+    ),
+  },
+];
+
+/**
+ * Stellen mit OHNE_MANDANT (server/actions/datensatz-aktion.ts, Regel 6): Dort prüft der
+ * Baustein keinen Mandanten, obwohl Regel 2 die Aktion als geprüft sieht.
+ */
+export const OHNE_MANDANT_ERLAUBT: readonly Ausnahme[] = [
+  {
+    grund:
+      'Urlaub und Abwesenheit gehören einer Person der Kanzlei. Fremde Meldungen findet `laden` nicht (`staffId` der Sitzung); an Anträgen prüfen Entscheiden (`ABSENCE_DECIDE`) und Zurückziehen die Person.',
+    einstiege: [
+      'server/absences/bearbeiten.ts::GEMEINSAM',
+      ...aus(
+        'app/staff/(protected)/absences/actions.ts',
+        'createVacationRequestAction',
+        'reportAbsenceAction',
+      ),
+    ],
+  },
+  {
+    grund:
+      'Interne Aufgabe ohne Mandant (REMINDER-TICKET-001): `assertInterneAufgabe` lässt nur Beteiligte und die Leitung zu.',
+    einstiege: [
+      'server/reminders/bearbeiten.ts::WIEDERVORLAGE',
+      'app/staff/(protected)/clients/[id]/reminders/actions.ts::createReminderAction',
+    ],
+  },
+  {
+    grund: 'Telefonnotiz ohne Mandant: Das ganze Team liest und bearbeitet sie.',
+    einstiege: [
+      'server/phone-notes/bearbeiten.ts::TELEFONNOTIZ',
+      'app/staff/(protected)/phone-notes/actions.ts::createPhoneNoteAction',
+    ],
+  },
+];

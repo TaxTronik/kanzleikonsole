@@ -1,0 +1,15 @@
+id: FK-EXC-20261222-552
+date: '2026-12-22'
+paths:
+  - apps/web/src/server/health/checks.ts
+  - apps/web/src/app/api/health/detail/route.ts
+rule_ids:
+  - FIBU-DIENST-001
+reason: >-
+  TSA-Auswahl der Statusprüfung auf die gemeinsame Funktion umgestellt
+  und Kommentar zum Wartungsrückstand ergänzt; checkFibu und
+  services.fibu sind unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/health/__tests__/checks.test.ts
+  - apps/web/src/app/api/health/detail/__tests__/route.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -64,9 +64,9 @@ import {
 } from '@taxtronik/fibu-client';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { PROFILE_SWITCHED } from '@/lib/shown-client';
+import { Einbaufehler } from '@/server/dienstanbindung/anbindung';
 import { FibuAkteurVerweigert } from '../akteur';
 import {
-  FibuRouteFehler,
   fibuMandantRoute,
   fibuPortalRoute,
   fibuRouteDatei,
@@ -222,7 +222,7 @@ describe('fibuRouteLesen und fibuRouteDatei', () => {
       () => fibuRouteDatei(portal, ENDPUNKTE.portalUebersichtLesen as never),
       () => fibuRouteDatei(route, ENDPUNKTE.portalBelegdateiLesen as never),
     ];
-    for (const fall of faelle) await expect(fall()).rejects.toBeInstanceOf(FibuRouteFehler);
+    for (const fall of faelle) await expect(fall()).rejects.toBeInstanceOf(Einbaufehler);
     expect(m.rufe).not.toHaveBeenCalled();
     expect(m.holeDatei).not.toHaveBeenCalled();
   });

@@ -26,6 +26,7 @@
 import { pingClamAv } from '@taxtronik/storage/clamav-ping';
 import { S3_TIMEOUTS } from '@taxtronik/storage/s3-timeouts';
 import { ListBucketsCommand, S3Client } from '@aws-sdk/client-s3';
+import { pruefeLesedienst } from '@taxtronik/lesedienst';
 import { createWorker } from '../worker-factory';
 import { env } from '../env';
 import { JOB_QUEUES } from '@taxtronik/config/job-queues';
@@ -40,6 +41,7 @@ export type ServiceName =
   | 'redis'
   | 'objectStore'
   | 'clamav'
+  | 'lesedienst'
   | 'backup'
   | 'app'
   | 'n8n'
@@ -51,6 +53,7 @@ const SERVICE_LABEL: Record<ServiceName, string> = {
   redis: 'Redis (Queues/Sessions)',
   objectStore: 'Object-Store (SeaweedFS/S3)',
   clamav: 'ClamAV (Virenscanner)',
+  lesedienst: 'Lesedienst (Auswertung fremder Dateien)',
   backup: 'Backup (letzte Sicherung veraltet)',
   app: 'Web-App (Next.js)',
   n8n: 'n8n (Automations/Outbox)',
@@ -260,6 +263,16 @@ async function checkClamAV(): Promise<boolean> {
   }
 }
 
+/** Ohne den Dienst bleiben hochgeladene Dateien ungelesen und Postfächer stehen. */
+export async function checkLesedienst(): Promise<boolean> {
+  try {
+    await pruefeLesedienst(CHECK_TIMEOUT_MS);
+    return true;
+  } catch (err) {
+    return checkFailed('lesedienst', err);
+  }
+}
+
 async function loadState(): Promise<HealthState> {
   try {
     const raw = await connection.get(STATE_KEY);
@@ -349,19 +362,31 @@ export async function runHealthAlert(): Promise<{ skipped?: boolean; down: Servi
     checkRedis(),
     checkObjectStore(),
     checkClamAV(),
+    checkLesedienst(),
     checkBackupFresh(),
     checkApp(),
     checkN8n(),
     checkN8nEndToEnd(),
     checkAuditAnchor(),
   ]);
-  const [postgres, redis, objectStore, clamav, backup, app, n8n, n8nEndToEnd, auditAnchor] =
-    settled.map((r) => (r.status === 'fulfilled' ? r.value : false));
+  const [
+    postgres,
+    redis,
+    objectStore,
+    clamav,
+    lesedienst,
+    backup,
+    app,
+    n8n,
+    n8nEndToEnd,
+    auditAnchor,
+  ] = settled.map((r) => (r.status === 'fulfilled' ? r.value : false));
   const current: Record<ServiceName, boolean> = {
     postgres: postgres ?? false,
     redis: redis ?? false,
     objectStore: objectStore ?? false,
     clamav: clamav ?? false,
+    lesedienst: lesedienst ?? false,
     backup: backup ?? false,
     app: app ?? false,
     n8n: n8n ?? false,

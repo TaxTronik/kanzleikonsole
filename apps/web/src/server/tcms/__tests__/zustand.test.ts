@@ -17,7 +17,7 @@ vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 
 import {
-  rufeEndpunkt,
+  PERSONEN_AKTEURE,
   TcmsClient,
   TcmsKonflikt,
   TcmsNichtAuthentifiziert,
@@ -97,29 +97,26 @@ describe('seitenZustandAus', () => {
       params: object,
       daten: unknown,
     ) =>
-      rufeEndpunkt(
-        new TcmsClient({
-          config: {
-            url: 'http://tcms.test',
-            serviceToken: 'test',
-            actorKeyId: 'kk-test',
-            actorPrivateKey: generateKeyPairSync('ed25519').privateKey,
-          },
-          fetchImpl: async () => Response.json({ ok: true, daten }),
-        }),
-        endpunkt,
-        {
-          params: { mandantId, ...params },
-          akteur: {
-            tnt: DEMO.tenant,
-            sub: DEMO.anna,
-            knd: 'KANZLEI',
-            nam: 'Anna Muster',
-            rol: { adm: true, bt: true },
-            cli: { id: mandantId, bt: true, hb: false },
-          },
-        } as never,
-      );
+      new TcmsClient({
+        config: {
+          url: 'http://tcms.test',
+          serviceToken: 'test',
+          actorKeyId: 'kk-test',
+          actorPrivateKey: generateKeyPairSync('ed25519').privateKey,
+        },
+        akteurArten: PERSONEN_AKTEURE,
+        fetchImpl: async () => Response.json({ ok: true, daten }),
+      }).rufe(endpunkt, {
+        params: { mandantId, ...params },
+        akteur: {
+          tnt: DEMO.tenant,
+          sub: DEMO.anna,
+          knd: 'KANZLEI',
+          nam: 'Anna Muster',
+          rol: { adm: true, bt: true },
+          cli: { id: mandantId, bt: true, hb: false },
+        },
+      } as never);
     const kontext = tcmsFixtures.kontextTalwind();
     const liste = tcmsFixtures.feststellungenTalwind();
     const ereignis = ereignis0345();
@@ -208,7 +205,7 @@ describe('aktionsFehlerAus', () => {
 
   it('403 mit Grund des Dienstes (TCMS s5): fester Text genau zu diesem Grund, vor dem Rückfall der Aktion', () => {
     for (const grund of VERWEIGERUNG_GRUENDE) {
-      const fehler = new TcmsNichtBerechtigt({ ...details, verweigerung: grund });
+      const fehler = new TcmsNichtBerechtigt({ ...details, grund });
       // Der Rückfall der Aktion zählt nicht, wenn der Dienst einen Grund nennt.
       expect(aktionsFehlerAus(fehler, { ...schreibend, keinRecht: 'STANDARD' })).toEqual({
         ok: false,
@@ -424,7 +421,7 @@ describe('aktionsFehlerAus', () => {
 
 describe('Protokoll', () => {
   it('enthält Klassifikation und requestId, nie Meldung, Grundtext oder Feldwerte', () => {
-    const fehler = new TcmsNichtBerechtigt({ ...details, verweigerung: 'VIER_AUGEN' });
+    const fehler = new TcmsNichtBerechtigt({ ...details, grund: 'VIER_AUGEN' });
     expect(tcmsLogFelder(fehler)).toEqual({
       fehler: 'TcmsNichtBerechtigt',
       status: 403,

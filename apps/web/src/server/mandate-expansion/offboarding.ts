@@ -4,10 +4,7 @@ import type { StaffSession } from '@/server/auth/staff';
 import { ActionError, assertClientAccessTx, isStaffAdmin } from '@/server/auth/rbac';
 import { evidenceService } from '@/server/container';
 import { lockGwgCheckLifecycleTx } from '@/server/gwg/reverification';
-import {
-  cancelOpenGwgInvitesTx,
-  GWG_INVITE_MANDATE_ENDED,
-} from '@/server/gwg-onboarding/invite-lifecycle';
+import { cancelOpenGwgInvitesTx, GWG_INVITE_MANDATE_ENDED } from '@/server/gwg/open-invites';
 import { QUELLE_LABELS } from '@/server/fristen/eintrag';
 import { ladeOffeneBescheidfristen } from '@/server/fristen/kontrollbuch';
 import { HANDOVER_MAX_DOCUMENTS, HANDOVER_MAX_TOTAL_MIB } from './handover-scope';

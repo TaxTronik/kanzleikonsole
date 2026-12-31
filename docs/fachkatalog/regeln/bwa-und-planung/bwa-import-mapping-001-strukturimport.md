@@ -50,20 +50,21 @@ code_refs:
   - apps/web/src/app/portal/(protected)/bwa/plan/new/page.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/bwa/plans/new/page.tsx
   - apps/web/src/server/bwa/datev-parser.ts
-  - apps/web/src/server/bwa/datev-thread.ts
-  - apps/web/src/server/bwa/datev-worker.ts
+  - packages/lesedienst/src/dienst/auftraege/tabelle.ts
   - apps/web/src/server/bwa/addison-parser.ts
   - apps/web/src/server/bwa/import-betrag.ts
   - apps/web/src/server/bwa/plan-basis.ts
   - apps/web/src/server/bwa/period.ts
   - apps/web/src/server/bwa/liquidity.ts
-  - apps/web/src/lib/xlsx/read-xlsx.ts
-  - apps/web/src/lib/xlsx/xml.ts
+  - packages/lesedienst/src/xlsx/read-xlsx.ts
+  - packages/lesedienst/src/xlsx/xml.ts
 test_refs:
   - apps/web/src/components/bwa/__tests__/plan-page-basis.test.tsx
   - apps/e2e/tests/21-bwa-basis-state.spec.ts
   - apps/web/src/server/bwa/__tests__/datev-parser.test.ts
-  - apps/web/src/server/bwa/__tests__/datev-thread.test.ts
+  - packages/lesedienst/src/__tests__/dateien.test.ts
+  - packages/lesedienst/src/__tests__/grenzen.test.ts
+  - apps/web/src/__tests__/parser-grenze.test.ts
   - apps/web/src/server/bwa/__tests__/addison-parser.test.ts
   - apps/web/src/server/bwa/__tests__/import-betrag.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/bwa/__tests__/import-db.test.tsx
@@ -71,8 +72,8 @@ test_refs:
   - apps/web/src/server/bwa/__tests__/kpis.test.ts
   - apps/web/src/server/bwa/__tests__/plan-basis.test.ts
   - apps/web/src/server/bwa/__tests__/liquidity.test.ts
-  - apps/web/src/lib/xlsx/__tests__/read-xlsx.test.ts
-  - apps/web/src/lib/xlsx/__tests__/xml.test.ts
+  - packages/lesedienst/src/xlsx/__tests__/read-xlsx.test.ts
+  - packages/lesedienst/src/xlsx/__tests__/xml.test.ts
 feature_refs:
   - docs/anwenderdoku/bwa-planung.md
 related_rules:
@@ -273,12 +274,14 @@ Rechtecks. Ein leeres Blatt verbraucht keine Rasterzellen. Überschreitet das
 nächste Blatt das verbleibende Budget, endet der Import mit einer Fehlermeldung
 vor der Anlage dieses Rasters.
 
-Die DATEV-XLSX liest `datev-thread.ts` vollständig in einem Worker-Thread; zurück
-kommt nur die erkannte BWA. Früher stand der Webprozess während des Lesens für
-alle Nutzer still. Zuordnung, Werte und Meldungen ändern sich dadurch nicht. Je
-Webprozess liest ein Thread, weitere Importe warten bis zu zehn Sekunden. Nach
-30 Sekunden oder bei zu hohem Speicherbedarf endet der Import mit einer eigenen
-Meldung, bevor etwas gespeichert ist.
+Die DATEV-XLSX öffnet nur der Lesedienst (`packages/lesedienst`), ein eigener Dienst
+ohne Zugangsdaten und ohne Internet. Er liefert die Zeilen des ersten Blatts mit Inhalt
+in der ersten Spalte; `datev-parser.ts` deutet sie in der Web-Anwendung wie bisher.
+Zuordnung, Werte und Meldungen ändern sich dadurch nicht. Zwei Dateien liest der Dienst
+zugleich, weitere warten bis zu zehn Sekunden. Nach 30 Sekunden, bei zu hohem
+Speicherbedarf oder mehr als 10.000 Zeilen endet der Import mit einer eigenen Meldung.
+Ist der Dienst nicht erreichbar, sagt der Import das, statt die Datei selbst zu lesen. In
+all diesen Fällen ist nichts gespeichert.
 
 Manuelle BWA-Daten (`MANUAL`) besitzen keine dokumentierte automatische Positionszuordnung. Die Planbasis bleibt daher vollständig unbekannt und kann nur manuell erfasst werden; sie wird nicht still als Addison- oder DATEV-Schema behandelt. Beide Planseiten transportieren diesen Zustand unverändert in den Assistenten.
 
@@ -365,10 +368,9 @@ technisch richtige Quellzuordnung, keine fachliche Freigabe des BWA-Mappings.
 Ein Mehrblatttest prüft mit kleinem Zellbudget die exakte Grenze, eine
 Überschreitung um eine Zelle und ein leeres Blatt.
 
-`datev-parser.test.ts` führt jeden DATEV-Fall direkt und über den Worker-Thread
-aus und vergleicht beide Ergebnisse feldgenau, einschließlich Datumswerten.
-`datev-thread.test.ts` prüft Lesefehler, Zeit- und Speichergrenze, unerwartete
-Abbrüche und die Wartezeit bei gleichzeitigen Importen. Das Build-Skript der
-Web-App, auch in der CI, lässt eine kleine BWA vom Thread des Standalone-Pakets
-lesen (`verify-standalone-trace.mjs`). `Dockerfile.web` ruft `next build` direkt
-auf und führt diese Probe nicht aus.
+`datev-parser.test.ts` führt jeden DATEV-Fall über den Lesedienst aus und vergleicht die
+übertragenen Werte und Typen mit der Mappe, einschließlich Datumswerten.
+`dateien.test.ts` prüft beschädigte Mappen, Zip-Bombe, überlange Tabelle und externe
+Entitäten, `grenzen.test.ts` Zeit- und Speichergrenze, Abbrüche, Warteplätze und einen
+ausgefallenen Dienst. `parser-grenze.test.ts` belegt, dass die Web-Anwendung den
+XLSX-Leser nicht einbindet.

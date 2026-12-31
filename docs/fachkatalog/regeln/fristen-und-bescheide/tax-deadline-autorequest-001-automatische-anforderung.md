@@ -361,6 +361,10 @@ worden wären, deren neue Frist aber schon abgelaufen ist, trägt das Speichern 
 geführt wurde. Die Seite meldet Anzahl und Überfälligkeit, der Audit-Eintrag
 `tax_schedule.update` nennt je Periode alte und neue Frist.
 
+Ob erst eine Umstellung einen Termin überfällig gemacht hat, entscheidet dessen
+jüngster Eintrag unter allen `tax_schedule.update` der Terminart. Bis zum 28. Dezember 2026 las das Speichern nur die letzten 50; nach mehr Änderungen
+blieb der Termin trotz Rücknahme überfällig.
+
 Fehlende oder nicht lesbare Tagesangaben ersetzt der Server durch die Vorgaben
 der Datenbank (10 Tage Versand, 3 Tage Vorwarnung). Zu große und zu kleine Werte
 setzt er auf die Grenze. Bei abgeschalteter Automatik fehlen die Felder im

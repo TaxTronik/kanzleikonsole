@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { readXlsx } from '@/lib/xlsx/read-xlsx';
+import { readXlsx } from '@taxtronik/lesedienst/xlsx';
 import { formatXlsxCell } from '@/lib/xlsx/format-cell';
 import { OfficeViewer } from '../office-viewer';
 
-vi.mock('@/lib/xlsx/read-xlsx', () => ({ readXlsx: vi.fn() }));
+vi.mock('@taxtronik/lesedienst/xlsx', () => ({ readXlsx: vi.fn() }));
 vi.mock('@/lib/xlsx/format-cell', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/xlsx/format-cell')>();
   return { ...actual, formatXlsxCell: vi.fn(actual.formatXlsxCell) };

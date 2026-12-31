@@ -1,0 +1,26 @@
+id: FK-EXC-20261222-523
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/new/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/new/__tests__/betraege.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/create-notice-action.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/filings-section.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/filings-section.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/actions-journal.test.ts
+rule_ids:
+  - TAX-NOTICE-APPEAL-001
+reason: >-
+  Nur die Betragsfelder der Bescheid- und Erklärungserfassung sind
+  jetzt Textfelder mit dem gemeinsamen Parser (lib/betrag.ts); der
+  Server liest denselben Text und weist mehrdeutige Schreibweisen mit
+  dem Feldnamen ab. Zugang, Bekanntgabe, Einspruchsfrist,
+  Übermittlungsweg, Statuswechsel und Freigaben bleiben unverändert.
+  Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/new/__tests__/betraege.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/create-notice-action.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/filings-section.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/actions-journal.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

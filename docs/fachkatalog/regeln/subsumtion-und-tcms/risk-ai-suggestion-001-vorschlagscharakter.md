@@ -40,6 +40,7 @@ code_refs:
   - apps/web/src/server/risk/reanalyze.ts
   - apps/web/src/server/risk/reformat.ts
   - apps/web/src/server/risk/extract-text.ts
+  - packages/lesedienst/src/dienst/auftraege/docx.ts
   - packages/risk-layer/src/marking-data.ts
   - packages/db/src/risk-analysis.ts
   - apps/web/src/server/jobs/risk-analyse-queue.ts
@@ -60,6 +61,8 @@ test_refs:
   - apps/web/src/server/risk/__tests__/engine-nutzer.test.ts
   - apps/web/src/server/risk/__tests__/reformat-db.test.ts
   - apps/web/src/server/risk/__tests__/extract-text.test.ts
+  - apps/web/src/server/risk/__tests__/extract-text-limits.test.ts
+  - packages/lesedienst/src/__tests__/dateien.test.ts
   - packages/risk-layer/src/__tests__/marking-data.test.ts
   - packages/db/src/__tests__/risk-archive-consistency.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/import-client-doc.test.ts
@@ -212,7 +215,9 @@ noch, erhält der Berater nur eine Meldung; weder Bytes noch Audit entstehen.
 Eine nicht freigegebene Fassung (infiziert, Scannerfehler oder anderer Status)
 wird ohne Lesen und Parsen abgewiesen und als
 `document.text_extract_denied` mit Grund und Scanstatus auditiert; ein
-erfolgreicher Abruf bleibt `document.text_extract`. Der übernommene Text ist
+erfolgreicher Abruf bleibt `document.text_extract`. PDF und DOCX öffnet nur der
+Lesedienst (`packages/lesedienst`); ist er ausgefallen oder die Datei nicht lesbar,
+übernimmt TaxTronik nichts und nennt den Grund. Der übernommene Text ist
 nur ein Editor-Vorschlag; analysiert wird der vom Berater bearbeitete Text.
 
 ## Bekannte Abweichungen und Grenzen

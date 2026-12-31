@@ -34,7 +34,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const returnTo = safeReturnTo('staff', new URL(req.url).searchParams.get('returnTo'));
 
   // R-04: derselbe Staff-Login-Service wie die Oberfläche — Passwortschritt
-  // (genau ein bcrypt-Vergleich, Einmal-Ticket), danach dieselbe Einlösung wie
+  // (Passwortvergleich, Einmal-Ticket), danach dieselbe Einlösung wie
   // der Auth.js-Credentials-Provider. Ohne DEV_SKIP_TOTP endet der Pfad nach
   // dem Passwortschritt (TOTP braucht die Oberfläche).
   const passwordResult = await checkPasswordAction(email, password, tenantSlug);

@@ -1,0 +1,16 @@
+id: FK-EXC-20261222-592
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/admin/audit/audit-anchor-auto-refresh.tsx
+  - apps/web/src/app/staff/(protected)/admin/quantenlos/quantenlos-hooks.ts
+rule_ids:
+  - GWG-RISK-REVIEW-001
+reason: >-
+  Seiten laden nur nach, wenn der Server geantwortet hat; ohne Antwort
+  bleiben Meldung und offene Eingaben stehen. Was gespeichert, geprüft
+  oder entschieden wird, bleibt unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/lib/__tests__/call-action.test.ts
+  - apps/web/src/lib/__tests__/reachable-refresh.test.ts
+  - apps/web/src/__tests__/nachladen-ohne-antwort.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

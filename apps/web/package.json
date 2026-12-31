@@ -12,8 +12,8 @@
     "typecheck": "next typegen && node --max-old-space-size=6144 ../../node_modules/typescript/bin/tsc --noEmit",
     "test": "vitest run --exclude \"**/*-db.test.{ts,tsx}\"",
     "test:db": "vitest run --config vitest.db.config.ts",
-    "backup:run": "tsx --env-file-if-exists=../../.env src/server/backup/runner.ts",
-    "backup:restore": "tsx --env-file-if-exists=../../.env src/server/backup/restore.ts",
+    "backup:run": "tsx --env-file-if-exists=../../.env scripts/sicherung.ts backup",
+    "backup:restore": "tsx --env-file-if-exists=../../.env scripts/sicherung.ts restore",
     "demo:retention": "tsx --env-file-if-exists=../../.env src/server/demo/retention-fixtures.ts"
   },
   "dependencies": {
@@ -36,6 +36,7 @@
     "@taxtronik/fibu-contract": "workspace:*",
     "@taxtronik/gwg": "workspace:*",
     "@taxtronik/http-utils": "workspace:*",
+    "@taxtronik/lesedienst": "workspace:*",
     "@taxtronik/mail": "workspace:*",
     "@taxtronik/n8n-shared": "workspace:*",
     "@taxtronik/risk-layer": "workspace:*",
@@ -61,7 +62,6 @@
     "ioredis": "^5.11.1",
     "jose": "^6.2.17",
     "lucide-react": "^1.72.0",
-    "mammoth": "^1.13.0",
     "next": "16.4.6",
     "next-auth": "5.0.0-beta.32",
     "otplib": "^13.6.0",
@@ -78,7 +78,6 @@
     "react-resizable": "^4.0.2",
     "server-only": "0.0.1",
     "tesseract.js": "7.0.0",
-    "unpdf": "^1.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -100,6 +99,7 @@
     "tailwindcss": "^4.3.5",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
+    "unpdf": "^1.9.1",
     "vite": "^8.0.14",
     "vitest": "4.1.12"
   }

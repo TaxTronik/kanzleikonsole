@@ -389,7 +389,10 @@ describe('startClientCockpitBlocks', () => {
       taxDeadlines: [{ id: 'deadline-1' }],
       staffList: staff,
     });
-    await expect(loads.workflows).resolves.toEqual([{ id: 'wf-1' }]);
+    await expect(loads.workflows).resolves.toEqual({
+      workflows: [{ id: 'wf-1' }],
+      moreWorkflows: false,
+    });
     await expect(loads.reminders).resolves.toEqual({
       reminders: [ticket],
       submittableResearch: new Set(),
@@ -464,7 +467,7 @@ describe('startClientCockpitBlocks', () => {
     });
 
     await expect(loads.requests).resolves.toEqual([{ id: 'r1' }]);
-    await expect(loads.workflows).resolves.toEqual([]);
+    await expect(loads.workflows).resolves.toEqual({ workflows: [], moreWorkflows: false });
     expect(remindersDone).toBe(false);
 
     // Die Person steht nicht (mehr) in der Auswahl: Ihr Name kommt gesondert.

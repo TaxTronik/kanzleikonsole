@@ -1,0 +1,15 @@
+id: FK-EXC-20261226-004
+date: '2026-12-26'
+paths:
+  - packages/evidence/src/__tests__/anchor-schedule-db.test.ts
+rule_ids:
+  - AUDIT-RFC3161-ANCHOR-001
+reason: >-
+  Nur ein Test ändert sich. Der abgelaufene Lease entsteht jetzt durch
+  einen gesetzten Ablauf statt durch 300 ms Lease-Dauer, die auf
+  langsamen Rechnern schon vor der TSA-Anfrage um waren. Die
+  gespeicherte Lease-Dauer prüft der Test zusätzlich. Verankerung,
+  Lease und Regel sind unverändert. Keine fachliche Freigabe.
+tests:
+  - packages/evidence/src/__tests__/anchor-schedule-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

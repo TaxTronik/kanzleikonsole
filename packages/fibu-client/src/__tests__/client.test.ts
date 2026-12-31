@@ -12,7 +12,9 @@ import type { ServerResponse } from 'node:http';
 import { inspect } from 'node:util';
 import { ENDPUNKTE, MAX_BELEG_BYTES, MAX_BODY_BYTES } from '@taxtronik/fibu-contract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FibuClient, NUR_SYSTEMAKTEUR, PERSONEN_AKTEURE, type FibuAkteurAngaben } from '../client';
+import { NUR_SYSTEMAKTEUR } from '@taxtronik/http-utils/dienst-client';
+import vertragsstand from '@taxtronik/fibu-contract/vertragsstand';
+import { FibuClient, PERSONEN_AKTEURE, type FibuAkteurAngaben } from '../client';
 import {
   FibuFehler,
   FibuKonflikt,
@@ -23,7 +25,6 @@ import {
   FibuProtokollFehler,
   FibuUngueltig,
 } from '../fehler';
-import { Schutzschalter } from '../schutzschalter';
 import {
   REQUEST_ID,
   clientOptionen,
@@ -102,13 +103,13 @@ const BELEG_QUERY = {
   sha256: 'a'.repeat(64),
   dateiname: 'Beleg Muster KG.pdf',
   mime: 'application/pdf',
-  zweck: 'FIBU_BELEG',
-  vonArt: 'KANZLEI',
+  zweck: 'FIBU_BELEG' as const,
+  vonArt: 'KANZLEI' as const,
   vonId: PERSON,
 };
 const ok = (daten: unknown = ICH) => ({ ok: true, daten });
 /** Pausiert auch nach vielen Zeitüberschreitungen hintereinander nicht. */
-const ohnePause = () => new Schutzschalter({ schwelle: 1000 });
+const ohnePause = () => ({ schwelle: 1000 });
 
 const server: TestServer[] = [];
 async function mitServer(...args: Parameters<typeof starteServer>): Promise<TestServer> {
@@ -137,7 +138,7 @@ const ich = (client: FibuClient, akteur: FibuAkteurAngaben = KANZLEI_OHNE_CLI) =
 const festschreiben = (client: FibuClient, body: unknown = { expectedVersion: 3 }) =>
   client.rufe(ENDPUNKTE.stapelFestschreiben, {
     params: { mandantId: MANDANT, stapelId: STAPEL },
-    body,
+    body: body as { expectedVersion: number },
     akteur: KANZLEI,
   });
 
@@ -240,7 +241,7 @@ describe('Adressierung, Signatur-, Pfad- und Body-Bindung', () => {
     for (const akteur of [KANZLEI_OHNE_CLI, { ...KANZLEI, cli: { id: ANDERER_MANDANT } }]) {
       const fehler = await fehlerVon(client.rufe(ENDPUNKTE.stapelLesen, { ...stapel, akteur }));
       expect((fehler as FibuUngueltig).felder).toEqual({
-        'akteur.cli': ['passt nicht zum Mandantenpfad'],
+        'akteur.cli': ['passt nicht zum Pfad'],
       });
     }
     for (const akteur of [
@@ -251,7 +252,7 @@ describe('Adressierung, Signatur-, Pfad- und Body-Bindung', () => {
         client.rufe(ENDPUNKTE.prueferUebersichtLesen, { params: { freigabeId: FREIGABE }, akteur }),
       );
       expect((fehler as FibuUngueltig).felder).toEqual({
-        'akteur.pfg': ['passt nicht zur Prüferfreigabe des Pfads'],
+        'akteur.pfg': ['passt nicht zum Pfad'],
       });
     }
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -311,7 +312,8 @@ describe('Adressierung, Signatur-, Pfad- und Body-Bindung', () => {
       ],
       [
         'Query ohne Schema',
-        () => client.rufe(ENDPUNKTE.ich, { params: {}, query: { a: '1' }, akteur: KANZLEI }),
+        () =>
+          client.rufe(ENDPUNKTE.ich, { params: {}, query: { a: '1' } as never, akteur: KANZLEI }),
         { query: ['Endpunkt hat keine Query'] },
       ],
       [
@@ -319,14 +321,14 @@ describe('Adressierung, Signatur-, Pfad- und Body-Bindung', () => {
         () =>
           client.rufe(ENDPUNKTE.stapelListeLesen, {
             params: { mandantId: MANDANT },
-            query: { status: 'GIBTSNICHT' },
+            query: { status: 'GIBTSNICHT' as never },
             akteur: KANZLEI,
           }),
         null,
       ],
       [
         'Body an GET',
-        () => client.rufe(ENDPUNKTE.ich, { params: {}, body: {}, akteur: KANZLEI }),
+        () => client.rufe(ENDPUNKTE.ich, { params: {}, body: {} as never, akteur: KANZLEI }),
         { body: ['Endpunkt hat keinen JSON-Body'] },
       ],
       ['Body-Schema', () => festschreiben(client, { expectedVersion: -1 }), null],
@@ -343,7 +345,12 @@ describe('Adressierung, Signatur-, Pfad- und Body-Bindung', () => {
       ['Body nicht serialisierbar', () => festschreiben(client, () => 1), null],
       [
         'Body fehlt',
-        () => client.rufe(ENDPUNKTE.stapelFestschreiben, { params: stapel, akteur: KANZLEI }),
+        () =>
+          client.rufe(ENDPUNKTE.stapelFestschreiben, {
+            params: stapel,
+            body: undefined as never,
+            akteur: KANZLEI,
+          }),
         { body: ['fehlt'] },
       ],
       [
@@ -373,7 +380,7 @@ describe('Adressierung, Signatur-, Pfad- und Body-Bindung', () => {
           system.rufe(ENDPUNKTE.belegEinreichen, {
             params: {},
             query: BELEG_QUERY,
-            body: {},
+            body: {} as never,
             datei: new Uint8Array(1),
             akteur: SYSTEM,
           }),
@@ -1200,19 +1207,23 @@ describe('health()', () => {
       letzterDurchlauf: null,
       aktiv: 1,
     };
-    const srv = await mitServer((_a, res) =>
-      json(res, 200, ok({ version: '0.1.0', datenbank: 'ok', worker })),
-    );
+    const { stand } = vertragsstand;
+    const health = { version: '0.1.0', vertragsstand: stand, datenbank: 'ok', worker };
+    const srv = await mitServer((_a, res) => json(res, 200, ok(health)));
     const client = new FibuClient(clientOptionen(srv.url, s));
-    expect((await client.health()).daten).toEqual({ version: '0.1.0', datenbank: 'ok', worker });
+    expect(await client.health()).toMatchObject({ daten: health, vertrag: 'GLEICH' });
     const [anfrage] = srv.empfangen;
     expect(anfrage).toMatchObject({ methode: 'GET', target: '/v1/health' });
     expect(anfrage!.headers.authorization).toBe(`Bearer ${s.token}`);
     expect(anfrage!.headers['x-fibu-akteur']).toBeUndefined();
-    srv.setze((_a, res) =>
-      json(res, 200, ok({ version: '0.1.0', datenbank: 'ok', worker, host: 'db' })),
-    );
+    srv.setze((_a, res) => json(res, 200, ok({ ...health, host: 'db' })));
     expect(await fehlerVon(client.health())).toMatchObject({ grund: 'SCHEMA' });
+    // Verschiedene Stände: gemeldet wird die ältere Seite, auch wenn die Antwort nicht passt.
+    const { vertragsstand: _, ...ohneStand } = health;
+    srv.setze((_a, res) => json(res, 200, ok(ohneStand)));
+    expect(await fehlerVon(client.health())).toMatchObject({ grund: 'DIENST_AELTER' });
+    srv.setze((_a, res) => json(res, 200, ok({ ...health, vertragsstand: 'f'.repeat(64) })));
+    expect(await client.health()).toMatchObject({ vertrag: 'KONSOLE_AELTER' });
   });
 
   it('hat ein kurzes Standard-Zeitlimit, das der Aufruf ändern kann', async () => {
@@ -1241,7 +1252,7 @@ describe('health()', () => {
 describe('Konstruktor', () => {
   it('verweigert ungültige Konfiguration ohne Werte in der Meldung', () => {
     const s = neueSchluessel();
-    const basis = clientOptionen('http://127.0.0.1:3300', s).config;
+    const { config: basis, akteurArten } = clientOptionen('http://127.0.0.1:3300', s);
     const { privateKey: rsa } = generateKeyPairSync('rsa', { modulusLength: 1024 });
     const faelle = [
       { ...basis, url: 'http://127.0.0.1:3300/fibu' },
@@ -1253,24 +1264,32 @@ describe('Konstruktor', () => {
       { ...basis, actorPrivateKey: rsa },
     ];
     for (const config of faelle) {
-      expect(() => new FibuClient({ config }), JSON.stringify(config.url)).toThrow(/^FibuClient: /);
+      expect(() => new FibuClient({ akteurArten, config }), JSON.stringify(config.url)).toThrow(
+        /^FibuClient: /,
+      );
       try {
-        new FibuClient({ config });
+        new FibuClient({ akteurArten, config });
       } catch (error) {
         expect((error as Error).message).not.toContain(s.token);
       }
     }
-    expect(() => new FibuClient({ config: basis, lebensdauerS: 61 })).toThrow(/Lebensdauer/);
-    expect(() => new FibuClient({ config: basis, lebensdauerS: 0 })).toThrow(/Lebensdauer/);
-    expect(() => new FibuClient({ config: basis, zeitlimitMs: 0 })).toThrow(/Zeitlimit/);
+    expect(() => new FibuClient({ akteurArten, config: basis, lebensdauerS: 61 })).toThrow(
+      /Lebensdauer/,
+    );
+    expect(() => new FibuClient({ akteurArten, config: basis, lebensdauerS: 0 })).toThrow(
+      /Lebensdauer/,
+    );
+    expect(() => new FibuClient({ akteurArten, config: basis, zeitlimitMs: 0 })).toThrow(
+      /Zeitlimit/,
+    );
     expect(
-      () => new FibuClient({ config: { ...basis, url: 'http://127.0.0.1:3300/' } }),
+      () => new FibuClient({ akteurArten, config: { ...basis, url: 'http://127.0.0.1:3300/' } }),
     ).not.toThrow();
   });
 });
 
 describe('Akteursarten des Clients', () => {
-  it('bestätigt ohne Angabe nur Personen und signiert keinen Systemakteur', async () => {
+  it('ein Client für Personen signiert keinen Systemakteur', async () => {
     expect(PERSONEN_AKTEURE).toEqual(['KANZLEI', 'MANDANT', 'PRUEFER']);
     const fetchImpl = vi.fn();
     const client = new FibuClient(
@@ -1310,7 +1329,13 @@ describe('Akteursarten des Clients', () => {
 
   it('verweigert leere, unbekannte, doppelte und gemischte Akteursarten', () => {
     const config = clientOptionen('http://127.0.0.1:3300', neueSchluessel()).config;
-    for (const akteurArten of [[], ['ADMIN'], ['KANZLEI', 'KANZLEI'], ['SYSTEM', 'KANZLEI']]) {
+    for (const akteurArten of [
+      undefined,
+      [],
+      ['ADMIN'],
+      ['KANZLEI', 'KANZLEI'],
+      ['SYSTEM', 'KANZLEI'],
+    ]) {
       expect(
         () => new FibuClient({ config, akteurArten: akteurArten as never }),
         JSON.stringify(akteurArten),

@@ -15,6 +15,7 @@
 import { notFound } from 'next/navigation';
 import { ShieldCheck } from 'lucide-react';
 import { withTenantContext } from '@taxtronik/db/tenant-context';
+import { EmptyState, TableHead } from '@/components/list-parts';
 import { fmtDateNumeric } from '@/lib/fmt';
 import { hasStaffPermission } from '@/server/auth/rbac';
 import { requireStaffPage } from '@/server/auth/staff-page';
@@ -42,33 +43,23 @@ export default async function PrueferkontenPage() {
       </div>
 
       {konten.length === 0 ? (
-        <p className="card p-6 text-sm text-muted">Noch keine Prüferkonten.</p>
+        <div className="card">
+          <EmptyState>Noch keine Prüferkonten.</EmptyState>
+        </div>
       ) : (
         <div className="card overflow-x-auto">
           <table className="w-full text-sm">
             <caption className="sr-only">Prüferkonten</caption>
-            <thead>
-              <tr className="border-b border-default bg-gray-50 text-left text-xs uppercase text-muted">
-                <th scope="col" className="px-3 py-3 font-medium">
-                  Prüfer
-                </th>
-                <th scope="col" className="px-3 py-3 font-medium">
-                  Status
-                </th>
-                <th scope="col" className="px-3 py-3 font-medium">
-                  Anmeldung
-                </th>
-                <th scope="col" className="px-3 py-3 font-medium">
-                  Letzte Anmeldung
-                </th>
-                <th scope="col" className="px-3 py-3 font-medium">
-                  Angelegt
-                </th>
-                <th scope="col" className="px-3 py-3 font-medium">
-                  Aktionen
-                </th>
-              </tr>
-            </thead>
+            <TableHead
+              columns={[
+                'Prüfer',
+                'Status',
+                'Anmeldung',
+                'Letzte Anmeldung',
+                'Angelegt',
+                'Aktionen',
+              ]}
+            />
             <tbody>
               {konten.map((konto) => (
                 <tr
@@ -77,18 +68,18 @@ export default async function PrueferkontenPage() {
                     konto.aktiv ? '' : 'bg-surface-page'
                   }`}
                 >
-                  <td className="px-3 py-3">
+                  <td className="px-6 py-3">
                     <div className="font-medium text-primary">{konto.name}</div>
                     <div className="break-all text-xs text-secondary">{konto.email}</div>
                   </td>
-                  <td className="px-3 py-3">
+                  <td className="px-6 py-3">
                     {konto.aktiv ? (
                       <span className="badge-green">Aktiv</span>
                     ) : (
                       <span className="badge-gray">Gesperrt</span>
                     )}
                   </td>
-                  <td className="px-3 py-3 text-xs">
+                  <td className="px-6 py-3 text-xs">
                     {konto.zweiterFaktor ? (
                       <span className="inline-flex items-center gap-1 text-emerald-700">
                         <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
@@ -98,11 +89,11 @@ export default async function PrueferkontenPage() {
                       <span className="text-amber-800">Einrichtung offen</span>
                     )}
                   </td>
-                  <td className="px-3 py-3 text-xs text-muted">
+                  <td className="px-6 py-3 text-xs text-muted">
                     {konto.letzteAnmeldung ? fmtDateNumeric(konto.letzteAnmeldung) : '—'}
                   </td>
-                  <td className="px-3 py-3 text-xs text-muted">{fmtDateNumeric(konto.angelegt)}</td>
-                  <td className="px-3 py-3">
+                  <td className="px-6 py-3 text-xs text-muted">{fmtDateNumeric(konto.angelegt)}</td>
+                  <td className="px-6 py-3">
                     <PrueferkontoAktionen
                       userId={konto.id}
                       name={konto.name}

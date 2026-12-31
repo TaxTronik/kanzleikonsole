@@ -41,21 +41,21 @@ function Die($m) { Write-Host $m -ForegroundColor Red; exit 1 }
 . (Join-Path $PSScriptRoot 'docker-commands.ps1')
 
 # --- .env lesen/schreiben ----------------------------------------------------
-# Gemeinsame Hilfe scripts/env-tool.mjs (wie setup.sh/setup.ps1): Werte werden
+# Gemeinsame Hilfe scripts/ops/betrieb.mts (wie setup.sh/setup.ps1): Werte werden
 # woertlich geschrieben, nie per Kommandozeile uebergeben, UTF-8 ohne BOM.
 # Secrets sind base64url. Bekannte Dev-/CI-Defaults kommen aus
 # packages/config/src/dev-default-secrets.json, derselben Liste wie das
 # Prod-Gate: Im Container laeuft NODE_ENV=production und lehnt solche Werte ab.
-$EnvTool = Join-Path $Root 'scripts\env-tool.mjs'
+$EnvTool = Join-Path $Root 'scripts\ops\betrieb.mts'
 function Invoke-EnvTool {
-  $output = & node $EnvTool @args
-  if ($LASTEXITCODE -ne 0) { Die "env-tool $($args[0]) fehlgeschlagen (Exit $LASTEXITCODE)." }
+  $output = & node $EnvTool env @args
+  if ($LASTEXITCODE -ne 0) { Die "betrieb.mts env $($args[0]) fehlgeschlagen (Exit $LASTEXITCODE)." }
   return [string]$output
 }
 function Get-EnvVal($key){ return (Invoke-EnvTool get $EnvFile $key) }
 function Set-EnvVal($key,$value){
-  $env:ENV_TOOL_VALUE = $value
-  try { $null = Invoke-EnvTool set $EnvFile $key } finally { Remove-Item Env:ENV_TOOL_VALUE -ErrorAction SilentlyContinue }
+  $env:BETRIEB_WERT = $value
+  try { $null = Invoke-EnvTool set $EnvFile $key } finally { Remove-Item Env:BETRIEB_WERT -ErrorAction SilentlyContinue }
 }
 # Leere Werte fuellen; mit -ReplaceWeak auch bekannte Defaults ersetzen (sonst
 # bootet app/worker nicht). Ohne -ReplaceWeak nur warnen: Datenbank-, S3- und
@@ -97,6 +97,10 @@ Ensure-Secret 'TAXTRONIK_APP_PASSWORD' 24
 # S-01: Owner-Verbindung von app/worker (kein Superuser) und Restore-Drill-Rolle.
 Ensure-Secret 'TAXTRONIK_OWNER_PASSWORD' 24
 Ensure-Secret 'TAXTRONIK_DRILL_PASSWORD' 24
+# Redis-Zugänge von Betrieb, Webdienst und Worker (ADR 0019).
+Ensure-Secret 'REDIS_PASSWORD'        32
+Ensure-Secret 'REDIS_PASSWORD_WEB'    32
+Ensure-Secret 'REDIS_PASSWORD_WORKER' 32
 Ensure-Secret 'S3_ACCESS_KEY'         16
 Ensure-Secret 'S3_SECRET_KEY'         32
 Ensure-Secret 'S3_SECRET_KEY_WEB'     32

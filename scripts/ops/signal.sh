@@ -550,21 +550,22 @@ configure_risk_layer_interactive() {
     *) die "SIGNAL_DEPLOYMENT muss managed, external oder disabled sein (aktuell: $mode)." ;;
   esac
 
-  set_env SIGNAL_DEPLOYMENT "$mode"
-  set_env SIGNAL_DEPLOY_CHANNEL "$channel"
-  set_env SIGNAL_IMAGE "$SIGNAL_IMAGE"
-  set_env SIGNAL_GIT_URL "$SIGNAL_GIT_URL"
-  set_env SIGNAL_GIT_REF "$SIGNAL_GIT_REF"
-  set_env SIGNAL_GIT_DIR "$SIGNAL_GIT_DIR"
-  set_env RISK_LAYER_URL "$RISK_LAYER_URL"
-  set_env RISK_LAYER_TOKEN "$RISK_LAYER_TOKEN"
-  set_env RISK_LAYER_OPERATOR_TOKEN "$RISK_LAYER_OPERATOR_TOKEN"
-  set_env RISK_LAYER_EMB_DEVICE "$RISK_LAYER_EMB_DEVICE"
-  set_env SIGNAL_LLM_DIR "$SIGNAL_LLM_DIR"
-  set_env RISK_LAYER_LLM_BACKEND "$RISK_LAYER_LLM_BACKEND"
-  set_env RISK_LAYER_LLM_TIMEOUT "$RISK_LAYER_LLM_TIMEOUT"
-  # Bestandswert wird nur aus der Env entfernt; Host-Daten werden niemals
-  # geloescht. Verwaltete Images tragen ihr Festwissen selbst, externe Dienste
-  # besitzen ihre Daten ohnehin ausserhalb von TaxTronik.
-  set_env RISK_LAYER_FESTWISSEN_DIR ""
+  # RISK_LAYER_FESTWISSEN_DIR: Der Bestandswert wird nur aus der Env entfernt;
+  # Host-Daten werden niemals geloescht. Verwaltete Images tragen ihr Festwissen
+  # selbst, externe Dienste besitzen ihre Daten ohnehin ausserhalb von TaxTronik.
+  set_env \
+    SIGNAL_DEPLOYMENT "$mode" \
+    SIGNAL_DEPLOY_CHANNEL "$channel" \
+    SIGNAL_IMAGE "$SIGNAL_IMAGE" \
+    SIGNAL_GIT_URL "$SIGNAL_GIT_URL" \
+    SIGNAL_GIT_REF "$SIGNAL_GIT_REF" \
+    SIGNAL_GIT_DIR "$SIGNAL_GIT_DIR" \
+    RISK_LAYER_URL "$RISK_LAYER_URL" \
+    RISK_LAYER_TOKEN "$RISK_LAYER_TOKEN" \
+    RISK_LAYER_OPERATOR_TOKEN "$RISK_LAYER_OPERATOR_TOKEN" \
+    RISK_LAYER_EMB_DEVICE "$RISK_LAYER_EMB_DEVICE" \
+    SIGNAL_LLM_DIR "$SIGNAL_LLM_DIR" \
+    RISK_LAYER_LLM_BACKEND "$RISK_LAYER_LLM_BACKEND" \
+    RISK_LAYER_LLM_TIMEOUT "$RISK_LAYER_LLM_TIMEOUT" \
+    RISK_LAYER_FESTWISSEN_DIR ""
 }

@@ -25,7 +25,7 @@ cd "$ROOT"
 MATCHES="$(grep -rEn "$PATTERN" \
   --exclude-dir='node_modules' --exclude-dir='.next' --exclude-dir='dist' \
   --exclude-dir='.turbo' --exclude-dir='coverage' \
-  --include='*.ts' --include='*.tsx' --include='*.js' --include='*.mjs' \
+  --include='*.ts' --include='*.tsx' --include='*.js' --include='*.mjs' --include='*.mts' \
   --include='*.cjs' --include='*.json' --include='*.md' --include='*.sql' \
   --include='*.txt' --include='*.yml' --include='*.yaml' --include='*.prisma' \
   --include='*.css' --include='*.html' \

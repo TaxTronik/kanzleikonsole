@@ -8,6 +8,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./vertragsstand": "./vertragsstand.json",
     "./akteur": "./src/akteur.ts",
     "./signatur": "./src/signatur.ts",
     "./erneute-anmeldung": "./src/erneute-anmeldung.ts",

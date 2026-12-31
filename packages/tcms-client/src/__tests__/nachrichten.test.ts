@@ -2,7 +2,8 @@
 // Meldung „unzustellbar“, s6) mit dem Systemakteur. Die Bestätigung prüft der Code des Dienstes; jede lokale
 // Sperre (Personen-Client, Person als Akteur) hat einen Fall ohne Senden.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { NUR_SYSTEMAKTEUR, TcmsClient, type TcmsAkteurAngaben } from '../client';
+import { NUR_SYSTEMAKTEUR } from '@taxtronik/http-utils/dienst-client';
+import { TcmsClient, type TcmsAkteurAngaben } from '../client';
 import { TcmsKonflikt, TcmsNichtGefunden, TcmsProtokollFehler, TcmsUngueltig } from '../fehler';
 import {
   holeOffeneNachrichten,

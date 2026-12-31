@@ -127,6 +127,10 @@ bei internen und privaten Terminen, der Server lehnt ein trotzdem gesendetes
 Häkchen ab, und der Mail-Worker prüft die Terminart vor dem Versand erneut. Ein
 Wechsel der Terminart steht im Audit-Eintrag der Änderung.
 
+Das Abonnement enthält alle sichtbaren Termine und offenen Fristen ab 90 Tagen
+vor dem Abruf. Bis zum 28. Dezember 2026 endete es ohne Hinweis nach je 500
+Einträgen; weggefallen wären die spätesten.
+
 ## Bekannte Abweichungen und Grenzen
 
 Eine Zeilen-Policy kann das Notizfeld nicht ausblenden. Dass es den Mandanten

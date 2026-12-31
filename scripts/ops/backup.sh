@@ -60,12 +60,11 @@ run_backup_dir_init() {
 
 run_backup() {
   local backup_dir="${1:-}"
-  require_cmd pnpm
   info "Backup starten"
-  # Der Runner laeuft als Host-Prozess. Ein BACKUP_LOCAL_DIR aus einer aelteren
-  # .env nennt einen Containerpfad (/app/backups) und gilt hier nicht. Normale
-  # CLI-/Update-Laeufe verwenden BACKUP_HOST_DIR; Full-Backups koennen weiterhin
-  # ein isoliertes Staging-Verzeichnis explizit uebergeben.
+  # Ein BACKUP_LOCAL_DIR aus einer aelteren .env nennt einen Containerpfad
+  # (/app/backups) und gilt hier nicht. Normale CLI-/Update-Laeufe verwenden
+  # BACKUP_HOST_DIR; Full-Backups koennen weiterhin ein isoliertes
+  # Staging-Verzeichnis explizit uebergeben.
   if [[ -z "$backup_dir" ]]; then
     backup_dir="$(resolve_backup_host_dir)" || return $?
   fi
@@ -78,23 +77,13 @@ run_backup() {
     warn "Backup-Verzeichnis ist fuer den Operator nicht beschreibbar: $backup_dir"
     return 1
   }
-  # .prisma/client fuer den Host-tsx-Runner erzeugen. pnpm 11 + Monorepo führt
-  # den @prisma/client-Postinstall nicht zuverlässig aus (Schema liegt in
-  # packages/db) — sonst "Cannot find module '.prisma/client/default'".
-  generate_prisma_client_for_host_tools || return $?
-  # pg_dump-Escape-Hatch: falls der Host kein postgresql-client hat (Standard
-  # bei Docker-Compose-Only-Setup), pg_dump aus dem laufenden Postgres-Container
-  # nutzen. Client-Major passt dann garantiert zum Server (kein apt/Papierkram).
-  # runner.ts liest PG_DUMP_PATH gezielt aus (siehe Kopfkommentar dort).
-  if ! command -v pg_dump >/dev/null 2>&1; then
-    export PG_DUMP_PATH="$ROOT/infra/scripts/pg_dump-via-container.sh"
-    info "pg_dump fehlt auf dem Host -> nutze pg_dump aus dem Postgres-Container (PG_DUMP_PATH)."
-  fi
   # Der Dump entsteht zuerst lokal. Ein gestoerter Object Store verhindert ihn
   # nicht; der Runner endet dann mit dem gescheiterten Upload als Fehler.
   ( ensure_s3_ready_for_backup ) || \
     warn "Object Store nicht bereit (Meldung oben). Der Dump entsteht lokal unter $backup_dir; ohne Upload endet die Sicherung mit Fehler."
-  ( cd "$ROOT" && BACKUP_LOCAL_DIR="$backup_dir" pnpm --filter @taxtronik/web backup:run )
+  # Derselbe Pfad innen und aussen: Meldungen nennen den Ort auf dem Host.
+  werkzeug --user "$(werkzeug_nutzer "$backup_dir")" -v "$backup_dir:$backup_dir" \
+    -e BACKUP_LOCAL_DIR="$backup_dir" -- node dist/werkzeug/sicherung.js backup
 }
 
 # P2-21: n8n-Datenbank sichern (Credentials/Ausführungshistorie). Die App-DB
@@ -122,86 +111,10 @@ run_backup_n8n() (
   info "n8n-Datenbank gesichert ($(du -h "$out" 2>/dev/null | cut -f1))."
 )
 
-# TCMS Stufe 2: Dump der verwalteten TCMS-Datenbank mit pg_dump im Container
-# (Custom-Format mit Eigentuemern und Rechten, damit ein Restore tcms_owner als
-# Eigentuemer und die Rechte von tcms_app wiederherstellt). Datei 0600 plus
-# SHA-256 daneben; das Archiv wird vor dem Ablegen mit pg_restore --list
-# gelesen. Kein Passwort: pg_dump laeuft im Container ueber den lokalen Socket.
-# Setzt _TCMS_BACKUP_FILE.
-run_backup_tcms() {
-  local dest="$1" name stamp suffix
-  _TCMS_BACKUP_FILE=""
-  [[ "$(tcms_deployment_mode)" == "managed" ]] || return 0
-  [[ "$(docker inspect --format '{{.State.Running}}' "$TCMS_DB_CONTAINER" 2>/dev/null || true)" == "true" ]] || {
-    warn "tcms-db laeuft nicht; TCMS-Backup nicht moeglich."
-    return 1
-  }
-  mkdir -p -- "$dest" || { warn "Backup-Verzeichnis nicht anlegbar: $dest"; return 1; }
-  stamp="$(date -u +'%Y%m%d-%H%M%S')" || return 1
-  suffix="$(rand_b64 4 | tr -dc 'a-zA-Z0-9' | cut -c1-5)" || return 1
-  [[ "$suffix" =~ ^[a-zA-Z0-9]{1,5}$ ]] || return 1
-  name="tcms-db-$stamp-$suffix.dump"
-  info "TCMS-Datenbank sichern -> $dest/$name"
-  publish_tcms_dump "$dest" "$name" || return 1
-  _TCMS_BACKUP_FILE="$dest/$name"
-}
-
-publish_tcms_dump() (
-  local dest="$1" name="$2" stage
-  umask 077
-  stage="$(mktemp -d -- "$dest/.tcms-db-XXXXXXXX")" || return 1
-  # shellcheck disable=SC2317 # Der EXIT-Trap ruft die Aufraeumfunktion auf.
-  cleanup_tcms_dump() {
-    # Nur die eigene Beidatei entfernen, falls der abschließende Link scheitert.
-    if [[ "$stage/$name.sha256" -ef "$dest/$name.sha256" && ! "$stage/$name" -ef "$dest/$name" ]]; then
-      rm -f -- "$dest/$name.sha256"
-    fi
-    rm -f -- "$stage/$name" "$stage/$name.sha256"
-    # Nach einem Signal laeuft das Aufraeumen auch noch als EXIT-Trap.
-    [[ ! -d "$stage" ]] || rmdir -- "$stage"
-  }
-  trap cleanup_tcms_dump EXIT
-  trap 'cleanup_tcms_dump; exit 1' HUP INT TERM
-  if ! docker exec "$TCMS_DB_CONTAINER" pg_dump -U tcms -d tcms --format=custom --compress=6 >"$stage/$name"; then
-    warn "pg_dump der TCMS-Datenbank fehlgeschlagen (Meldung oben); Datenbank und Ablage $dest pruefen."
-    return 1
-  fi
-  if [[ ! -s "$stage/$name" ]] || ! docker exec -i "$TCMS_DB_CONTAINER" pg_restore --list <"$stage/$name" >/dev/null; then
-    warn "TCMS-Dump ist kein lesbares pg_dump-Archiv."
-    return 1
-  fi
-  ( cd -- "$stage" && sha256sum -- "$name" >"$name.sha256" ) || return 1
-  [[ ! -e "$dest/$name" && ! -L "$dest/$name" ]] || return 1
-  # Erst der Dumpname macht die Sicherung für Restore und Rotation sichtbar.
-  # Beide Links sind exklusiv, auch bei einer Namenskollision paralleler Läufe.
-  ln -T -- "$stage/$name.sha256" "$dest/$name.sha256" &&
-    ln -T -- "$stage/$name" "$dest/$name"
-)
-
-# Wie der Hauptdump in den Backup-Bucket (gleiche 90-Tage-Lifecycle-Regel),
-# Schluessel tcmsdump/JJJJ/MM/TT/<datei>. S3-Zugang nur als Prozess-Env, im
-# Container per Name durchgereicht (P3-2). Die Pruefsummen-Beidatei geht mit:
-# Ein Restore aus dem Bucket verlangt sie (Red-Team-Hinweis Stufe 2).
-upload_tcms_backup() {
-  local file="$1" name day
-  [[ -f "$file" && -f "$file.sha256" ]] || return 1
-  name="$(basename "$file")"
-  day="$(date -u +'%Y/%m/%d')"
-  info "TCMS-Dump in den Backup-Bucket laden: s3://${S3_BUCKET_BACKUPS:-backups}/tcmsdump/$day/$name"
-  AWS_ACCESS_KEY_ID="$S3_ACCESS_KEY" \
-  AWS_SECRET_ACCESS_KEY="$S3_SECRET_KEY" \
-  AWS_DEFAULT_REGION="${S3_REGION:-us-east-1}" \
-  docker run --rm \
-    --network taxtronik \
-    -e AWS_ACCESS_KEY_ID \
-    -e AWS_SECRET_ACCESS_KEY \
-    -e AWS_DEFAULT_REGION \
-    -v "$(dirname "$file"):/backup:ro" \
-    "${TAXTRONIK_AWS_CLI_IMAGE:-$AWS_CLI_IMAGE_DEFAULT}" \
-    --endpoint-url "${BACKUP_OBJECT_ENDPOINT:-http://seaweedfs:8333}" \
-    s3 cp /backup/ "s3://${S3_BUCKET_BACKUPS:-backups}/tcmsdump/$day/" --recursive \
-    --exclude '*' --include "$name" --include "$name.sha256" --only-show-errors
-}
+run_backup_tcms() { dienst_run_backup tcms "$1"; }
+# Keine Reste raeumen: Neben dem Zeitplan kann eine Sicherung von Hand laufen.
+tcms_publish_dump() { dienst_publish_dump tcms "$1" "$2"; }
+upload_tcms_backup() { dienst_upload_backup tcms "$1"; }
 
 # Upload; scheitert er, den Object Store pruefen (laedt SeaweedFS neu, wenn er
 # die Zugangsdaten der .env ablehnt) und einmal wiederholen. Der Dump liegt da
@@ -247,10 +160,10 @@ tcms_prepare_db_for_backup() {
   local folge="${1:-Kein TCMS-Backup.}"
   tcms_assert_kein_offener_restore "$folge"
   if ! tcms_database_volume_exists; then
-    tcms_assert_erster_start "$folge"
+    dienst_assert_erster_start tcms "$folge"
     return 1
   fi
-  if [[ "$(docker inspect --format '{{.State.Running}}' "$TCMS_DB_CONTAINER" 2>/dev/null || true)" != "true" ]]; then
+  if ! dienst_container_laeuft "$TCMS_DB_CONTAINER"; then
     compose --profile tcms up -d --no-deps tcms-db || die "tcms-db konnte fuer das Backup nicht gestartet werden."
   fi
   tcms_wait_db_healthy
@@ -267,7 +180,7 @@ tcms_prepare_db_for_backup() {
 # shellcheck disable=SC2120 # Ziel optional: restore.sh uebergibt es, alle anderen Aufrufer nutzen das Standardverzeichnis
 backup_tcms_with_upload() {
   local dest="${1:-}"
-  [[ "$(tcms_deployment_mode)" == "managed" ]] || return 0
+  tcms_managed || return 0
   if ! tcms_prepare_db_for_backup; then
     info "Noch keine TCMS-Daten vorhanden; TCMS-Backup entfaellt."
     return 0
@@ -281,210 +194,17 @@ backup_tcms_with_upload() {
   }
   rm -f -- "$_TCMS_BACKUP_FILE.nur-lokal"
   tcms_backup_nachladen "$dest"
-  tcms_backup_stamp_write "$_TCMS_BACKUP_FILE" || warn "Zeitpunkt der TCMS-Sicherung nicht festgehalten ($TCMS_BACKUP_STAMP)."
+  dienst_backup_stamp_write tcms "$_TCMS_BACKUP_FILE" || warn "Zeitpunkt der TCMS-Sicherung nicht festgehalten ($TCMS_BACKUP_STAMP)."
 }
 
-# ---------------------------------------------------------------------------
-# Zeitplan der TCMS-Sicherung (kk-tcms-s11 Punkt 6).
-#
-# Die kanzleikonsole sichert ihre Datenbank taeglich automatisch (Worker-Job
-# backup-run, 01:00 UTC, Staleness-Alarm nach 26 h im health-alert). Der Worker
-# erreicht die TCMS-Datenbank wegen der Netztrennung absichtlich nicht; den
-# taeglichen TCMS-Lauf plant deshalb die Operator-CLI als Host-Cron
-# (`./taxtronik tcms backup --zeitplan`, 01:30 Host-Zeit, nach dem Hauptdump),
-# automatisch bei `tcms setup managed`, deploy und update, entfernt bei
-# disable/external. Abschalten nur ausdruecklich: TCMS_BACKUP_SCHEDULE=off
-# (eigene Planung, doctor prueft dann nur das Alter).
-#
-# Aufbewahrung wie beim Hauptdump: im Backup-Bucket 90 Tage (Lifecycle
-# expire-backups-90d, alle Praefixe); lokal haelt der Zeitplan in
-# backups/tcms-zeitplan/ die neuesten TCMS_BACKUP_KEEP Sicherungen (Standard
-# 14) und loescht aeltere Paare (Dump + .sha256) – auch wenn Dump oder Upload
-# scheitern (sonst liefe oder bliebe die Platte voll), und nur in diesem
-# Verzeichnis. Manuelle, Update- und Vor-Migrations-Dumps unter backups/ bleiben
-# unberuehrt.
-# doctor warnt, wenn die letzte TCMS-Sicherung aelter als 26 h ist (wie der
-# Staleness-Alarm der Hauptdatenbank).
-# ---------------------------------------------------------------------------
-TCMS_BACKUP_SCHEDULE_BEGIN="# >>> taxtronik tcms-backup (verwaltet von ./taxtronik, nicht von Hand aendern) >>>"
-TCMS_BACKUP_SCHEDULE_END="# <<< taxtronik tcms-backup <<<"
-TCMS_BACKUP_SCHEDULE_TIME="30 1 * * *"
-TCMS_BACKUP_SCHEDULE_DIR="tcms-zeitplan"
-TCMS_BACKUP_KEEP_DEFAULT=14
-# shellcheck disable=SC2034 # liest doctor.sh (Warnung bei zu alter TCMS-Sicherung)
-TCMS_BACKUP_MAX_AGE_SECONDS=$((26 * 60 * 60))
+# Zeitplan der TCMS-Sicherung (Ablauf und Aufbewahrung: dienst.sh), nach dem
+# Hauptdump. doctor warnt, wenn die letzte Sicherung aelter als 26 h ist (wie
+# der Staleness-Alarm der Hauptdatenbank).
 
-# Zugriff auf die crontab des ausfuehrenden Benutzers nur ueber diese beiden
-# Funktionen (Tests ersetzen sie; nie die echte crontab im Test).
-tcms_crontab_available() { command -v crontab >/dev/null 2>&1; }
-tcms_crontab() { crontab "$@"; }
-
-# TCMS_BACKUP_SCHEDULE: leer/auto (Zeitplan der CLI) oder off.
-tcms_backup_schedule_mode() {
-  case "${TCMS_BACKUP_SCHEDULE:-auto}" in
-    ""|auto) printf 'auto\n' ;;
-    off) printf 'off\n' ;;
-    *) return 1 ;;
-  esac
-}
-
-# TCMS_BACKUP_KEEP: 1-365 lokale Sicherungen des Zeitplans.
-tcms_backup_keep() {
-  local keep="${TCMS_BACKUP_KEEP:-$TCMS_BACKUP_KEEP_DEFAULT}"
-  [[ "$keep" =~ ^[1-9][0-9]{0,2}$ ]] && (( keep <= 365 )) || return 1
-  printf '%s\n' "$keep"
-}
-
-# Cron-Zeile: cd in den Checkout, Lauf mit --zeitplan, Ausgabe des letzten
-# Laufs (ohne Werte) ins Protokoll des Zeitplans. cron behandelt % als
-# Zeilenende und die Zeile laeuft unter /bin/sh: Pfade mit ', %, Zeilenumbruch
-# oder Backslash werden abgewiesen statt falsch maskiert.
-tcms_backup_cron_line() {
-  local root="$1" log="$2" pfad
-  for pfad in "$root" "$log"; do
-    case "$pfad" in
-      *"'"*|*%*|*$'\n'*|*\\*|"") return 1 ;;
-    esac
-  done
-  printf "%s cd '%s' && ./taxtronik tcms backup --zeitplan >'%s' 2>&1\n" \
-    "$TCMS_BACKUP_SCHEDULE_TIME" "$root" "$log"
-}
-
-# crontab liefert auch bei Lesefehlern Status 1. Nur die ausdrückliche
-# Meldung für eine fehlende Benutzertabelle erlaubt eine Erstinstallation.
-tcms_crontab_read() (
-  local errors table status
-  errors="$(mktemp)" || return 1
-  trap 'rm -f -- "$errors"' EXIT
-  if table="$(LC_ALL=C tcms_crontab -l 2>"$errors")"; then
-    printf '%s\n' "$table"
-    return 0
-  else
-    status=$?
-  fi
-  if [[ "$status" == 1 && -z "$table" && "$(<"$errors")" =~ ^no\ crontab\ for\ [^[:space:]]+$ ]]; then
-    return 0
-  fi
-  warn "Bestehende crontab konnte nicht gelesen werden." >&2
-  return 1
-)
-
-# Prüft beide Markierungen, bevor ein Aufrufer die fremden Jobs zurückschreibt.
-# Die Argumente inside/outside wählen die Zeilen des bzw. außerhalb des Blocks.
-tcms_crontab_part() {
-  awk -v part="$1" -v b="$TCMS_BACKUP_SCHEDULE_BEGIN" -v e="$TCMS_BACKUP_SCHEDULE_END" '
-    $0 == b { if (seen) exit 1; seen = inside = 1; next }
-    $0 == e { if (!inside) exit 1; inside = 0; next }
-    (part == "inside") == (inside == 1) { print }
-    END { if (inside) exit 1 }
-  ' || { warn "Unvollstaendige oder mehrfache TCMS-Markierung in der crontab." >&2; return 1; }
-}
-
-# Verwalteter Block in der crontab: 0 = eingetragen (Zeile wie erwartet),
-# 1 = fehlt bzw. abweichend, 2 = kein crontab-Programm, 3 = nicht lesbar/zuordenbar.
-tcms_backup_schedule_installed() {
-  local line block table
-  tcms_crontab_available || return 2
-  line="$(tcms_backup_cron_line "$ROOT" "$(tcms_backup_schedule_log)")" || return 1
-  table="$(tcms_crontab_read)" || return 3
-  block="$(tcms_crontab_part inside <<<"$table")" || return 3
-  [[ "$block" == "$line" ]]
-}
-
-tcms_backup_schedule_log() {
-  printf '%s/%s/zeitplan.log\n' "$(resolve_backup_host_dir)" "$TCMS_BACKUP_SCHEDULE_DIR"
-}
-
-# Traegt den Zeitplan ein bzw. aktualisiert ihn (idempotent). Nur managed.
-tcms_backup_schedule_install() {
-  local line log rest table block
-  [[ "$(tcms_deployment_mode)" == "managed" ]] || { warn "TCMS-Zeitplan nur bei TCMS_DEPLOYMENT=managed."; return 1; }
-  tcms_crontab_available || { warn "crontab fehlt; TCMS-Sicherung nicht geplant (cron installieren oder eigene Planung, TCMS_BACKUP_SCHEDULE=off)."; return 1; }
-  log="$(tcms_backup_schedule_log)" || return 1
-  line="$(tcms_backup_cron_line "$ROOT" "$log")" || { warn "Pfad des Checkouts bzw. der Sicherungen ist fuer cron ungeeignet (', %, Zeilenumbruch); TCMS-Sicherung bitte selbst planen."; return 1; }
-  mkdir -p "$(dirname "$log")" || return 1
-  chmod 0700 "$(dirname "$log")" 2>/dev/null || true
-  table="$(tcms_crontab_read)" || return 1
-  block="$(tcms_crontab_part inside <<<"$table")" || return 1
-  if [[ "$block" == "$line" ]]; then
-    info "TCMS-Sicherung ist geplant (taeglich, $TCMS_BACKUP_SCHEDULE_TIME Host-Zeit)."
-    return 0
-  fi
-  rest="$(tcms_crontab_part outside <<<"$table")" || return 1
-  { [[ -z "$rest" ]] || printf '%s\n' "$rest"
-    printf '%s\n%s\n%s\n' "$TCMS_BACKUP_SCHEDULE_BEGIN" "$line" "$TCMS_BACKUP_SCHEDULE_END"
-  } | tcms_crontab - || { warn "crontab konnte nicht geschrieben werden; TCMS-Sicherung nicht geplant."; return 1; }
-  info "TCMS-Sicherung geplant: taeglich ($TCMS_BACKUP_SCHEDULE_TIME Host-Zeit), Protokoll des letzten Laufs in $log."
-}
-
-# Entfernt nur den verwalteten Block; andere Eintraege bleiben.
-tcms_backup_schedule_remove() {
-  local rest table
-  tcms_crontab_available || return 0
-  table="$(tcms_crontab_read)" || return 1
-  rest="$(tcms_crontab_part outside <<<"$table")" || return 1
-  grep -Fqx -- "$TCMS_BACKUP_SCHEDULE_BEGIN" <<<"$table" || return 0
-  if [[ -z "$rest" ]]; then
-    tcms_crontab -r 2>/dev/null || printf '' | tcms_crontab -
-  else
-    printf '%s\n' "$rest" | tcms_crontab -
-  fi || { warn "TCMS-Zeitplan konnte nicht entfernt werden (crontab)."; return 1; }
-  info "TCMS-Zeitplan entfernt."
-}
-
-# deploy/update/setup managed: Zeitplan sicherstellen, ohne den Lauf
-# abzubrechen (fehlt cron, meldet doctor den fehlenden Zeitplan).
-tcms_ensure_backup_schedule() {
-  local mode
-  [[ "$(tcms_deployment_mode)" == "managed" ]] || return 0
-  mode="$(tcms_backup_schedule_mode)" || { warn "TCMS_BACKUP_SCHEDULE ist ungueltig (auto|off); Zeitplan unveraendert."; return 0; }
-  if [[ "$mode" == "off" ]]; then
-    info "TCMS-Zeitplan abgeschaltet (TCMS_BACKUP_SCHEDULE=off); Sicherung bitte selbst planen (./taxtronik tcms backup)."
-    return 0
-  fi
-  tcms_backup_schedule_install || true
-}
-
-# Zeitpunkt (UTC-Epoche) und Datei der letzten erfolgreichen TCMS-Sicherung
-# (lokal + Bucket), atomar und 0600; keine Geheimnisse.
-tcms_backup_stamp_write() {
-  local inhalt
-  printf -v inhalt 'zeit=%s\ndatei=%s\n' "$(tcms_now)" "$(basename "$1")"
-  datei_ersetzen "$TCMS_BACKUP_STAMP" "$inhalt"
-}
-
-# Epoche der letzten Sicherung; rc 1 ohne bzw. mit ungueltigem Stempel.
-tcms_backup_stamp_time() {
-  local zeit
-  [[ -f "$TCMS_BACKUP_STAMP" ]] || return 1
-  zeit="$(sed -n 's/^zeit=\([0-9]\{1,12\}\)$/\1/p' "$TCMS_BACKUP_STAMP" | head -n1)"
-  [[ -n "$zeit" ]] || return 1
-  printf '%s\n' "$zeit"
-}
-
-# rc 0: Der Sicherungsstempel nennt einen Dump ohne jede Tabelle, und die
-# TCMS-Datenbank ist leer. Auf diesem Host liegt der Dump daneben, im
-# Full-Backup nicht: Ein neuer Host verlangte sonst einen Restore, fuer den es
-# keinen Dump gibt. Im Zweifel rc 1, der Stempel bleibt im Archiv.
-full_backup_tcms_stempel_widerlegt() {
-  local rc=0
-  [[ "$(tcms_deployment_mode)" == "managed" ]] || return 1
-  [[ "$(tcms_db_bestand 2>/dev/null || true)" == "leer" ]] || return 1
-  tcms_sicherungsbeleg >/dev/null || rc=$?
-  (( rc == 1 ))
-}
-
-# Host ohne Stempel (Zeitplan aus, Bucket nie erreicht): Der TCMS-Dump in der
-# Nutzlast $1 belegt dasselbe. Der Stempel entsteht nur im Archiv; am Host
-# meldet doctor die fehlende Sicherung weiter.
-full_backup_tcms_stempel_aus_dump() {
-  local dump TCMS_BACKUP_STAMP="$1/.taxtronik.tcms-backup-stamp"
-  for dump in "$1"/database/tcms-db-*.dump; do
-    [[ -f "$dump" ]] || continue
-    tcms_backup_stamp_write "$dump" || die "Sicherungsstempel des Tax-CMS konnte nicht in das Full-Backup geschrieben werden."
-    return 0
-  done
-}
+tcms_backup_keep() { dienst_backup_keep tcms; }
+tcms_backup_cron_line() { dienst_backup_cron_line tcms "$@"; }
+tcms_backup_schedule_install() { dienst_backup_schedule_install tcms; }
+tcms_ensure_backup_schedule() { dienst_ensure_backup_schedule tcms; }
 
 # Lokale Rotation des Zeitplans: die neuesten <keep> Paare behalten. Nur
 # vollstaendige Dateinamen des Dumps (tcms-db-JJJJMMTT-HHMMSS-xxxxx.dump), die
@@ -563,7 +283,7 @@ run_backup_files() {
     AWS_DEFAULT_REGION="${S3_REGION:-us-east-1}" \
     docker run --rm \
       --user "$(id -u):$(id -g)" \
-      --network taxtronik \
+      --network taxtronik-daten \
       -e HOME=/tmp \
       -e AWS_ACCESS_KEY_ID \
       -e AWS_SECRET_ACCESS_KEY \
@@ -690,7 +410,7 @@ restart_after_full_backup() {
   info "Infra und Anwendungen nach Full-Backup wieder starten"
   full_backup_dienst_starten "Redis und SeaweedFS" \
     "./taxtronik --infra up -d --wait redis seaweedfs" restart_backup_infra || infra=0
-  if [[ "$(tcms_deployment_mode)" == "managed" ]]; then
+  if tcms_managed; then
     full_backup_dienst_starten "tcms-api" "$TCMS_API_START --force-recreate" tcms_restart_api || true
   fi
   if fibu_managed; then
@@ -698,7 +418,7 @@ restart_after_full_backup() {
     full_backup_dienst_starten "fibu-worker" "$fibu_start fibu-worker" fibu_restart_worker || true
   fi
   if full_backup_dienst_starten "Konsole (app, worker, n8n)" "./taxtronik up -d" start_apps; then
-    full_backup_dienst_starten "Konsole gestartet, aber /api/health meldet nicht ok" "./taxtronik doctor" smoke_health || true
+    full_backup_dienst_starten "Konsole gestartet, aber nicht vollstaendig healthy" "./taxtronik doctor" smoke_health || true
   fi
   (( ${#offen[@]} > 0 )) || return 0
   warn "Nach dem Full-Backup laeuft nicht alles wieder:"
@@ -779,19 +499,6 @@ full_backup_capacity_preflight() {
   info "Full-Backup-Kapazitaets-Preflight OK (frei ${available_kib} KiB, konservativer Bedarf ${required_kib} KiB)."
 }
 
-# FP-L1-N02: Nennt der Stempel einen Dump ohne jede Tabelle, zaehlt er auf diesem
-# Host nicht als Beleg, weil der Dump daneben liegt. Im Archiv fehlte der Dump:
-# Ein neuer Host verlangte dann einen Restore, fuer den es keinen gibt.
-# Rueckgabe 0 nur, wenn die laufende Datenbank ohne Schema ist und kein Dump
-# etwas anderes belegt; in jedem Zweifel bleibt der Stempel im Archiv.
-full_backup_fibu_stempel_widerlegt() {
-  local rc=0
-  fibu_managed || return 1
-  [[ "$(fibu_schema_vorhanden 2>/dev/null || true)" == "f" ]] || return 1
-  fibu_sicherungsbeleg >/dev/null || rc=$?
-  (( rc == 1 ))
-}
-
 encrypt_full_backup_payload() {
   local payload="$1" dest="$2" recipient="${BACKUP_AGE_RECIPIENT:-}" root_files=(.env)
   require_cmd age
@@ -805,26 +512,22 @@ encrypt_full_backup_payload() {
   # neu, und nur mit diesem Zustand laesst sie sich fortsetzen.
   [[ -f "$TCMS_ROTATION_STATE" ]] && root_files+=(.taxtronik.tcms-rotation)
   # Beleg frueherer TCMS-Daten: Ohne ihn hielte deploy die leere Datenbank eines
-  # neuen Hosts fuer den ersten Start (tcms_assert_erster_start).
-  if [[ ! -f "$TCMS_BACKUP_STAMP" ]]; then full_backup_tcms_stempel_aus_dump "$payload"
-  elif ! full_backup_tcms_stempel_widerlegt; then root_files+=(.taxtronik.tcms-backup-stamp); fi
+  # neuen Hosts fuer den ersten Start (dienst_assert_erster_start).
+  if [[ ! -f "$TCMS_BACKUP_STAMP" ]]; then dienst_stempel_aus_dump tcms "$payload"
+  elif ! dienst_stempel_widerlegt tcms; then root_files+=(.taxtronik.tcms-backup-stamp); fi
   # fibu (ADR 0016): Material mit Siegel-Schluesselring. Ohne ihn sind die
   # Tagessiegel einer wiederhergestellten fibu-Datenbank nicht pruefbar.
   [[ "$FIBU_SECRETS_DIR" == "$ROOT"/* && -d "$FIBU_SECRETS_DIR" && ! -L "$FIBU_SECRETS_DIR" ]] && \
     root_files+=("${FIBU_SECRETS_DIR#"$ROOT"/}")
   [[ -f "$FIBU_ROTATION_STATE" ]] && root_files+=(.taxtronik.fibu-rotation)
   # Beleg frueherer fibu-Daten (FP-L1-N02): Mit ihm haelt ein neuer Host die
-  # noch leere fibu-Datenbank nicht fuer den ersten Start (fibu_sicherungsbeleg).
+  # noch leere fibu-Datenbank nicht fuer den ersten Start (dienst_sicherungsbeleg).
   # Lief hier nie eine fibu-Sicherung, belegt der Dump der Nutzlast dasselbe; der
   # Stempel entsteht dann nur im Archiv, am Host warnt doctor weiter. Dort haelt
   # fibu_full_backup_belegen fest, dass es Daten gab.
   if [[ ! -f "$FIBU_BACKUP_STAMP" ]]; then
-    local dump
-    for dump in "$payload"/database/fibu-db-*.dump; do
-      [[ ! -f "$dump" ]] || FIBU_BACKUP_STAMP="$payload/.taxtronik.fibu-backup-stamp" fibu_backup_stamp_write "$dump" || \
-        die "fibu-Sicherungsstempel konnte nicht in das Full-Backup geschrieben werden."
-    done
-  elif full_backup_fibu_stempel_widerlegt; then
+    dienst_stempel_aus_dump fibu "$payload"
+  elif dienst_stempel_widerlegt fibu; then
     info "Der fibu-Sicherungsstempel nennt einen Dump ohne Tabellen, und die fibu-Datenbank ist leer; er kommt nicht ins Full-Backup."
   else
     root_files+=(.taxtronik.fibu-backup-stamp)
@@ -936,55 +639,17 @@ upload_full_backup_offsite() {
 
 wait_seaweedfs_healthy() {
   info "Warten bis SeaweedFS healthy ist"
-  local deadline=$(( $(date +%s) + 120 )) s
-  while :; do
-    [[ $(date +%s) -ge $deadline ]] && die "SeaweedFS nach 120 s nicht healthy."
-    s="$(docker inspect --format '{{.State.Health.Status}}' taxtronik-seaweedfs 2>/dev/null || true)"
-    [[ "$s" == "healthy" ]] && { info "SeaweedFS healthy."; return 0; }
-    sleep 2
-  done
+  container_abwarten taxtronik-seaweedfs || die "SeaweedFS nach 120 s nicht healthy."
+  info "SeaweedFS healthy."
 }
 
 # Exitcode, bei dem ein Neuladen der SeaweedFS-Konfiguration helfen kann:
 # Zugangsdaten abgelehnt oder Backup-Bucket fehlt. Jeder andere Fehler (Object
-# Store nicht erreichbar, node oder Abhaengigkeiten fehlen) bleibt ungleich 0 und 3.
+# Store nicht erreichbar, Werkzeug-Container startet nicht) bleibt ungleich 0 und 3.
+# Der Wert steht auch in packages/storage/scripts/s3-preflight.ts.
 S3_PREFLIGHT_RELOAD=3
 
-s3_preflight() {
-  require_env S3_ENDPOINT S3_ACCESS_KEY S3_SECRET_KEY
-  require_cmd node
-  # Node loest das AWS-SDK ab dem Arbeitsverzeichnis auf; der Aufruf kann aus
-  # jedem Verzeichnis kommen (cron, absoluter Pfad). Das SDK wartet von sich aus
-  # unbegrenzt; mit Zeitlimit gilt ein haengender Object Store als nicht erreichbar.
-  ( cd "$ROOT" && node --input-type=module ) <<'NODE'
-import { ListBucketsCommand, S3Client } from '@aws-sdk/client-s3';
-
-const client = new S3Client({
-  endpoint: process.env.S3_ENDPOINT,
-  region: process.env.S3_REGION || 'us-east-1',
-  credentials: {
-    accessKeyId: process.env.S3_ACCESS_KEY,
-    secretAccessKey: process.env.S3_SECRET_KEY,
-  },
-  forcePathStyle: true,
-  requestHandler: { connectionTimeout: 5_000, socketTimeout: 10_000 },
-});
-
-try {
-  const result = await client.send(new ListBucketsCommand({}));
-  const backupBucket = process.env.S3_BUCKET_BACKUPS || 'backups';
-  const buckets = result.Buckets?.map((bucket) => bucket.Name).filter(Boolean) ?? [];
-  if (!buckets.includes(backupBucket)) {
-    throw Object.assign(new Error(`Backup-Bucket '${backupBucket}' fehlt`), { name: 'NoSuchBucket' });
-  }
-} catch (error) {
-  const e = error instanceof Error ? error : new Error(String(error));
-  console.error(`[s3-preflight] ${e.name}: ${e.message || (e.code ?? 'ohne Meldung')}`);
-  const reloadable = ['InvalidAccessKeyId', 'SignatureDoesNotMatch', 'AccessDenied', 'NoSuchBucket'];
-  process.exit(reloadable.includes(e.name) ? 3 : 1);
-}
-NODE
-}
+s3_preflight() { werkzeug -- node dist/werkzeug/s3-preflight.js; }
 
 reload_seaweedfs_credentials_from_env() {
   info "SeaweedFS-S3-Konfiguration aus .env neu laden"
@@ -1007,10 +672,10 @@ ensure_s3_ready_for_backup() {
   s3_preflight || rc=$?
   (( rc != 0 )) || return 0
   (( rc == S3_PREFLIGHT_RELOAD )) || \
-    die "S3-Preflight fehlgeschlagen (Exit $rc, Meldung oben): Object Store nicht erreichbar oder Host-Werkzeuge unvollstaendig. SeaweedFS bleibt unveraendert."
+    die "S3-Preflight fehlgeschlagen (Exit $rc, Meldung oben): Object Store nicht erreichbar oder Werkzeug-Container nicht startbar. SeaweedFS bleibt unveraendert."
   warn "S3 lehnt die Zugangsdaten ab oder der Backup-Bucket fehlt. Vermutlich laeuft SeaweedFS noch mit alter s3.json. Lade Object-Store aus .env neu."
   reload_seaweedfs_credentials_from_env
-  s3_preflight || die "S3-Preflight auch nach SeaweedFS-Neuladen fehlgeschlagen. S3_ENDPOINT/S3_ACCESS_KEY/S3_SECRET_KEY pruefen."
+  s3_preflight || die "S3-Preflight auch nach SeaweedFS-Neuladen fehlgeschlagen. S3_ACCESS_KEY/S3_SECRET_KEY pruefen."
 }
 
 # Jede Datenbank wird fuer sich gesichert: Scheitert eine Sicherung oder ist der
@@ -1052,7 +717,7 @@ cmd_backup_full() {
   require_cmd age
   # Ohne gueltigen TCMS-Stand gibt es keinen gemeinsamen Wiederanlaufpunkt:
   # ablehnen, bevor Dienste stoppen.
-  if [[ "$(tcms_deployment_mode)" == "managed" ]]; then tcms_assert_kein_offener_restore "Kein Full-Backup."; fi
+  if tcms_managed; then tcms_assert_kein_offener_restore "Kein Full-Backup."; fi
   # Ohne gueltigen fibu-Stand gibt es keinen gemeinsamen Wiederanlaufpunkt:
   # ablehnen, bevor Dienste stoppen (FP-L1-N02).
   if fibu_managed; then fibu_assert_kein_offener_restore "Kein Full-Backup."; fi
@@ -1071,7 +736,7 @@ cmd_backup_full() {
   full_backup_capacity_preflight "$host_dir"
   # Eine verlorene, fremde oder unlesbare TCMS-Datenbank bricht hier ab, nicht
   # erst nach dem Stoppen; rc 1 ist der erste Start ohne Daten.
-  if [[ "$(tcms_deployment_mode)" == "managed" ]]; then tcms_prepare_db_for_backup "Kein Full-Backup." || true; fi
+  if tcms_managed; then tcms_prepare_db_for_backup "Kein Full-Backup." || true; fi
   # Ebenso fibu (FP-L1-N02).
   if fibu_managed; then fibu_prepare_db_for_backup || true; fi
   dest="$host_dir/full/$(date -u +'%Y%m%dT%H%M%SZ')"
@@ -1089,7 +754,7 @@ cmd_backup_full() {
   compose stop app worker n8n || die "Schreibdienste konnten nicht vollstaendig gestoppt werden."
   # TCMS Stufe 2: tcms-api schreibt in die TCMS-Datenbank und gehoert zum selben
   # Wiederanlaufpunkt.
-  if [[ "$(tcms_deployment_mode)" == "managed" ]]; then
+  if tcms_managed; then
     compose --profile tcms stop tcms-api || die "tcms-api konnte nicht gestoppt werden."
   fi
   # fibu (ADR 0016): fibu-worker und fibu-api schreiben in die fibu-Datenbank.
@@ -1102,7 +767,7 @@ cmd_backup_full() {
   if ! run_backup_n8n "$staging/database"; then
     die "n8n-DB-Dump im Full-Backup fehlgeschlagen."
   fi
-  if [[ "$(tcms_deployment_mode)" == "managed" ]] && tcms_prepare_db_for_backup && \
+  if tcms_managed && tcms_prepare_db_for_backup && \
       ! run_backup_tcms "$staging/database"; then
     die "TCMS-DB-Dump im Full-Backup fehlgeschlagen."
   fi

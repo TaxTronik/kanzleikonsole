@@ -1,0 +1,24 @@
+id: FK-EXC-20261202-012
+date: '2026-12-02'
+paths:
+  - apps/web/src/server/audit/labels.ts
+  - packages/config/src/job-queues.ts
+rule_ids:
+  - DSGVO-CONTACT-EXPORT-001
+  - RISK-AI-SUGGESTION-001
+  - TCMS-NACHWEIS-001
+  - TCMS-SAMPLE-PROOF-001
+  - GWG-RETENTION-DESTRUCTION-001
+  - MAIL-OUTBOX-001
+reason: >-
+  Die n8n-Anbindung erhält einen regelmäßigen Verbindungstest (neue Queue
+  n8n-connection-probe, alle 15 Minuten) und ein Audit-Label für den
+  Abgleich des n8n-Signatur-Credentials. Queues, Zeitpläne, Wiederholungen
+  und Audit-Beschriftungen der genannten Regeln bleiben unverändert. Keine
+  fachliche Freigabe.
+tests:
+  - packages/config/src/__tests__/job-queues.test.ts
+  - apps/worker/src/__tests__/scheduler.test.ts
+  - apps/worker/src/__tests__/worker-registry.test.ts
+  - apps/web/src/server/n8n-settings/__tests__/connection-signing-sync.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

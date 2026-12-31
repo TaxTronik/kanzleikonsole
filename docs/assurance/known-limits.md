@@ -86,7 +86,7 @@ Der zusätzliche tägliche Seal ersetzt diese rollende Verankerung nicht.
 
 Wer Owner-Rechte an der Datenbank besitzt, kann Einträge ändern, die Kette neu
 berechnen und Siegel und Anker neu stempeln lassen. Die Token tragen dann eine
-spätere Zeit; `pnpm verify:chain` und die Prüfseite weisen einen Abstand über
+spätere Zeit; `./taxtronik werkzeug verify-chain` und die Prüfseite weisen einen Abstand über
 48 Stunden als Hinweis aus, weil auch ein TSA-Ausfall ihn erzeugt
 (`AUDIT-RFC3161-ANCHOR-001`). Umgeschriebene Einträge ohne externen Anker und
 gelöschte Enden erkennt eine Prüfung ab Genesis allein nicht, sondern erst der
@@ -104,7 +104,7 @@ des TSA-Trust-Stores. Die Prüf-Checkpoints tragen eine HMAC-Prüfsumme mit eine
 aus dem Worker-Geheimnis abgeleiteten Schlüssel. Wer dieses Geheimnis und
 zugleich Owner-Rechte an der Datenbank besitzt, kann authentische, aber
 falsche Checkpoints schreiben und Befunde in bereits geprüfter Historie bis zu
-einer Prüfung ohne Checkpoint (`pnpm verify:chain`) verbergen. Ohne das
+einer Prüfung ohne Checkpoint (`./taxtronik werkzeug verify-chain`) verbergen. Ohne das
 Geheimnis bleiben nur wieder eingespielte ältere authentische Zeilen. Jeder
 Prüflauf hält dagegen im persistierten Prüfergebnis einen
 prüfsummengeschützten Fortschrittsanker fest: Schreibzeitpunkt des

@@ -23,7 +23,8 @@ import { fileURLToPath } from 'node:url';
 import { ENDPUNKTE, type AkteurArt, type Endpunkt } from '@taxtronik/fibu-contract';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { z } from 'zod';
-import { FibuClient, NUR_SYSTEMAKTEUR, type FibuAkteurAngaben, type FibuEingabe } from '../client';
+import { NUR_SYSTEMAKTEUR } from '@taxtronik/http-utils/dienst-client';
+import { FibuClient, PERSONEN_AKTEURE, type FibuAkteurAngaben, type FibuEingabe } from '../client';
 import { FibuNichtBerechtigt, FibuNichtGefunden } from '../fehler';
 
 const URL_DIENST = process.env['FIBU_VERTRAG_URL'] ?? '';
@@ -34,7 +35,7 @@ const describeDienst = URL_DIENST ? describe : describe.skip;
 /** Steht nur in Buchungen, die die Umsatzsteuer-Freigabe nicht umfasst. */
 const AUSSERHALB = 'Nicht im Umfang';
 
-function client(akteurArten?: readonly AkteurArt[]): FibuClient {
+function client(akteurArten: readonly AkteurArt[] = PERSONEN_AKTEURE): FibuClient {
   return new FibuClient({
     config: {
       url: URL_DIENST,
@@ -44,7 +45,7 @@ function client(akteurArten?: readonly AkteurArt[]): FibuClient {
         readFileSync(process.env['FIBU_VERTRAG_SCHLUESSEL_DATEI']!, 'utf8'),
       ),
     },
-    ...(akteurArten ? { akteurArten } : {}),
+    akteurArten,
     wiederholung: { retries: 0, baseDelayMs: 0 },
   });
 }

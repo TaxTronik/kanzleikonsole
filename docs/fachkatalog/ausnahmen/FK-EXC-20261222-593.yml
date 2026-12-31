@@ -1,0 +1,15 @@
+id: FK-EXC-20261222-593
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/uncover.ts
+rule_ids:
+  - GWG-IDENTIFICATION-EVIDENCE-001
+reason: >-
+  Gemeinsamer Baustein, der einen zugeklappten Bereich öffnet, in dem
+  ein Hinweis erscheint. Wann ein Hinweis erscheint, beschreiben die
+  Regeln; der Baustein entscheidet darüber nicht. Keine fachliche
+  Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/details-toggle.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

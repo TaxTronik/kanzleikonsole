@@ -1,0 +1,18 @@
+id: FK-EXC-20260826-001
+date: '2026-08-26'
+paths:
+  - packages/db/prisma/migrations/20260826021500_kb_article_attachments/migration.sql
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+  - DOC-RETENTION-CLASS-001
+  - DOC-VERSION-IMMUTABILITY-001
+reason: >-
+  Die Migration ergänzt ausschließlich eine mandantengetrennte Zuordnung
+  zwischen Wissensartikeln und bereits nach den bestehenden Dokumentregeln
+  gespeicherten Dokumenten. Sie erzwingt RLS, verändert aber weder
+  Klassifikations- und Aufbewahrungsentscheidung noch Versionierung,
+  Object-Lock oder die Auslieferungsbedingungen bestehender Dokumente.
+tests:
+  - packages/db/src/__tests__/knowledge-attachment-migration.test.ts
+  - apps/web/src/app/staff/(protected)/knowledge/__tests__/editor-structure.test.ts
+reviewer: Codex (automatisierter technischer Abgleich ohne fachliche Freigabe)

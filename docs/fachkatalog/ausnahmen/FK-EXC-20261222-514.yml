@@ -1,0 +1,14 @@
+id: FK-EXC-20261222-514
+date: '2026-12-22'
+paths:
+  - apps/web/src/lib/domain-labels.ts
+rule_ids:
+  - GWG-SELF-ONBOARDING-001
+reason: >-
+  Nur die Bezeichnung der Benachrichtigungsart lautet jetzt
+  „Bescheidfrist-Erinnerung“, weil sie auch Klagefristen und
+  ungeklärte Fristlagen umfasst. Die GwG-Bezeichnungen und das
+  Self-Onboarding sind unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/worker/src/jobs/__tests__/reminders-daily-app-role-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -232,7 +232,7 @@ Schlüssel oder echten personenbezogenen Credentials verwenden.
 
 - [ ] UPDATE/DELETE auf `audit_log` als App-User → muss DB-Trigger blockieren
 - [ ] Manipulation einer Audit-Zeile via direktem SQL und Re-Verifikation
-      → CLI `pnpm verify:chain` muss anschlagen
+      → CLI `./taxtronik werkzeug verify-chain` muss anschlagen
 - [ ] Versuch, einen Eintrag rückwirkend einzufügen (mit „älterem"
       `occurred_at`) — Hash-Chain bleibt konsistent, aber das `id`
       ist immer das letzte → erkennbar?

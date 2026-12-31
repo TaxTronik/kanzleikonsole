@@ -179,25 +179,25 @@ stage_release_contract() {
 }
 
 # Persistiert ausschliesslich einen bereits erfolgreichen Last-Good-Vertrag.
-# save_state wird davor atomar geschrieben; scheitert ein einzelnes .env-Update,
+# Dazu gehoeren die Images von Tax-CMS und fibu aus demselben signierten Stand.
+# save_state wird davor atomar geschrieben; scheitert danach die .env,
 # blockiert ensure_compose_image_pinning jeden spaeteren Mischbetrieb fail-closed.
 commit_release_contract() {
-  set_env TAXTRONIK_DEPLOY_CHANNEL "$(deployment_channel)"
-  set_env TAXTRONIK_IMAGE_PREFIX "${TAXTRONIK_IMAGE_PREFIX:-taxtronik}"
-  set_env TAXTRONIK_VERSION "${TAXTRONIK_VERSION:-}"
-  set_env TAXTRONIK_WEB_DIGEST_SUFFIX "${TAXTRONIK_WEB_DIGEST_SUFFIX:-}"
-  set_env TAXTRONIK_WORKER_DIGEST_SUFFIX "${TAXTRONIK_WORKER_DIGEST_SUFFIX:-}"
-  set_env TAXTRONIK_RELEASE_COMMIT "${TAXTRONIK_RELEASE_COMMIT:-}"
-  set_env TAXTRONIK_RELEASE_MIGRATIONS_REQUIRED "${TAXTRONIK_RELEASE_MIGRATIONS_REQUIRED:-}"
-  # TCMS Stufe 2: Images des Tax-CMS aus demselben signierten Stand.
-  set_env TCMS_VERSION "${TCMS_VERSION:-}"
-  set_env TCMS_API_DIGEST_SUFFIX "${TCMS_API_DIGEST_SUFFIX:-}"
-  set_env TCMS_MIGRATE_DIGEST_SUFFIX "${TCMS_MIGRATE_DIGEST_SUFFIX:-}"
-  # fibu (ADR 0016): Images aus demselben signierten Stand.
-  set_env FIBU_VERSION "${FIBU_VERSION:-}"
-  set_env FIBU_API_DIGEST_SUFFIX "${FIBU_API_DIGEST_SUFFIX:-}"
-  set_env FIBU_WORKER_DIGEST_SUFFIX "${FIBU_WORKER_DIGEST_SUFFIX:-}"
-  set_env FIBU_MIGRATE_DIGEST_SUFFIX "${FIBU_MIGRATE_DIGEST_SUFFIX:-}"
+  set_env \
+    TAXTRONIK_DEPLOY_CHANNEL "$(deployment_channel)" \
+    TAXTRONIK_IMAGE_PREFIX "${TAXTRONIK_IMAGE_PREFIX:-taxtronik}" \
+    TAXTRONIK_VERSION "${TAXTRONIK_VERSION:-}" \
+    TAXTRONIK_WEB_DIGEST_SUFFIX "${TAXTRONIK_WEB_DIGEST_SUFFIX:-}" \
+    TAXTRONIK_WORKER_DIGEST_SUFFIX "${TAXTRONIK_WORKER_DIGEST_SUFFIX:-}" \
+    TAXTRONIK_RELEASE_COMMIT "${TAXTRONIK_RELEASE_COMMIT:-}" \
+    TAXTRONIK_RELEASE_MIGRATIONS_REQUIRED "${TAXTRONIK_RELEASE_MIGRATIONS_REQUIRED:-}" \
+    TCMS_VERSION "${TCMS_VERSION:-}" \
+    TCMS_API_DIGEST_SUFFIX "${TCMS_API_DIGEST_SUFFIX:-}" \
+    TCMS_MIGRATE_DIGEST_SUFFIX "${TCMS_MIGRATE_DIGEST_SUFFIX:-}" \
+    FIBU_VERSION "${FIBU_VERSION:-}" \
+    FIBU_API_DIGEST_SUFFIX "${FIBU_API_DIGEST_SUFFIX:-}" \
+    FIBU_WORKER_DIGEST_SUFFIX "${FIBU_WORKER_DIGEST_SUFFIX:-}" \
+    FIBU_MIGRATE_DIGEST_SUFFIX "${FIBU_MIGRATE_DIGEST_SUFFIX:-}"
   unset _TAXTRONIK_INTERNAL_RELEASE_CONTRACT_STAGED
 }
 
@@ -409,4 +409,7 @@ verify_release_image_labels() {
 
 # Pull-before-Stop: Images beschaffen, waehrend der alte Stand noch laeuft —
 # Downtime beim Update reduziert sich auf den reinen Container-Neustart.
-provide_images() { if images_from_registry; then pull_images; else build_images; fi; }
+provide_images() {
+  if images_from_registry; then pull_images; else build_images; fi
+  provide_fremd_images || die "Images von Redis oder n8n nicht verfuegbar (Meldung oben)."
+}

@@ -126,7 +126,7 @@ function assertHardwareMetadataUnchanged(
 const passwordText = z.preprocess((value) => String(value ?? ''), z.string());
 
 // Reihenfolge wie bisher: erst Richtlinie und Wiederholung des neuen Passworts,
-// dann das aktuelle Passwort — genau eine Meldung, vor Rate-Limit und bcrypt.
+// dann das aktuelle Passwort — genau eine Meldung, vor Rate-Limit und Hashvergleich.
 const ChangeOwnPasswordForm = z
   .object({
     currentPassword: passwordText,

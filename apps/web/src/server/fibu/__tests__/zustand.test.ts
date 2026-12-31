@@ -24,6 +24,7 @@ import {
   FibuNichtVerfuegbar,
   FibuProtokollFehler,
   FibuUngueltig,
+  PERSONEN_AKTEURE,
 } from '@taxtronik/fibu-client';
 import {
   ENDPUNKTE,
@@ -397,6 +398,7 @@ describe('aktionsFehlerAus', () => {
           actorKeyId: 'kk-test',
           actorPrivateKey: generateKeyPairSync('ed25519').privateKey,
         },
+        akteurArten: PERSONEN_AKTEURE,
         fetchImpl: async () => {
           anfragen += 1;
           return new Response(`<html><h1>${status}</h1></html>`, {

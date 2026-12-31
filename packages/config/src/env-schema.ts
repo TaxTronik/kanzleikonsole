@@ -4,7 +4,7 @@
 // Review-Befund K-09: Web, Worker und CLI-Skripte validierten dasselbe
 // Gesamtschema; der Worker brauchte dadurch Web-Pflichtwerte wie NEXTAUTH_URL.
 // Hier stehen die Teile (Core, DB, Restore-Drill, Redis, Secrets, Portal-Links,
-// Web-Auth, WebAuthn, S3, ClamAV, SMTP, n8n, Risk-Layer, TCMS, fibu, ELSTER, TSA,
+// Web-Auth, WebAuthn, S3, ClamAV, Lesedienst, SMTP, n8n, Risk-Layer, TCMS, fibu, ELSTER, TSA,
 // Audit-Archiv, Lizenz, Update), ihre Produktions-Prüfungen und die Prozessprofile. Das Web-Profil
 // umfasst alle Teile und prüft in derselben Reihenfolge mit denselben Meldungen
 // wie zuvor; Schemafehler listet die Konsole nach Teilen geordnet. Prüfungen,
@@ -24,7 +24,7 @@ import devDefaultSecrets from './dev-default-secrets.json';
 
 // Bekannte Dev-/CI-Defaults und Wörterbuch-/Wiederholungsmuster für
 // AUTH_SECRET. Die Daten stehen in dev-default-secrets.json, damit
-// scripts/env-tool.mjs in den Setup- und Startskripten dieselben Werte erkennt.
+// scripts/ops/betrieb.mts in den Setup- und Startskripten dieselben Werte erkennt.
 const DEV_DEFAULT_DENYLIST: ReadonlyArray<{ key: string; value: string }> = Object.entries(
   devDefaultSecrets.values,
 ).flatMap(([key, values]) => values.map((value) => ({ key, value })));
@@ -240,6 +240,17 @@ const S3 = {
 const CLAMAV = {
   CLAMAV_HOST: z.string().default('localhost'),
   CLAMAV_PORT: z.coerce.number().int().positive().default(3310),
+};
+
+// Eigener Prozess für fremde Dateien (packages/lesedienst, docs/adr/0024).
+// Er kennt keine Zugänge und ist nur im internen Netz erreichbar, deshalb ohne
+// Token und ohne TLS.
+const LESEDIENST = {
+  LESEDIENST_URL: z
+    .string()
+    .url()
+    .refine((u) => u.startsWith('http://'), 'LESEDIENST_URL muss mit http:// beginnen')
+    .default('http://localhost:3400'),
 };
 
 const SMTP = {
@@ -533,6 +544,7 @@ export const ENV_PARTS = {
   webauthn: WEBAUTHN,
   s3: S3,
   clamav: CLAMAV,
+  lesedienst: LESEDIENST,
   smtp: SMTP,
   n8n: N8N,
   riskLayer: RISK_LAYER,
@@ -566,6 +578,7 @@ export const ENV_PROFILES = {
     'webauthn',
     's3',
     'clamav',
+    'lesedienst',
     'smtp',
     'n8n',
     'riskLayer',
@@ -592,6 +605,7 @@ export const ENV_PROFILES = {
     'webauthn',
     's3',
     'clamav',
+    'lesedienst',
     'smtp',
     'n8n',
     'riskLayer',
@@ -605,6 +619,8 @@ export const ENV_PROFILES = {
   'cli-secret-box': ['core', 'secrets'],
   /** `pnpm verify:deploy` (packages/storage): Object-Store und Virenscanner. */
   'cli-storage': ['core', 's3', 'clamav'],
+  /** Sicherung und Wiederherstellung (apps/web/scripts/sicherung.ts). */
+  'cli-sicherung': ['core', 'database', 's3', 'tsa'],
 } as const satisfies Record<string, readonly EnvPartName[]>;
 
 export type EnvProfileName = keyof typeof ENV_PROFILES;
@@ -627,6 +643,7 @@ const PROFILE_SCHEMAS = {
     ...WEBAUTHN,
     ...S3,
     ...CLAMAV,
+    ...LESEDIENST,
     ...SMTP,
     ...N8N,
     ...RISK_LAYER,
@@ -648,6 +665,7 @@ const PROFILE_SCHEMAS = {
     ...WEBAUTHN,
     ...S3,
     ...CLAMAV,
+    ...LESEDIENST,
     ...SMTP,
     ...N8N,
     ...RISK_LAYER,
@@ -659,6 +677,7 @@ const PROFILE_SCHEMAS = {
   }),
   'cli-secret-box': z.object({ ...CORE, ...SECRETS }),
   'cli-storage': z.object({ ...CORE, ...S3, ...CLAMAV }),
+  'cli-sicherung': z.object({ ...CORE, ...DATABASE, ...S3, ...TSA }),
 } satisfies Record<EnvProfileName, z.ZodObject>;
 
 /** Validierte ENV der Next.js-App (alle Teile). */
@@ -1230,6 +1249,7 @@ export function fibuConfigOf(data: Readonly<Record<string, unknown>>): FibuConfi
 }
 
 const RISK_LAYER_SCHEMA = z.object(RISK_LAYER);
+const LESEDIENST_SCHEMA = z.object(LESEDIENST);
 const ELSTER_SCHEMA = z.object(ELSTER);
 const TCMS_SCHEMA = z.object({ NODE_ENV: CORE.NODE_ENV, ...TCMS });
 const FIBU_SCHEMA = z.object({ NODE_ENV: CORE.NODE_ENV, ...FIBU });
@@ -1256,6 +1276,13 @@ export function getElsterPrivacyNoticeFile(source: NodeJS.ProcessEnv = process.e
   const parsed = ELSTER_SCHEMA.safeParse(source);
   if (!parsed.success) validationFailed(parsed.error);
   return parsed.data.ELSTER_PRIVACY_NOTICE_FILE ?? null;
+}
+
+/** Lazy-Getter für @taxtronik/lesedienst: Basisadresse des Dienstes. */
+export function getLesedienstUrl(source: NodeJS.ProcessEnv = process.env): string {
+  const parsed = LESEDIENST_SCHEMA.safeParse(source);
+  if (!parsed.success) validationFailed(parsed.error);
+  return parsed.data.LESEDIENST_URL;
 }
 
 /** Lazy-Getter für @taxtronik/elster: ELSTER-Bridge oder `null`, wenn nicht deployt. */

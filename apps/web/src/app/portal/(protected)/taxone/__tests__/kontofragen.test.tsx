@@ -219,7 +219,7 @@ describe('Belegstapel', () => {
     await eintragen();
     const meldung = await screen.findByText(/Ihre Eingaben stehen noch da/);
     // Sie steht über dem Beleg und rollt ins Bild: „Fertig“ liegt oft weit darunter.
-    expect(gerollt()[0]?.contains(meldung)).toBe(true);
+    await waitFor(() => expect(gerollt()[0]?.contains(meldung)).toBe(true));
     expect(feld(/Oder ein anderer Tag/).value).toBe('2027-01-14');
 
     // Der zweite Versuch schickt alles, ohne dass sie etwas neu eintippt.

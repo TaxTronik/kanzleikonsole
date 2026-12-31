@@ -134,6 +134,7 @@ code_refs:
   - apps/web/src/server/auth/staff-login-ticket.ts
   - apps/web/src/server/auth/staff-password.ts
   - apps/web/src/server/auth/password-hash-pool.ts
+  - packages/crypto/src/password-hash.ts
   - apps/web/src/server/auth/totp.ts
   - apps/web/src/server/auth/totp-replay.ts
   - apps/web/src/server/auth/login-path.ts
@@ -249,6 +250,9 @@ test_refs:
   - apps/web/src/server/auth/__tests__/staff-login-enumeration.test.ts
   - apps/web/src/server/auth/__tests__/totp.test.ts
   - apps/web/src/__tests__/bcrypt-main-thread.test.ts
+  - apps/web/src/__tests__/password-hash-main-thread.test.ts
+  - apps/web/src/server/auth/__tests__/password-hash-renewal-db.test.ts
+  - packages/crypto/src/__tests__/password-hash.test.ts
   - apps/web/src/__tests__/anmeldeziel-guard.test.ts
   - apps/web/src/lib/__tests__/return-to.test.ts
   - apps/web/src/app/portal/(protected)/__tests__/login-return-to.test.ts
@@ -611,7 +615,7 @@ Portal-Instanz keinen Provider hat.
 Staff-Anmeldungen prüfen das Passwort genau einmal: Der Passwortschritt
 (`staff-login.ts`) bündelt Kontolookup, Sperr- und Modusprüfung, das
 kontogebundene Limit von 20 Versuchen je zehn Minuten, genau einen
-bcrypt-Vergleich und das Fehlversuchs-Audit. Ist das Kontingent erschöpft, läuft
+argon2id-Vergleich und das Fehlversuchs-Audit. Ist das Kontingent erschöpft, läuft
 der Vergleich wie bei einem unbekannten Konto gegen den Dummy-Hash: Das Passwort
 wird nicht geprüft, der Versuch nicht gezählt, Meldung und Aufwand bleiben
 gleich. Danach stellt der Server ein fünf
@@ -691,8 +695,26 @@ unveränderte Ergebnisse und Verbrauch sowie diese Abweisung. Auch neue Hashes
 (Anlage, Änderung und Rücksetzen eines Passworts, Backup-Codes der Einrichtung)
 und die Passwortabfragen im Profil und bei der Wiederherstellung laufen in
 diesem Pool; ist er ausgelastet, wird nichts geändert und die Meldung bittet um
-einen neuen Versuch. `bcrypt-main-thread.test.ts` weist direkte bcrypt-Aufrufe
-in Serverdateien ab.
+einen neuen Versuch. `bcrypt-main-thread.test.ts` und
+`password-hash-main-thread.test.ts` weisen direkte Aufrufe in Serverdateien ab.
+Eine Eingabe über 4096 Zeichen gilt bei gleichem Rechenaufwand als falsches
+Passwort; `password-hash-pool.test.ts` belegt, dass sie den Prozess nicht beendet.
+
+Hashes aus der Zeit vor argon2id (bcrypt) bleiben prüfbar. Bestätigt der
+Passwortschritt ein Passwort mit altem Hash, ersetzt er ihn, solange der geprüfte
+Hash noch gespeichert ist; `authRevision` und Sitzungen bleiben, der Prüfeintrag
+`auth.password_hash.renew` entsteht in derselben Transaktion, und das Ticket bindet
+den neuen Hash. Ein Passwort über 72 Byte behält den alten Hash bis zur nächsten
+Änderung: bcrypt hat den Rest nie geprüft, ein Tippfehler darin würde sonst zum
+neuen Passwort. Solange sich ein Konto mit einem bcrypt-Hash anmelden kann, kostet
+jeder Versuch zusätzlich einen bcrypt-Vergleich, auch bei unbekannten Konten;
+sonst verriete die Antwortzeit das alte Konto. Backup-Codes mit altem Hash gelten
+bis zu ihrem Verbrauch. Die argon2id-Parameter sind ein Vorschlag, von der Kanzlei
+noch zu bestätigen (ADR 0025). `password-hash-renewal-db.test.ts` belegt Erneuerung,
+gleichzeitige Anmeldung und Prüfeintrag gegen PostgreSQL,
+`staff-login-enumeration.test.ts` den gleichen Aufwand im Mischbestand und
+`packages/crypto/src/__tests__/password-hash.test.ts` das Format an einem Hash der
+Referenzimplementierung.
 
 Ein TOTP gilt in seinem 30-Sekunden-Fenster und je einem Fenster davor und
 danach, also höchstens 90 Sekunden. So lange sperrt der Redis-Replay-Schutz den
@@ -720,7 +742,7 @@ Credentials-Provider, Rate-Limiter und Lockout mit zustandsbehafteten
 Persistenz-Doubles aus und prüft verteilte Versuche, Ablauf, Recovery-Verbrauch,
 Replay, Auditfehler, Redis-Ausfall und den fortbestehenden Hardware-only-Ausschluss.
 
-Das öffentliche Staff-TOTP-Erstsetup bindet den nach bcrypt erneut gelesenen
+Das öffentliche Staff-TOTP-Erstsetup bindet den nach dem Passwortvergleich erneut gelesenen
 Kontostand an genau den geprüften Passwort-Hash und die ursprüngliche
 `authRevision`. Neue Secrets werden nur bei weiterhin aktivem, nicht
 gesperrtem Passwortkonto und unverändert offenem Setup atomar beansprucht.
@@ -994,6 +1016,7 @@ Eigentümers oder fragt eine kleine Hilfsfunktion. Hilfsfunktionen antworten nur
 eines Triggers und nur zur eigenen Kanzlei; ruft die App-Rolle sie direkt auf, erhält sie
 keine Auskunft. Wo eine Regel den Zugriff auf die gelesene Akte verlangt, etwa bei einer
 Verbindung zweier Mandanten, bleibt eine verborgene Zeile eine Ablehnung.
+
 ### Was das Portal selbst liest (Nachtrag 28. Dezember 2026)
 
 Ungeprüfter Entwurf. Ein Portalkontakt hat eine eigene Akteurart, aber dieselbe

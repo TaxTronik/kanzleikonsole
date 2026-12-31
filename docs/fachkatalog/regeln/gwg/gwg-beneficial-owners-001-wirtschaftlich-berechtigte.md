@@ -68,6 +68,9 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/new-gwg-person-form.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/person-general-form.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/person-roles-panel.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/person-roles-state.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/record-draft.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/use-page-state.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/person-cards.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/conflict-notice.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/legal-entity-details-form.tsx
@@ -92,6 +95,8 @@ test_refs:
   - apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts
   - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/zwei-bearbeiter-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/record-draft.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/conflict-notice.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/person-cards.test.ts
@@ -243,9 +248,10 @@ Owner-ID gespeicherter Ausweis erscheint unter derselben sichtbaren Person.
 Der geöffnete Rollenbereich übernimmt geänderte allgemeine Angaben; ein schon
 eingegebener Anteil bleibt stehen. Wurde der Anteil inzwischen anderswo geändert,
 zeigt der Bereich den fremden Anteil und der Server weist die offene Eingabe einmal ab;
-erst erneutes Speichern ersetzt ihn. Haben andere die Berechtigung mit einem anderen Anteil
+erst erneutes Speichern ersetzt ihn. Eine abgewiesene Rollenwahl zählt dafür nicht. Haben andere die Berechtigung mit einem anderen Anteil
 schon angelegt, sie entfernt oder die Rechtsträger-Angaben geändert, gilt deren Stand. Der Bereich
-öffnet sich und nennt jede eigene, noch nicht gespeicherte Eingabe, die dabei entfallen ist. Nach jeder Abweisung wegen einer fremden Änderung,
+öffnet sich und nennt jede eigene, noch nicht gespeicherte Eingabe, die dabei entfallen ist,
+bis jemand den Hinweis schließt oder im selben Bereich speichert. Nach jeder Abweisung wegen einer fremden Änderung,
 auch einer entfernten Person oder Rolle, lädt die Seite den aktuellen Stand nach. Die
 Begründung bleibt sichtbar. Verschwindet der Bereich mit dem neuen Stand oder ist er
 zugeklappt, steht sie samt Namen der Person über der Seite, bis jemand sie schließt oder dasselbe
@@ -311,8 +317,10 @@ Prozentwert ergeben. `rollenbereich-db.test.tsx` belegt gegen PostgreSQL das Spe
 und Entfernen im Rollenbereich nach geänderten allgemeinen Angaben. Wird der Name einer
 Vertretung geändert, bleiben offene Eingaben in den Rollenbereichen und in den
 Rechtsträger-Angaben stehen und lassen sich speichern. Ersetzt ein fremder Stand offene
-Angaben oder den Anteil einer Doppelrolle oder entfernt er deren Berechtigung, nennt der Bereich sie. Die Tests belegen nicht die
-rechtliche Ermittlung der wirtschaftlich Berechtigten.
+Angaben oder den Anteil einer Doppelrolle oder entfernt er deren Berechtigung, nennt der Bereich sie. Speichern zwei
+Personen den Anteil, überschreibt die zweite den ersten nicht (`zwei-bearbeiter-db.test.tsx`),
+auch nicht nach einer abgewiesenen Rollenwahl (`rollenbereich-db.test.tsx`).
+Die Tests belegen nicht die rechtliche Ermittlung der wirtschaftlich Berechtigten.
 
 ### Ergänzung: gebundene Strukturversion als zusätzliche Arbeitsgrundlage
 

@@ -1,0 +1,15 @@
+id: FK-EXC-20261222-503
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/portal/(protected)/appointments/request-form.tsx
+rule_ids:
+  - APPT-BERLIN-WALLCLOCK-001
+reason: >-
+  Das Entfernen eines Terminwunschs trifft jetzt den gewählten
+  Eintrag, die Bestätigung steht außerhalb des Formulars, und das
+  Formular sendet den angezeigten Mandanten mit. Vorbelegung und
+  Berliner Ortszeit sind unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/portal/(protected)/appointments/__tests__/request-form.test.tsx
+  - apps/web/src/components/__tests__/berlin-form-defaults.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

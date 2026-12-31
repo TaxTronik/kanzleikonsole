@@ -34,6 +34,9 @@ env:
   DATABASE_URL: postgresql://taxtronik:taxtronik@localhost:5432/taxtronik?schema=public
   DATABASE_APP_URL: postgresql://taxtronik_app:taxtronik_app@localhost:5432/taxtronik?schema=public
   REDIS_URL: redis://localhost:6379
+  REDIS_PASSWORD: ci-redis
+  REDIS_PASSWORD_WEB: ci-redis-web
+  REDIS_PASSWORD_WORKER: ci-redis-worker
   AUTH_SECRET: ci-auth-secret-with-at-least-thirty-two-chars
   NEXTAUTH_URL: http://localhost:3000
   NEXTAUTH_TRUST_HOST: 'true'
@@ -867,6 +870,12 @@ jobs:
           QUEUE_TEST_REDIS_URL: redis://localhost:6379/15
         run: pnpm --filter @taxtronik/worker exec vitest run src/__tests__/queue-bestand.redis.test.ts
 
+      # Jeder Redis-Zugriff der Web-App mit ihrem eigenen Zugang (ADR 0019).
+      - name: Redis-Zugang des Webdienstes
+        env:
+          QUEUE_TEST_REDIS_URL: redis://localhost:6379/14
+        run: pnpm --filter @taxtronik/web exec vitest run src/server/__tests__/redis-zugang.redis.test.ts
+
       # F6: Die fibu-Specs laufen gegen einen echten fibu-Dienst aus genau dem
       # Commit des vendorten Vertrags (Quellkanal wie Job fibu-vertrag); Skip-
       # Marker sind in der Suite verboten.
@@ -1086,6 +1095,21 @@ jobs:
           cat elster-bridge-stub.log
           exit 1
 
+      # Fremde Dateien liest nur dieser Dienst (docs/adr/0024). Im Betrieb läuft er
+      # als eigener Container ohne Zugänge; `env -i` hält sie auch hier fern.
+      - name: Start Lesedienst
+        run: |
+          env -i PATH="$PATH" HOME="$HOME" \
+            pnpm --filter @taxtronik/lesedienst start > lesedienst.log 2>&1 &
+          echo $! > lesedienst.pid
+          for i in {1..60}; do
+            if curl -sf http://127.0.0.1:3400/bereit; then exit 0; fi
+            if ! kill -0 "$(cat lesedienst.pid)" 2>/dev/null; then cat lesedienst.log; exit 1; fi
+            sleep 1
+          done
+          cat lesedienst.log
+          exit 1
+
       - name: Start web app (Standalone-Server, NODE_ENV=production)
         env:
           NODE_ENV: production
@@ -1104,7 +1128,10 @@ jobs:
           # ELSTER-PRIVACY-NOTICE-001: Testfassung des Datenschutzhinweises;
           # absolut, weil der Standalone-Server sein Arbeitsverzeichnis wechselt.
           export ELSTER_PRIVACY_NOTICE_FILE="$PWD/apps/e2e/fixtures/elster-datenschutzhinweis-test.txt"
+          # Zugänge wie im Betrieb; Fixtures nutzen weiter den Standardnutzer.
+          node scripts/ci/redis-zugaenge.mjs "$REDIS_URL"
           S3_ACCESS_KEY="$S3_ACCESS_KEY-web" S3_SECRET_KEY="$S3_SECRET_KEY_WEB" \
+          REDIS_URL="redis://web:$REDIS_PASSWORD_WEB@localhost:6379" \
             node "$standalone/apps/web/server.js" > web.log 2>&1 &
           echo $! > web.pid
 
@@ -1129,6 +1156,7 @@ jobs:
           NEXTAUTH_URL: https://localhost:3000
         run: |
           S3_ACCESS_KEY="$S3_ACCESS_KEY-worker" S3_SECRET_KEY="$S3_SECRET_KEY_WORKER" \
+          REDIS_URL="redis://worker:$REDIS_PASSWORD_WORKER@localhost:6379" \
             pnpm --filter @taxtronik/worker start > worker.log 2>&1 &
           echo $! > worker.pid
           for i in {1..60}; do
@@ -1187,11 +1215,13 @@ jobs:
           docker logs fibu-e2e-worker 2>&1 | tail -60 || true
           tail -80 web.log || true
           tail -80 worker.log || true
+          tail -80 lesedienst.log || true
 
       - name: Stop SeaweedFS
         if: always()
         run: |
           if [ -f worker.pid ]; then kill "$(cat worker.pid)" >/dev/null 2>&1 || true; fi
+          if [ -f lesedienst.pid ]; then kill "$(cat lesedienst.pid)" >/dev/null 2>&1 || true; fi
           if [ -f identity-fixture.pid ]; then kill "$(cat identity-fixture.pid)" >/dev/null 2>&1 || true; fi
           if [ -f elster-bridge-stub.pid ]; then kill "$(cat elster-bridge-stub.pid)" >/dev/null 2>&1 || true; fi
           docker rm -f seaweedfs-ci >/dev/null 2>&1 || true
@@ -1341,10 +1371,13 @@ jobs:
       # (Job-env überschreibt den globalen S3_ENDPOINT-Block).
       S3_ENDPOINT: http://localhost:18333
       CLAMAV_PORT: '13310'
+      # Der Check läuft hier aus dem Checkout auf dem Runner. Host-Ports
+      # veröffentlicht nur docker-compose.dev.yml; die geprüften Dienste, ihre
+      # Konfiguration und Zugänge bleiben die der Basisdatei.
       # CI-Override backt clamd.conf/s3.json/init-storage.sh in kurzlebige Images
       # (der Runner-Daemon sieht das Job-Workspace nicht → Einzeldatei-Binds von
       # dort scheitern). Siehe Kopf von docker-compose.ci.yml.
-      COMPOSE: docker compose -f infra/compose/docker-compose.yml -f infra/compose/docker-compose.ci.yml
+      COMPOSE: docker compose -f infra/compose/docker-compose.yml -f infra/compose/docker-compose.dev.yml -f infra/compose/docker-compose.ci.yml
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -1701,8 +1734,9 @@ jobs:
   # (packages/tcms-contract/VENDOR.json), spielt die Demodaten des TCMS ein und
   # prüft den Transport-Client der Konsole dagegen
   # (scripts/tcms/vertragstest.sh; Port 23290 auf 127.0.0.1, feste Namen wie
-  # oben). Dass Vertrag und eingesetztes Dienst-Image denselben Stand haben,
-  # belegt der Job nicht.
+  # oben). Beide Jobs belegen auch, dass der gebaute Dienst denselben
+  # Vertragsstand nennt, den die Konsole aus VENDOR.json berechnet hat. Ob ein
+  # eingesetztes Image dazu passt, sagt doctor.
   # ===========================================================================
   tcms-vertrag:
     name: TCMS-Vertrag (echter Dienst)

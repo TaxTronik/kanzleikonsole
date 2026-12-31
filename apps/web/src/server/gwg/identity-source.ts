@@ -1,8 +1,8 @@
 import type { TxClient } from '@taxtronik/db';
 import { documentVersionMime } from '@taxtronik/db/document-version-mime';
+import { LesedienstFehler, zaehlePdfSeiten } from '@taxtronik/lesedienst';
 import { fetchVerifiedObjectBytes, StoredObjectError } from '@taxtronik/storage';
 import { IdentityViewportsSchema, type IdentityViewport } from '@/lib/gwg/identity-viewport';
-import { countIdentityPdfPages } from './identity-pdf-pages';
 
 /**
  * F-05: Die gebundene Ausweisdatei war im Objektspeicher nicht lesbar (S3-/Netzfehler).
@@ -174,17 +174,17 @@ export async function probeIdentityPdfPageCount(
   source: IdentitySource,
 ): Promise<IdentityPdfPageCountProbe> {
   const probe = { versionId: source.version.id, sha256: Buffer.from(source.version.sha256) };
-  let bytes: Buffer;
   try {
-    bytes = await readIdentitySourceBytes(source);
+    const pages = await zaehlePdfSeiten(await readIdentitySourceBytes(source));
+    return { ...probe, outcome: { ok: true, pages } };
   } catch (error) {
-    return { ...probe, outcome: { ok: false, error: error as Error } };
+    // Nur ein Urteil über die Datei macht den Nachweis unbrauchbar, eine Störung nicht.
+    const unreadable = error instanceof LesedienstFehler && error.urteil;
+    return {
+      ...probe,
+      outcome: { ok: false, error: unreadable ? new Error(PDF_UNREADABLE) : (error as Error) },
+    };
   }
-  const pages = await countIdentityPdfPages(bytes);
-  return {
-    ...probe,
-    outcome: pages === null ? { ok: false, error: new Error(PDF_UNREADABLE) } : { ok: true, pages },
-  };
 }
 
 /**

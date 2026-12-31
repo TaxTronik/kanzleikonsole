@@ -145,7 +145,7 @@ export async function createUserAction(
   _prev: ActionResult | null,
   formData: FormData,
 ): Promise<ActionResult> {
-  // Gate ZUERST — vor dem teuren bcrypt-Hash (kein unautorisiertes Hashing).
+  // Gate ZUERST — vor dem teuren Passwort-Hash (kein unautorisiertes Hashing).
   return staffAction({
     guard: { requireAdmin: true },
     run: async ({ tenantId, ctx, session }) => {
@@ -325,7 +325,7 @@ export async function resetPasswordAction(input: {
   password: string;
   confirmPassword: string;
 }): Promise<ActionResult> {
-  // Gate vor bcrypt: nicht autorisierte Requests dürfen keine teure Arbeit auslösen.
+  // Gate vor dem Passwort-Hash: nicht autorisierte Requests dürfen keine teure Arbeit auslösen.
   return staffAction({
     guard: { requireAdmin: true },
     run: async ({ staffId, ctx, session }) => {

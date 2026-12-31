@@ -3,7 +3,7 @@
 // BWA-Import und seine Seiten gegen PostgreSQL mit der App-Rolle: Addison und
 // DATEV speichern über denselben Weg, die Reihenfolge der Importe ändert die
 // aktuelle Periode nicht, und nur volle Jahre werden Planbasis. Ersetzt sind
-// Anmeldung, next/cache und der Router.
+// Anmeldung, next/cache und der Router; DATEV-Dateien liest der echte Lesedienst.
 import { randomUUID } from 'node:crypto';
 import { strToU8, zipSync } from 'fflate';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -11,11 +11,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { dbSuite } from '@taxtronik/db/testing/db-suite';
 import type { PrismaClient } from '@taxtronik/db';
 import { openPortalFixture } from '@taxtronik/db/testing/gwg-fixture';
+import { mitLesedienst } from '@taxtronik/lesedienst/testing';
 
 const m = vi.hoisted(() => ({ staff: null as unknown, portal: null as unknown }));
-vi.mock('node:worker_threads', async (original) =>
-  (await import('@/__tests__/worker-aus-quelle')).mitTsx(await original()),
-);
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/navigation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('next/navigation')>()),
@@ -38,6 +36,8 @@ import StaffNewPlanPage from '../plans/new/page';
 import { createStaffPlanAction } from '../plans/actions';
 import { importAddisonCsvAction, importDatevXlsxAction } from '../actions';
 import { leseCsvDatei } from '@/lib/csv-text';
+
+mitLesedienst();
 
 const langform = (zeitraum: string, ergebnis: string, afa: string, erloese = '900.000,00') =>
   [

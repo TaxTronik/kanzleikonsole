@@ -19,8 +19,8 @@ async function TaxoneInvoicesPage({ searchParams }: { searchParams: Promise<Such
   const { state, year, page } = readDocumentList(await searchParams);
   const documents = await taxoneLesen(seite, 'portalBelegeLesen', {
     query: {
-      kind: 'invoice',
       ...queryAus(BelegartQuerySchema, { zustand: state, jahr: year, seite: page }),
+      kind: 'invoice',
     },
   });
   if (!documents.ok) return <TaxoneZustand zustand={documents.zustand} />;

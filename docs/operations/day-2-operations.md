@@ -26,7 +26,8 @@ Release-Wechsel in [`release.md`](release.md), Restore in
 Erwartung:
 
 - `doctor` zeigt keine `FEHLT`-Zeilen.
-- `app`, `worker`, `n8n`, `postgres`, `redis`, `seaweedfs`, `clamav` laufen.
+- `app`, `worker`, `lesedienst`, `n8n`, `postgres`, `redis`, `seaweedfs`, `clamav`
+  laufen.
 - Keine wiederholten `SYSTEM_AUDIT_BREAK`, Restore-, SMTP- oder n8n-HMAC-Fehler.
 
 ## Wöchentliche Routine
@@ -65,7 +66,7 @@ Keine Volumes löschen, solange kein Restore-/Migrationsplan vorliegt.
 ## Monatliche Routine
 
 1. Restore-Drill ausführen oder den automatischen Drill-Nachweis prüfen.
-2. `pnpm verify:chain` gegen den aktuellen Stand ausführen.
+2. `./taxtronik werkzeug verify-chain` gegen den aktuellen Stand ausführen.
 3. SMTP-Test-Mail aus der Admin-Konfiguration auslösen.
 4. n8n-Ziele prüfen: Workflows veröffentlicht, letzter synthetischer Test
    erfolgreich, keine unerklärten `FAILED`, `PARTIAL` oder `UNROUTED`-Events;
@@ -359,49 +360,92 @@ nichts über den Schutz aus; auch dann starten keine Writer.
 
 ### Update auf getrennte Container-Netze
 
-Bis zu diesem Stand teilten sich alle Dienste das Docker-Netz `taxtronik`.
-Master und Filer von SeaweedFS waren dort ohne Anmeldung erreichbar und konnten
-Dokumente trotz Object-Lock löschen
-([ADR 0005, Addendum](../adr/0005-storage-seaweedfs-objectlock-clamav.md#addendum-2026-12-22-object-lock-gilt-nur-für-die-s3-api)).
-Jetzt stehen n8n, ClamAV, Signal, eric-bridge und der Reverse-Proxy in eigenen
-Netzen ([Übersicht](../architecture.md#container-netze)).
+Bis `v0.2.1` teilten sich alle Dienste das Docker-Netz `taxtronik`. Master und
+Filer von SeaweedFS waren dort ohne Anmeldung erreichbar und konnten Dokumente
+trotz Object-Lock löschen
+([ADR 0005, Addendum](../adr/0005-storage-seaweedfs-objectlock-clamav.md#addendum-2026-12-22-object-lock-gilt-nur-für-die-s3-api)),
+und jeder Container kam ins Internet. Jetzt stehen Datenbank, Redis und
+Object-Store im Netz `taxtronik-daten`, n8n, ClamAV, Signal, eric-bridge und der
+Reverse-Proxy in eigenen Netzen. `taxtronik-daten`, `taxtronik-n8n` und
+`taxtronik-dienste` haben keinen Weg nach außen
+([Übersicht](../architecture.md#container-netze),
+[ADR 0019](../adr/0019-redis-zugaenge-ausgangsnetze-prozessgrenzen.md)).
 
 `./taxtronik update` und `deploy` stellen eine bestehende Installation ohne
-Handgriff um. Volumes und Daten bleiben. Postgres, Redis, SeaweedFS und ClamAV
-werden einmalig neu erstellt, die Datenbank startet dabei kurz neu. Die noch
-laufende App erhält sofort das neue Netz von ClamAV, damit Uploads bis zu ihrem
-eigenen Neustart weiter geprüft werden.
+Handgriff um. Volumes und Daten bleiben. Postgres, SeaweedFS und ClamAV werden zu
+Beginn einmalig neu erstellt, die Datenbank startet dabei kurz neu. Die noch
+laufenden Container von App, Worker und n8n kommen sofort in die neuen Netze und
+arbeiten bis zu ihrem eigenen Neustart weiter. Das leere Netz `taxtronik`
+entfernt der Lauf am Ende.
 
 Vorher prüfen, ob einer dieser Punkte zutrifft:
 
+- **Eigener Reverse-Proxy als Container im Netz `taxtronik`:** Er erreicht App und
+  n8n dort nach dem Update nicht mehr. An das Netz `taxtronik-proxy` hängen, in dem
+  nur App und n8n stehen (`docker network connect taxtronik-proxy <container>`,
+  dauerhaft in dessen Compose-Datei), und aus `taxtronik` entfernen. Das Netz
+  entsteht beim Update; bis zum Umhängen ist die Oberfläche von außen nicht
+  erreichbar. Ein Proxy auf dem Host (`127.0.0.1:3000`, `127.0.0.1:5678`) ist nicht
+  betroffen.
 - **ELSTER mit eric-bridge:** `deploy` und `update` erstellen den Container nicht
   neu. Nach dem Update einmal
   `./taxtronik compose --profile elster up -d eric-bridge` ausführen; bis dahin
-  läuft er weiter, aber im Netz `taxtronik`.
-- **Eigener Reverse-Proxy als Container im Netz `taxtronik`:** Er erreicht n8n
-  dort nicht mehr. An das Netz `taxtronik-proxy` hängen, in dem nur App und n8n
-  stehen, und aus `taxtronik` entfernen. Ein Proxy auf dem Host
-  (`127.0.0.1:3000`, `127.0.0.1:5678`) ist nicht betroffen.
+  erreicht ihn die App nicht.
 - **n8n-Workflows mit Zielen im eigenen Netz** (DMS, NAS, ein anderer Mailserver
   als `SMTP_HOST`): n8n erreicht private Adressen nur noch nach Freigabe, siehe
   [Ziele im eigenen Netz](#ziele-im-eigenen-netz-n8n-ssrf-schutz).
-- **Firewall-Regeln nach Docker-Subnetz oder Bridge:** Es kommen die Netze
-  `taxtronik-n8n`, `taxtronik-dienste` und `taxtronik-proxy` hinzu.
-- **Eigene Werkzeuge gegen Master (9333), Filer (8888) oder Redis auf dem Host:**
-  Diese Ports gibt es nicht mehr. `SEAWEED_MASTER_PORT` und `SEAWEED_FILER_PORT`
-  in der `.env` sind ohne Wirkung und können entfallen, `REDIS_HOST_PORT` gilt
-  nur noch im Dev-Stack. Verwaltung:
-  `docker exec -it taxtronik-seaweedfs weed shell` und
-  `./taxtronik exec redis redis-cli`.
+- **Eigene Werkzeuge auf dem Host gegen Postgres (5432), S3 (8333), ClamAV (3310),
+  Master (9333), Filer (8888) oder Redis:** Diese Ports gibt es nicht mehr.
+  `SEAWEED_S3_PORT`, `CLAMAV_HOST_PORT` und `REDIS_HOST_PORT` gelten nur noch im
+  Dev-Stack, `SEAWEED_MASTER_PORT` und `SEAWEED_FILER_PORT` sind ohne Wirkung.
+  Datenbank: `./taxtronik exec postgres psql -U taxtronik taxtronik`, Object-Store:
+  `docker exec -it taxtronik-seaweedfs weed shell`, Redis: siehe
+  [Redis-Zugänge](secret-rotation.md#redis). Eigene Container verbinden sich mit
+  `--network taxtronik-daten`.
+- **Firewall-Regeln nach Docker-Subnetz oder Bridge:** Es kommen neue Netze hinzu,
+  siehe [Ausgehender Verkehr](#ausgehender-verkehr).
 
-Stehen danach noch fremde Container im Netz `taxtronik`, nennt sie die Ausgabe
-von `deploy` und `update`, später auch `./taxtronik doctor` unter `DATENNETZ`.
+Stehen danach noch fremde Container im Netz `taxtronik-daten` oder im alten Netz
+`taxtronik`, nennt sie die Ausgabe von `deploy` und `update`, später auch
+`./taxtronik doctor` unter `DATENNETZ`.
 
-Ein Rollback auf den vorherigen Stand stellt nur App, Worker und n8n zurück.
-Postgres, Redis, SeaweedFS und ClamAV laufen unverändert weiter, Master und Filer
-bleiben also geschlossen. App und Worker werden dabei zusätzlich mit
-`taxtronik-dienste` verbunden, sonst erreichten sie ClamAV nicht. n8n steht bis
-zum nächsten Update wieder im Netz `taxtronik`.
+Zurück auf `v0.2.1` geht es wie in
+[Disaster Recovery, Abschnitt 9.4](disaster-recovery.md#94-zurück-auf-v021)
+beschrieben. Der ältere Stand arbeitet auf dem Host mit pnpm.
+
+### Ausgehender Verkehr
+
+Einen Weg ins Internet haben nur diese Container, jeder in einem eigenen Netz:
+
+| Container        | Netz (Bridge)                                | Ziele                                                                                                                                                                                              |
+| ---------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app`            | `taxtronik-proxy` (`kk-proxy`)               | Zeitstempelstelle, Microsoft-Anmeldung der Postfächer, `SMTP_HOST` (Testmail, Workflow-Mail), Nachrichten-Feeds beim Abruf von Hand, tcms und fibu im Modus `external`                             |
+| `worker`         | `taxtronik-worker-ausgang` (`kk-aus-worker`) | `SMTP_HOST`, IMAP und Microsoft-Anmeldung der Postfächer, Zeitstempelstelle, `mds.fidoalliance.org`, `webgate.ec.europa.eu`, Nachrichten-Feeds, Update-Manifest, tcms und fibu im Modus `external` |
+| `clamav`         | `taxtronik-clamav-ausgang` (`kk-aus-clamav`) | `database.clamav.net` (443)                                                                                                                                                                        |
+| `eric-bridge`    | `taxtronik-eric-ausgang` (`kk-aus-eric`)     | Annahmeserver der Finanzverwaltung (443)                                                                                                                                                           |
+| `n8n`, `traefik` | `taxtronik-proxy` (`kk-proxy`)               | Ziele der Workflows; Let's Encrypt                                                                                                                                                                 |
+| `fibu-worker`    | `taxtronik-fibu-egress`                      | Bank-, Shop- und KI-Schnittstellen, siehe [fibu-betrieb.md](fibu-betrieb.md)                                                                                                                       |
+
+Die übrigen Dienste (Postgres, Redis, SeaweedFS, Signal, n8n-Runner, tcms, fibu-API,
+Datenbanken und die Einmal-Container) kommen nicht hinaus. Die Zuordnung prüft
+`scripts/tests/netztrennung-compose.test.mjs`, `./taxtronik doctor` meldet ein
+geöffnetes Netz unter `NETZ_INTERN`.
+
+Welche Adressen ein Container innerhalb seines Netzes aufruft, beschränkt der Stack
+nicht. Wer das braucht, setzt Regeln in der Kette `DOCKER-USER` der Host-Firewall.
+Die Bridge-Namen sind dafür fest. Beispiel: ClamAV nur HTTPS, keine Ziele im
+eigenen Netz:
+
+```bash
+iptables -I DOCKER-USER -i kk-aus-clamav -j DROP
+iptables -I DOCKER-USER -i kk-aus-clamav -p tcp --dport 443 -j RETURN
+iptables -I DOCKER-USER -i kk-aus-clamav -d 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16 -j DROP
+iptables -I DOCKER-USER -i kk-aus-clamav -p udp --dport 53 -j RETURN
+iptables -I DOCKER-USER -i kk-aus-clamav -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+```
+
+`-I` setzt jede Regel nach vorn, die Reihenfolge ist also umgekehrt. Sie überdauern
+einen Neustart nur, wenn die Host-Firewall sie selbst wieder setzt.
 
 ### Datenbankrollen von app und worker (S-01)
 
@@ -411,7 +455,7 @@ worker ihren Owner-Client nicht mehr als Superuser `taxtronik`, sondern als
 (keine DDL, kein TRUNCATE, kein `COPY … PROGRAM`, keine Rollenverwaltung,
 Audit-Tabellen append-only). Der monatliche Restore-Drill des Workers nutzt
 `taxtronik_drill` (CREATEDB + BYPASSRLS, keine Rechte in der Produktiv-DB).
-`taxtronik` bleibt dem `migrate`-Container und den Host-Werkzeugen der CLI
+`taxtronik` bleibt dem `migrate`-Container und den Einmal-Containern der CLI
 vorbehalten (Backup vor Migrationen, Restore, `psql`).
 
 Das erste `./taxtronik update` auf diesen Stand stellt ohne Handarbeit um:
@@ -526,7 +570,10 @@ Vorwärts-Commits dürfen danach unter derselben, niemals abgeschwächten
 DB-Restore-Pflicht angewendet werden.
 
 Die Operator-CLI (`./taxtronik` mit `scripts/ops-lib.sh` und den Domänendateien
-unter `scripts/ops/`) lädt ihre Funktionen beim Prozessstart. Sobald ein Update den
+unter `scripts/ops/`) lädt ihre Funktionen beim Prozessstart, auch den Teil, der mit
+Node läuft und die `.env` sowie den Stand einer Rotation schreibt
+(`scripts/ops/betrieb.mts`, [ADR 0026](../adr/0026-betriebs-cli-in-typescript.md)).
+Gleichzeitige Aufrufe schreiben die `.env` nacheinander. Sobald ein Update den
 Checkout per Fast-forward verändert hat, schreibt sie deshalb nach dem
 erfolgreichen Pflichtbackup einen atomaren, auf Checkout, Installations-State
 und Migrationsmarker gebundenen Handoff und startet sich einmal aus dem neuen
@@ -549,14 +596,13 @@ Prisma-Migrationsbaums zwischen Quell- und altem Zielcommit sowie eines
 vollständig abgeschlossenen Migrationsjournals als migrationsfrei attestieren.
 Ohne beide Nachweise bleibt der Marker unverändert fail-closed.
 
-Wer Prisma außerhalb des Operator-Deployments ausführt, verwendet nach Backup
-und gestoppten Writern:
+Von Hand geht es nach Backup und bei gestoppten Writern im `migrate`-Container:
 
 ```bash
-pnpm --filter @taxtronik/db exec prisma migrate resolve \
-  --rolled-back 20260801003400_gwg_fail_closed_and_destruction
-pnpm db:migrate:deploy
-pnpm --filter @taxtronik/db exec prisma migrate status
+prisma() { ./taxtronik compose run --rm --no-deps migrate node /app/node_modules/prisma/build/index.js "$@"; }
+prisma migrate resolve --rolled-back 20260801003400_gwg_fail_closed_and_destruction
+./taxtronik compose run --rm --no-deps migrate
+prisma migrate status
 ```
 
 Für diesen Fall weder `--applied` noch `migrate reset` verwenden. Prisma
@@ -604,6 +650,12 @@ Backup-Dump, `psql`) und meldet `FEHLT`, wenn die Summe `max_connections`
 übersteigt, ab 80 % `WARN`. Mit den Defaults sind es 52 von 100. Wer die Pools
 erhöht, hebt `POSTGRES_MAX_CONNECTIONS` mit an (je Verbindung einige MB RAM) oder
 setzt PgBouncer davor.
+
+Jeder Container ist auf 256 Prozesse und Threads begrenzt, Postgres wegen eines
+Prozesses je Verbindung auf 512 (`pids_limit`, Messwerte in
+[ADR 0019](../adr/0019-redis-zugaenge-ausgangsnetze-prozessgrenzen.md#prozesse)).
+Mehr als etwa 450 Verbindungen lässt das nicht zu. Den Verbrauch zeigt
+`docker stats --no-stream` in der Spalte `PIDS`.
 
 Zeitgrenzen der App-Rolle (F-06): Der App-Pool setzt je Verbindung
 `statement_timeout` 20 s und `idle_in_transaction_session_timeout` 30 s.
@@ -1171,6 +1223,33 @@ meldet `health-alert` den Dienst „n8n-Verbindungstest“ an `OPS_ALERT_EMAIL`.
   Abo von `taxtronik.ping`. Der manuelle Test braucht es ebenfalls.
 - n8n speichert die Ausführungen nicht (`EXECUTIONS_DATA_SAVE_ON_SUCCESS=none`).
 
+## Lesedienst (fremde Dateien)
+
+BWA-Tabellen, PDF, DOCX und eingehende Mails wertet der Dienst `lesedienst`
+(Container `taxtronik-lesedienst`) aus, nicht die App oder der Worker. Er kommt aus dem
+Worker-Image; `deploy`, `update` und `rollback` starten ihn mit. Einzurichten ist
+nichts. Begründung und Grenzen: [ADR 0024](../adr/0024-lesedienst-fuer-fremde-dateien.md).
+Der KI-Lesedienst von fibu, der Belege per Modell ausliest, ist ein anderer Dienst.
+
+- **Abgrenzung:** eigenes internes Netz `taxtronik-lesedienst` nur mit App und Worker,
+  keine Umgebungswerte aus `.env`, keine Volumes, kein Port auf dem Host,
+  schreibgeschütztes Dateisystem. Je Datei läuft ein eigener Prozess mit Zeit- und
+  Speichergrenze.
+- **Bedarf:** höchstens 2 GB Arbeitsspeicher und zwei Kerne, und das nur, während
+  Dateien gelesen werden; im Leerlauf rund 30 MB.
+- **Ausfall:** Es liest niemand ersatzweise. BWA-Import, Textübernahme und
+  zusammengeführte Belege enden mit „Der Lesedienst ist gestört oder nicht erreichbar.
+  Die Datei wurde nicht gelesen.“ Der Postfachabruf hält an der Nachricht an und holt sie
+  später nach. GwG-PDF werden gespeichert, ihre Seiten zählt der nächtliche Nachtrag.
+  App und Worker laufen weiter.
+- **Prüfen:** `./taxtronik ps lesedienst`, `./taxtronik logs lesedienst` und
+  `./taxtronik doctor` (Zeilen `LESEDIENST`); in der App steht die Zeile „Lesedienst“
+  unter Administration → Integrationen. Das Protokoll nennt je Datei Auftrag, Größe,
+  Dauer und Ausgang, nie Namen oder Inhalte.
+- **Rollback auf einen Stand ohne den Dienst:** Container und Netz bleiben stehen und
+  stören nicht. Entfernen: `docker rm -f taxtronik-lesedienst`, danach
+  `docker network rm taxtronik-lesedienst`.
+
 ## ELSTER (eric-bridge)
 
 Seit dem Stand vom 16.12.2026 (`ELSTER-PRIVACY-NOTICE-001`) verlangt jede ELSTER-Funktion,
@@ -1408,7 +1487,7 @@ werden:
 ## Externe Überwachung & Auto-Restart (Pflicht)
 
 Der interne `health-alert`-Job (Worker, alle 5 min) mailt bei Ausfall von
-Postgres/Redis/Object-Store/ClamAV/Backup/App/n8n sowie bei einem
+Postgres/Redis/Object-Store/ClamAV/Lesedienst/Backup/App/n8n sowie bei einem
 fehlgeschlagenen [automatischen n8n-Verbindungstest](#automatischer-n8n-verbindungstest)
 an `OPS_ALERT_EMAIL`; an
 dieselbe Adresse geht der tägliche Alarm zum

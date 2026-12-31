@@ -71,19 +71,19 @@ if ($Reset) {
 # -------------------------------------------------------------------- .env
 Write-Step ".env vorbereiten"
 # .env lesen/schreiben und Secrets erzeugen ueber die gemeinsame Hilfe
-# scripts/env-tool.mjs (wie setup.sh): Werte werden woertlich geschrieben (keine
+# scripts/ops/betrieb.mts (wie setup.sh): Werte werden woertlich geschrieben (keine
 # Regex-Ersatzzeichen), nie per Kommandozeile uebergeben, UTF-8 ohne BOM.
 # Secrets sind base64url (N-1: '/' oder '+' wuerden DATABASE_URL zerschneiden).
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
   Write-Host "Node.js nicht gefunden. Bitte Node.js 24 installieren (siehe .nvmrc)." -ForegroundColor Red
   exit 1
 }
-$EnvTool = Join-Path $RepoRoot 'scripts\env-tool.mjs'
+$EnvTool = Join-Path $RepoRoot 'scripts\ops\betrieb.mts'
 $EnvPath = Join-Path $RepoRoot '.env'
 function Invoke-EnvTool {
-  $output = & node $EnvTool @args
+  $output = & node $EnvTool env @args
   if ($LASTEXITCODE -ne 0) {
-    Write-Host "env-tool $($args[0]) fehlgeschlagen (Exit $LASTEXITCODE)." -ForegroundColor Red
+    Write-Host "betrieb.mts env $($args[0]) fehlgeschlagen (Exit $LASTEXITCODE)." -ForegroundColor Red
     exit 1
   }
   return [string]$output
@@ -92,8 +92,8 @@ if ((Invoke-EnvTool create $EnvPath (Join-Path $RepoRoot '.env.example') SECRET_
   Write-Done ".env aus .env.example angelegt."
 }
 function Set-EnvVar([string]$key, [string]$value) {
-  $env:ENV_TOOL_VALUE = $value
-  try { $null = Invoke-EnvTool set $EnvPath $key } finally { Remove-Item Env:ENV_TOOL_VALUE -ErrorAction SilentlyContinue }
+  $env:BETRIEB_WERT = $value
+  try { $null = Invoke-EnvTool set $EnvPath $key } finally { Remove-Item Env:BETRIEB_WERT -ErrorAction SilentlyContinue }
 }
 function Get-EnvVar([string]$key) {
   return (Invoke-EnvTool get $EnvPath $key)
@@ -225,7 +225,8 @@ Write-Host ""
 Write-Host "Nächste Schritte:" -ForegroundColor White
 Write-Host "  1. Dev-Server starten:   pnpm --filter @taxtronik/web dev"
 Write-Host "  2. Worker starten:       pnpm --filter @taxtronik/worker dev"
-Write-Host "  3. Login: http://localhost:3000/staff/login"
+Write-Host "  3. Lesedienst starten:   pnpm --filter @taxtronik/lesedienst dev"
+Write-Host "  4. Login: http://localhost:3000/staff/login"
 Write-Host "     (Demo-Admin aus Seed: siehe README)"
 Write-Host ""
 Write-Host "Hilfsdienste:" -ForegroundColor White

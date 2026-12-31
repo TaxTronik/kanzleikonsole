@@ -1,0 +1,13 @@
+id: FK-EXC-20261222-576
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/admin/settings/infra-actions.ts
+rule_ids:
+  - AUDIT-HASH-CHAIN-001
+reason: >-
+  Die Erfolgsmeldung des TSA-Tests nennt den Zeitpunkt in Kanzleizeit.
+  Prüfung von Imprint und Vertrauenskette bleibt gleich. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/admin/settings/__tests__/infra-actions-tsa.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

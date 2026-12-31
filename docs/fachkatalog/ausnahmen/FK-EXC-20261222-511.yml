@@ -1,0 +1,14 @@
+id: FK-EXC-20261222-511
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/portal/(protected)/stammdaten/actions.ts
+rule_ids:
+  - ACCESS-NOTIFICATION-RECIPIENT-001
+reason: >-
+  Das Stammdatenformular im Portal nennt bei einer Ablehnung Feld und
+  Grund und liest die Höchstlängen aus der gemeinsamen Quelle.
+  Empfängerkreis und Änderungsantrag sind unverändert. Keine fachliche
+  Freigabe.
+tests:
+  - apps/web/src/app/portal/(protected)/stammdaten/__tests__/eingabegrenzen.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

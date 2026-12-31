@@ -65,6 +65,10 @@ const CANONICAL_ACTION_MODULES = new Map<
       factories: new Set(['withPortalModule']),
     },
   ],
+  [
+    '@/server/actions/datensatz-aktion',
+    { wrappers: new Set(['datensatzAktion', 'neuanlageAktion']), factories: new Set() },
+  ],
   // TCMS Stufe 3: Bausteine auf staffAction/portalAction (server/tcms/aktion.ts).
   [
     '@/server/tcms/aktion',
@@ -418,6 +422,24 @@ export function formDataReads(source: ts.SourceFile): number {
   return count;
 }
 
+/** Datenbankzugriffe (`tx.…`) in einer Action-Datei auf dem Datensatz-Baustein. */
+export function eigeneDatenbankzugriffe(source: ts.SourceFile): number {
+  if (!/from '@\/server\/actions\/datensatz-aktion'/.test(source.text)) return 0;
+  let count = 0;
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'tx'
+    ) {
+      count++;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return count;
+}
+
 function countPerFile(counter: (source: ts.SourceFile) => number): Record<string, number> {
   return Object.fromEntries(
     actionFiles
@@ -431,6 +453,17 @@ const parseFixture = (text: string, fileName = 'fixture.ts') =>
   ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
 
 describe('Server-Action-Stil (K-02)', () => {
+  it('Aktionen auf einem Datensatz lesen und schreiben in server/, nicht in app/', () => {
+    expect(countPerFile(eigeneDatenbankzugriffe)).toEqual({});
+    const probe = (quelle: string) =>
+      eigeneDatenbankzugriffe(
+        parseFixture(`import { datensatzAktion } from '${quelle}';
+          datensatzAktion(ART, { parse, aendern: async (tx) => tx.absence.delete({}) });`),
+      );
+    expect(probe('@/server/actions/datensatz-aktion')).toBe(1);
+    expect(probe('./eigene-aktion')).toBe(0);
+  });
+
   it('erkennt Wrapper nur aus den kanonischen Modulen, auch gebunden und über Helfer', () => {
     const source = parseFixture(`
       'use server';

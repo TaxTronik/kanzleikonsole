@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TxClient } from '@taxtronik/db';
 import { Prisma } from '@taxtronik/db/prisma-client';
+import { LesedienstFehler } from '@taxtronik/lesedienst/fehler';
 import { fullIdentityViewport } from '@/lib/gwg/identity-viewport';
 const h = vi.hoisted(() => ({ validate: vi.fn() }));
 vi.mock('@/server/gwg/identity-source', async (importOriginal) => ({
@@ -135,6 +136,15 @@ describe('persistOnboardingIdentitySetTx', () => {
 
     await expect(persistOnboardingIdentitySetTx(tx, 'check', [], identity)).rejects.toBe(storage);
     expect(tx.gwgIdDocument.createMany).not.toHaveBeenCalled();
+  });
+
+  it('F-05 passes a missing Lesedienst on instead of reporting a changed draft', async () => {
+    const outage = new LesedienstFehler('gestoert');
+    h.validate.mockRejectedValueOnce(outage);
+
+    await expect(persistOnboardingIdentitySetTx(txMock(), 'check', [], identity)).rejects.toBe(
+      outage,
+    );
   });
 
   it('F-05 passes database errors on instead of reporting a changed draft', async () => {

@@ -1,0 +1,36 @@
+id: FK-EXC-20261228-051
+date: '2026-12-28'
+paths:
+  - .forgejo/workflows/ci.yml
+  - apps/web/src/app/api/health/detail/route.ts
+  - apps/web/src/app/api/health/route.ts
+  - apps/web/src/app/api/staff/documents/commit/__tests__/route-toctou.test.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/actions-expiry.test.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/bound-draft-submit.test.ts
+  - apps/web/src/app/gwg-onboarding/actions.ts
+  - 'apps/web/src/app/staff/(protected)/admin/settings/integrations/page.tsx'
+  - apps/web/src/server/documents/resumable-upload.ts
+  - apps/web/src/server/health/checks.ts
+  - packages/config/src/env-schema.ts
+  - scripts/ops/backup.sh
+  - scripts/release/check-release-gates.mjs
+  - scripts/release/smoke-release-images.sh
+rule_ids:
+  - ASSURANCE-RELEASE-EVIDENCE-001
+  - BACKUP-DRILL-INTEGRITY-001
+  - DOC-UPLOAD-JOURNAL-001
+  - FIBU-DIENST-001
+reason: >-
+  Fremde Dateien liest der neue Dienst lesedienst (ADR 0024). Zustandsanzeige,
+  Umgebungswerte, CI, Release-Smoke und Sicherungsmeldung kennen ihn zusätzlich;
+  die übrigen Prüfungen dort sind unverändert. Annahme und Journal der Uploads
+  ändern sich nicht: Upload und Selbstauskunft lassen nur die Seiten einer
+  Ausweis-PDF vom Dienst statt in einem Thread zählen. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/api/health/detail/__tests__/route.test.ts
+  - apps/web/src/server/health/__tests__/checks.test.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/actions-expiry.test.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/bound-draft-submit.test.ts
+  - packages/config/src/__tests__/env-profiles.test.ts
+  - scripts/tests/lesedienst-compose.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

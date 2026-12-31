@@ -1,21 +1,17 @@
 import 'server-only';
 
 // =============================================================================
-// Seiten-Helfer der fibu-Oberflächen (F5, ADR 0016; die Seiten folgen mit F6).
-// Muster: server/tcms/seite.ts.
+// Seiten-Helfer der fibu-Oberflächen (F5, ADR 0016).
 //
-// Jede fibu-Seite beginnt mit genau einem dieser Einstiege; sie bündeln die
-// Prüfkette, die sonst jede Seite selbst schreiben müsste:
+// Jede fibu-Seite beginnt mit genau einem dieser Einstiege:
 //
 //   /staff/clients/[id]/fibu/**  fibuMandantSeite(id)
-//     requireClientPageAccess(id) ZUERST, requireModulePage('staff','fibu'),
-//     Dienst konfiguriert, dann in EINER Tenant-Transaktion: Mandant im Tenant,
-//     assertFibuAktivTx, kanzleiAkteurTx(…, { mandantId }).
+//     requireClientPageAccess(id) ZUERST, dann requireModulePage('staff','fibu')
 //   /staff/fibu/**               fibuKanzleiSeite()  (Arbeitsliste: Akteur +
 //     Mandantenliste über kanzleiMandantenListeTx)
 //   /portal/taxone/**            fibuPortalSeite()
-//     portalAuth → requireModulePage('portal','fibu') → portalAkteurTx; der
-//     Mandant kommt nur aus der Sitzung.
+//     portalAuth → requireModulePage('portal','fibu'); der Mandant kommt nur aus
+//     der Sitzung
 //   /staff/pruefer/**            fibuPrueferSeite(freigabeId?)
 //     requireFibuAuditorPage → Akteur PRUEFER (Konto, Kontoart, Modul,
 //     Dienst), mit Freigabe samt `pfg`. fibu nennt dazu genau diese Freigabe
@@ -26,43 +22,36 @@ import 'server-only';
 //     Modul prüft prueferAkteurTx selbst: requireModulePage kennt nur Staff-
 //     und Portal-Sitzungen.
 //
-// Danach liest die Seite über `fibuLesen(seite, ENDPUNKTE.x, …)`: Akteur,
-// Mandanten-ID, Freigabe-ID und (Arbeitsliste) die Mandantenliste setzt der
-// Helfer selbst; der Aufruf läuft außerhalb jeder Transaktion. Alle Aufrufe einer
-// Seite enden nach SEITE_WARTEZEIT_MS, vor dem Zeitlimit von nginx.
-//
-// Ergebnisse sind unterscheidbare Unions (`if (!x.ok) …`): TypeScript erzwingt,
-// dass eine Seite den Fehlerfall behandelt. Redirect (keine Sitzung, kein
-// Mandantenzugriff) und 404 (Modul aus, Objekt nicht gefunden) laufen wie in
-// der übrigen Konsole über next/navigation. Nichts wird über einen Request
-// hinaus zwischengespeichert (`cache()` gilt nur innerhalb eines Requests).
+// Danach liest die Seite über `fibuLesen(seite, ENDPUNKTE.x, …)`. Prüfkette nach
+// dem Einstieg, Bindung, Wartezeit und Fehlerfälle: server/dienstanbindung/seite.ts.
 // =============================================================================
 
 import { cache } from 'react';
 import { notFound, redirect } from 'next/navigation';
 import { withTenantContext } from '@taxtronik/db/tenant-context';
-import type { TxClient } from '@taxtronik/db';
-import {
-  FibuFehler,
-  FibuNichtBerechtigt,
-  FibuNichtGefunden,
-  type FibuAkteurAngaben,
-  type FibuQuery,
-} from '@taxtronik/fibu-client';
-import {
-  EigeneFreigabeAntwortSchema,
-  EigeneFreigabenAntwortSchema,
-  ENDPUNKTE,
-  type Endpunkt,
-} from '@taxtronik/fibu-contract';
+import type { FibuAkteurAngaben } from '@taxtronik/fibu-client';
+import { ENDPUNKTE, type EigeneFreigabenAntwortSchema } from '@taxtronik/fibu-contract';
 import type { z } from 'zod';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { requireFibuAuditorPage } from '@/server/auth/fibu-auditor-page';
-import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { loginPath } from '@/server/auth/login-path';
-import { portalAuth, type PortalSession } from '@/server/auth/portal';
+import { portalAuth } from '@/server/auth/portal';
 import type { StaffSession } from '@/server/auth/staff';
 import { requireStaffPage } from '@/server/auth/staff-page';
+import { Einbaufehler } from '@/server/dienstanbindung/anbindung';
+import {
+  kennungMoeglich,
+  seitenrahmen,
+  staffKontext,
+  tenantLesen,
+  type KanzleiSeite,
+  type LeseErgebnis,
+  type MandantSeite,
+  type PortalSeite,
+  type PrueferSeite,
+  type SeitenErgebnis,
+} from '@/server/dienstanbindung/seite';
 import { requireModulePage } from '@/server/settings/module-page';
 import {
   FibuAkteurVerweigert,
@@ -71,125 +60,26 @@ import {
   portalAkteurTx,
   prueferAkteurTx,
 } from './akteur';
-import {
-  assertFibuAktivTx,
-  fibuClient,
-  fibuKonfiguriert,
-  FibuInaktivError,
-  hoechstensMs,
-} from './dienst';
+import { FIBU } from './anbindung';
+import { fibuClient, FibuInaktivError } from './dienst';
 import { prueferMandantenTx } from './pruefer-konsole';
-import { protokolliereFibuFehler, seitenZustandAus, type FibuSeitenZustand } from './zustand';
+import type { FibuSeitenZustand } from './zustand';
 
-/**
- * So lange wartet eine Seite insgesamt auf fibu, auch wenn ein Endpunkt laut Vertrag länger
- * dauern darf (Gesamtprüfung in taxone: 60 s). nginx bricht nach 60 s ab; davor steht noch
- * der Hinweis „nicht erreichbar“ auf der Seite.
- */
-export const SEITE_WARTEZEIT_MS = 50_000;
-
-/** Ende der Wartezeit je Seite, gerechnet ab ihrem Einstieg. */
-const FRISTEN = new WeakMap<FibuSeite, number>();
-
-/** Mandant aus den Daten der Konsole (Anzeige; Quelle der Namen ist nie fibu). */
-export interface FibuMandantInfo {
-  id: string;
-  name: string;
-  datevNo: string | null;
-}
-
-interface SeiteBasis {
-  ok: true;
-  akteur: FibuAkteurAngaben;
-}
+export type { LeseEingabe as FibuLeseEingabe } from '@/server/dienstanbindung/seite';
 
 /** Mandantenbereich der Kanzlei (`/staff/clients/[id]/fibu/**`). */
-export interface FibuMandantSeite extends SeiteBasis {
-  art: 'MANDANT';
-  session: StaffSession;
-  mandantId: string;
-  mandant: FibuMandantInfo;
-  /** `/staff/clients/<id>/fibu` – Basis aller Links des Bereichs. */
-  basis: string;
-}
-
+export type FibuMandantSeite = MandantSeite<FibuAkteurAngaben>;
 /** Kanzleiweite Seite mit Mandantenliste (Arbeitsliste). */
-export interface FibuKanzleiSeite extends SeiteBasis {
-  art: 'KANZLEI';
-  session: StaffSession;
-  /** Zugreifbare Mandanten, gebunden über `req.b` (Body der Arbeitsliste). */
-  liste: { mandantIds: string[] };
-}
-
+export type FibuKanzleiSeite = KanzleiSeite<FibuAkteurAngaben, { mandantIds: string[] }>;
 /** Portal (`/portal/taxone/**`): Mandant ausschließlich aus der Sitzung. */
-export interface FibuPortalSeite extends SeiteBasis {
-  art: 'PORTAL';
-  session: PortalSession;
-  mandantId: string;
-  mandant: FibuMandantInfo;
-}
-
-/** Prüferfreigabe einer Seite und ihr Mandant (aus der Antwort von fibu). */
-interface PrueferFreigabe {
-  id: string;
-  mandantId: string;
-}
-
+export type FibuPortalSeite = PortalSeite<FibuAkteurAngaben>;
 /** Prüferansicht (`/staff/pruefer/**`): mit oder ohne Freigabe. */
-export interface FibuPrueferSeite extends SeiteBasis {
-  art: 'PRUEFER';
-  session: StaffSession;
-  /** Freigabe der Seite (ihr Akteur trägt `pfg`) oder `null` (eigene Freigaben). */
-  freigabe: PrueferFreigabe | null;
-}
-
+export type FibuPrueferSeite = PrueferSeite<FibuAkteurAngaben>;
 export type FibuSeite = FibuMandantSeite | FibuKanzleiSeite | FibuPortalSeite | FibuPrueferSeite;
+export type FibuLeseErgebnis<T> = LeseErgebnis<T, FibuSeitenZustand>;
+type Ergebnis<S> = SeitenErgebnis<S, FibuSeitenZustand>;
 
-export type FibuSeitenErgebnis<S extends FibuSeite> = S | { ok: false; zustand: FibuSeitenZustand };
-
-function staffKontext(session: StaffSession) {
-  return {
-    tenantId: session.user.tenantId,
-    actorId: session.user.staffId,
-    actorType: 'STAFF' as const,
-  };
-}
-
-/**
- * Gemeinsamer Abschluss: Verweigerung und „nicht aktiv“ werden zum
- * Seitenzustand, 404 des Dienstes zu notFound(), alles andere (auch
- * notFound/redirect) geht weiter.
- */
-async function mitZustand<S extends FibuSeite>(
-  laden: () => Promise<S>,
-): Promise<FibuSeitenErgebnis<S>> {
-  if (!fibuKonfiguriert()) return { ok: false, zustand: { art: 'NICHT_KONFIGURIERT' } };
-  const frist = Date.now() + SEITE_WARTEZEIT_MS;
-  try {
-    const seite = await laden();
-    FRISTEN.set(seite, frist);
-    return seite;
-  } catch (fehler) {
-    const zustand = seitenZustandAus(fehler);
-    if (zustand === null) throw fehler;
-    if (zustand === 'NICHT_GEFUNDEN') notFound();
-    protokolliereFibuFehler({ komponente: 'fibu-seite', endpunkt: null }, fehler);
-    return { ok: false, zustand };
-  }
-}
-
-async function mandantImTenant(
-  tx: TxClient,
-  tenantId: string,
-  mandantId: string,
-): Promise<FibuMandantInfo> {
-  const mandant = await tx.client.findFirst({
-    where: { id: mandantId, tenantId },
-    select: { id: true, name: true, datevNo: true },
-  });
-  if (!mandant) notFound();
-  return mandant;
-}
+const rahmen = seitenrahmen(FIBU);
 
 /**
  * Einstieg für `/staff/clients/[id]/fibu/**`. Muss der erste Aufruf der
@@ -197,61 +87,34 @@ async function mandantImTenant(
  */
 export const fibuMandantSeite = cache(async function fibuMandantSeite(
   clientId: string,
-): Promise<FibuSeitenErgebnis<FibuMandantSeite>> {
+): Promise<Ergebnis<FibuMandantSeite>> {
   const session = await requireClientPageAccess(clientId);
   await requireModulePage('staff', 'fibu');
-  notFoundUnlessUuid(clientId);
-  const mandantId = clientId.toLowerCase();
-  return mitZustand(() =>
-    withTenantContext(staffKontext(session), async (tx) => {
-      const mandant = await mandantImTenant(tx, session.user.tenantId, mandantId);
-      await assertFibuAktivTx(tx, session.user.tenantId);
-      const akteur = await kanzleiAkteurTx(tx, session, { mandantId });
-      return {
-        ok: true as const,
-        art: 'MANDANT' as const,
-        session,
-        akteur,
-        mandantId,
-        mandant,
-        basis: `/staff/clients/${encodeURIComponent(mandantId)}/fibu`,
-      };
-    }),
+  return rahmen.mandantSeite(session, clientId, (tx, mandantId) =>
+    kanzleiAkteurTx(tx, session, { mandantId }),
   );
 });
 
 /** Einstieg für `/staff/fibu/**` (Arbeitsliste über alle zugreifbaren Mandanten). */
 export const fibuKanzleiSeite = cache(async function fibuKanzleiSeite(): Promise<
-  FibuSeitenErgebnis<FibuKanzleiSeite>
+  Ergebnis<FibuKanzleiSeite>
 > {
   const session = await requireStaffPage();
   await requireModulePage('staff', 'fibu');
-  return mitZustand(() =>
-    withTenantContext(staffKontext(session), async (tx) => {
-      await assertFibuAktivTx(tx, session.user.tenantId);
-      const { akteur, liste } = await kanzleiMandantenListeTx(tx, session);
-      return { ok: true as const, art: 'KANZLEI' as const, session, akteur, liste };
-    }),
-  );
+  return rahmen.kanzleiSeite<FibuKanzleiSeite>(session, async (tx) => ({
+    art: 'KANZLEI',
+    ...(await kanzleiMandantenListeTx(tx, session)),
+  }));
 });
 
 /** Einstieg für `/portal/taxone/**`. */
 export const fibuPortalSeite = cache(async function fibuPortalSeite(): Promise<
-  FibuSeitenErgebnis<FibuPortalSeite>
+  Ergebnis<FibuPortalSeite>
 > {
   const session = await portalAuth();
   if (!session?.user) redirect(await loginPath('portal'));
   await requireModulePage('portal', 'fibu');
-  const { tenantId, contactId } = session.user;
-  return mitZustand(() =>
-    withTenantContext({ tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' }, async (tx) => {
-      await assertFibuAktivTx(tx, tenantId);
-      const akteur = await portalAkteurTx(tx, session);
-      const mandantId = akteur.cli!.id;
-      const mandant = await mandantImTenant(tx, tenantId, mandantId);
-      return { ok: true as const, art: 'PORTAL' as const, session, akteur, mandantId, mandant };
-    }),
-  );
+  return rahmen.portalSeite(session, (tx) => portalAkteurTx(tx, session));
 });
 
 /** Welche Mandanten ein Prüfer sehen darf: im Tenant vorhanden und nicht anonymisiert. */
@@ -266,35 +129,6 @@ async function sichtbareMandanten(
 }
 
 /**
- * Eigene, für die Konsole nutzbare Freigaben des Prüfers: was fibu als eigene
- * Freigaben liefert, eingeschränkt auf sichtbare Mandanten. Ein Fehler des
- * Dienstes wirft (`FibuFehler`).
- */
-async function nutzbareFreigaben(
-  session: StaffSession,
-  akteur: FibuAkteurAngaben,
-): Promise<Array<z.output<typeof EigeneFreigabenAntwortSchema>['grants'][number]>> {
-  const client = fibuClient();
-  if (!client) throw new FibuInaktivError();
-  const { daten } = await client.rufe(ENDPUNKTE.prueferFreigabenLesen, { params: {}, akteur });
-  const { grants } = EigeneFreigabenAntwortSchema.parse(daten);
-  if (grants.length === 0) return [];
-  const erlaubt = await sichtbareMandanten(
-    session,
-    grants.map((g) => g.mandantId.toLowerCase()),
-  );
-  return grants.filter((g) => erlaubt.has(g.mandantId.toLowerCase()));
-}
-
-/**
- * Eine Freigabe, die fibu nicht (mehr) gelten lässt (widerrufen, abgelaufen, fremd),
- * ist für den Prüfer nicht da: 404, keine Sperrseite mit 200 (E3, Prüfbericht K-R04).
- */
-function istFreigabeUngueltig(fehler: unknown): boolean {
-  return fehler instanceof FibuNichtBerechtigt && fehler.grund === 'FREIGABE_NICHT_GUELTIG';
-}
-
-/**
  * Freigabe der Seite aus fibu, gebunden über `pfg` des Akteurs. Erst die Antwort nennt
  * den Mandanten; ohne sichtbaren Mandanten gibt es die Seite nicht.
  */
@@ -302,20 +136,14 @@ async function freigabeDerSeite(
   session: StaffSession,
   akteur: FibuAkteurAngaben,
   freigabeId: string,
-): Promise<PrueferFreigabe> {
+): Promise<NonNullable<FibuPrueferSeite['freigabe']>> {
   const params = { freigabeId };
-  if (!kennungMoeglich(ENDPUNKTE.prueferFreigabeLesen, params, undefined)) notFound();
+  if (!kennungMoeglich(ENDPUNKTE.prueferFreigabeLesen, params)) notFound();
   const client = fibuClient();
   if (!client) throw new FibuInaktivError();
-  const { daten } = await client
-    .rufe(ENDPUNKTE.prueferFreigabeLesen, { params, akteur })
-    .catch((fehler: unknown) => {
-      if (istFreigabeUngueltig(fehler)) notFound();
-      throw fehler;
-    });
-  const { grant } = EigeneFreigabeAntwortSchema.parse(daten);
-  const mandantId = grant.mandantId.toLowerCase();
-  if (grant.id.toLowerCase() !== freigabeId) notFound();
+  const { daten } = await client.rufe(ENDPUNKTE.prueferFreigabeLesen, { params, akteur });
+  const mandantId = daten.grant.mandantId.toLowerCase();
+  if (daten.grant.id.toLowerCase() !== freigabeId) notFound();
   if (!(await sichtbareMandanten(session, [mandantId])).has(mandantId)) notFound();
   return { id: freigabeId, mandantId };
 }
@@ -327,16 +155,16 @@ async function freigabeDerSeite(
  */
 export const fibuPrueferSeite = cache(async function fibuPrueferSeite(
   freigabeId?: string,
-): Promise<FibuSeitenErgebnis<FibuPrueferSeite>> {
+): Promise<Ergebnis<FibuPrueferSeite>> {
   const session = await requireFibuAuditorPage();
   if (freigabeId !== undefined) notFoundUnlessUuid(freigabeId);
-  return mitZustand(async () => {
+  return rahmen.mitZustand(async () => {
     const id = freigabeId?.toLowerCase();
     const akteur = await withTenantContext(staffKontext(session), (tx) =>
       prueferAkteurTx(tx, session, id === undefined ? {} : { freigabeId: id }),
     ).catch(nichtGefundenOhneModul);
     const freigabe = id === undefined ? null : await freigabeDerSeite(session, akteur, id);
-    return { ok: true as const, art: 'PRUEFER' as const, session, akteur, freigabe };
+    return { ok: true, art: 'PRUEFER', session, akteur, freigabe } satisfies FibuPrueferSeite;
   });
 });
 
@@ -350,210 +178,30 @@ function nichtGefundenOhneModul(fehler: unknown): never {
   throw fehler;
 }
 
-/** Eigene, nutzbare Freigaben für die Liste der Prüferansicht (ohne Mandantennamen). */
+/**
+ * Eigene, für die Konsole nutzbare Freigaben für die Liste der Prüferansicht (ohne
+ * Mandantennamen): was fibu als eigene Freigaben liefert, eingeschränkt auf sichtbare
+ * Mandanten.
+ */
 export async function fibuPrueferFreigaben(
   seite: FibuPrueferSeite,
 ): Promise<FibuLeseErgebnis<z.output<typeof EigeneFreigabenAntwortSchema>['grants']>> {
-  if (seite.freigabe !== null) throw new FibuSeitenFehler('Freigabeliste nur ohne Freigabe');
-  try {
-    return {
-      ok: true,
-      daten: await nutzbareFreigaben(seite.session, seite.akteur),
-      requestId: null,
-    };
-  } catch (fehler) {
-    const zustand = seitenZustandAus(fehler);
-    if (zustand === null) throw fehler;
-    if (zustand === 'NICHT_GEFUNDEN') notFound();
-    protokolliereFibuFehler(
-      { komponente: 'fibu-seite', endpunkt: 'prueferFreigabenLesen' },
-      fehler,
-    );
-    return { ok: false, zustand };
+  if (seite.freigabe !== null) {
+    throw new Einbaufehler('fibu', 'seite', 'Freigabeliste nur ohne Freigabe');
   }
+  const gelesen = await fibuLesen(seite, ENDPUNKTE.prueferFreigabenLesen);
+  if (!gelesen.ok) return gelesen;
+  const { grants } = gelesen.daten;
+  if (grants.length === 0) return { ok: true, daten: [], requestId: null };
+  const ids = grants.map((g) => g.mandantId.toLowerCase());
+  const erlaubt = await sichtbareMandanten(seite.session, ids);
+  const daten = grants.filter((g) => erlaubt.has(g.mandantId.toLowerCase()));
+  return { ok: true, daten, requestId: null };
 }
 
-// ---------------------------------------------------------------------------
-// Lesen
-// ---------------------------------------------------------------------------
+export const fibuLesen = rahmen.lesen;
 
-type ParamsOhneBindung<E extends Endpunkt> = Omit<
-  z.input<E['paramsSchema']>,
-  'mandantId' | 'freigabeId'
->;
+/** 404 ergibt `daten: null` (z. B. Buchhaltung noch nicht eingerichtet). */
+export const fibuLesenOptional = rahmen.lesenOptional;
 
-/**
- * Eingabe eines Lesezugriffs. `mandantId`, `freigabeId`, Akteur und – bei
- * der Arbeitsliste – der Body setzt der Helfer aus der Seite.
- */
-export interface FibuLeseEingabe<E extends Endpunkt> {
-  params?: ParamsOhneBindung<E>;
-  query?: FibuQuery;
-}
-
-export type FibuLeseErgebnis<T> =
-  { ok: true; daten: T; requestId: string | null } | { ok: false; zustand: FibuSeitenZustand };
-
-/** POST-Endpunkte, die nur lesen (Body = Mandantenliste der Seite). */
-const LESENDE_POST = new Set(['arbeitslisteLesen']);
-
-/** Programmierfehler (falsche Seite für den Endpunkt): nie in einen Seitenzustand verwandeln. */
-export class FibuSeitenFehler extends Error {
-  constructor(text: string) {
-    super(`fibuLesen: ${text}`);
-    this.name = 'FibuSeitenFehler';
-  }
-}
-
-const AKTEURSART = {
-  MANDANT: 'KANZLEI',
-  KANZLEI: 'KANZLEI',
-  PORTAL: 'MANDANT',
-  PRUEFER: 'PRUEFER',
-} as const satisfies Record<FibuSeite['art'], FibuAkteurAngaben['knd']>;
-
-function pruefeLesepfad(seite: FibuSeite, endpunkt: Endpunkt): void {
-  if (endpunkt.methode !== 'GET' && !LESENDE_POST.has(endpunkt.name)) {
-    throw new FibuSeitenFehler(
-      `${endpunkt.name} ist kein Lesepfad (Aktionen: server/fibu/aktion.ts)`,
-    );
-  }
-  if (endpunkt.stp !== null) {
-    throw new FibuSeitenFehler(`${endpunkt.name} verlangt eine erneute Anmeldung (Aktion)`);
-  }
-  if (endpunkt.antwortArt !== 'json') {
-    throw new FibuSeitenFehler(`${endpunkt.name} liefert eine Datei (server/fibu/route.ts)`);
-  }
-  if (!endpunkt.akteure.includes(AKTEURSART[seite.art])) {
-    throw new FibuSeitenFehler(`${endpunkt.name} ist nicht für ${seite.art}-Seiten`);
-  }
-}
-
-function bindungsParams(seite: FibuSeite, endpunkt: Endpunkt): Record<string, string> {
-  if (endpunkt.mandantenbezogen) {
-    if (seite.art !== 'MANDANT' && seite.art !== 'PORTAL') {
-      throw new FibuSeitenFehler(`${endpunkt.name} braucht eine Mandanten- oder Portalseite`);
-    }
-    return { mandantId: seite.mandantId };
-  }
-  if (endpunkt.freigabeGebunden) {
-    if (seite.art !== 'PRUEFER' || seite.freigabe === null) {
-      throw new FibuSeitenFehler(`${endpunkt.name} braucht eine Prüferseite mit Freigabe`);
-    }
-    return { freigabeId: seite.freigabe.id };
-  }
-  return {};
-}
-
-function aufrufFuer<E extends Endpunkt>(
-  seite: FibuSeite,
-  endpunkt: E,
-  eingabe: FibuLeseEingabe<E>,
-) {
-  pruefeLesepfad(seite, endpunkt);
-  const eigene = { ...(eingabe.params ?? {}) } as Record<string, unknown>;
-  if ('mandantId' in eigene || 'freigabeId' in eigene) {
-    throw new FibuSeitenFehler(`${endpunkt.name}: Mandant und Freigabe setzt der Helfer`);
-  }
-  const params = { ...eigene, ...bindungsParams(seite, endpunkt) };
-  let body: unknown;
-  if (LESENDE_POST.has(endpunkt.name)) {
-    if (seite.art !== 'KANZLEI') {
-      throw new FibuSeitenFehler(`${endpunkt.name} braucht fibuKanzleiSeite() (Mandantenliste)`);
-    }
-    body = seite.liste;
-  }
-  return {
-    params,
-    ...(eingabe.query === undefined ? {} : { query: eingabe.query }),
-    ...(body === undefined ? {} : { body }),
-    akteur: seite.akteur,
-  };
-}
-
-/**
- * Kennungen aus der Adresse (Pfad, `id` in der Query), die der Vertrag nicht
- * zulässt, gibt es in fibu nicht. `notFoundUnlessUuid` in den Seiten prüft nur die
- * Schreibweise; der Vertrag verlangt zusätzlich eine gültige Version.
- */
-function kennungMoeglich(endpunkt: Endpunkt, params: unknown, query: unknown): boolean {
-  if (!endpunkt.paramsSchema.safeParse(params).success) return false;
-  const fehler = query === undefined ? null : endpunkt.querySchema?.safeParse(query).error;
-  return !fehler?.issues.some((issue) => issue.path[0] === 'id');
-}
-
-async function lesen<E extends Endpunkt>(
-  seite: FibuSeite,
-  endpunkt: E,
-  eingabe: FibuLeseEingabe<E>,
-  wennNichtGefunden: 'notFound' | 'null',
-): Promise<FibuLeseErgebnis<z.output<E['antwortSchema']> | null>> {
-  const aufruf = aufrufFuer(seite, endpunkt, eingabe);
-  if (!kennungMoeglich(endpunkt, aufruf.params, eingabe.query)) {
-    if (wennNichtGefunden === 'null') return { ok: true, daten: null, requestId: null };
-    notFound();
-  }
-  const client = fibuClient();
-  if (!client) return { ok: false, zustand: { art: 'NICHT_KONFIGURIERT' } };
-  const restMs = (FRISTEN.get(seite) ?? Date.now() + SEITE_WARTEZEIT_MS) - Date.now();
-  if (restMs <= 0) return { ok: false, zustand: { art: 'NICHT_ERREICHBAR', requestId: null } };
-  try {
-    // Außerhalb jeder Transaktion: keine DB-Verbindung wartet auf HTTP.
-    const { daten, requestId } = await client.rufe(endpunkt, {
-      ...aufruf,
-      ...hoechstensMs(endpunkt, restMs),
-    } as never);
-    return { ok: true, daten: daten as z.output<E['antwortSchema']>, requestId };
-  } catch (fehler) {
-    if (!(fehler instanceof FibuFehler)) throw fehler;
-    if (fehler instanceof FibuNichtGefunden) {
-      if (wennNichtGefunden === 'null')
-        return { ok: true, daten: null, requestId: fehler.requestId };
-      notFound();
-    }
-    // Widerrufen oder abgelaufen, während die Seite schon offen war.
-    if (seite.art === 'PRUEFER' && istFreigabeUngueltig(fehler)) notFound();
-    const zustand = seitenZustandAus(fehler);
-    if (zustand === null || zustand === 'NICHT_GEFUNDEN') throw fehler;
-    protokolliereFibuFehler({ komponente: 'fibu-seite', endpunkt: endpunkt.name }, fehler);
-    return { ok: false, zustand };
-  }
-}
-
-/**
- * Liest einen Endpunkt für die Seite. 404 des Dienstes → notFound() (keine
- * Existenz verraten); 403 → „Kein Zugriff“; Ausfall → „nicht erreichbar“.
- */
-export async function fibuLesen<E extends Endpunkt>(
-  seite: FibuSeite,
-  endpunkt: E,
-  eingabe: FibuLeseEingabe<E> = {},
-): Promise<FibuLeseErgebnis<z.output<E['antwortSchema']>>> {
-  return lesen(seite, endpunkt, eingabe, 'notFound') as Promise<
-    FibuLeseErgebnis<z.output<E['antwortSchema']>>
-  >;
-}
-
-/** Wie `fibuLesen`, aber 404 ergibt `daten: null` (z. B. Buchhaltung noch nicht eingerichtet). */
-export async function fibuLesenOptional<E extends Endpunkt>(
-  seite: FibuSeite,
-  endpunkt: E,
-  eingabe: FibuLeseEingabe<E> = {},
-): Promise<FibuLeseErgebnis<z.output<E['antwortSchema']> | null>> {
-  return lesen(seite, endpunkt, eingabe, 'null');
-}
-
-/**
- * Kurze Tenant-Transaktion mit dem Akteur der Seite für Daten der Konsole
- * (Namen, Dokumente) – getrennt vom Dienstaufruf, nie um ihn herum.
- */
-export function fibuTenantLesen<T>(seite: FibuSeite, lesenTx: (tx: TxClient) => Promise<T>) {
-  if (seite.art === 'PORTAL') {
-    const { tenantId, contactId } = seite.session.user;
-    return withTenantContext(
-      { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
-      lesenTx,
-    );
-  }
-  return withTenantContext(staffKontext(seite.session), lesenTx);
-}
+export const fibuTenantLesen = tenantLesen;

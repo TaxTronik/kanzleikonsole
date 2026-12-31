@@ -5,7 +5,7 @@ import { sourceIsFresh } from '@taxtronik/tax';
 import { domainLabel, SCREENING_OUTCOME_LABELS } from '@/lib/domain-labels';
 import { fmtDateShort, fmtDateTimeMedium } from '@/lib/fmt';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
-import { latestScreeningContextTx } from '@/server/screening/gwg-gate';
+import { latestScreeningContextTx } from '@/server/gwg/screening-gate';
 import { assertClientAccessTx } from '@/server/auth/rbac';
 import { requireModulePage } from '@/server/settings/module-page';
 import { staffNamesTx } from '@/server/staff/names';

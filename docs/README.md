@@ -73,6 +73,7 @@ Release-Wegs. Die tatsächliche Durchführung ist jeweils separat zu belegen.
 | [Barrierefreiheit](assurance/barrierefreiheit.md)             | Ist-/Gap-Dokumentation | WCAG-2.2-AA-Ziel, technische Gates, manuellen Prüfumfang und Grenzen prüfen |
 | [Technische Modulbeschreibungen](development/module/)         | Ist-Dokumentation      | Zugriffsschutz, Archiv, Fakturierung, Audit und Backup im Detail prüfen     |
 | [pnpm-Workspace-Layout](development/workspace-injection.md)   | Entwicklerhinweis      | Symlink-Layout, Deklarationspflicht und Umstellung alter Kopien             |
+| [Dienst-Client](development/dienst-client.md)                 | Ist-Dokumentation      | gemeinsamer Client und Web-Rahmen für Tax-CMS und fibu, Vertragsstand       |
 | [TCMS-Anbindung](development/tcms-anbindung.md)               | Ist-Dokumentation      | TCMS-Vertrag, Konfiguration, Client, Akteursabbildung, Vertragstest         |
 | [fibu-Anbindung](development/fibu-anbindung.md)               | Ist-Dokumentation      | fibu-Vertrag (vendort) und Transport-Client                                 |
 

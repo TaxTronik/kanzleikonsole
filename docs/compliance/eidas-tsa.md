@@ -87,7 +87,7 @@ Deshalb gilt für TaxTronik:
 `audit-anchor` und `evidence-seal` verwenden denselben Auswahlpfad
 (`apps/worker/src/tsa-port.ts`). Die Reihenfolge legt `selectTsa` in
 `packages/evidence/src/providers/tsa-providers.ts` fest; sie gilt ebenso für
-`pnpm verify:chain`, die TSA-Einstellung und die Verfahrensdokumentation. In
+`./taxtronik werkzeug verify-chain`, die TSA-Einstellung und die Verfahrensdokumentation. In
 Produktion gilt:
 
 1. Tenant-Einstellung → `TIMESTAMP_AUTHORITY_URL` → GlobalSign-Default.
@@ -98,12 +98,12 @@ Produktion gilt:
    erfolgreicher Trust-Anchor-Prüfung persistiert. Bei einem temporären Fehler
    bleibt ein sichtbarer Rückstand bestehen; ein Folgelauf versucht den noch
    offenen Zeitraum erneut. Mehr als 48 Stunden nach dem Eintrag ausgestellte
-   Tokens weisen `pnpm verify:chain` und die Prüfseite für externe Prüfer als
+   Tokens weisen `./taxtronik werkzeug verify-chain` und die Prüfseite für externe Prüfer als
    Hinweis aus.
 4. `LocalTimestampAdapter` ist ausschließlich ein Development-/Legacy-Pfad.
    Er belegt keinen unabhängigen Existenzzeitpunkt und wird vom rollenden
    Produktionsanker ausdrücklich abgelehnt. Vorhandene Tokens bestätigt er nie:
-   `pnpm verify:chain` prüft sie auch ohne `TIMESTAMP_AUTHORITY_URL`
+   `./taxtronik werkzeug verify-chain` prüft sie auch ohne `TIMESTAMP_AUTHORITY_URL`
    kryptografisch.
 
 ## Monitoring

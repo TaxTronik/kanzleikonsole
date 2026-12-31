@@ -42,7 +42,6 @@ const EINSTIEGE: Readonly<Record<string, number>> = {
   'apps/web/src/app/staff/(protected)/calendar/page.tsx': 1,
   'apps/web/src/app/staff/(protected)/clients/[id]/_data.ts': 1,
   'apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/_guard.ts': 1,
-  'apps/web/src/app/staff/(protected)/phone-notes/actions.ts': 1,
   'apps/web/src/app/staff/(protected)/phone-notes/page.tsx': 1,
   'apps/web/src/app/staff/(protected)/reminders/page.tsx': 1,
   'apps/web/src/app/staff/(protected)/reminders/[id]/page.tsx': 1,
@@ -55,6 +54,8 @@ const EINSTIEGE: Readonly<Record<string, number>> = {
 const AUSNAHMEN: Readonly<Record<string, string>> = {
   'apps/web/src/server/compliance/verfahrensdoku.ts#{ active: true }':
     'Mengengerüst der Verfahrensdokumentation zählt aktive Anmeldekonten; ob Prüferkonten getrennt ausgewiesen werden, ist offen (F6-Bericht)',
+  'apps/web/src/server/auth/staff-login.ts#{ active: true, hardwareOnlyEnabledAt: null, passwordHash: startsWithLiteral(BCRYPT_HASH_PREFIX), }':
+    'keine Personenliste: liefert nur, ob sich noch ein Konto mit bcrypt-Hash anmelden kann, und das können Prüferkonten auch',
 };
 
 const QUELLEN = ['apps/web/src', 'apps/worker/src', 'packages/db/src', 'packages/tax/src'];

@@ -31,7 +31,7 @@ vi.mock('@/server/gwg-onboarding/invite-lifecycle', () => ({
   revalidateOpenGwgInviteRevisionTx: m.revalidateInvite,
   claimCurrentGwgInviteSubmitTx: vi.fn(),
 }));
-vi.mock('@/server/gwg-onboarding/document-folders', () => ({
+vi.mock('@/server/gwg/document-folders', () => ({
   ensureGwgRootFolderTx: vi.fn(),
   ensureGwgPersonFolderTx: vi.fn(),
 }));

@@ -48,7 +48,10 @@ vi.mock('@taxtronik/storage', () => ({
   fetchVerifiedObjectBytes: h.fetch,
   StoredObjectError: h.FakeStoredObjectError,
 }));
-vi.mock('@taxtronik/mail/pdf-page-count-node', () => ({ countPdfPagesInWorkerThread: h.count }));
+vi.mock('@taxtronik/lesedienst', async () => ({
+  ...(await import('@taxtronik/lesedienst/fehler')),
+  zaehlePdfSeiten: h.count,
+}));
 vi.mock('@taxtronik/db', () => ({
   withSystemContext: async (tenantId: string, run: (tx: unknown) => unknown) => {
     h.contexts.push(tenantId);
@@ -83,6 +86,7 @@ function fakeTx(tenantId: string) {
 }
 
 import { processors } from './mocks/bullmq';
+import { LesedienstFehler } from '@taxtronik/lesedienst/fehler';
 import { startRunBudget } from '../../run-budget';
 import {
   MAX_CONSECUTIVE_FAILURES,
@@ -118,7 +122,7 @@ beforeEach(() => {
   h.brokenTenants.clear();
   h.tenants.mockResolvedValue([{ id: 'tenant-a' }]);
   h.fetch.mockImplementation(async (ref: { key: string }) => Buffer.from(`%PDF ${ref.key}`));
-  h.count.mockResolvedValue({ status: 'counted', pages: 2 });
+  h.count.mockResolvedValue(2);
   h.execute.mockImplementation(async (_sql: string, values: unknown[]) => {
     const [pages, versionId] = values as [number | null, string];
     if (h.settled.has(versionId)) return 0;
@@ -130,11 +134,10 @@ beforeEach(() => {
 describe('P-13 pdf-page-count-backfill', () => {
   it('zählt, markiert nicht lesbare und abweichende Objekte und lässt Speicherfehler offen', async () => {
     h.candidates.push(...[1, 2, 3, 4].map((n) => candidate('tenant-a', n)));
-    h.count.mockImplementation(async (bytes: Buffer) =>
-      bytes.toString().endsWith('000000000002.pdf')
-        ? { status: 'unreadable', reason: 'parser' }
-        : { status: 'counted', pages: 7 },
-    );
+    h.count.mockImplementation(async (bytes: Buffer) => {
+      if (bytes.toString().endsWith('000000000002.pdf')) throw new LesedienstFehler('unlesbar');
+      return 7;
+    });
     h.fetch.mockImplementation(async (ref: { key: string }) => {
       if (ref.key.endsWith('000000000003.pdf')) throw new h.FakeStoredObjectError('HASH', true);
       if (ref.key.endsWith('000000000004.pdf')) throw new Error('S3 nicht erreichbar');
@@ -243,9 +246,9 @@ describe('P-13 pdf-page-count-backfill', () => {
     expect(third).toMatchObject({ examined: 0, backlog: 0 });
   });
 
-  it('bricht nach drei Speicher- bzw. Thread-Fehlern in Folge ab', async () => {
+  it('bricht nach drei Speicher- bzw. Lesedienstfehlern in Folge ab', async () => {
     for (let n = 1; n <= 6; n += 1) h.candidates.push(candidate('tenant-a', n));
-    h.count.mockResolvedValue({ status: 'unavailable', reason: 'spawn' });
+    h.count.mockRejectedValue(new LesedienstFehler('gestoert'));
 
     const result = await runPdfPageCountBackfill(NO_BUDGET_LIMIT);
 
@@ -284,7 +287,7 @@ describe('P-13 pdf-page-count-backfill', () => {
     h.fetch.mockRejectedValue(new Error('S3 nicht erreichbar'));
 
     await expect(processors.get('pdf-page-count-backfill')!({ data: {} })).rejects.toThrow(
-      'pdf-page-count-backfill: nach 3 Speicher- oder Thread-Fehlern in Folge abgebrochen, 6 offen',
+      'pdf-page-count-backfill: nach 3 Speicher- oder Lesedienstfehlern in Folge abgebrochen, 6 offen',
     );
   });
 

@@ -40,8 +40,9 @@ import {
 } from '@taxtronik/tcms-contract';
 import { afterAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { TcmsClient, type FetchImpl, type TcmsAkteurAngaben } from '../client';
-import { rufeEndpunkt } from '../endpunkt';
+import type { FetchImpl } from '@taxtronik/http-utils/dienst-client';
+import vertragsstand from '@taxtronik/tcms-contract/vertragsstand';
+import { PERSONEN_AKTEURE, type TcmsAkteurAngaben } from '../client';
 import {
   TcmsFehler,
   TcmsNichtAuthentifiziert,
@@ -50,7 +51,7 @@ import {
   TcmsUngueltig,
 } from '../fehler';
 import { ergaenzeTestnachweise, neuerNachtrag } from './durchfuehrung-fixture';
-import { starteServer, type TestServer } from './testserver';
+import { ProbeClient, starteServer, type TestServer } from './testserver';
 
 const enabled = process.env.TCMS_CONTRACT_TESTS === '1';
 
@@ -96,8 +97,11 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
     enabled ? getTcmsConfig({ ...process.env, TCMS_DEPLOYMENT: 'external' }) : null
   ) as TcmsConfig;
   const keinRetry = { retries: 0, baseDelayMs: 0 };
-  const client = enabled ? new TcmsClient({ config, wiederholung: keinRetry }) : (null as never);
-  const kontext = (akteur: TcmsAkteurAngaben, mandantId = TALWIND, c: TcmsClient = client) =>
+  const akteurArten = PERSONEN_AKTEURE;
+  const client = enabled
+    ? new ProbeClient({ config, akteurArten, wiederholung: keinRetry })
+    : (null as never);
+  const kontext = (akteur: TcmsAkteurAngaben, mandantId = TALWIND, c: ProbeClient = client) =>
     c.aufruf({
       methode: 'GET',
       pfad: '/v1/mandanten/:mandantId/kontext',
@@ -109,8 +113,9 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
     });
 
   /** Client mit eigenem fetch, der die gesendete Anfrage festhält oder verändert. */
-  function mitFetch(fetchImpl: FetchImpl, zusatz: Partial<TcmsConfig> = {}): TcmsClient {
-    return new TcmsClient({
+  function mitFetch(fetchImpl: FetchImpl, zusatz: Partial<TcmsConfig> = {}): ProbeClient {
+    return new ProbeClient({
+      akteurArten,
       config: { ...config, serviceToken: config.serviceToken, ...zusatz },
       fetchImpl,
       wiederholung: keinRetry,
@@ -118,8 +123,9 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
   }
 
   it('Health mit Dienst-Token', async () => {
-    const { daten, requestId } = await client.health();
-    expect(daten.datenbank).toBe('ok');
+    const { daten, requestId, vertrag } = await client.health();
+    expect(daten).toMatchObject({ datenbank: 'ok', vertragsstand: vertragsstand.stand });
+    expect(vertrag).toBe('GLEICH');
     expect(daten.version).toMatch(/^\d+\.\d+\.\d+/);
     expect(requestId).toMatch(/^[0-9a-f-]{36}$/);
   });
@@ -186,7 +192,7 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
     let erfolgreich = 0;
     for (const e of kandidaten) {
       try {
-        await rufeEndpunkt(client, e, {
+        await client.rufe(e, {
           params: { mandantId: TALWIND },
           akteur: e.portal && e.pfad.includes('/portal/') ? PORTAL : mitMandant(TALWIND),
         });
@@ -205,11 +211,11 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
     async (stand) => {
       const ziel = { akteur: mitMandant(TALWIND), query: stand ? { stand } : {} };
       const params = { mandantId: TALWIND };
-      const { daten: ctx } = await rufeEndpunkt(client, ENDPUNKTE.kontextLesen, {
+      const { daten: ctx } = await client.rufe(ENDPUNKTE.kontextLesen, {
         ...ziel,
         params,
       });
-      const { daten: eingang } = await rufeEndpunkt(client, ENDPUNKTE.ereignisseLesen, {
+      const { daten: eingang } = await client.rufe(ENDPUNKTE.ereignisseLesen, {
         ...ziel,
         params,
       });
@@ -221,31 +227,31 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
       ];
       const aufrufe = [
         ...durchfuehrungen.map(({ id }) =>
-          rufeEndpunkt(client, ENDPUNKTE.durchfuehrungLesen, {
+          client.rufe(ENDPUNKTE.durchfuehrungLesen, {
             ...ziel,
             params: { ...params, durchfuehrungId: id },
           }),
         ),
         ...ctx.feststellungen.map(({ id }) =>
-          rufeEndpunkt(client, ENDPUNKTE.feststellungLesen, {
+          client.rufe(ENDPUNKTE.feststellungLesen, {
             ...ziel,
             params: { ...params, feststellungId: id },
           }),
         ),
         ...eingang.ereignisse.map(({ id }) =>
-          rufeEndpunkt(client, ENDPUNKTE.ereignisLesen, {
+          client.rufe(ENDPUNKTE.ereignisLesen, {
             ...ziel,
             params: { ...params, ereignisId: id },
           }),
         ),
         ...ctx.risiken.map(({ id }) =>
-          rufeEndpunkt(client, ENDPUNKTE.risikoLesen, {
+          client.rufe(ENDPUNKTE.risikoLesen, {
             ...ziel,
             params: { ...params, risikoId: id },
           }),
         ),
         ...ctx.kontrollen.map(({ id }) =>
-          rufeEndpunkt(client, ENDPUNKTE.kontrolleLesen, {
+          client.rufe(ENDPUNKTE.kontrolleLesen, {
             ...ziel,
             params: { ...params, kontrolleId: id },
           }),
@@ -266,7 +272,8 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
       { actorKeyId: 'kk-unbekannt' },
       { serviceToken: randomBytes(32).toString('base64url') },
     ]) {
-      const c = new TcmsClient({
+      const c = new ProbeClient({
+        akteurArten,
         config: { ...config, serviceToken: config.serviceToken, ...zusatz },
         wiederholung: keinRetry,
       });
@@ -364,7 +371,7 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
   };
 
   it('Arbeitskorb: nennt den Antrag auf Verwerfen eines Ereignisses der zweiten Person', async () => {
-    const { daten: neu } = await rufeEndpunkt(client, ENDPUNKTE.ereignisErfassen, {
+    const { daten: neu } = await client.rufe(ENDPUNKTE.ereignisErfassen, {
       params: { mandantId: TALWIND },
       akteur: leon,
       body: {
@@ -376,11 +383,11 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
       },
     });
     const ziel = { params: { mandantId: TALWIND, ereignisId: neu.id }, akteur: leon };
-    await rufeEndpunkt(client, ENDPUNKTE.ereignisVerwerfenBeantragen, {
+    await client.rufe(ENDPUNKTE.ereignisVerwerfenBeantragen, {
       ...ziel,
       body: { begruendung: 'Synthetischer Antrag zur Prüfung des Arbeitskorbs.' },
     });
-    const { daten: korb } = await rufeEndpunkt(client, ENDPUNKTE.arbeitskorbLesen, {
+    const { daten: korb } = await client.rufe(ENDPUNKTE.arbeitskorbLesen, {
       params: {},
       akteur: KANZLEI,
       body: { mandantIds: ALLE, bt: [TALWIND], hb: [] },
@@ -392,12 +399,12 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
         beantragtVon: [leon.sub],
       }),
     );
-    await rufeEndpunkt(client, ENDPUNKTE.ereignisVerwerfenAblehnen, ziel);
+    await client.rufe(ENDPUNKTE.ereignisVerwerfenAblehnen, ziel);
   });
 
   it('Würdigungsangaben: nur mit dem Merkmal des gelesenen Stands', async () => {
     const akteur = mitMandant(TALWIND);
-    const { daten: neu } = await rufeEndpunkt(client, ENDPUNKTE.feststellungErfassen, {
+    const { daten: neu } = await client.rufe(ENDPUNKTE.feststellungErfassen, {
       params: { mandantId: TALWIND },
       akteur,
       body: {
@@ -412,12 +419,12 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
     });
     const ziel = { params: { mandantId: TALWIND, feststellungId: neu.id }, akteur };
     const lesen = async () => {
-      const { daten } = await rufeEndpunkt(client, ENDPUNKTE.feststellungLesen, ziel);
+      const { daten } = await client.rufe(ENDPUNKTE.feststellungLesen, ziel);
       if (daten.maskiert) throw new Error('eigene Feststellung maskiert');
       return daten;
     };
     const wuerdigen = (bisher: string) =>
-      rufeEndpunkt(client, ENDPUNKTE.wuerdigungAktualisieren, {
+      client.rufe(ENDPUNKTE.wuerdigungAktualisieren, {
         ...ziel,
         body: { schwere: 'MITTEL', auswirkung: 'NEIN', ursache: 'Stammdaten', bisher },
       });
@@ -465,11 +472,11 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
       async (_kanal, code, akteur, lesen, speichern, anhaengen, einreichen) => {
         const params = await neuerNachtrag(client, code, TALWIND, leon);
         const ziel = { params, akteur };
-        const { daten: aufgabe } = await rufeEndpunkt(client, lesen, ziel);
+        const { daten: aufgabe } = await client.rufe(lesen, ziel);
         expect(aufgabe.rechte.bearbeiten.erlaubt).toBe(true);
         await ergaenzeTestnachweise(client, ziel, aufgabe.pruefung.mindestNachweise, anhaengen);
         // Die erste Anlage beginnt eine geplante Aufgabe und initialisiert die Schritte.
-        const { daten: vorSpeichern } = await rufeEndpunkt(client, lesen, ziel);
+        const { daten: vorSpeichern } = await client.rufe(lesen, ziel);
         const eingabe = {
           schritte: vorSpeichern.schritte.map(() => ({ erledigt: true, kommentar: '' })),
           werte: vorSpeichern.kontrolle.kennzahlen
@@ -477,12 +484,12 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
             .map((k) => ({ key: k.key, wert: k.sollEur ?? 0, erklaert: false, bemerkung: '' })),
           ergebnis: 'OHNE_BEFUND' as const,
         };
-        const { daten: erster } = await rufeEndpunkt(client, speichern, {
+        const { daten: erster } = await client.rufe(speichern, {
           ...ziel,
           body: { ...eingabe, bisher: vorSpeichern.inhalt, ergebnisKommentar: 'Erster Stand.' },
         });
         expect(erster.pruefung.maengel).toEqual([]);
-        const { daten: neuer } = await rufeEndpunkt(client, speichern, {
+        const { daten: neuer } = await client.rufe(speichern, {
           ...ziel,
           body: { ...eingabe, bisher: erster.inhalt, ergebnisKommentar: 'Ergänzter Stand.' },
         });
@@ -490,25 +497,25 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
         expect(neuer.inhalt).not.toBe(erster.inhalt);
 
         await expect(
-          rufeEndpunkt(client, einreichen, { ...ziel, body: { bisher: erster.inhalt } }),
+          client.rufe(einreichen, { ...ziel, body: { bisher: erster.inhalt } }),
         ).rejects.toMatchObject({ status: 409, code: 'KONFLIKT' });
-        const { daten: aktuell } = await rufeEndpunkt(client, lesen, ziel);
+        const { daten: aktuell } = await client.rufe(lesen, ziel);
         expect(aktuell).toMatchObject({
           status: 'IN_DURCHFUEHRUNG',
           inhalt: neuer.inhalt,
           ergebnisKommentar: 'Ergänzter Stand.',
         });
-        const erfolg = await rufeEndpunkt(client, einreichen, {
+        const erfolg = await client.rufe(einreichen, {
           ...ziel,
           body: { bisher: aktuell.inhalt },
         });
         expect(erfolg).toMatchObject({ status: 200, daten: { status: 'ZUR_GEGENZEICHNUNG' } });
         // Die zweite Person zeichnet die Fassung ab, die sie gelesen hat (Angaben und Nachweise).
-        const { daten: gesehen } = await rufeEndpunkt(client, ENDPUNKTE.durchfuehrungLesen, {
+        const { daten: gesehen } = await client.rufe(ENDPUNKTE.durchfuehrungLesen, {
           params,
           akteur: anna,
         });
-        const abgeschlossen = await rufeEndpunkt(client, ENDPUNKTE.durchfuehrungGegenzeichnen, {
+        const abgeschlossen = await client.rufe(ENDPUNKTE.durchfuehrungGegenzeichnen, {
           params,
           akteur: anna,
           body: { bisher: gesehen.fassung },
@@ -520,15 +527,14 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
     it('gibt nur den gesehenen Entfallen-Antrag durch eine zweite Person frei', async () => {
       const params = await neuerNachtrag(client, 'K-EC-06', TALWIND, leon);
       const beantragen = (begruendung: string) =>
-        rufeEndpunkt(client, ENDPUNKTE.entfallenBeantragen, {
+        client.rufe(ENDPUNKTE.entfallenBeantragen, {
           params,
           akteur: leon,
           body: { begruendung },
         });
-      const lesen = () =>
-        rufeEndpunkt(client, ENDPUNKTE.durchfuehrungLesen, { params, akteur: anna });
+      const lesen = () => client.rufe(ENDPUNKTE.durchfuehrungLesen, { params, akteur: anna });
       const freigeben = (antrag: string) =>
-        rufeEndpunkt(client, ENDPUNKTE.entfallenFreigeben, {
+        client.rufe(ENDPUNKTE.entfallenFreigeben, {
           params,
           akteur: anna,
           body: { antrag },
@@ -538,7 +544,7 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
       const { daten: erster } = await lesen();
       expect(erster.rechte.entfallenFreigeben.erlaubt).toBe(true);
       expect(erster.entfallenAntrag).toMatch(/^[a-f0-9]{64}$/);
-      await rufeEndpunkt(client, ENDPUNKTE.entfallenAblehnen, { params, akteur: leon, body: {} });
+      await client.rufe(ENDPUNKTE.entfallenAblehnen, { params, akteur: leon, body: {} });
       await beantragen(
         'Die ergänzende Kontrolle fällt aufgrund der vollständig belegten Betriebspause aus.',
       );
@@ -574,7 +580,8 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ ok: true, daten: { x: 'y'.repeat(9 * 1024 * 1024) } }));
       });
-      const c = new TcmsClient({
+      const c = new ProbeClient({
+        akteurArten,
         config: { ...config, url: srv.url, serviceToken: config.serviceToken },
       });
       const f = await fehlerVon(

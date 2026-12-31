@@ -10,26 +10,28 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // Zurückholen nimmt sie zurück — im Fenster erfährt niemand davon.
 // =============================================================================
 
-const m = vi.hoisted(() => {
-  class ActionError extends Error {}
-  return {
-    withStaff: vi.fn(),
-    evidenceRecord: vi.fn(),
-    notify: vi.fn(),
-    schedule: vi.fn(),
-    cancel: vi.fn(),
-    assertClientAccessTx: vi.fn(),
-    filterStaffAccessClientTx: vi.fn(),
-    isStaffAdmin: vi.fn().mockReturnValue(false),
-    logWarn: vi.fn(),
-    ActionError,
-  };
-});
+const m = vi.hoisted(() => ({
+  guard: vi.fn(),
+  withTenantContext: vi.fn(),
+  evidenceRecord: vi.fn(),
+  notify: vi.fn(),
+  schedule: vi.fn(),
+  cancel: vi.fn(),
+  assertClientAccessTx: vi.fn(),
+  filterStaffAccessClientTx: vi.fn(),
+  isStaffAdmin: vi.fn().mockReturnValue(false),
+  logWarn: vi.fn(),
+}));
 
-vi.mock('@/server/actions/staff-action', () => ({
-  withStaff: m.withStaff,
-  withStaffModule: () => m.withStaff,
-  ActionError: m.ActionError,
+vi.mock('@taxtronik/db/tenant-context', () => ({ withTenantContext: m.withTenantContext }));
+// Echter Ablauf samt Fehler-Mapping über dem Gate-Mock.
+vi.mock('@/server/actions/staff-action', async () => ({
+  withStaffModule: vi.fn(),
+  staffAction: (
+    await vi.importActual<typeof import('@/server/actions/action-runner')>(
+      '@/server/actions/action-runner',
+    )
+  ).createActionRunner(m.guard),
 }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.evidenceRecord } }));
 vi.mock('@/server/notifications/service', () => ({ notify: m.notify }));
@@ -67,8 +69,8 @@ const DELEGIERT_VON = '22222222-2222-4222-8222-222222222222';
 const REMINDER = '33333333-3333-4333-8333-333333333333';
 const CLIENT = '44444444-4444-4444-8444-444444444444';
 
-/** Bildet withStaff nach: fuehrt den Callback mit Stub-Tx aus. */
-function stubWithStaff(reminder: Record<string, unknown> | null) {
+/** Führt jede Transaktion mit einer Stub-Tx aus. */
+function stubTx(reminder: Record<string, unknown> | null) {
   const tx = {
     $queryRaw: vi.fn().mockResolvedValue([]),
     clientReminder: {
@@ -85,20 +87,24 @@ function stubWithStaff(reminder: Record<string, unknown> | null) {
     notification: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
     staffUser: { findUnique: vi.fn().mockResolvedValue({ fullName: 'Maria Mitarbeiterin' }) },
   };
-  m.withStaff.mockImplementation(async (fn: (t: unknown, c: unknown) => Promise<unknown>) => {
-    const data = await fn(tx, {
-      tenantId: 'tenant',
-      staffId: ICH,
-      ctx: { tenantId: 'tenant', actorId: ICH, actorType: 'STAFF' },
-      session: { user: { staffId: ICH } },
-    });
-    return { ok: true, ...(data ?? {}) };
-  });
+  m.withTenantContext.mockImplementation((_ctx: unknown, fn: (t: unknown) => unknown) => fn(tx));
   return tx;
 }
 
+const abgelehnt = (meldung: string) => ({
+  ok: false,
+  error: expect.stringContaining(meldung),
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
+  m.guard.mockResolvedValue({
+    ok: true,
+    tenantId: 'tenant',
+    staffId: ICH,
+    ctx: { tenantId: 'tenant', actorId: ICH, actorType: 'STAFF' },
+    session: { user: { tenantId: 'tenant', staffId: ICH } },
+  });
   m.schedule.mockResolvedValue(true);
   m.filterStaffAccessClientTx.mockImplementation(
     async (_tx: unknown, _tenantId: string, ids: readonly string[]) => new Set(ids),
@@ -108,7 +114,7 @@ beforeEach(() => {
 
 describe('markReminderDoneAction', () => {
   it('plant die Rückmeldung VERZÖGERT ein statt sofort zu benachrichtigen', async () => {
-    const tx = stubWithStaff({
+    const tx = stubTx({
       clientId: CLIENT,
       subject: 'Risiko-Recherche: Bargeschäfte',
       createdByStaff: DELEGIERT_VON,
@@ -132,7 +138,7 @@ describe('markReminderDoneAction', () => {
   });
 
   it('benachrichtigt sofort, wenn das Einplanen scheitert (Redis weg)', async () => {
-    stubWithStaff({
+    stubTx({
       clientId: CLIENT,
       subject: 'Test',
       createdByStaff: DELEGIERT_VON,
@@ -150,29 +156,29 @@ describe('markReminderDoneAction', () => {
   });
 
   it('meldet ein Scheitern der Sofort-Benachrichtigung im Log, ohne das Erledigen zurückzunehmen', async () => {
-    stubWithStaff({
+    stubTx({
       clientId: CLIENT,
       subject: 'Test',
       createdByStaff: DELEGIERT_VON,
       doneAt: null,
     });
-    const erledigt = m.withStaff.getMockImplementation()!;
-    m.withStaff
+    const erledigt = m.withTenantContext.getMockImplementation()!;
+    m.withTenantContext
       .mockImplementationOnce(erledigt)
-      .mockResolvedValueOnce({ ok: false, error: 'Datenbankfehler.' });
+      .mockRejectedValueOnce(new Error('Datenbankfehler.'));
     m.schedule.mockResolvedValue(false);
 
     const result = await markReminderDoneAction({ id: REMINDER });
 
     expect(result).toMatchObject({ ok: true });
     expect(m.logWarn).toHaveBeenCalledWith(
-      expect.objectContaining({ reminderId: REMINDER, error: 'Datenbankfehler.' }),
+      expect.objectContaining({ reminderId: REMINDER, err: 'Datenbankfehler.' }),
       expect.any(String),
     );
   });
 
   it('unterdrueckt auch den Redis-Fallback nach spaeterem Entzug des Mandantenzugriffs', async () => {
-    stubWithStaff({
+    stubTx({
       clientId: CLIENT,
       subject: 'Vertraulicher Inhalt',
       createdByStaff: DELEGIERT_VON,
@@ -187,7 +193,7 @@ describe('markReminderDoneAction', () => {
   });
 
   it('schickt keine Rückmeldung, wenn man die eigene Notiz abhakt', async () => {
-    stubWithStaff({ clientId: CLIENT, subject: 'Eigene Notiz', createdByStaff: ICH, doneAt: null });
+    stubTx({ clientId: CLIENT, subject: 'Eigene Notiz', createdByStaff: ICH, doneAt: null });
 
     await markReminderDoneAction({ id: REMINDER });
 
@@ -196,7 +202,7 @@ describe('markReminderDoneAction', () => {
   });
 
   it('ist idempotent — bereits erledigt schreibt nicht erneut', async () => {
-    const tx = stubWithStaff({
+    const tx = stubTx({
       clientId: CLIENT,
       subject: 'Test',
       createdByStaff: DELEGIERT_VON,
@@ -212,7 +218,7 @@ describe('markReminderDoneAction', () => {
 
 describe('reopenReminderAction', () => {
   it('setzt zurück und nimmt die eingeplante Rückmeldung mit', async () => {
-    const tx = stubWithStaff({ clientId: CLIENT, doneAt: new Date() });
+    const tx = stubTx({ clientId: CLIENT, doneAt: new Date() });
 
     await reopenReminderAction({ id: REMINDER });
 
@@ -223,7 +229,7 @@ describe('reopenReminderAction', () => {
   });
 
   it('ist idempotent — eine offene Wiedervorlage bleibt unberührt', async () => {
-    const tx = stubWithStaff({ clientId: CLIENT, doneAt: null });
+    const tx = stubTx({ clientId: CLIENT, doneAt: null });
 
     await reopenReminderAction({ id: REMINDER });
 
@@ -233,7 +239,7 @@ describe('reopenReminderAction', () => {
 
 describe('setReminderPriorityAction', () => {
   it('lässt die delegierende Person hochstufen', async () => {
-    const tx = stubWithStaff({ clientId: CLIENT, createdByStaff: ICH, priority: 'NORMAL' });
+    const tx = stubTx({ clientId: CLIENT, createdByStaff: ICH, priority: 'NORMAL' });
 
     const r = await setReminderPriorityAction({ id: REMINDER, priority: 'URGENT' });
 
@@ -244,7 +250,7 @@ describe('setReminderPriorityAction', () => {
   });
 
   it('verweigert es der zugewiesenen Person — sonst stuft sie sich selbst herunter', async () => {
-    const tx = stubWithStaff({
+    const tx = stubTx({
       clientId: CLIENT,
       createdByStaff: DELEGIERT_VON,
       priority: 'URGENT',
@@ -252,13 +258,13 @@ describe('setReminderPriorityAction', () => {
 
     await expect(
       setReminderPriorityAction({ id: REMINDER, priority: 'LOW' }),
-    ).rejects.toBeInstanceOf(m.ActionError);
+    ).resolves.toMatchObject(abgelehnt('Nur die delegierende Person'));
     expect(tx.clientReminder.update).not.toHaveBeenCalled();
   });
 
   it('erlaubt Admin/Partner auch fremde Aufträge', async () => {
     m.isStaffAdmin.mockReturnValue(true);
-    const tx = stubWithStaff({
+    const tx = stubTx({
       clientId: CLIENT,
       createdByStaff: DELEGIERT_VON,
       priority: 'NORMAL',
@@ -277,7 +283,7 @@ describe('REMINDER-TICKET-001 / TAX-CONTROL-STATUS-001 — Archiv statt Löschun
       const result = await action({ id: 'invalid' });
       expect(result).toMatchObject({ ok: false, errorCode: 'VALIDATION_ERROR' });
       expect(result.fieldErrors?.id).toEqual([expect.any(String)]);
-      expect(m.withStaff).not.toHaveBeenCalled();
+      expect(m.withTenantContext).not.toHaveBeenCalled();
     },
   );
   const completed = () => ({
@@ -293,9 +299,9 @@ describe('REMINDER-TICKET-001 / TAX-CONTROL-STATUS-001 — Archiv statt Löschun
   it.each([{ doneAt: null }, { doneByStaff: null }])(
     'lehnt unvollständigen Abschluss ab: %j',
     async (missing) => {
-      const tx = stubWithStaff({ ...completed(), ...missing });
-      await expect(archiveReminderAction({ id: REMINDER })).rejects.toThrow(
-        'dokumentiertem Abschluss',
+      const tx = stubTx({ ...completed(), ...missing });
+      await expect(archiveReminderAction({ id: REMINDER })).resolves.toMatchObject(
+        abgelehnt('dokumentiertem Abschluss'),
       );
       expect(tx.clientReminder.update).not.toHaveBeenCalled();
       expect(m.evidenceRecord).not.toHaveBeenCalled();
@@ -303,23 +309,23 @@ describe('REMINDER-TICKET-001 / TAX-CONTROL-STATUS-001 — Archiv statt Löschun
   );
 
   it('sperrt Archiv und Restore für bloß zugewiesene Personen', async () => {
-    const tx = stubWithStaff({
+    const tx = stubTx({
       ...completed(),
       createdByStaff: DELEGIERT_VON,
       assignees: [{ staffId: ICH }],
     });
-    await expect(archiveReminderAction({ id: REMINDER })).rejects.toThrow(
-      'Nur die anlegende Person',
+    await expect(archiveReminderAction({ id: REMINDER })).resolves.toMatchObject(
+      abgelehnt('Nur die anlegende Person'),
     );
-    await expect(restoreReminderAction({ id: REMINDER })).rejects.toThrow(
-      'Nur die anlegende Person',
+    await expect(restoreReminderAction({ id: REMINDER })).resolves.toMatchObject(
+      abgelehnt('Nur die anlegende Person'),
     );
     expect(tx.clientReminder.update).not.toHaveBeenCalled();
   });
 
   it('Archiv und Restore behalten den ursprünglichen Abschluss', async () => {
     const reminder = completed();
-    const tx = stubWithStaff(reminder);
+    const tx = stubTx(reminder);
     tx.clientReminder.update.mockImplementation(async ({ data }) => {
       Object.assign(reminder, data);
       return reminder;
@@ -343,7 +349,7 @@ describe('REMINDER-TICKET-001 / TAX-CONTROL-STATUS-001 — Archiv statt Löschun
 
   it('lässt Admin/Partner fremde erledigte Tickets archivieren', async () => {
     m.isStaffAdmin.mockReturnValue(true);
-    const tx = stubWithStaff({ ...completed(), createdByStaff: DELEGIERT_VON });
+    const tx = stubTx({ ...completed(), createdByStaff: DELEGIERT_VON });
     await archiveReminderAction({ id: REMINDER });
     expect(tx.clientReminder.update).toHaveBeenCalled();
   });
@@ -360,8 +366,8 @@ describe('REMINDER-TICKET-001 / TAX-CONTROL-STATUS-001 — Archiv statt Löschun
         submitResearchResultAction({ reminderId: REMINDER, clientId: CLIENT, body: 'Ergebnis' }),
     ],
   ])('Archiv verhindert %s vor jeglicher Mutation', async (_label, action) => {
-    const tx = stubWithStaff({ ...completed(), archivedAt: new Date() });
-    await expect(action()).rejects.toThrow('Archivierte Tickets');
+    const tx = stubTx({ ...completed(), archivedAt: new Date() });
+    await expect(action()).resolves.toMatchObject(abgelehnt('Archivierte Tickets'));
     expect(tx.clientReminder.update).not.toHaveBeenCalled();
     expect(m.evidenceRecord).not.toHaveBeenCalled();
     expect(m.notify).not.toHaveBeenCalled();
@@ -369,7 +375,7 @@ describe('REMINDER-TICKET-001 / TAX-CONTROL-STATUS-001 — Archiv statt Löschun
 
   it('liest nach einem parallelen Wiederöffnen neu und archiviert den nun offenen Vorgang nicht', async () => {
     const reminder = completed();
-    const tx = stubWithStaff(reminder);
+    const tx = stubTx(reminder);
     let release!: () => void;
     tx.$queryRaw.mockImplementationOnce(
       () =>
@@ -378,9 +384,10 @@ describe('REMINDER-TICKET-001 / TAX-CONTROL-STATUS-001 — Archiv statt Löschun
         }),
     );
     const running = archiveReminderAction({ id: REMINDER });
+    await vi.waitFor(() => expect(tx.$queryRaw).toHaveBeenCalled());
     expect(tx.clientReminder.findUnique).not.toHaveBeenCalled();
     Object.assign(reminder, { doneAt: null, doneByStaff: null });
-    const rejected = expect(running).rejects.toThrow('dokumentiertem Abschluss');
+    const rejected = expect(running).resolves.toMatchObject(abgelehnt('dokumentiertem Abschluss'));
     release();
     await rejected;
     expect(tx.clientReminder.update).not.toHaveBeenCalled();

@@ -1,0 +1,22 @@
+id: FK-EXC-20261228-200
+date: '2026-12-28'
+paths:
+  - scripts/release/verify-dienst-pins.sh
+  - scripts/release/verify-fibu-pins.sh
+  - scripts/release/verify-tcms-pins.sh
+rule_ids:
+  - FIBU-DIENST-001
+  - TCMS-DIENST-001
+reason: >-
+  Das Release-Gate für die Images von Tax-CMS und fibu steht nur noch einmal,
+  in verify-dienst-pins.sh; die beiden bisherigen Skripte rufen es mit dem
+  Namen des Dienstes auf. Optionen, Prüfreihenfolge, Registry-Zugriffe und
+  Ergebnis bleiben gleich: Ohne Pins endet es erfolgreich, unvollständige Pins
+  weist es ab. Die unveränderten Shell-Tests
+  scripts/release/tests/verify-tcms-pins.test.sh und verify-fibu-pins.test.sh
+  belegen das; das Feld tests nimmt nur JS/TS-Tests. Wann die Konsole die
+  Dienste ruft, ändert sich nicht. Keine fachliche Freigabe.
+tests:
+  - scripts/tests/fibu-compose.test.mjs
+  - scripts/tests/tcms-compose.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

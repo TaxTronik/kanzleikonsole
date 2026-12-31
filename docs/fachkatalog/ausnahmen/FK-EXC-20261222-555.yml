@@ -1,0 +1,22 @@
+id: FK-EXC-20261222-555
+date: '2026-12-22'
+paths:
+  - .forgejo/workflows/ci.yml
+rule_ids:
+  - ASSURANCE-RELEASE-EVIDENCE-001
+  - AUDIT-RFC3161-ANCHOR-001
+  - AUDIT-VERIFY-ALERT-001
+  - BACKUP-DRILL-INTEGRITY-001
+  - ELSTER-PRIVACY-NOTICE-001
+  - FIBU-DIENST-001
+  - INV-ARCHIVE-EINVOICE-001
+  - TCMS-SAMPLE-PROOF-001
+reason: >-
+  Zusätzlicher Schritt für die Gegenproben der Guards, python3 im
+  Ops-Job, mehr Skripte in shellcheck und zwei entfallene
+  Portvariablen. Die Schritte zu den genannten Regeln bleiben
+  unverändert. Keine fachliche Freigabe.
+tests:
+  - scripts/tests/testaufrufe-ci.test.mjs
+  - scripts/tests/check-ci-pins.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -177,7 +177,6 @@ export async function kontakteDesMandantenTx(
     where: { tenantId: bezug.tenantId, clientId: bezug.mandantId },
     select: { id: true, fullName: true, role: true, ...PORTAL_ZUGANG_SELECT },
     orderBy: [{ active: 'desc' }, { fullName: 'asc' }],
-    take: 500,
   });
   return kontakte.map((k) => ({
     id: k.id,
@@ -192,7 +191,7 @@ export async function kontakteDesMandantenTx(
 /**
  * Kontakt-IDs (Kleinschreibung) dieses Mandanten mit aktivem Portalzugang –
  * für Auswahllisten von Empfängern (Hinweis „ohne Portalzugang – kann nicht
- * freigeben“). Ohne `ids`: alle Kontakte des Mandanten (höchstens 500).
+ * freigeben“). Ohne `ids`: alle Kontakte des Mandanten.
  */
 export async function kontakteMitPortalzugangTx(
   tx: TxClient,
@@ -208,7 +207,6 @@ export async function kontakteMitPortalzugangTx(
       ...(gefiltert ? { id: { in: gefiltert.map((id) => id.toLowerCase()) } } : {}),
     },
     select: { id: true, ...PORTAL_ZUGANG_SELECT },
-    take: gefiltert ? MAX_PERSONEN : 500,
   });
   return new Set(
     kontakte.filter((k) => portalZugangMangel(k) === null).map((k) => k.id.toLowerCase()),

@@ -76,6 +76,8 @@ sources:
     primary: false
 code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/binders/actions.ts
+  - apps/web/src/server/binders/bearbeiten.ts
+  - apps/web/src/server/reminders/bearbeiten.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/binders/binders-block.tsx
   - packages/db/prisma/schema.prisma
   - apps/web/src/server/fristen/eintrag.ts

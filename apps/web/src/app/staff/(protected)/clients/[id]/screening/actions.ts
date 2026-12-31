@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { withStaff, ActionError, requireUuidParam } from '@/server/actions/staff-action';
 import { assertClientAccessTx } from '@/server/auth/rbac';
-import { bindScreeningSubjectTx } from '@/server/screening/gwg-gate';
+import { bindScreeningSubjectTx } from '@/server/gwg/screening-gate';
 import { lockGwgCheckLifecycleTx } from '@/server/gwg/reverification';
 import { createEuRun } from '@/server/screening/service';
 import { screeningJson } from '@taxtronik/tax/screening/persistence';

@@ -47,14 +47,12 @@ const nachweis = (dokumentId: string) => ({
 /** Der Dienst zeigt die Durchführung und nimmt jeden Nachweis an. */
 const nimmtNachweisAn = (dokumentId: string): void => {
   welt.http = (_url, init) =>
-    Response.json(
-      init?.method === 'POST'
-        ? {
-            ok: true,
-            daten: { durchfuehrungId: DURCHFUEHRUNG, nachweis: nachweis(dokumentId) },
-          }
-        : { ok: true, daten: tcmsFixtures.durchfuehrungFaellig() },
-    );
+    init?.method === 'POST'
+      ? Response.json(
+          { ok: true, daten: { durchfuehrungId: DURCHFUEHRUNG, nachweis: nachweis(dokumentId) } },
+          { status: 201 },
+        )
+      : Response.json({ ok: true, daten: tcmsFixtures.durchfuehrungFaellig() });
 };
 
 pruefeZugriff('tcms Durchführungen', [

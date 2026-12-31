@@ -1,0 +1,14 @@
+id: FK-EXC-20261222-510
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/new/page.tsx
+rule_ids:
+  - TAX-NOTICE-APPEAL-001
+reason: >-
+  Die Notizen eines Bescheids sind im Formular auf die unveränderte
+  Höchstlänge des Servers begrenzt. Bekanntgabe und Fristberechnung
+  sind durch diese Änderung nicht berührt. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/__tests__/eingabegrenzen.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

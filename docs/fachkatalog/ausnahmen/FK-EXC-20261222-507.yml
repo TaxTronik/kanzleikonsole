@@ -1,0 +1,13 @@
+id: FK-EXC-20261222-507
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/portal/(protected)/requests/[id]/__tests__/internal-comment-visibility.test.ts
+rule_ids:
+  - REQ-INTERNAL-COMMENT-001
+reason: >-
+  Der Test stellt nur die Moduleinstellungen bereit, die die
+  Anforderungsseite jetzt liest. Die geprüfte Sichtbarkeit interner
+  Kommentare ist unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/portal/(protected)/requests/[id]/__tests__/internal-comment-visibility.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -40,20 +40,33 @@ Feature-Stand und Release-Prozess stehen in `README.md`, `FEATURES.md` und
 
 Der Compose-Stack trennt die Dienste nach dem, was sie erreichen müssen:
 
-| Netz (Docker-Name)                    | Mitglieder                                              | Zweck                                                                                                       |
-| ------------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `default` (`taxtronik`)               | `postgres`, `redis`, `seaweedfs`, `app`, `worker`       | Daten der Konsole; Redis hat kein Passwort, SeaweedFS nur die S3-API mit je einem Zugang für App und Worker |
-| `n8n` (`taxtronik-n8n`)               | `n8n`, `postgres`, `app`, `worker`                      | n8n mit seiner Datenbank, Events und Callbacks                                                              |
-| `dienste` (`taxtronik-dienste`)       | `clamav`, `risk-layer`, `eric-bridge`, `app`, `worker`  | Virenscan, Signal und ELSTER                                                                                |
-| `proxy` (`taxtronik-proxy`)           | `traefik` bzw. eigener Proxy im Container, `app`, `n8n` | öffentlicher Eingang                                                                                        |
-| `n8n-runner` (`taxtronik-n8n-runner`) | `n8n`, `n8n-runner`                                     | Code-Nodes, ohne Weg ins Internet                                                                           |
+| Netz (Docker-Name)                                                 | Mitglieder                                                                       | Zweck                                                                               | Internet |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------- |
+| `daten` (`taxtronik-daten`)                                        | `postgres`, `redis`, `seaweedfs`, `app`, `worker`, `migrate`, Werkzeug-Container | Daten der Konsole; Redis und S3-API mit je einem Zugang für App, Worker und Betrieb | nein     |
+| `n8n` (`taxtronik-n8n`)                                            | `n8n`, `postgres`, `app`, `worker`                                               | n8n mit seiner Datenbank, Events und Callbacks                                      | nein     |
+| `dienste` (`taxtronik-dienste`)                                    | `clamav`, `risk-layer`, `eric-bridge`, `app`, `worker`, Werkzeug-Container       | Virenscan, Signal und ELSTER                                                        | nein     |
+| `n8n-runner` (`taxtronik-n8n-runner`)                              | `n8n`, `n8n-runner`                                                              | Code-Nodes                                                                          | nein     |
+| `lesedienst` (`taxtronik-lesedienst`)                              | `lesedienst`, `app`, `worker`                                                    | fremde Dateien auswerten, ohne Zugangsdaten                                         | nein     |
+| `proxy` (`taxtronik-proxy`)                                        | `traefik` bzw. eigener Proxy im Container, `app`, `n8n`                          | öffentlicher Eingang; Weg nach außen für `app` und `n8n`                            | ja       |
+| `worker-ausgang`, `clamav-ausgang`, `eric-ausgang` (`taxtronik-…`) | je ein Dienst                                                                    | Mail, Zeitstempel und Listen; Virensignaturen; ELSTER                               | ja       |
 
-Tax-CMS und fibu bringen eigene Netze mit. Ein Dienst ohne `networks`-Block
-landete im Netz `default` neben Redis und Object-Store; Fremdsoftware braucht
-deshalb immer einen eigenen Block. Die Zuordnung prüft
-`scripts/tests/netztrennung-compose.test.mjs`, `./taxtronik doctor` meldet
-fremde Container im Netz `taxtronik` (`DATENNETZ`). Begründung:
-[ADR 0005, Addendum 2026-12-22](adr/0005-storage-seaweedfs-objectlock-clamav.md#addendum-2026-12-22-object-lock-gilt-nur-für-die-s3-api).
+Fremde Dateien wertet nur der `lesedienst` aus, ein eigener Dienst aus dem Worker-Image
+mit einem Prozess je Datei; App und Worker enthalten diese Parser nicht. Begründung und
+Grenzen: [ADR 0024](adr/0024-lesedienst-fuer-fremde-dateien.md).
+
+Tax-CMS und fibu bringen eigene Netze mit. Jeder Dienst nennt seine Netze
+ausdrücklich; Fremdsoftware gehört nicht in `daten`. Die Zuordnung prüft
+`scripts/tests/netztrennung-compose.test.mjs`. `./taxtronik doctor` meldet
+fremde Container im Netz `taxtronik-daten` (`DATENNETZ`) und ein geöffnetes
+internes Netz (`NETZ_INTERN`). Begründung:
+[ADR 0005, Addendum 2026-12-22](adr/0005-storage-seaweedfs-objectlock-clamav.md#addendum-2026-12-22-object-lock-gilt-nur-für-die-s3-api)
+und [ADR 0019](adr/0019-redis-zugaenge-ausgangsnetze-prozessgrenzen.md); wer welche
+Ziele braucht, steht in
+[Ausgehender Verkehr](operations/day-2-operations.md#ausgehender-verkehr).
+
+Sicherung, Restore, Erstanlage und Prüfungen der Operator-CLI laufen in einem
+Einmal-Container aus dem Worker-Image
+([ADR 0018](adr/0018-betriebswerkzeuge-im-container.md)).
 
 ### Tax-CMS (TCMS)
 
@@ -89,7 +102,7 @@ den signierten Release-Stand gebunden. Betrieb:
    nächsten Zwei-Sekunden-Takt, in einer separaten, ebenfalls append-only
    geführten RFC-3161-Ankerkette. Eine tägliche Versiegelung der Tageskettenspitze bleibt
    als unabhängiger zusätzlicher Nachweis bestehen. Verifikation per CLI
-   (`pnpm verify:chain`).
+   (`./taxtronik werkzeug verify-chain`, Entwicklung `pnpm verify:chain`).
 
 4. **n8n für konfigurierbare Automation, Code für Kernkontrollen** — optionale
    Kommunikations-, Recherche- und Eskalationsstrecken können über die

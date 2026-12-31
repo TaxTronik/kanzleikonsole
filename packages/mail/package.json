@@ -9,9 +9,6 @@
   "exports": {
     "./imap": "./src/imap.ts",
     "./foreign-text": "./src/foreign-text.ts",
-    "./bounded-worker": "./src/bounded-worker.ts",
-    "./pdf-page-count": "./src/pdf-page-count.ts",
-    "./pdf-page-count-node": "./src/pdf-page-count-node.ts",
     ".": "./src/index.ts",
     "./markdown": "./src/markdown.ts",
     "./markdown-safety": "./src/markdown-safety.ts",
@@ -32,15 +29,16 @@
     "@taxtronik/config": "workspace:*",
     "@taxtronik/crypto": "workspace:*",
     "@taxtronik/db": "workspace:*",
+    "@taxtronik/lesedienst": "workspace:*",
     "@taxtronik/n8n-shared": "workspace:*",
     "@taxtronik/storage": "workspace:*",
     "imapflow": "2.12.2",
-    "mailparser": "3.15.1",
-    "nodemailer": "10.6.2",
-    "pdf-lib": "1.17.1"
+    "nodemailer": "10.6.2"
   },
   "devDependencies": {
     "@types/nodemailer": "^8.0.2",
+    "mailparser": "3.15.1",
+    "pdf-lib": "1.17.1",
     "typescript": "^6.0.3",
     "vite": "^8.0.14",
     "vitest": "4.1.12"

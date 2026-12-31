@@ -1,0 +1,31 @@
+id: FK-EXC-20260827-005
+date: '2026-08-27'
+paths:
+  - packages/db/prisma/migrations/20260827100000_reconcile_late_security_guards/migration.sql
+rule_ids:
+  - ACCESS-CLIENT-MODE-001
+  - ACCESS-NOTIFICATION-RECIPIENT-001
+  - ACCESS-TENANT-RLS-001
+  - INV-ARCHIVE-EINVOICE-001
+  - TAX-CONTROL-STATUS-001
+  - TAX-DEADLINE-AUTOREQUEST-001
+  - TAX-NOTICE-APPEAL-001
+reason: >-
+  Eine Forward-Migration stellt für zwei exakt attestierte Pre-Release-
+  Migrationsstände das bereits katalogisierte Sollverhalten wieder her:
+  interne Rechnungs- und Bescheidfunktionen sind nicht direkt durch die
+  App-Rolle ausführbar, Teilabhilfe-Nachweise bleiben vollständig und
+  unveränderlich, die interne Fristenhistorie bleibt für die App unlesbar
+  und Notifications werden empfänger-, ressourcen- und tenantgebunden
+  fail-closed geprüft. Es werden keine fachlichen Tatsachen ergänzt und
+  keine bestehende Regelentscheidung verändert. Der Deploy-Gate akzeptiert
+  ausschließlich die beiden bekannten Alt-Checksummen bis zur atomaren
+  Reparatur und lehnt unbekannte Abweichungen weiterhin ab.
+tests:
+  - packages/db/src/__tests__/late-security-repair-migration.test.ts
+  - packages/db/src/__tests__/invoice-xrechnung-document-link.test.ts
+  - packages/db/src/__tests__/notification-client-scope-migration.test.ts
+  - packages/db/src/__tests__/notification-client-scope-rls.test.ts
+  - packages/db/src/__tests__/tax-deadline-request-consistency.test.ts
+  - packages/db/src/__tests__/tax-notice-evidence.test.ts
+reviewer: Codex (automatisierter technischer Abgleich ohne fachliche Freigabe)

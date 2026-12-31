@@ -2,6 +2,9 @@
 // installierten Version: Ein Update darf keine n8n-Zustellung verlieren oder
 // verdoppeln, und jeder Zeitplan läuft genau einmal weiter.
 //
+// Der Worker meldet sich dabei mit seinem eigenen Zugang an (infra/scripts/
+// redis-users.template.acl): Was BullMQ braucht, muss er dürfen, mehr nicht.
+//
 // Läuft nur mit QUEUE_TEST_REDIS_URL, in der CI im Job e2e-paranoid. Der Test
 // leert die Datenbank dieser Adresse; er nimmt deshalb nur eine leere an.
 import { readFileSync } from 'node:fs';
@@ -61,6 +64,7 @@ async function einspielen(redis: IORedis): Promise<void> {
 
 describe.skipIf(!redisUrl)('Queue-Bestand aus BullMQ 5', () => {
   let redis: IORedis;
+  let worker: IORedis;
   let leerUebernommen = false;
   let queues: typeof import('../queues').queues;
   let connection: typeof import('../queues').connection;
@@ -80,7 +84,19 @@ describe.skipIf(!redisUrl)('Queue-Bestand aus BullMQ 5', () => {
       throw new Error('QUEUE_TEST_REDIS_URL: Die Datenbank ist nicht leer');
     }
     leerUebernommen = true;
-    vi.stubEnv('REDIS_URL', redisUrl!);
+    const { redisZugaengeEinrichten } = await import(
+      new URL('../../../../scripts/ci/redis-zugaenge.mjs', import.meta.url).href
+    );
+    await redisZugaengeEinrichten(redisUrl!, {
+      REDIS_PASSWORD: 'probe-betrieb',
+      REDIS_PASSWORD_WEB: 'probe-web',
+      REDIS_PASSWORD_WORKER: 'probe-worker',
+    });
+    await redis.call('ACL', 'LOG', 'RESET');
+    url.username = 'worker';
+    url.password = 'probe-worker';
+    worker = new IORedis(url.href, { maxRetriesPerRequest: 0 });
+    vi.stubEnv('REDIS_URL', url.href);
     ({ queues, connection } = await import('../queues'));
     ({ setupSchedules } = await import('../scheduler'));
     ({ createWorker } = await import('../worker-factory'));
@@ -95,7 +111,14 @@ describe.skipIf(!redisUrl)('Queue-Bestand aus BullMQ 5', () => {
   afterAll(async () => {
     if (queues) await Promise.all(JOB_QUEUE_KEYS.map((key) => queues[key].close()));
     connection?.disconnect();
+    worker?.disconnect();
     redis?.disconnect();
+  });
+
+  // Fehlende Rechte meldet BullMQ nur als Verbindungsfehler im Protokoll.
+  afterEach(async () => {
+    const abgelehnt = (await redis.call('ACL', 'LOG')) as string[][];
+    expect(abgelehnt.filter((eintrag) => eintrag.includes('worker'))).toEqual([]);
   });
 
   /** Lässt die n8n-Queue leerlaufen; jeder offene Auftrag muss genau einmal laufen. */
@@ -319,5 +342,34 @@ describe.skipIf(!redisUrl)('Queue-Bestand aus BullMQ 5', () => {
 
     await queue.resume();
     await verarbeiten();
+  });
+
+  it('Zustand des Workers und Bereinigung alter Aufträge laufen mit seinem Zugang', async () => {
+    const { schreibeLebenszeichen } = await import('../lebenszeichen');
+    await schreibeLebenszeichen(connection, { workerId: 'probe:1', gestartetAm: new Date() });
+    const { trimReminderDoneJobHistory } = await import('../job-retention');
+    await trimReminderDoneJobHistory();
+    expect(await connection.set('taxtronik:probe', '1', 'EX', 60, 'NX')).toBe('OK');
+    expect(await connection.del('taxtronik:probe')).toBe(1);
+    expect(await connection.ping()).toBe('PONG');
+    const { advanceSessionRevocation } = await import('@taxtronik/crypto');
+    await advanceSessionRevocation(connection, 'portal', id(1));
+    expect(await redis.get(`revoke:portal:${id(1)}`)).toMatch(/^\d+$/);
+  });
+
+  it('der Zugang des Workers reicht nicht weiter', async () => {
+    for (const [befehl, ...argumente] of [
+      ['KEYS', '*'],
+      ['CONFIG', 'GET', '*'],
+      ['ACL', 'LIST'],
+      ['FLUSHALL'],
+      ['GET', 'staff-login-ticket:probe'],
+      ['DEL', 'revoke:all'],
+      ['DEL', 'revoke:staff:probe'],
+      ['SET', 'rl:probe', '0'],
+    ] as const) {
+      await expect(worker.call(befehl, ...argumente), befehl).rejects.toThrow(/NOPERM/);
+    }
+    await redis.call('ACL', 'LOG', 'RESET');
   });
 });

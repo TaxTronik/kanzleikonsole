@@ -31,6 +31,7 @@ code_refs:
   - scripts/fachkatalog/cli.mjs
   - scripts/fachkatalog/lib.mjs
   - scripts/fachkatalog/diff-guard.mjs
+  - scripts/fachkatalog/ausnahmen.mjs
 test_refs:
   - scripts/tests/fachkatalog.test.mjs
   - scripts/tests/fachkatalog-pfade.test.mjs

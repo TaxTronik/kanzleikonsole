@@ -35,10 +35,7 @@ import type { TxClient } from '@taxtronik/db';
 import { lockRiskAnalysisTx } from '@taxtronik/db/risk-analysis';
 import { decideSubsumtionAction, loadSubsumtionRights } from '@/server/risk/rights';
 import { notifyReminderAttachmentTx } from '@/server/reminders/service';
-import {
-  assertReminderUploadTx,
-  ReminderUploadError,
-} from '@/server/documents/reminder-upload-guard';
+import { assertReminderUploadTx, ReminderUploadError } from '@/server/reminders/upload-guard';
 import {
   parseMultipartUpload,
   storageCommitErrorResponse,

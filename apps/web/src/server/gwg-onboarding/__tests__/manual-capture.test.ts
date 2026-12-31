@@ -15,7 +15,7 @@ vi.mock('@/server/gwg/reverification', () => ({
   copyGwgSnapshotTx: mocks.copy,
   GWG_SNAPSHOT_COPY_INCLUDE: { beneficialOwners: true },
 }));
-vi.mock('../invite-lifecycle', () => ({ cancelOpenGwgInvitesTx: mocks.cancel }));
+vi.mock('@/server/gwg/open-invites', () => ({ cancelOpenGwgInvitesTx: mocks.cancel }));
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { toActionError } from '@/server/actions/to-action-error';
 import { startManualGwgCaptureTx } from '../manual-capture';

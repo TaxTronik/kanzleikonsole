@@ -54,6 +54,9 @@ const BASE_ENV = {
   S3_SECRET_KEY_WEB: 'wegwerfsk-web',
   S3_SECRET_KEY_WORKER: 'wegwerfsk-worker',
   S3_SECRET_KEY_INIT: 'wegwerfsk-init',
+  REDIS_PASSWORD: 'wegwerf-redis-betrieb',
+  REDIS_PASSWORD_WEB: 'wegwerf-redis-web',
+  REDIS_PASSWORD_WORKER: 'wegwerf-redis-worker',
   N8N_ENCRYPTION_KEY: 'wegwerf-n8n-key',
   N8N_RUNNERS_AUTH_TOKEN: 'wegwerf-n8n-runner-token',
   N8N_DB_PASSWORD: 'wegwerf-n8n-db',
@@ -128,7 +131,7 @@ test('Rohdatei: Netze intern, Mitgliedschaften getrennt, keine Ports', () => {
   assert.deepEqual(members('tcms-backend'), BACKEND);
   assert.deepEqual(members('tcms-frontend'), FRONTEND);
   for (const name of ['app', 'worker']) {
-    assert.ok(Object.hasOwn(doc.services[name].networks, 'default'), `${name} behaelt default`);
+    assert.ok(Object.hasOwn(doc.services[name].networks, 'daten'), `${name} behaelt daten`);
   }
   for (const name of TCMS_SERVICES) {
     assert.equal(doc.services[name].ports, undefined, `${name} veroeffentlicht keinen Port`);
@@ -211,8 +214,8 @@ function managedModel(values = { ...BASE_ENV, ...TCMS_ENV }, options = {}) {
 const networksOf = (service) => Object.keys(service.networks ?? { default: null }).sort();
 // Netze von app und worker ohne angebundene Dienste (netztrennung-compose.test.mjs).
 const KONSOLE_NETZE = {
-  app: ['default', 'dienste', 'n8n', 'proxy'],
-  worker: ['default', 'dienste', 'n8n'],
+  app: ['daten', 'dienste', 'lesedienst', 'n8n', 'proxy'],
+  worker: ['daten', 'dienste', 'lesedienst', 'n8n', 'worker-ausgang'],
 };
 
 test(
@@ -244,7 +247,7 @@ test('verwaltet: keine App-Dienste im Backend-Netz, beide Netze intern', dynamic
   for (const name of ['app', 'worker']) {
     assert.deepEqual(
       networksOf(model.services[name]),
-      [...KONSOLE_NETZE[name], 'tcms-frontend'],
+      [...KONSOLE_NETZE[name], 'tcms-frontend'].sort(),
       name,
     );
   }

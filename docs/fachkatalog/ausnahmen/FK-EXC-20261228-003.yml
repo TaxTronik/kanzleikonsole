@@ -1,0 +1,19 @@
+id: FK-EXC-20261228-003
+date: '2026-12-28'
+paths:
+  - apps/web/src/server/fristen/__tests__/kontrollbuch-zaehlung-db.test.ts
+  - packages/evidence/src/__tests__/fixtures/pruefkette-format.json
+rule_ids:
+  - AUDIT-ARCHIVE-001
+  - AUDIT-HASH-CHAIN-001
+  - TAX-CONTROL-STATUS-001
+reason: >-
+  Nur Testdateien. Der Zähltest des Kontrollbuchs folgt der vereinfachten
+  Typangabe des Datenbank-Clients; geprüfte Sollwerte und Abfragen bleiben
+  gleich. Neu sind feste Vektoren für das Format der Prüfkette, die Code und
+  ein unabhängiges Python-Skript gleich berechnen müssen. Hashes und
+  Produktverhalten sind unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/fristen/__tests__/kontrollbuch-zaehlung-db.test.ts
+  - packages/evidence/src/__tests__/pruefkette-format.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { formatXlsxCell } from '@/lib/xlsx/format-cell';
-import type { XlsxSheet } from '@/lib/xlsx/read-xlsx';
+import type { XlsxSheet } from '@taxtronik/lesedienst/xlsx';
 
 /**
  * Inline-Viewer für Excel-Dateien direkt im Browser, ohne
@@ -36,7 +36,7 @@ function OfficeDocument({ url }: { url: string }) {
         const buf = await res.arrayBuffer();
         if (signal.aborted) return;
 
-        const { readXlsx } = await import('@/lib/xlsx/read-xlsx');
+        const { readXlsx } = await import('@taxtronik/lesedienst/xlsx');
         if (signal.aborted) return;
         setSheets(readXlsx(buf).map(previewSheet));
         setActiveSheet(0);

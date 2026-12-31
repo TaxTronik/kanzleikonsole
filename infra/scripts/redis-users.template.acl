@@ -1,0 +1,14 @@
+# Zugänge am Redis der Kanzleikonsole (ADR 0019). redis-entrypoint.sh setzt die
+# SHA-256-Werte der Passwörter ein; Zeilen mit # entfallen dabei (das ACL-Format
+# von Redis kennt keine Kommentare). Reihenfolge zählt: Eine Regel wirkt auf die
+# davor.
+#
+# Schlüssel: bull:* Warteschlangen (BullMQ), revoke:* Widerruf von Sitzungen,
+# taxtronik:* Zustand des Workers. BullMQ führt auch reine Abfragen als
+# EVALSHA aus; dafür verlangt Redis Schreibrecht an bull:*.
+# Befehle: -@dangerous nimmt FLUSHALL, KEYS, CONFIG, ACL, SHUTDOWN usw. weg;
+# INFO (Versionsprüfung) und CLIENT LIST (Zahl der Worker) braucht BullMQ.
+user default off
+user web on #__REDIS_PASSWORD_WEB__ ~bull:* ~revoke:* ~rl:* ~staff-fail-ips:* ~staff-login-ticket:* ~staff-webauthn:* ~totp-used:* ~n8n-nonce:* ~n8n-callback:* %R~taxtronik:worker:* -@all +@read +@write +@transaction +eval +evalsha +time -@dangerous +info +ping +client|setname +client|setinfo +client|list
+user worker on #__REDIS_PASSWORD_WORKER__ ~bull:* ~revoke:portal:* ~taxtronik:* -@all +@read +@write +@transaction +eval +evalsha +time -@dangerous +info +ping +client|setname +client|setinfo +client|list
+user betrieb on #__REDIS_PASSWORD__ ~revoke:all -@all +get +set +ttl +expire +eval +time +ping

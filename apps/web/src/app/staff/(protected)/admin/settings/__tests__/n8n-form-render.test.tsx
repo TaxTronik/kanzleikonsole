@@ -288,6 +288,16 @@ describe('n8n-Adminformular — geführte Stufen', () => {
     expect(html).toContain('Integration deaktivieren und bereinigen');
   });
 
+  it('sagt, wenn nicht alle Events ohne Route einzeln in der Liste stehen', () => {
+    const mit = (unrouted: number) =>
+      renderForm(
+        config(),
+        setupStatus({ deliveryCounts: { ...setupStatus().deliveryCounts, unrouted } }),
+      );
+    expect(mit(1)).not.toContain('Einzeln zuordnen');
+    expect(mit(3)).toMatch(/Einzeln zuordnen .* neuesten von 3 Events/);
+  });
+
   it('erklärt den Rückkanal als eigenes Bearer-Credential', () => {
     const html = renderForm();
 

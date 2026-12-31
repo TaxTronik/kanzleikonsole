@@ -22,7 +22,7 @@
 // audit_seal/audit_anchor scheitern. Was ein Owner-Pfad darüber hinaus
 // braucht, gehört als gezielter Grant oder SECURITY-DEFINER-Funktion in eine
 // Migration (Rechtetest: __tests__/owner-role-privileges.test.ts). Nur
-// Host-Werkzeuge der Operator-CLI verbinden über diese Variable als Superuser.
+// Werkzeuge der Operator-CLI verbinden über diese Variable als Superuser.
 // =============================================================================
 
 import { mitBedingungspruefung } from './bedingungen';

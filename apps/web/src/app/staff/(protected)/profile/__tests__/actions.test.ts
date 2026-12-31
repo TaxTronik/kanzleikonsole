@@ -571,7 +571,7 @@ describe('Hardware-only-Moduswechsel', () => {
 });
 
 describe('changeOwnPasswordAction', () => {
-  it('beendet unautorisierte Aufrufe vor Rate-Limit und bcrypt', async () => {
+  it('beendet unautorisierte Aufrufe vor Rate-Limit und Hashvergleich', async () => {
     mocks.staffActionGuard.mockResolvedValueOnce({ ok: false, error: 'Nicht eingeloggt.' });
 
     const result = await changeOwnPasswordAction(null, passwordForm());
@@ -617,7 +617,7 @@ describe('changeOwnPasswordAction', () => {
       error: 'Das Passwort muss mindestens 12 Zeichen lang sein.',
       field: 'newPassword',
     },
-  ])('meldet $fall vor Rate-Limit und bcrypt', async ({ form, error, field }) => {
+  ])('meldet $fall vor Rate-Limit und Hashvergleich', async ({ form, error, field }) => {
     const result = await changeOwnPasswordAction(null, form);
 
     expect(result).toEqual({
@@ -738,7 +738,7 @@ describe('changeOwnPasswordAction', () => {
     });
   });
 
-  it('blockiert Passwortänderungen im Hardware-only-Modus vor bcrypt und Mutation', async () => {
+  it('blockiert Passwortänderungen im Hardware-only-Modus vor Hashvergleich und Mutation', async () => {
     const tx = {
       staffUser: {
         findUnique: vi.fn().mockResolvedValue({

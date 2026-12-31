@@ -105,16 +105,12 @@ import {
   FibuNichtVerfuegbar,
   STANDARD_ZEITLIMIT_MS,
 } from '@taxtronik/fibu-client';
-import { ENDPUNKTE } from '@taxtronik/fibu-contract';
+import { ENDPUNKTE, type Endpunkt } from '@taxtronik/fibu-contract';
 import { UNEXPECTED_ACTION_ERROR } from '@/server/actions/to-action-error';
 import { StepUpRequiredError } from '@/server/auth/step-up-grant';
+import { AKTION_WARTEZEIT_MS } from '@/server/dienstanbindung/aktion';
 import { FibuAkteurVerweigert } from '../akteur';
-import {
-  AKTION_WARTEZEIT_MS,
-  fibuKanzleiAktion,
-  fibuPortalAktion,
-  FibuAktionsFehler,
-} from '../aktion';
+import { fibuKanzleiAktion, fibuPortalAktion, type FibuDienst } from '../aktion';
 import { FIBU_AKTION_TEXTE, FIBU_KEIN_RECHT, FIBU_KONFLIKT_TEXTE } from '../zustand';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
@@ -152,6 +148,10 @@ const FESTGESCHRIEBEN = {
   requestId: 'r',
   status: 200,
 };
+
+/** Aufruf ohne die Eingaben, die der Typ des Endpunkts verlangt: Hier zählt nur der Rahmen. */
+const ohneEingabe = (dienst: FibuDienst, endpunkt: Endpunkt) =>
+  (dienst.rufe as (endpunkt: Endpunkt) => Promise<unknown>)(endpunkt);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -266,7 +266,7 @@ describe('fibuKanzleiAktion', () => {
       m.rufe.mockClear();
       const fehler = await festschreiben({ erneuteAnmeldung }).catch((e: unknown) => e);
       expect(m.rufe).not.toHaveBeenCalled();
-      // Der zentrale Runner bildet unbekannte Fehler fest ab (nie FibuAktionsFehler-Text).
+      // Der zentrale Runner bildet unbekannte Fehler fest ab (nie den Text des Einbaufehlers).
       expect(fehler).toEqual(UNERWARTET);
       expect(JSON.stringify(fehler)).not.toContain('fibu-aktion');
     }
@@ -389,7 +389,7 @@ describe('fibuKanzleiAktion', () => {
       fibuKanzleiAktion({
         mandantId: MANDANT,
         aufruf: async (dienst) => {
-          for (const name of reihenfolge) await dienst.rufe(ENDPUNKTE[name] as never);
+          for (const name of reihenfolge) await ohneEingabe(dienst, ENDPUNKTE[name]);
         },
       });
     const fehler = new FibuNichtVerfuegbar('INTERN', { status: 500 });
@@ -411,7 +411,7 @@ describe('fibuKanzleiAktion mit nurLesen (Belegsuche der Werkbank)', () => {
       mandantId: MANDANT,
       nurLesen,
       aufruf: async (dienst) => {
-        await dienst.rufe(ENDPUNKTE[name] as never);
+        await ohneEingabe(dienst, ENDPUNKTE[name]);
       },
     });
 
@@ -498,9 +498,9 @@ describe('fibuPortalAktion', () => {
         shownClientId: MANDANT,
         aufruf: async (dienst) => {
           await dienst.rufe(ENDPUNKTE.portalEntwurfSpeichern, { body: {} });
-          await dienst.rufe(ENDPUNKTE.portalBelegAusstellen as never);
+          await ohneEingabe(dienst, ENDPUNKTE.portalBelegAusstellen);
           vi.setSystemTime(Date.now() + 60_000);
-          await dienst.rufe(ENDPUNKTE.portalEditorLesen as never);
+          await ohneEingabe(dienst, ENDPUNKTE.portalEditorLesen);
         },
       });
       expect([0, 1, 2].map(wartezeit)).toEqual([10_000, 36_000, 10_000]);
@@ -533,7 +533,7 @@ describe('fibuPortalAktion', () => {
     const ergebnis = await fibuPortalAktion({
       shownClientId: MANDANT,
       aufruf: async (dienst) => {
-        await dienst.rufe(ENDPUNKTE[name] as never);
+        await ohneEingabe(dienst, ENDPUNKTE[name]);
       },
     });
     expect(ergebnis).toEqual({ ok: true });
@@ -549,7 +549,7 @@ describe('fibuPortalAktion', () => {
         shownClientId: MANDANT,
         nurLesen: true,
         aufruf: async (dienst) => {
-          await dienst.rufe(ENDPUNKTE[name] as never);
+          await ohneEingabe(dienst, ENDPUNKTE[name]);
         },
       });
 
@@ -575,12 +575,31 @@ describe('fibuPortalAktion', () => {
       const geschrieben = await fibuPortalAktion({
         shownClientId: MANDANT,
         aufruf: async (dienst) => {
-          await dienst.rufe(ENDPUNKTE.portalKundeSpeichern as never);
+          await ohneEingabe(dienst, ENDPUNKTE.portalKundeSpeichern);
         },
       });
       expect(gelesen).toMatchObject({ ok: false, error: FIBU_AKTION_TEXTE.nichtErreichbar });
       expect(geschrieben).toMatchObject({ ok: false, error: FIBU_AKTION_TEXTE.unklar });
     });
+  });
+
+  it('scheitert ein späterer Schritt, zeigt die Seite trotzdem, was fibu schon angenommen hat', async () => {
+    const speichernUndAusstellen = () =>
+      fibuPortalAktion({
+        shownClientId: MANDANT,
+        aufruf: async (dienst) => {
+          await dienst.rufe(ENDPUNKTE.portalEntwurfSpeichern, { body: {} });
+          await ohneEingabe(dienst, ENDPUNKTE.portalBelegAusstellen);
+        },
+      });
+    const fehler = new FibuKonflikt({ status: 409, konflikt: 'NICHT_AUSGEGLICHEN' });
+    m.rufe.mockResolvedValueOnce({ daten: {} }).mockRejectedValueOnce(fehler);
+    expect(await speichernUndAusstellen()).toMatchObject({ ok: false });
+    expect(m.revalidate).toHaveBeenCalledWith('/portal/taxone', 'layout');
+    m.revalidate.mockClear();
+    m.rufe.mockRejectedValueOnce(fehler);
+    expect(await speichernUndAusstellen()).toMatchObject({ ok: false });
+    expect(m.revalidate).not.toHaveBeenCalled();
   });
 
   it('erreicht keine Kanzlei-Endpunkte', async () => {
@@ -592,11 +611,5 @@ describe('fibuPortalAktion', () => {
     });
     expect(ergebnis).toEqual(UNERWARTET);
     expect(m.rufe).not.toHaveBeenCalled();
-  });
-});
-
-describe('FibuAktionsFehler', () => {
-  it('ist ein Programmierfehler mit Präfix, nie eine Nutzermeldung', () => {
-    expect(new FibuAktionsFehler('x').message).toBe('fibu-aktion: x');
   });
 });

@@ -156,3 +156,62 @@ pruefeZugriff('Wiedervorlagen', [
     angaben: (_k, { id }) => [{ id }],
   }),
 ]);
+
+/**
+ * Ohne Mandant entscheidet die Beteiligung. `fremd` hat die Aufgabe weder angelegt noch
+ * zugewiesen bekommen; der Wortlaut belegt, dass schon das abweist und nicht erst die Regel,
+ * wer steuern darf.
+ */
+const intern = {
+  variante: 'interne Aufgabe',
+  abweisung: /Diese interne Aufgabe gehört dir nicht/,
+};
+const interneAufgabe =
+  (stand: (k: Kanzlei) => Partial<Prisma.ClientReminderUncheckedCreateInput> = () => ({})) =>
+  (k: Kanzlei) =>
+    wiedervorlage(k, { ...stand(k), clientId: null });
+
+pruefeZugriff('Wiedervorlagen ohne Mandant', [
+  fall(cloneReminderAction)({
+    ...intern,
+    vorbereiten: interneAufgabe(),
+    angaben: (_k, { id }) => [{ id, alsNachfrage: true, dueDate: FAELLIG }],
+  }),
+  fall(addReminderNoteAction)({
+    ...intern,
+    vorbereiten: interneAufgabe(),
+    angaben: (_k, { id }) => [{ id, body: 'Wann kommen die Unterlagen?' }],
+  }),
+  fall(setReminderAssigneesAction)({
+    ...intern,
+    vorbereiten: interneAufgabe(),
+    angaben: (k, { id }) => [
+      { id, staffIds: [k.personen.leitung], loadedStaffIds: [k.personen.zustaendig] },
+    ],
+  }),
+  fall(markReminderDoneAction)({
+    ...intern,
+    vorbereiten: interneAufgabe(),
+    angaben: (_k, { id }) => [{ id }],
+  }),
+  fall(reopenReminderAction)({
+    ...intern,
+    vorbereiten: interneAufgabe(erledigt),
+    angaben: (_k, { id }) => [{ id }],
+  }),
+  fall(setReminderPriorityAction)({
+    ...intern,
+    vorbereiten: interneAufgabe(),
+    angaben: (_k, { id }) => [{ id, priority: 'URGENT' }],
+  }),
+  fall(archiveReminderAction)({
+    ...intern,
+    vorbereiten: interneAufgabe(erledigt),
+    angaben: (_k, { id }) => [{ id }],
+  }),
+  fall(restoreReminderAction)({
+    ...intern,
+    vorbereiten: interneAufgabe(archiviert),
+    angaben: (_k, { id }) => [{ id }],
+  }),
+]);

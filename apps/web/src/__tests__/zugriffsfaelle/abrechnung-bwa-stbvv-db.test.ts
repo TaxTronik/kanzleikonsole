@@ -1,7 +1,7 @@
 // Fachkatalog: ACCESS-CLIENT-MODE-001
 import { fall, formular, pruefeZugriff } from './pruefe';
 import { strToU8, zipSync } from 'fflate';
-import { vi } from 'vitest';
+import { mitLesedienst } from '@taxtronik/lesedienst/testing';
 import { STBVV_VERSION, type FeeCalculationInput } from '@taxtronik/tax';
 import {
   deleteBwaPeriodAction,
@@ -22,9 +22,7 @@ import { bwaPlanState } from '@/server/actions/record-states';
 import { feeJson, validateFeeCalculation } from '@/server/stbvv/service';
 import { GEHEIM, type Kanzlei } from './kanzlei';
 
-vi.mock('node:worker_threads', async (original) =>
-  (await import('@/__tests__/worker-aus-quelle')).mitTsx(await original()),
-);
+mitLesedienst();
 
 const ADDISON = 'Nummer;Bezeichnung;Zeitraum\n;;01.25-12.25\n1990;Summe Erlöse;100,00';
 const PLAN = { name: 'Planung', status: 'FINAL', lines: [] } as const;

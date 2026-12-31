@@ -54,7 +54,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/admin/dsgvo-retention/actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/_guards.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-actions.ts
-  - apps/web/src/app/staff/(protected)/clients/[id]/reminders/actions.ts
+  - apps/web/src/server/reminders/rechercheergebnis.ts
   - apps/web/src/server/reminders/research.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-view.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-results-block.tsx

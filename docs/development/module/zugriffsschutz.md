@@ -25,10 +25,10 @@ bleibt erreichbar; „Mandant aufnehmen“ wird nur mit `CLIENT_CREATE` angebote
 
 ## Authentifizierung
 
-- **Staff, Standardmodus:** Passwort (bcrypt cost 12, min. 12 Zeichen bei
+- **Staff, Standardmodus:** Passwort (argon2id, min. 12 Zeichen bei
   Anlage und Änderung) + **TOTP-Pflicht** (Self-Enrollment beim Erstlogin,
   60-min-Fenster, serverseitig erzeugter QR; Secret verschlüsselt; 8 einmalige
-  zehnstellige Backup-Codes, bcrypt-gehasht, atomarer Konsum; TOTP-Replay-Schutz
+  zehnstellige Backup-Codes, argon2id-gehasht, atomarer Konsum; TOTP-Replay-Schutz
   via Redis SET NX, fail-closed). Ein Code gilt auch ein 30-Sekunden-Fenster
   davor und danach, damit ein Code kurz vor dem Wechsel und eine leicht
   abweichende Telefonuhr nicht scheitern; die Replay-Sperre deckt diese 90
@@ -41,8 +41,14 @@ bleibt erreichbar; „Mandant aufnehmen“ wird nur mit `CLIENT_CREATE` angebote
   Staff-Login-Service (`server/auth/staff-login.ts`). Unbekannte Kanzlei,
   unbekannte, deaktivierte, gesperrte oder Hardware-only-Konten, Konten mit
   erschöpftem Passwortkontingent und falsche
-  Passwörter erhalten dieselbe Meldung und kosten genau einen bcrypt-Vergleich,
-  notfalls gegen einen festen Dummy-Hash gleicher Kosten (S-09). Der Vergleich
+  Passwörter erhalten dieselbe Meldung und kosten genau einen argon2id-Vergleich,
+  notfalls gegen einen Dummy-Hash gleicher Kosten (S-09). Solange sich noch ein
+  Konto mit einem früheren bcrypt-Hash anmelden kann, kommt bei jedem Versuch ein
+  bcrypt-Vergleich dazu, auch bei unbekannten Konten; sonst fiele das alte Konto
+  durch die längere Antwortzeit auf. Die Anmeldung ersetzt den alten Hash und hält
+  das in der Prüfkette fest (`auth.password_hash.renew`). Backup-Codes mit altem
+  Hash gelten bis zu ihrem Verbrauch. Verfahren und Parameter:
+  [ADR 0025](../../adr/0025-passwort-hashes-argon2id.md). Der Vergleich
   läuft nicht im Haupt-Thread, sondern in einem begrenzten worker_threads-Pool
   (`server/auth/password-hash-pool.ts`, 2–4 Threads je nach
   `os.availableParallelism()`, höchstens 32 wartende Vergleiche). Ist die
@@ -59,7 +65,8 @@ bleibt erreichbar; „Mandant aufnehmen“ wird nur mit `CLIENT_CREATE` angebote
   Rücksetzen eines Passworts, die acht Backup-Codes der Einrichtung) und die
   Passwortabfragen im Profil und bei der Wiederherstellung laufen im selben
   Pool; ist er ausgelastet, bittet die Meldung um einen neuen Versuch. Serverdateien
-  dürfen `bcryptjs` nicht selbst importieren (`bcrypt-main-thread.test.ts`). Nach dem
+  dürfen weder `bcryptjs` importieren noch argon2id selbst rechnen
+  (`bcrypt-main-thread.test.ts`, `password-hash-main-thread.test.ts`). Nach dem
   Passwortschritt stellt der Server ein fünf Minuten gültiges Einmal-Ticket
   aus, gebunden an Konto, Tenant, Auth-Revision und Passwort-Hash; Redis
   speichert nur dessen Hash. TOTP/Backup-Code, Erst-Enrollment und der lokale

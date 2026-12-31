@@ -1,5 +1,5 @@
 # =============================================================================
-# Override für App-Services (Iter. 2+): app, worker, n8n
+# Override für App-Services (Iter. 2+): app, worker, lesedienst, n8n
 #
 # Wird zusätzlich zur Basis-Compose geladen:
 #   docker compose -f docker-compose.yml -f docker-compose.app.yml up -d
@@ -12,6 +12,7 @@ x-hardening: &hardening
     - no-new-privileges:true
   cap_drop:
     - ALL
+  pids_limit: 256
 
 # Log-Rotation — siehe docker-compose.yml (Anchors gelten pro File).
 x-logging: &logging
@@ -53,6 +54,9 @@ services:
         condition: service_healthy
       clamav:
         condition: service_healthy
+      # Ohne ihn starten Web und Worker trotzdem; fremde Dateien bleiben ungelesen.
+      lesedienst:
+        condition: service_started
       # Schema muss aktuell sein, bevor die App startet (one-shot, s. u.).
       migrate:
         condition: service_completed_successfully
@@ -72,7 +76,7 @@ services:
       # Der Superuser taxtronik bleibt migrate und dem Operator vorbehalten.
       DATABASE_URL: postgresql://taxtronik_owner:${TAXTRONIK_OWNER_PASSWORD:?TAXTRONIK_OWNER_PASSWORD nicht gesetzt - ./taxtronik doctor --fix}@postgres:5432/taxtronik?schema=public
       DATABASE_APP_URL: postgresql://taxtronik_app:${TAXTRONIK_APP_PASSWORD}@postgres:5432/taxtronik?schema=public
-      REDIS_URL: redis://redis:6379
+      REDIS_URL: redis://web:${REDIS_PASSWORD_WEB:?REDIS_PASSWORD_WEB nicht gesetzt - ./taxtronik doctor --fix}@redis:6379
       AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET nicht gesetzt}
       NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:3000}
       # Optionaler Hardware-only-Zugang; leer hält das Feature bewusst gesperrt.
@@ -104,6 +108,7 @@ services:
       S3_BUCKET_GWG: gwg
       CLAMAV_HOST: clamav
       CLAMAV_PORT: 3310
+      LESEDIENST_URL: http://lesedienst:3400
       SMTP_HOST: ${SMTP_HOST:?SMTP_HOST nicht gesetzt - Prod braucht ein echtes SMTP-Relay; Mailhog nur in docker-compose.dev.yml}
       SMTP_PORT: ${SMTP_PORT:?SMTP_PORT nicht gesetzt}
       SMTP_USER: ${SMTP_USER:-}
@@ -190,9 +195,10 @@ services:
       # NEXTAUTH_URL bleibt dabei unverändert (zeigt auf die public Subdomain).
       - '${APP_BIND:-127.0.0.1}:${APP_BIND_PORT:-3000}:3000'
     networks:
-      default: {}
+      daten: {}
       n8n: {}
       dienste: {}
+      lesedienst: {}
       proxy: {}
     volumes:
       # Kein Sicherungsverzeichnis: Der öffentliche Webprozess soll die lokalen
@@ -219,6 +225,7 @@ services:
         chown 1000:1000 /app/backups /app/backups/restore-drill &&
         chmod 0770 /app/backups &&
         chmod 0700 /app/backups/restore-drill
+    network_mode: none
     volumes:
       # Korrigiert Host-Pfade, die Docker vorher root-owned angelegt hat, und legt
       # restore-drill für den node-User des Workers an. Das ganze Verzeichnis sieht
@@ -249,6 +256,9 @@ services:
         condition: service_healthy
       clamav:
         condition: service_healthy
+      # Ohne ihn starten Web und Worker trotzdem; fremde Dateien bleiben ungelesen.
+      lesedienst:
+        condition: service_started
       migrate:
         condition: service_completed_successfully
     environment:
@@ -286,7 +296,7 @@ services:
       N8N_WEBHOOK_BASE_URL: ${N8N_WEBHOOK_BASE_URL:-}
       # SSRF-Guard-Allowlist (Worker stellt n8n-Outbox zu → safeFetch zu n8n).
       INTERNAL_FETCH_HOSTS: ${INTERNAL_FETCH_HOSTS:-n8n,seaweedfs,clamav,postgres,redis}
-      REDIS_URL: redis://redis:6379
+      REDIS_URL: redis://worker:${REDIS_PASSWORD_WORKER:?REDIS_PASSWORD_WORKER nicht gesetzt - ./taxtronik doctor --fix}@redis:6379
       # Object-Store nur intern erreichbar — App streamt Up-/Downloads selbst.
       S3_ENDPOINT: http://seaweedfs:8333
       S3_REGION: us-east-1
@@ -305,6 +315,7 @@ services:
       BACKUP_DRILL_TMP_DIR: /app/backups/restore-drill
       CLAMAV_HOST: clamav
       CLAMAV_PORT: 3310
+      LESEDIENST_URL: http://lesedienst:3400
       SMTP_HOST: ${SMTP_HOST:?SMTP_HOST nicht gesetzt - Prod braucht ein echtes SMTP-Relay; Mailhog nur in docker-compose.dev.yml}
       SMTP_PORT: ${SMTP_PORT:?SMTP_PORT nicht gesetzt}
       SMTP_USER: ${SMTP_USER:-}
@@ -357,14 +368,58 @@ services:
       ELSTER_BRIDGE_URL: ${ELSTER_BRIDGE_URL:-}
       ELSTER_BRIDGE_TOKEN: ${ELSTER_BRIDGE_TOKEN:-}
     networks:
-      default: {}
+      daten: {}
       n8n: {}
       dienste: {}
+      lesedienst: {}
+      # Mail, Zeitstempel, FIDO-Metadaten, Sanktionslisten, Nachrichten (ADR 0019).
+      worker-ausgang: {}
     volumes:
       # Nur die Laufkopien des Restore-Drills. backup-run streamt ohne lokale Kopie
       # nach S3; die übrigen Sicherungen auf dem Host braucht der Worker nicht.
       - ${BACKUP_HOST_DIR:-../../backups}/restore-drill:/app/backups/restore-drill
       - ${TSA_TRUSTED_ROOTS_HOST_DIR:-./tsa-roots}:/etc/taxtronik/tsa-roots:ro
+
+  # ===========================================================================
+  # Lesedienst (docs/adr/0024): liest fremde Dateien (XLSX, PDF, DOCX, Mails)
+  # für app und worker. Zweiter Einstieg des Worker-Images, aber ohne dessen
+  # Umgebung: keine Zugänge, kein Volume, kein Host-Port, kein Weg ins Internet.
+  # Je Datei startet er einen eigenen Prozess. Nicht der KI-Lesedienst von fibu.
+  # ===========================================================================
+  lesedienst:
+    <<: [*hardening, *logging]
+    image: ${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/worker:${TAXTRONIK_VERSION:-dev}${TAXTRONIK_WORKER_DIGEST_SUFFIX:-}
+    container_name: taxtronik-lesedienst
+    restart: unless-stopped
+    # Zwei Leserprozesse mit höchstens je 768 MB und der Dienst selbst
+    # (packages/lesedienst/src/protokoll.ts). Ohne Swap, sonst bremst eine Datei
+    # an der Speichergrenze den ganzen Host.
+    mem_limit: 2g
+    memswap_limit: 2g
+    # Höchstens ein Kern je Leserprozess. `cpus: 2` ließe den Dienst auf einem Host
+    # mit einem Kern nicht starten.
+    cpu_period: 100000
+    cpu_quota: 200000
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+    # SIGTERM lässt laufende Dateien fertig lesen (höchstens 30 s je Datei).
+    stop_grace_period: 45s
+    command: ['node', '--enable-source-maps', 'dist/lesedienst.js']
+    networks:
+      lesedienst: {}
+    healthcheck:
+      # Ersetzt den HEALTHCHECK des Images: Den Heartbeat schreibt nur der Worker.
+      test:
+        - 'CMD'
+        - 'node'
+        - '-e'
+        - "fetch('http://127.0.0.1:3400/bereit').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
 
   # ===========================================================================
   # Einmal-Migration: wendet Prisma-Migrationen an, BEVOR app/worker starten
@@ -386,6 +441,8 @@ services:
       # Migrationen brauchen DDL und Rollenrechte → Superuser taxtronik (S-01:
       # nur hier im Container; app und worker nutzen taxtronik_owner).
       DATABASE_URL: postgresql://taxtronik:${POSTGRES_PASSWORD}@postgres:5432/taxtronik?schema=public
+    networks:
+      daten: {}
     command:
       - sh
       - -c
@@ -469,7 +526,7 @@ services:
       # `up n8n`; deploy und update nutzen --no-deps und nennen ihn selbst.
       n8n-runner:
         condition: service_started
-    # Bewusst nicht in `default`: Workflows sollen weder Object-Store noch
+    # Bewusst nicht in `daten`: Workflows sollen weder Object-Store noch
     # Redis erreichen.
     networks:
       n8n: {}
@@ -676,6 +733,8 @@ services:
       ERIC_HERSTELLER_ID: ${ERIC_HERSTELLER_ID:-}
     networks:
       dienste: {}
+      # Annahmeserver der Finanzverwaltung.
+      eric-ausgang: {}
     volumes:
       # ERiC-Distribution (…/Linux-x86_64/lib der entpackten Distribution),
       # z. B. /opt/taxtronik/eric/44.1.6.0/lib. Read-only.
@@ -707,13 +766,28 @@ volumes:
   risk_layer_embedding_cache:
   eric_logs:
 
-# default, n8n und dienste definiert die Basisdatei.
+# daten, n8n und dienste definiert die Basisdatei.
 networks:
   # Reverse-Proxy im Container (verwaltetes Traefik oder ein eigener) erreicht
-  # hier app:3000 und n8n:5678, sonst nichts.
+  # hier app:3000 und n8n:5678, sonst nichts. Nicht `internal`: Nur so gelten die
+  # Host-Ports von app und n8n; beide erreichen darüber auch das Internet.
   proxy:
     name: taxtronik-proxy
+    driver_opts:
+      com.docker.network.bridge.name: kk-proxy
+  worker-ausgang:
+    name: taxtronik-worker-ausgang
+    driver_opts:
+      com.docker.network.bridge.name: kk-aus-worker
+  eric-ausgang:
+    name: taxtronik-eric-ausgang
+    driver_opts:
+      com.docker.network.bridge.name: kk-aus-eric
   # Nur n8n und n8n-runner; ohne Weg ins Internet.
   n8n-runner:
     name: taxtronik-n8n-runner
+    internal: true
+  # Nur app, worker und lesedienst; ohne Weg ins Internet.
+  lesedienst:
+    name: taxtronik-lesedienst
     internal: true

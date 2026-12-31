@@ -1,0 +1,15 @@
+id: FK-EXC-20261222-505
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/portal/(protected)/requests/[id]/response-form.tsx
+  - apps/web/src/app/portal/(protected)/requests/[id]/__tests__/response-form.test.tsx
+rule_ids:
+  - REQ-LIFECYCLE-001
+reason: >-
+  Das Antwortformular verwendet eine bereits hochgeladene Anlage beim
+  nächsten Versuch wieder und sendet den angezeigten Mandanten mit.
+  Wann geantwortet werden darf und welcher Status folgt, entscheidet
+  weiter die Aktion. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/portal/(protected)/requests/[id]/__tests__/response-form.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

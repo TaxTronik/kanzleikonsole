@@ -7,6 +7,7 @@
 // =============================================================================
 
 import { Prisma } from '@taxtronik/db/prisma-client';
+import { LesedienstFehler } from '@taxtronik/lesedienst/fehler';
 import { ActionError } from '@/server/actions/action-error';
 import { log } from '@/server/logger';
 import { firstIdentityDateError } from './identity-date-validation';
@@ -114,7 +115,7 @@ function isDatabaseError(error: unknown): error is Error {
 
 /**
  * Fehler aus validateIdentityViewportsTx: Speicherfehler → Speicher-Meldung (geloggt),
- * Datenbankfehler → zentrales Fehler-Mapping, alles andere → fachliche Meldung.
+ * Datenbank- und Lesedienstfehler → zentrales Fehler-Mapping, alles andere → fachliche Meldung.
  */
 export function identityValidationFailure(
   error: unknown,
@@ -124,6 +125,6 @@ export function identityValidationFailure(
   if (error instanceof IdentitySourceStorageError) {
     return identityStorageActionError(error, context);
   }
-  if (isDatabaseError(error)) return error;
+  if (isDatabaseError(error) || error instanceof LesedienstFehler) return error;
   return new ActionError(sourceMessage);
 }

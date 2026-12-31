@@ -3,6 +3,7 @@ import NextAuth, { type NextAuthConfig, type Session } from 'next-auth';
 import type { JWT } from 'next-auth/jwt';
 import Credentials from 'next-auth/providers/credentials';
 import { env } from '@taxtronik/config';
+import type { TenantContext } from '@taxtronik/db';
 import { isTokenRevoked, isTokenRevokedOrThrow } from './revocation';
 import { getSessionIssuedAt, getSessionIssueTime } from './session-issued-at';
 import { staffSessionClaims, staffSessionFactory, type StaffSessionUser } from './staff-session';
@@ -49,6 +50,13 @@ export type StaffSession = Session & {
     accountKind?: StaffAccountKindName;
   };
 };
+
+export interface StaffCtx {
+  session: StaffSession;
+  ctx: TenantContext;
+  tenantId: string;
+  staffId: string;
+}
 
 /** Werte von `staff_user.account_kind` (Prisma-Enum StaffAccountKind). */
 export type StaffAccountKindName = 'STAFF' | 'FIBU_AUDITOR';

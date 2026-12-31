@@ -7,7 +7,7 @@ Installationen erzeugen zusätzlich einen unabhängigen `SECRET_BOX_KEY` für
 gespeicherte Tenant-/Integrations-Secrets. Bestehende Installationen ohne
 `SECRET_BOX_KEY` nutzen aus Kompatibilitätsgründen weiterhin `AUTH_SECRET` als
 Fallback. Diese Datei dokumentiert die Rotation. Für die Secret-Box gibt es ein
-Re-Wrap-Kommando (`pnpm secret-box:rewrap`, siehe
+Re-Wrap-Kommando (`./taxtronik werkzeug secret-box-rewrap`, siehe
 [`../operations/secret-rotation.md`](../operations/secret-rotation.md#secret-box-schlüssel));
 für TOTP-Secrets weiterhin nicht.
 
@@ -43,9 +43,9 @@ registrierte Sicherheitsschlüssel.
    `SECRET_BOX_KEY` und ohne `SECRET_BOX_KEYRING` sind alle mit der Secret-Box
    verschlüsselten Werte lesbar.
 3. **TOTP-Decryption**: Alle `totp_secret_enc` lesbar → Angreifer kennt
-   die TOTP-Seeds und kann gültige Codes generieren. Backup-Codes-Hashes
-   sind bcrypt-gehasht — nicht decrypt-bar, aber pro Code in vertretbarer
-   Zeit knackbar mit hochwertigen GPUs.
+   die TOTP-Seeds und kann gültige Codes generieren. Backup-Codes
+   sind mit argon2id gehasht (ältere mit bcrypt) — nicht decrypt-bar, aber
+   mit genug Rechenzeit je Code durchprobierbar.
 
 Hardware-only schützt nicht gegen einen bekannten `AUTH_SECRET`: Ein Angreifer
 mit dieser Schlüsselwurzel kann Staff-JWEs fälschen. Der Modus verhindert nur,
@@ -73,14 +73,14 @@ openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
 ### Schritt 2 — Secret-Box-Werte von AUTH_SECRET lösen
 
 Ist `SECRET_BOX_KEY` bereits gesetzt und meldet
-`pnpm secret-box:rewrap --dry-run` keine `v1`-Werte mehr (diese leiten sich
+`./taxtronik werkzeug secret-box-rewrap --dry-run` keine `v1`-Werte mehr (diese leiten sich
 immer aus `AUTH_SECRET` ab), entfällt dieser Schritt bei einer reinen
 `AUTH_SECRET`-Rotation. Andernfalls vor dem Wechsel:
 
 1. Einen neuen Datenschlüssel als ersten Eintrag von `SECRET_BOX_KEYRING`
    ausrollen (Runbook, Abschnitt „Rotation der Datenschlüssel ohne
    Ausfallzeit“).
-2. `pnpm secret-box:rewrap` ausführen, bis `--dry-run` je Ablageort
+2. `./taxtronik werkzeug secret-box-rewrap` ausführen, bis `--dry-run` je Ablageort
    „aktuell“ = „gesamt“ meldet. Alle Werte sind dann `v3` mit dem neuen
    Datenschlüssel und hängen nicht mehr an `AUTH_SECRET`.
 
@@ -148,14 +148,14 @@ docker compose --env-file .env -f infra/compose/docker-compose.yml \
 ### Schritt 6 — Verifikation
 
 - Login mit einem Test-Account.
-- `pnpm verify:chain` läuft durch.
+- `./taxtronik werkzeug verify-chain` läuft durch.
 - Admin-UI > Settings: alle Tenant-Settings (SMTP, n8n) prüfen — Werte
   müssen weiter funktionieren, wenn der separate `SECRET_BOX_KEY` unverändert
   blieb.
 
 ## Bekannte Limitierungen / Roadmap
 
-- **Secret-Box-Re-Wrap vorhanden**: `pnpm secret-box:rewrap` (Workspace
+- **Secret-Box-Re-Wrap vorhanden**: `./taxtronik werkzeug secret-box-rewrap` (Workspace
   `packages/db`) stellt alle Secret-Box-Werte idempotent und wiederaufnehmbar
   auf den aktiven Schlüssel um. Ein Skript für die Rotation von `AUTH_SECRET`
   selbst gibt es nicht.

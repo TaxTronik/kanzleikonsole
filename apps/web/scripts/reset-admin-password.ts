@@ -2,7 +2,7 @@
 // ACCESS-TENANT-RLS-001.
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
-import bcrypt from 'bcryptjs';
+import { hashPassword } from '@taxtronik/crypto/password-hash';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, requireDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import { EvidenceService } from '@taxtronik/evidence/service';
@@ -56,7 +56,7 @@ async function main(): Promise<void> {
     evidence: new EvidenceService(new LocalTimestampAdapter()),
     adminEmail,
     tenantSlug,
-    passwordHash: await bcrypt.hash(password, 12),
+    passwordHash: await hashPassword(password),
     beforeCommit: ({ email }) => {
       writeAdminBreakGlassCredentials({ target: credentialPath, email, password });
     },

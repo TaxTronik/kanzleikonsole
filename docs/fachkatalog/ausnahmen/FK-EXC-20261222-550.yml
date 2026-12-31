@@ -1,0 +1,14 @@
+id: FK-EXC-20261222-550
+date: '2026-12-22'
+paths:
+  - packages/tax/src/materialize.ts
+rule_ids:
+  - TAX-DEADLINE-ANNUAL-001
+  - TAX-DEADLINE-WORKDAY-001
+reason: >-
+  Fehler je Termin werden gemeldet statt den Lauf abzubrechen
+  (dokumentiert in TAX-DEADLINE-AUTOREQUEST-001); Terminberechnung und
+  Werktagsverschiebung sind unverändert. Keine fachliche Freigabe.
+tests:
+  - packages/tax/src/__tests__/materialize.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

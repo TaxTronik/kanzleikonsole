@@ -1,0 +1,44 @@
+# =============================================================================
+# Rückstand vendorter Kopien: meldet wöchentlich, welche Kopien hinter ihrer
+# Quelle liegen, für die Konsole (aus tcms, fibu, taxone) und für fibu (aus
+# Konsole, tcms, taxone). Die Guards der CI prüfen nur, dass eine Kopie zu ihrem
+# VENDOR.json passt.
+#
+# Eigener Lauf statt Job der CI: Eine Änderung in einem anderen Repository soll
+# hier keinen Merge und kein Release aufhalten. Rot heißt: mindestens eine Kopie
+# ist veraltet. Ist eine Quelle für den Runner nicht lesbar, steht sie als
+# „NICHT GEPRÜFT“ im Protokoll und färbt den Lauf nicht.
+# =============================================================================
+name: Vendorte Kopien
+
+on:
+  schedule:
+    # Montags nach den täglichen Sicherheitsläufen von Konsole, tcms und fibu
+    # (03:17 bis 04:17), damit sich die Läufe auf dem Runner nicht stauen.
+    - cron: '47 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vendor-rueckstand
+  cancel-in-progress: false
+
+jobs:
+  rueckstand:
+    name: Rückstand vendorter Kopien
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # Die Konsole ist selbst Quelle: Gesucht wird in ihrer ganzen Historie.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Kopien mit ihren Quellen vergleichen
+        run: node scripts/vendor/rueckstand.mjs

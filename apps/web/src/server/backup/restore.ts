@@ -5,12 +5,13 @@
 // konfigurierte DB ein. Optional: List-Mode (was wäre verfügbar?) und
 // Smoke-Test nach Restore.
 //
-// Aufruf:
-//   pnpm tsx apps/web/src/server/backup/restore.ts --list
-//   pnpm tsx apps/web/src/server/backup/restore.ts --key <s3-key> --target-url postgres://...
-//   pnpm tsx apps/web/src/server/backup/restore.ts --latest --target-url postgres://...
-//   pnpm tsx apps/web/src/server/backup/restore.ts --file <pfad>   (lokale Dump-Datei,
-//     z. B. aus `runner --out-file`; KEINE S3-/BackupRecord-Hash-Verifikation)
+// Aufruf (./taxtronik restore …, in der Entwicklung pnpm backup:restore …;
+// Einstieg apps/web/scripts/sicherung.ts):
+//   --list
+//   --key <s3-key> --target-url postgres://...
+//   --latest --target-url postgres://...
+//   --file <pfad>   (lokale Dump-Datei, z. B. aus `backup --out-file`;
+//                    KEINE S3-/BackupRecord-Hash-Verifikation)
 //
 // Integrität der S3-Quelle (--key/--latest), fail-closed:
 //   Der SHA-256 des geladenen Objekts muss zu einem erfolgreichen BackupRecord
@@ -46,10 +47,9 @@ import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { PassThrough } from 'node:stream';
-import { pathToFileURL } from 'node:url';
 import { GetObjectCommand, ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
 import { S3_BACKUP_TIMEOUTS } from '@taxtronik/storage/s3-timeouts';
 import type { Readable } from 'node:stream';
@@ -804,8 +804,8 @@ async function printBackupList(): Promise<void> {
   }
 }
 
-export async function main() {
-  const args = parseRestoreArgs(process.argv.slice(2));
+export async function main(argv: string[]): Promise<void> {
+  const args = parseRestoreArgs(argv);
 
   if (args.list) {
     await printBackupList();
@@ -864,23 +864,10 @@ export async function main() {
   } else {
     process.stdout.write(
       '\nNächste Schritte für das isolierte Ziel:\n' +
-        '  1. pnpm verify:chain    (Hash-Chain + Archive prüfen)\n' +
+        '  1. ./taxtronik werkzeug verify-chain --target-url <Ziel>    (Hash-Chain + Archive prüfen)\n' +
         '  2. RLS/Rollen und Migrationsstand gegen den vorgesehenen Release prüfen.\n' +
         '  3. Manuell anmelden + Smoke-Test der wichtigsten Module\n' +
         '  4. Oben gemeldeten angehaltenen Versand prüfen und bewusst freigeben.\n',
     );
   }
-}
-
-const invokedAsCli =
-  process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
-
-if (invokedAsCli) {
-  main()
-    // Sonst wartet der Prozess noch auf das Leerlauf-Limit des Verbindungspools.
-    .then(() => prismaOwner.$disconnect())
-    .catch((err) => {
-      process.stderr.write(`Restore fehlgeschlagen: ${(err as Error).message}\n`);
-      process.exit(1);
-    });
 }

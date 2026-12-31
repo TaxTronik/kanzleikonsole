@@ -107,7 +107,7 @@ test('Postgres, Redis, SeaweedFS und n8n laufen in den zugehörigen Prüf- und B
       compose + '.ci.yml',
       ci,
     ],
-    'redis:7-alpine': [compose + '.yml', ci],
+    'redis:7-alpine': [compose + '.yml', compose + '.ci.yml', ci],
     'chrislusf/seaweedfs:': [compose + '.yml', compose + '.ci.yml', ci],
     'n8nio/n8n:': [compose + '.app.yml', compose + '.dev.yml', compose + '.ci.yml'],
   };

@@ -1,8 +1,8 @@
 // TCMS Stufe 2: Client einmal je Prozess, Gate „Modul an UND Deployment aktiv".
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { TcmsUngueltig } from '@taxtronik/tcms-client';
+import { ENDPUNKTE } from '@taxtronik/tcms-contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { z } from 'zod';
 
 const modules = vi.hoisted(() => ({ readModulesTx: vi.fn() }));
 vi.mock('@/server/settings/modules', () => modules);
@@ -50,10 +50,8 @@ describe('tcmsClient', () => {
   it('signiert keinen Systemakteur: den bildet allein der Zustell-Worker (Stufe 4)', async () => {
     konfiguriert();
     const fehler = await tcmsClient()!
-      .aufruf({
-        methode: 'GET',
-        pfad: '/v1/nachrichten/offen',
-        antwortSchema: z.unknown(),
+      .rufe(ENDPUNKTE.nachrichtenOffenLesen, {
+        params: {},
         akteur: {
           tnt: '7a1e0000-0000-4000-8000-00000000d3e0',
           sub: 'c1000000-0000-4000-8000-0000000000aa',

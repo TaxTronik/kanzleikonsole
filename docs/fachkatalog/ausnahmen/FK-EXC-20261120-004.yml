@@ -1,0 +1,15 @@
+id: FK-EXC-20261120-004
+date: '2026-11-20'
+paths:
+  - apps/web/src/server/ical/feed.ts
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+reason: >-
+  Der Kalenderexport kodiert Zeilenumbrüche und Steuerzeichen im iCalendar-
+  TEXT-Feld gemäß RFC 5545. Diese Ausgabekodierung betrifft nur bereits
+  ausgewählte Termine. Tokenprüfung, Kontaktzugriff und mandantenbezogene
+  Datenbankabfrage werden durch sie nicht verändert.
+tests:
+  - apps/web/src/server/ical/__tests__/fold-line.test.ts
+  - apps/web/src/server/ical/__tests__/feed.test.ts
+reviewer: Codex (technischer Abgleich ohne fachliche Freigabe)

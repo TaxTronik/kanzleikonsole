@@ -67,18 +67,47 @@ const TRUSTED_MODULE_WRAPPER_FACTORIES = new Map<string, ReadonlySet<string>>([
 // Tax-CMS (TCMS Stufe 3) und fibu (F6): tcmsKanzleiAktion/tcmsPortalAktion bzw.
 // fibuKanzleiAktion/fibuPortalAktion laufen über staffAction/portalAction mit
 // Modul-Gate tcms bzw. fibu (Test „Bausteine“ unten). Autorisierend nur als
-// Import aus dem kanonischen Modul, nie als gleichnamige lokale Funktion.
+// Import aus dem kanonischen Modul, nie als gleichnamige lokale Funktion. Dasselbe
+// gilt für die Aktionen auf einem Datensatz.
 const TRUSTED_GUARD_IMPORTS = new Map<string, ReadonlySet<string>>([
+  ['@/server/actions/datensatz-aktion', new Set(['datensatzAktion', 'neuanlageAktion'])],
   ['@/server/tcms/aktion', new Set(['tcmsKanzleiAktion', 'tcmsPortalAktion'])],
   ['@/server/fibu/aktion', new Set(['fibuKanzleiAktion', 'fibuPortalAktion'])],
 ]);
 
-/** Baustein → Datei, Gate-Funktion und Modul, mit dem er das Gate ruft. */
+/** Baustein → Datei, Gate-Funktion und Modul (Quelltext), mit dem er das Gate ruft. */
 const BAUSTEINE: ReadonlyArray<{ datei: string; name: string; gate: string; modul: string }> = [
-  { datei: 'server/tcms/aktion.ts', name: 'tcmsKanzleiAktion', gate: 'staffAction', modul: 'tcms' },
-  { datei: 'server/tcms/aktion.ts', name: 'tcmsPortalAktion', gate: 'portalAction', modul: 'tcms' },
-  { datei: 'server/fibu/aktion.ts', name: 'fibuKanzleiAktion', gate: 'staffAction', modul: 'fibu' },
-  { datei: 'server/fibu/aktion.ts', name: 'fibuPortalAktion', gate: 'portalAction', modul: 'fibu' },
+  {
+    datei: 'server/tcms/aktion.ts',
+    name: 'tcmsKanzleiAktion',
+    gate: 'staffAction',
+    modul: "'tcms'",
+  },
+  {
+    datei: 'server/tcms/aktion.ts',
+    name: 'tcmsPortalAktion',
+    gate: 'portalAction',
+    modul: "'tcms'",
+  },
+  {
+    datei: 'server/fibu/aktion.ts',
+    name: 'fibuKanzleiAktion',
+    gate: 'staffAction',
+    modul: "'fibu'",
+  },
+  {
+    datei: 'server/fibu/aktion.ts',
+    name: 'fibuPortalAktion',
+    gate: 'portalAction',
+    modul: "'fibu'",
+  },
+  // Das Modul nennt die Datensatzart als Pflichtfeld.
+  ...['datensatzAktion', 'neuanlageAktion'].map((name) => ({
+    datei: 'server/actions/datensatz-aktion.ts',
+    name,
+    gate: 'staffAction',
+    modul: 'art.modul',
+  })),
 ];
 
 /** Kanonisches Modul der Gate-Funktionen. */
@@ -89,7 +118,7 @@ const GATE_MODULE: Readonly<Record<string, string>> = {
 
 /**
  * Der exportierte Baustein `name` gibt als ERSTES `return <gate>({ guard: {
- * module: '<modul>', … }, … })` zurück; `gate` stammt aus seinem kanonischen
+ * module: <modul>, … }, … })` zurück; `gate` stammt aus seinem kanonischen
  * Modul. So fällt auf, wenn ein Baustein das Gate verliert oder ein anderes
  * Modul prüft.
  */
@@ -141,8 +170,8 @@ function bausteinVerstoesse(
             ts.isPropertyAssignment(p) && p.name.getText(src) === 'module',
         )?.initializer
       : undefined;
-  if (!modulWert || !ts.isStringLiteral(modulWert) || modulWert.text !== modul) {
-    return [`${name}: Gate ohne module: '${modul}'`];
+  if (modulWert?.getText(src) !== modul) {
+    return [`${name}: Gate ohne module: ${modul}`];
   }
   return [];
 }
@@ -448,7 +477,7 @@ describe('Server-Actions sind autorisiert (Struktur-Guardrail)', () => {
     expect(PRIMITIVE.test('return fibuKanzleiAktion({ mandantId, aufruf });')).toBe(false);
   });
 
-  it('Bausteine des Tax-CMS und von fibu laufen über das Gate mit ihrem Modul', () => {
+  it('Bausteine laufen über das Gate mit ihrem Modul', () => {
     for (const baustein of BAUSTEINE) {
       const datei = join(SRC_DIR, baustein.datei);
       const src = ts.createSourceFile(
@@ -469,7 +498,7 @@ describe('Server-Actions sind autorisiert (Struktur-Guardrail)', () => {
       bausteinVerstoesse(ts.createSourceFile(datei, text, ts.ScriptTarget.Latest, true), {
         name: 'fibuKanzleiAktion',
         gate: 'staffAction',
-        modul: 'fibu',
+        modul: "'fibu'",
       });
     expect(pruefe(echt)).toEqual([]);
     const fremd = echt.replace(

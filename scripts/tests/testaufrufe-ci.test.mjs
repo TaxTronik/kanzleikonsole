@@ -131,14 +131,18 @@ test('der Abgleich erkennt fehlende, kommentierte und verschachtelte Aufrufe', (
   }
 });
 
-test('der Queue-Bestand aus BullMQ 5 läuft in der CI gegen ein echtes Redis', () => {
-  const datei = 'src/__tests__/queue-bestand.redis.test.ts';
-  const quelle = readFileSync(join(ROOT, 'apps/worker', datei), 'utf8');
-  const variable = /const redisUrl = process\.env\['(\w+)'\]/.exec(quelle)?.[1];
-  assert.ok(variable, 'Variable mit der Redis-Adresse nicht gefunden');
-  const aufrufe = schritte.filter(({ befehl }) =>
-    befehl.includes(`@taxtronik/worker exec vitest run ${datei}`),
-  );
-  assert.equal(aufrufe.length, 1);
-  assert.match(aufrufe[0].env[variable] ?? '', /^redis:\/\/localhost:6379\/[1-9]\d*$/);
-});
+for (const [paket, ordner, datei] of [
+  ['worker', 'apps/worker', 'src/__tests__/queue-bestand.redis.test.ts'],
+  ['web', 'apps/web', 'src/server/__tests__/redis-zugang.redis.test.ts'],
+]) {
+  test(`${datei} läuft in der CI gegen ein echtes Redis`, () => {
+    const quelle = readFileSync(join(ROOT, ordner, datei), 'utf8');
+    const variable = /const redisUrl = process\.env\['(\w+)'\]/.exec(quelle)?.[1];
+    assert.ok(variable, 'Variable mit der Redis-Adresse nicht gefunden');
+    const aufrufe = schritte.filter(({ befehl }) =>
+      befehl.includes(`@taxtronik/${paket} exec vitest run ${datei}`),
+    );
+    assert.equal(aufrufe.length, 1);
+    assert.match(aufrufe[0].env[variable] ?? '', /^redis:\/\/localhost:6379\/[1-9]\d*$/);
+  });
+}

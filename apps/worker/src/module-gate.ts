@@ -14,7 +14,7 @@ import {
   type BooleanTenantModuleKey,
   type BooleanTenantModules,
 } from '@taxtronik/db/tenant-modules';
-import { istTcmsAktiv } from '@taxtronik/tcms-client';
+import { istDienstAktiv } from '@taxtronik/http-utils/dienst-client';
 
 export function readWorkerTenantModules(tenantId: string): Promise<BooleanTenantModules> {
   return withSystemContext(tenantId, (tx) => readBooleanTenantModules(tx, tenantId));
@@ -31,12 +31,12 @@ export async function isWorkerTenantModuleEnabled(
  * TCMS Stufe 2: Ein Job darf das Tax-CMS nur aufrufen, wenn der Tenant das
  * Modul `tcms` eingeschaltet hat UND der Betrieb es deployt hat
  * (TCMS_DEPLOYMENT != disabled). Dieselbe Regel wie in der Web-App
- * (istTcmsAktiv, apps/web/src/server/tcms/dienst.ts).
+ * (istDienstAktiv, apps/web/src/server/tcms/dienst.ts).
  */
 export async function isWorkerTcmsActive(tenantId: string): Promise<boolean> {
   const config = getTcmsConfig();
   if (config === null) return false;
-  return istTcmsAktiv(await isWorkerTenantModuleEnabled(tenantId, 'tcms'), config);
+  return istDienstAktiv(await isWorkerTenantModuleEnabled(tenantId, 'tcms'), config);
 }
 
 /**
@@ -44,9 +44,10 @@ export async function isWorkerTcmsActive(tenantId: string): Promise<boolean> {
  * aufrufen, wenn der Tenant das Modul `fibu` eingeschaltet hat UND der Betrieb
  * den Dienst deployt hat (FIBU_DEPLOYMENT != disabled; getFibuConfig() liefert
  * dann eine vollständige Konfiguration). Dieselbe Regel wie in der Web-App
- * (istFibuAktiv, apps/web/src/server/fibu/dienst.ts).
+ * (istDienstAktiv, apps/web/src/server/fibu/dienst.ts).
  */
 export async function isWorkerFibuActive(tenantId: string): Promise<boolean> {
-  if (getFibuConfig() === null) return false;
-  return (await isWorkerTenantModuleEnabled(tenantId, 'fibu')) === true;
+  const config = getFibuConfig();
+  if (config === null) return false;
+  return istDienstAktiv(await isWorkerTenantModuleEnabled(tenantId, 'fibu'), config);
 }

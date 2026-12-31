@@ -11,8 +11,8 @@ import {
   type KonfliktGrund,
 } from '@taxtronik/tcms-contract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { NUR_SYSTEMAKTEUR, TcmsClient, type TcmsAkteurAngaben } from '../client';
-import { rufeEndpunkt } from '../endpunkt';
+import { NUR_SYSTEMAKTEUR } from '@taxtronik/http-utils/dienst-client';
+import { TcmsClient, type TcmsAkteurAngaben } from '../client';
 import { TcmsKonflikt, TcmsProtokollFehler, TcmsUngueltig } from '../fehler';
 import {
   clientOptionen,
@@ -74,13 +74,13 @@ async function fehlerVon(p: Promise<unknown>): Promise<Error> {
   throw new Error('kein Fehler');
 }
 
-describe('rufeEndpunkt', () => {
+describe('rufe mit dem Register des Vertrags', () => {
   it('ruft einen Registereintrag mit Methode, Pfad und Antwortschema des Vertrags', async () => {
     const s = neueSchluessel();
     const srv = await starteServer((_a, res) => json(res, 200, { ok: true, daten: ICH }));
     server.push(srv);
     const client = new TcmsClient(clientOptionen(srv.url, s));
-    const ergebnis = await rufeEndpunkt(client, ENDPUNKTE.ich, { params: {}, akteur: KANZLEI });
+    const ergebnis = await client.rufe(ENDPUNKTE.ich, { params: {}, akteur: KANZLEI });
     expect(ergebnis.daten).toEqual(ICH);
     const [anfrage] = srv.empfangen;
     expect(anfrage!.target).toBe('/v1/ich');
@@ -95,7 +95,7 @@ describe('rufeEndpunkt', () => {
     );
     const ohneStand = { params: { mandantId: MANDANT, durchfuehrungId: PERSON }, akteur: KANZLEI };
     // @ts-expect-error Der frühere körperlose Aufruf muss schon beim Typecheck scheitern.
-    const anfrage = rufeEndpunkt(client, ENDPUNKTE.durchfuehrungEinreichen, ohneStand);
+    const anfrage = client.rufe(ENDPUNKTE.durchfuehrungEinreichen, ohneStand);
     await expect(anfrage).rejects.toBeInstanceOf(TcmsUngueltig);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
@@ -106,9 +106,7 @@ describe('rufeEndpunkt', () => {
     );
     server.push(srv);
     const client = new TcmsClient(clientOptionen(srv.url, neueSchluessel()));
-    const fehler = await fehlerVon(
-      rufeEndpunkt(client, ENDPUNKTE.ich, { params: {}, akteur: KANZLEI }),
-    );
+    const fehler = await fehlerVon(client.rufe(ENDPUNKTE.ich, { params: {}, akteur: KANZLEI }));
     expect(fehler).toBeInstanceOf(TcmsProtokollFehler);
   });
 
@@ -119,7 +117,7 @@ describe('rufeEndpunkt', () => {
     );
     for (const params of [{ mandantId: 'kein-uuid' }, { mandantId: MANDANT, mehr: 'x' }, {}]) {
       const fehler = await fehlerVon(
-        rufeEndpunkt(client, ENDPUNKTE.kontextLesen, {
+        client.rufe(ENDPUNKTE.kontextLesen, {
           params: params as { mandantId: string },
           akteur: KANZLEI,
         }),
@@ -128,7 +126,7 @@ describe('rufeEndpunkt', () => {
     }
     // Kanonisches Segment, passender Mandant: nur das Schema (UUID) weist ab.
     const schemaFehler = await fehlerVon(
-      rufeEndpunkt(client, ENDPUNKTE.durchfuehrungLesen, {
+      client.rufe(ENDPUNKTE.durchfuehrungLesen, {
         params: { mandantId: MANDANT, durchfuehrungId: 'kein-uuid' },
         akteur: KANZLEI,
       }),
@@ -146,17 +144,17 @@ describe('rufeEndpunkt', () => {
       clientOptionen('http://127.0.0.1:9', neueSchluessel(), { fetchImpl }),
     );
     const portalFehler = await fehlerVon(
-      rufeEndpunkt(client, ENDPUNKTE.kontextLesen, {
+      client.rufe(ENDPUNKTE.kontextLesen, {
         params: { mandantId: MANDANT },
         akteur: KONTAKT,
       }),
     );
     expect(portalFehler).toBeInstanceOf(TcmsUngueltig);
     expect((portalFehler as TcmsUngueltig).felder).toEqual({
-      'akteur.knd': ['Mandantenkontakt auf Kanzlei-Endpunkt'],
+      'akteur.knd': ['Akteursart auf diesem Endpunkt nicht zugelassen'],
     });
     const healthFehler = await fehlerVon(
-      rufeEndpunkt(client, ENDPUNKTE.health, { params: {}, akteur: KANZLEI }),
+      client.rufe(ENDPUNKTE.health, { params: {}, akteur: KANZLEI }),
     );
     expect(healthFehler).toBeInstanceOf(TcmsUngueltig);
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -203,7 +201,7 @@ describe('Akteursarten je Endpunkt (Stufe 4)', () => {
       for (const art of AKTEUR_ARTEN) {
         if (e.akteure.includes(art)) continue;
         const fehler = await fehlerVon(
-          rufeEndpunkt(art === 'SYSTEM' ? system : personen, e, {
+          (art === 'SYSTEM' ? system : personen).rufe(e, {
             params: {} as never,
             akteur: AKTEURE[art]!,
           }),
@@ -226,7 +224,7 @@ describe('Akteursarten je Endpunkt (Stufe 4)', () => {
       clientOptionen('http://127.0.0.1:9', neueSchluessel(), { fetchImpl }),
     );
     const fehler = await fehlerVon(
-      rufeEndpunkt(client, ENDPUNKTE.nachrichtenOffenLesen, { params: {}, akteur: KANZLEI }),
+      client.rufe(ENDPUNKTE.nachrichtenOffenLesen, { params: {}, akteur: KANZLEI }),
     );
     expect((fehler as TcmsUngueltig).felder).toEqual({
       'akteur.knd': ['Akteursart auf diesem Endpunkt nicht zugelassen'],
@@ -241,7 +239,7 @@ describe('Akteursarten je Endpunkt (Stufe 4)', () => {
     );
     server.push(srv);
     const client = new TcmsClient(clientOptionen(srv.url, s, { akteurArten: NUR_SYSTEMAKTEUR }));
-    const ergebnis = await rufeEndpunkt(client, ENDPUNKTE.nachrichtenOffenLesen, {
+    const ergebnis = await client.rufe(ENDPUNKTE.nachrichtenOffenLesen, {
       params: {},
       query: { limit: '50' },
       akteur: SYSTEM,
@@ -271,14 +269,14 @@ describe('Konfliktgründe je Endpunkt (TCMS s10)', () => {
     const client = new TcmsClient(clientOptionen(srv.url, neueSchluessel()));
     return endpunkt === ENDPUNKTE.portalFreigabeErteilen
       ? fehlerVon(
-          rufeEndpunkt(client, ENDPUNKTE.portalFreigabeErteilen, {
+          client.rufe(ENDPUNKTE.portalFreigabeErteilen, {
             params: { mandantId: MANDANT, freigabeId: FREIGABE },
             body: { code: '123456' },
             akteur: KONTAKT,
           }),
         )
       : fehlerVon(
-          rufeEndpunkt(client, ENDPUNKTE.kontaktRollenSetzen, {
+          client.rufe(ENDPUNKTE.kontaktRollenSetzen, {
             params: { mandantId: MANDANT },
             body: { kontaktId: PERSON, rollen: [], funktion: null },
             akteur: KANZLEI,

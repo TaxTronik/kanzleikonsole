@@ -44,7 +44,9 @@ run_case() {
 
 # 1. Erfolg: EVAL mit revoke:all und 30 Tagen TTL, danach nachgelesen.
 run_case ok true OK 1795194697960 2591999 || fail "Erfolgsfall brach ab: $(cat "$TMP_DIR/ok.out")"
-grep -Fq 'exec taxtronik-redis redis-cli --raw EVAL' "$TMP_DIR/ok.calls" || fail 'kein EVAL im Redis-Container'
+# shellcheck disable=SC2016 # Wortlaut des Aufrufs: Das Passwort steht nicht darin.
+grep -Fq 'exec taxtronik-redis sh -c REDISCLI_AUTH="$REDIS_PASSWORD" exec redis-cli --user betrieb --raw "$@" sh EVAL' \
+  "$TMP_DIR/ok.calls" || fail 'kein EVAL mit dem Zugang des Betriebs im Redis-Container'
 grep -Fq ' 1 revoke:all 2592000' "$TMP_DIR/ok.calls" || fail 'EVAL ohne Schluessel revoke:all und TTL 2592000'
 grep -Fq "redis.call('TIME')" "$TMP_DIR/ok.calls" || fail 'Skript nutzt nicht die Redis-Uhr'
 grep -Fq 'Alle bis 1795194697960 ms' "$TMP_DIR/ok.out" || fail 'Erfolgsmeldung ohne Stichtag'

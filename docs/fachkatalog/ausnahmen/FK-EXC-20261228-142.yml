@@ -1,0 +1,17 @@
+id: FK-EXC-20261228-142
+date: '2026-12-28'
+paths:
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx'
+  - apps/web/src/server/gwg/__tests__/vernichtete-pruefung-db.test.ts
+rule_ids:
+  - GWG-REPRESENTATIVE-AUTHORITY-001
+  - GWG-RETENTION-DESTRUCTION-001
+reason: >-
+  Nur die Testdaten sind geändert: Legt ein Test die Zuständigkeit zusammen
+  mit dem Mandanten an, übernimmt Prisma die Kanzlei jetzt vom Mandanten und
+  nimmt sie nicht mehr einzeln an. Angelegt wird dieselbe Zeile; Prüfungen und
+  Sollwerte sind unverändert. Keine fachliche Freigabe.
+tests:
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx'
+  - apps/web/src/server/gwg/__tests__/vernichtete-pruefung-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

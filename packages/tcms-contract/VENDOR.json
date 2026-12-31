@@ -3,7 +3,7 @@
   "quelle": {
     "repo": "tcms",
     "pfad": "packages/contract/src",
-    "commit": "2467b23f3736e2b63ce30ed4b7a54860e34ae335"
+    "commit": "07b3cae44197f5158767921950a148e3adcefbc9"
   },
   "dateien": [
     {
@@ -48,7 +48,7 @@
     },
     {
       "pfad": "endpunkte.ts",
-      "sha256": "d25679469106a1428b6ce1c6fbb80b636446d7ea7f8e81d994b64d327d532d9a"
+      "sha256": "6fc7f92ae0c94051476000d84b8017157a4d5857e6776bbe54716caa87766798"
     },
     {
       "pfad": "fehler-basis.ts",

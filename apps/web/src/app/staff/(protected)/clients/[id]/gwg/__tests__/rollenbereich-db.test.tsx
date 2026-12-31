@@ -434,6 +434,48 @@ dbSuite('GwG-Rollenbereich nach neuem Stand (PostgreSQL)', () => {
       expect(ersetzteEingaben()).toEqual([]);
     }, 30_000);
 
+    // GWG-BENEFICIAL-OWNERS-001: Abgewiesen sein muss der Anteil selbst, nicht die Rollenwahl.
+    it('überschreibt einen fremden Anteil auch nach abgewiesener Rollenwahl nicht', async () => {
+      const { rerender } = render(await seite());
+      await klicken(taste('Anna Muster', 'Rolle(n)', 'Bearbeiten'));
+      fireEvent.change(anteilVon('Anna Muster')!, { target: { value: '40' } });
+      await owner.gwgBeneficialOwner.update({
+        where: { id: doppelId },
+        data: { ownershipPct: '75' },
+      });
+      await owner.gwgCheck.update({ where: { id: checkId }, data: { registerNumber: 'HRB 7' } });
+      await absenden(taste('Anna Muster', 'Rolle(n)', 'Rollen speichern'));
+      expect(teil('Anna Muster', 'Rolle(n)').getByText(/zwischenzeitlich geändert/)).toBeTruthy();
+
+      rerender(await seite());
+      expect(anteilVon('Anna Muster')!.value).toBe('40');
+      await absenden(taste('Anna Muster', 'Rolle(n)', 'Rollendaten speichern'));
+      expect(await anteilIn(doppelId)).toBe('75');
+
+      rerender(await seite());
+      await absenden(taste('Anna Muster', 'Rolle(n)', 'Rollendaten speichern'));
+      expect(await anteilIn(doppelId)).toBe('40');
+    });
+
+    it('nennt einen ersetzten Anteil, bis der Hinweis geschlossen ist', async () => {
+      const { rerender } = render(await seite());
+      await klicken(taste('Anna Muster', 'Rolle(n)', 'Bearbeiten'));
+      fireEvent.change(anteilVon('Anna Muster')!, { target: { value: '40' } });
+      await owner.gwgBeneficialOwner.delete({ where: { id: doppelId } });
+      // Jedes weitere Speichern auf der Seite lädt sie neu.
+      for (let geladen = 0; geladen < 2; geladen++) {
+        rerender(await seite());
+        expect(ersetzteEingaben()).toEqual(['Anteil (%): „40“']);
+      }
+      await klicken(taste('Anna Muster', 'Rolle(n)', 'Bearbeiten'));
+      await klicken(taste('Anna Muster', 'Rolle(n)', 'Rollenbearbeitung schließen'));
+      expect(ersetzteEingaben()).toEqual(['Anteil (%): „40“']);
+      await klicken(
+        screen.getByRole('button', { name: 'Hinweis auf ersetzte Eingaben schließen' }),
+      );
+      expect(ersetzteEingaben()).toEqual([]);
+    });
+
     it('nennt den offenen Anteil, wenn jemand die wirtschaftliche Berechtigung entfernt', async () => {
       const { rerender } = render(await seite());
       await klicken(taste('Anna Muster', 'Rolle(n)', 'Bearbeiten'));

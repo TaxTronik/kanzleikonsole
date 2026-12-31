@@ -8,10 +8,14 @@ import {
   followIdentityReviewSubjects,
   identityReviewHasUnsavedChanges,
   isChosenPerson,
+  lostIdentityInput,
   openIdentityReview,
+  patchIdentityReview,
+  selectIdentityReviewSubject,
   type IdentityReviewState,
   type StoredIdentitySet,
 } from '../identity-review-state';
+import { shownRecord } from '../record-draft';
 
 const FIELDS = {
   type: 'PERSONALAUSWEIS',
@@ -23,9 +27,7 @@ const FIELDS = {
 
 const stored = (revision: string, number: string = FIELDS.number): StoredIdentitySet => ({
   revision,
-  fields: { ...FIELDS, number },
-  assignedKey: 'representative:person-0',
-  ownerName: 'Person 0',
+  value: { ...FIELDS, number, assignedKey: 'representative:person-0', ownerName: 'Person 0' },
 });
 
 const saved = (sequence: number) => ({
@@ -53,36 +55,35 @@ const person = (nummer: number, name = `Person ${nummer}`): IdentitySubjectOptio
 const PERSONEN = [person(0), person(1)];
 
 /** Offene Eingabe im Feld Ausweisnummer. */
-const typed = (page: StoredIdentitySet) => {
-  const state = openIdentityReview(page);
-  return { ...state, fields: { ...state.fields, number: 'OFFEN' } };
-};
+const typed = (page: StoredIdentitySet) =>
+  patchIdentityReview(openIdentityReview(page), { number: 'OFFEN' });
 
 describe('Stand einer Ausweiskarte', () => {
   it('setzt nach dem Speichern auf den gespeicherten Werten und ihrer Revision auf', () => {
     const first = speichern(openIdentityReview(stored('r0')), 1, false);
-    expect(first).toEqual({
-      stored: {
+    expect(first).toMatchObject({
+      draft: {
         revision: 'r1',
-        fields: {
+        stored: {
           type: 'REISEPASS',
           number: 'NEW-1',
           issuedBy: 'Behörde 1',
           issueDate: '2021-02-01',
           expiryDate: '2031-03-01',
+          // Der gespeicherte Bezug, nicht die Kennung in der Auswahl.
+          assignedKey: 'owner:person-1',
+          ownerName: 'Person 1',
         },
-        // Der gespeicherte Bezug, nicht die Kennung in der Auswahl.
-        assignedKey: 'owner:person-1',
-        ownerName: 'Person 1',
+        input: {},
+        conflict: null,
       },
-      fields: first.stored.fields,
       chosen: null,
       confirmedRevision: null,
       rejection: null,
-      discarded: {},
-      replacedBy: null,
+      lostPerson: null,
     });
-    expect(speichern(first, 2, false).stored.revision).toBe('r2');
+    expect(shownRecord(first.draft)).toEqual(first.draft.stored);
+    expect(speichern(first, 2, false).draft.revision).toBe('r2');
   });
 
   it('behält eine Bestätigung nur bei unveränderter Revision', () => {
@@ -96,51 +97,66 @@ describe('Stand einer Ausweiskarte', () => {
     const open = typed(stored('r1'));
     expect(adoptIdentityReviewPage(open, stored('r1'), PERSONEN)).toBe(open);
     const foreign = stored('fremd', 'FREMD');
-    expect(adoptIdentityReviewPage(open, foreign, PERSONEN)).toEqual({
+    const ersetzt = adoptIdentityReviewPage(open, foreign, PERSONEN);
+    expect(shownRecord(ersetzt.draft)).toEqual(foreign.value);
+    expect(ersetzt).toEqual({
       ...openIdentityReview(foreign),
-      discarded: { number: 'OFFEN' },
-      replacedBy: foreign,
+      draft: {
+        ...openIdentityReview(foreign).draft,
+        conflict: { kind: 'replaced', lost: { number: 'OFFEN' } },
+      },
     });
   });
 
   it('merkt sich genau die eigenen Eingaben, die ein fremder Stand ersetzt', () => {
-    const open = {
-      ...openIdentityReview(stored('r1')),
-      fields: { ...FIELDS, number: 'OFFEN', issuedBy: 'Behörde neu', expiryDate: '' },
-      chosen: 'representative:person-1',
-    };
+    const open = selectIdentityReviewSubject(
+      patchIdentityReview(openIdentityReview(stored('r1')), {
+        number: 'OFFEN',
+        issuedBy: 'Behörde neu',
+        expiryDate: '',
+      }),
+      'representative:person-1',
+      PERSONEN,
+    );
     const foreign = stored('fremd');
     // Dieselbe Eingabe hat die andere Person auch gespeichert.
-    const andere = { ...foreign, fields: { ...foreign.fields, issuedBy: 'Behörde neu' } };
+    const andere = { ...foreign, value: { ...foreign.value, issuedBy: 'Behörde neu' } };
     const ersetzt = adoptIdentityReviewPage(open, andere, PERSONEN);
-    expect(ersetzt.discarded).toEqual({
+    expect(lostIdentityInput(ersetzt)).toEqual({
       number: 'OFFEN',
       expiryDate: '',
       person: { key: 'representative:person-1', text: 'Person 1 — vertretungsberechtigt' },
     });
-    expect(ersetzt).toMatchObject({ fields: andere.fields, chosen: null });
+    expect(ersetzt.chosen).toBeNull();
+    expect(shownRecord(ersetzt.draft)).toEqual(andere.value);
 
     // Ein weiterer fremder Stand verdrängt den Hinweis nicht; je Feld gilt die letzte Eingabe.
-    const weiter = { ...ersetzt, fields: { ...ersetzt.fields, number: 'OFFEN 2' } };
-    expect(adoptIdentityReviewPage(weiter, stored('fremd-2'), PERSONEN).discarded).toEqual({
-      ...ersetzt.discarded,
+    const weiter = patchIdentityReview(ersetzt, { number: 'OFFEN 2' });
+    const nochmal = adoptIdentityReviewPage(weiter, stored('fremd-2'), PERSONEN);
+    expect(lostIdentityInput(nochmal)).toEqual({
+      ...lostIdentityInput(ersetzt),
       number: 'OFFEN 2',
     });
-    expect(speichern(ersetzt, 2, false).discarded).toEqual({});
-    expect(dismissDiscardedInput(ersetzt)).toEqual({ ...ersetzt, discarded: {} });
+    expect(lostIdentityInput(speichern(ersetzt, 2, false))).toEqual({});
+    const gelesen = dismissDiscardedInput(ersetzt);
+    expect(lostIdentityInput(gelesen)).toEqual({});
+    expect(shownRecord(gelesen.draft)).toEqual(shownRecord(ersetzt.draft));
 
     // Hat jemand dieselbe Person zugeordnet, ist nichts verloren.
-    const zugeordnet = { ...andere, assignedKey: 'representative:person-1' };
-    expect(adoptIdentityReviewPage(open, zugeordnet, PERSONEN).discarded).not.toHaveProperty(
-      'person',
-    );
+    const zugeordnet = {
+      ...andere,
+      value: { ...andere.value, assignedKey: 'representative:person-1' },
+    };
+    expect(
+      lostIdentityInput(adoptIdentityReviewPage(open, zugeordnet, PERSONEN)),
+    ).not.toHaveProperty('person');
   });
 
   it('erkennt eine genannte Person an ihrer Kennung, eine entfernte am Text', () => {
     const genannt = { key: 'representative:person-1', text: 'Person 1 — vertretungsberechtigt' };
-    const state = { ...openIdentityReview(stored('r1')), discarded: { person: genannt } };
+    const state = { ...openIdentityReview(stored('r1')), lostPerson: genannt };
     const nach = (subjects: IdentitySubjectOption[]) =>
-      followIdentityReviewSubjects(state, PERSONEN, subjects).discarded.person!;
+      followIdentityReviewSubjects(state, PERSONEN, subjects).lostPerson!;
 
     const umbenannt = person(1, 'Person Eins');
     expect(nach([umbenannt])).toEqual({
@@ -161,10 +177,10 @@ describe('Stand einer Ausweiskarte', () => {
   it('zeigt eine fremde Rücknahme, aber keinen vor dem eigenen Speichern geladenen Stand', () => {
     const before = stored('r0');
     const own = speichern(openIdentityReview(before), 1, true);
-    expect(adoptIdentityReviewPage(own, before, PERSONEN)).toEqual({
-      ...openIdentityReview(before),
-      replacedBy: before,
-    });
+    const zurueck = adoptIdentityReviewPage(own, before, PERSONEN);
+    expect(zurueck).toMatchObject({ draft: { revision: 'r0' }, confirmedRevision: null });
+    expect(shownRecord(zurueck.draft)).toEqual(before.value);
+    expect(lostIdentityInput(zurueck)).toEqual({});
     expect(adoptIdentityReviewPage(own, before, PERSONEN, { revision: 'r1' })).toBe(own);
   });
 
@@ -172,13 +188,14 @@ describe('Stand einer Ausweiskarte', () => {
     const own = { revision: 'r1-offen' };
     const open = typed(stored('r1'));
     const page = stored('r1-offen');
-    expect(adoptIdentityReviewPage(open, page, PERSONEN, own)).toEqual({ ...open, stored: page });
-    // Was nicht eingegeben wurde, kommt weiter von der Seite.
-    const andereBehoerde = { ...page, fields: { ...page.fields, issuedBy: 'Behörde neu' } };
-    expect(adoptIdentityReviewPage(open, andereBehoerde, PERSONEN, own).fields).toEqual({
-      ...andereBehoerde.fields,
-      number: 'OFFEN',
+    expect(adoptIdentityReviewPage(open, page, PERSONEN, own)).toEqual({
+      ...open,
+      draft: { ...open.draft, stored: page.value, revision: page.revision },
     });
+    // Was nicht eingegeben wurde, kommt weiter von der Seite.
+    const andereBehoerde = { ...page, value: { ...page.value, issuedBy: 'Behörde neu' } };
+    const aufgesetzt = adoptIdentityReviewPage(open, andereBehoerde, PERSONEN, own);
+    expect(shownRecord(aufgesetzt.draft)).toEqual({ ...andereBehoerde.value, number: 'OFFEN' });
     // Ein Stand zwischen zwei eigenen Änderungen ist überholt.
     expect(adoptIdentityReviewPage(open, stored('r1-dazwischen'), PERSONEN, own)).toBe(open);
   });

@@ -218,6 +218,8 @@ Berufsträgereigenschaft und Rolle wie bei `bt`. Im Portal liefert dieselbe Ausw
 `app.portal_responsible_staff`, Namen zu Kennungen `app.portal_staff_names`: nur Kennung und
 Anzeigename, ohne Leserecht des Kontakts auf Personen und Zuständigkeiten
 (ACCESS-TENANT-RLS-001).
+Zur Auswahl stehen alle Kontakte des Mandanten, bis zum 28. Dezember 2026
+höchstens 500.
 Personen aus Formularen prüft `server/tcms/personen.ts`, Namen in Antworten
 löst `server/tcms/namen.ts` nur im Tenant bzw. beim Mandanten auf. Name,
 Rechtsform und DATEV-Nummer des Mandantenankers stammen aus

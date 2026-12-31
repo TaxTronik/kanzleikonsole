@@ -1,0 +1,15 @@
+id: FK-EXC-20261222-506
+date: '2026-12-22'
+paths:
+  - apps/web/src/components/tcms/portal/meldung-formular.tsx
+rule_ids:
+  - TCMS-NACHWEIS-001
+  - ACCESS-TENANT-RLS-001
+reason: >-
+  Das Meldeformular sendet zusätzlich den angezeigten Mandanten zum
+  Abgleich mit der Sitzung. Idempotenzschlüssel, Anlagen und
+  Dokumentbindung sind unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/components/tcms/__tests__/meldung-schluessel.test.tsx
+  - apps/web/src/app/portal/(protected)/__tests__/profile-switch.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

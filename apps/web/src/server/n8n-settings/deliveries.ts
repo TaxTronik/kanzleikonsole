@@ -30,7 +30,9 @@ import {
 } from './shared';
 import { log } from '@/server/logger';
 
-/** Offene Fehler seitenweise (50 je Seite), unabhängig von neueren Erfolgen. */
+const FAILED_PER_PAGE = 50;
+
+/** Offene Fehler seitenweise, unabhängig von neueren Erfolgen. */
 export async function listFailedN8nDeliveries(
   ctx: N8nAdminContext,
   cursor: string | null,
@@ -40,15 +42,15 @@ export async function listFailedN8nDeliveries(
       where: { tenantId: ctx.tenantId, status: 'FAILED' },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      take: 51,
+      take: FAILED_PER_PAGE + 1,
       include: { outbox: { select: { id: true, event: true } } },
     }),
   );
-  const deliveries = rows.slice(0, 50).map(toN8nRecentDeliveryView);
+  const deliveries = rows.slice(0, FAILED_PER_PAGE).map(toN8nRecentDeliveryView);
   return {
     ok: true,
     deliveries,
-    nextCursor: rows.length > 50 ? (deliveries.at(-1)?.id ?? null) : null,
+    nextCursor: rows.length > FAILED_PER_PAGE ? (deliveries.at(-1)?.id ?? null) : null,
   };
 }
 

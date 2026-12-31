@@ -7,6 +7,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BASE="$ROOT/infra/compose/docker-compose.yml"
 APP="$ROOT/infra/compose/docker-compose.app.yml"
 CI="$ROOT/infra/compose/docker-compose.ci.yml"
+WERKZEUG="$ROOT/infra/compose/docker-compose.werkzeug.yml"
 
 usage() {
   cat <<'EOF'
@@ -79,13 +80,15 @@ export TAXTRONIK_SMOKE_WORKER_IMAGE="$WORKER_IMAGE"
 run_nonce="${TMP_DIR##*.}"
 SMOKE_IMAGE_SUFFIX="${GITHUB_RUN_ID:-$$}-${GITHUB_RUN_ATTEMPT:-0}-${run_nonce,,}"
 export TAXTRONIK_SMOKE_POSTGRES_IMAGE="taxtronik-postgres-release-smoke:$SMOKE_IMAGE_SUFFIX"
+export TAXTRONIK_SMOKE_REDIS_IMAGE="taxtronik-redis-release-smoke:$SMOKE_IMAGE_SUFFIX"
 export TAXTRONIK_SMOKE_SEAWEEDFS_IMAGE="taxtronik-seaweedfs-release-smoke:$SMOKE_IMAGE_SUFFIX"
 export TAXTRONIK_SMOKE_AWSCLI_IMAGE="taxtronik-awscli-release-smoke:$SMOKE_IMAGE_SUFFIX"
 export TAXTRONIK_SMOKE_CLAMAV_IMAGE="taxtronik-clamav-release-smoke:$SMOKE_IMAGE_SUFFIX"
 export TAXTRONIK_SMOKE_N8N_IMAGE="taxtronik-n8n-release-smoke:$SMOKE_IMAGE_SUFFIX"
 SMOKE_TIMEOUT="${TAXTRONIK_SMOKE_TIMEOUT:-480}"
 SMOKE_APP_PORT="${TAXTRONIK_SMOKE_APP_PORT:-3000}"
-
+SMOKE_S3_WEB=smoke-s3-web-secret-with-more-than-thirty-two-characters
+SMOKE_S3_WORKER=smoke-s3-worker-secret-with-more-than-thirty-two-characters
 cat >"$ENV_FILE" <<EOF
 NODE_ENV=production
 TAXTRONIK_VERSION=0.0.0-smoke
@@ -97,6 +100,9 @@ N8N_DB_PASSWORD=smoke-n8n-db-password-32-characters
 DATABASE_URL=postgresql://taxtronik:smoke-owner-password-32-characters-long@localhost:5432/taxtronik?schema=public
 DATABASE_APP_URL=postgresql://taxtronik_app:smoke-app-password-32-characters-long@localhost:5432/taxtronik?schema=public
 REDIS_URL=redis://localhost:6380
+REDIS_PASSWORD=smoke-redis-password-32-characters-long
+REDIS_PASSWORD_WEB=smoke-redis-web-password-32-characters-long
+REDIS_PASSWORD_WORKER=smoke-redis-worker-password-32-characters-long
 AUTH_SECRET=smoke-auth-secret-with-more-than-thirty-two-characters
 SECRET_BOX_KEY=smoke-secret-box-key-with-more-than-thirty-two-characters
 NEXTAUTH_URL=https://staff.release-smoke.invalid
@@ -107,8 +113,8 @@ STAFF_COOKIE_DOMAIN=staff.release-smoke.invalid
 PORTAL_COOKIE_DOMAIN=portal.release-smoke.invalid
 S3_ACCESS_KEY=release-smoke-access
 S3_SECRET_KEY=smoke-s3-secret-with-more-than-thirty-two-characters
-S3_SECRET_KEY_WEB=smoke-s3-web-secret-with-more-than-thirty-two-characters
-S3_SECRET_KEY_WORKER=smoke-s3-worker-secret-with-more-than-thirty-two-characters
+S3_SECRET_KEY_WEB=$SMOKE_S3_WEB
+S3_SECRET_KEY_WORKER=$SMOKE_S3_WORKER
 S3_SECRET_KEY_INIT=smoke-s3-init-secret-with-more-than-thirty-two-characters
 N8N_HMAC_SECRET=smoke-n8n-hmac-with-more-than-thirty-two-characters
 N8N_ENCRYPTION_KEY=smoke-n8n-encryption-key-32-chars
@@ -127,6 +133,8 @@ services:
     image: ${TAXTRONIK_SMOKE_WEB_IMAGE:?web smoke image missing}
     volumes: !override []
   worker:
+    image: ${TAXTRONIK_SMOKE_WORKER_IMAGE:?worker smoke image missing}
+  lesedienst:
     image: ${TAXTRONIK_SMOKE_WORKER_IMAGE:?worker smoke image missing}
   migrate:
     image: ${TAXTRONIK_SMOKE_WORKER_IMAGE:?worker smoke image missing}
@@ -163,11 +171,12 @@ cleanup() {
     echo "--- Release-Image-Smoke fehlgeschlagen: Containerstatus ---" >&2
     "${COMPOSE[@]}" ps >&2 || true
     echo "--- Release-Image-Smoke: letzte Logs ---" >&2
-    "${COMPOSE[@]}" logs --no-color --tail 160 app worker migrate n8n postgres redis seaweedfs clamav >&2 || true
+    "${COMPOSE[@]}" logs --no-color --tail 160 app worker lesedienst migrate n8n postgres redis seaweedfs clamav >&2 || true
   fi
   "${COMPOSE[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
   docker image rm \
     "$TAXTRONIK_SMOKE_POSTGRES_IMAGE" \
+    "$TAXTRONIK_SMOKE_REDIS_IMAGE" \
     "$TAXTRONIK_SMOKE_SEAWEEDFS_IMAGE" \
     "$TAXTRONIK_SMOKE_AWSCLI_IMAGE" \
     "$TAXTRONIK_SMOKE_CLAMAV_IMAGE" \
@@ -185,11 +194,11 @@ trap cleanup EXIT INT TERM
 # Job-Containers sehen kann.
 # Danach läuft `up` mit --pull never, sodass Web/Worker garantiert die eben
 # gebauten lokalen Images und nicht gleichnamige Registry-Artefakte verwenden.
-"${COMPOSE[@]}" pull redis n8n-runner
-"${COMPOSE[@]}" build postgres seaweedfs seaweedfs-init clamav n8n
+"${COMPOSE[@]}" pull n8n-runner
+"${COMPOSE[@]}" build postgres redis seaweedfs seaweedfs-init clamav n8n
 "${COMPOSE[@]}" up --pull never -d --wait --wait-timeout "$SMOKE_TIMEOUT" seaweedfs
 "${COMPOSE[@]}" run --rm --no-deps seaweedfs-init
-"${COMPOSE[@]}" up --pull never -d --wait --wait-timeout "$SMOKE_TIMEOUT" app worker n8n
+"${COMPOSE[@]}" up --pull never -d --wait --wait-timeout "$SMOKE_TIMEOUT" app worker lesedienst n8n
 
 payload="$(curl --fail --silent --show-error --max-time 10 "http://127.0.0.1:${SMOKE_APP_PORT}/api/health")"
 printf '%s' "$payload" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' || {
@@ -201,6 +210,32 @@ docker logs taxtronik-worker 2>&1 | grep -q 'worker: ready' || {
   echo "Worker-Ready-Marker fehlt." >&2
   exit 1
 }
+
+# Aus dem Web-Container heraus: Netz, Adresse und Dienst passen zusammen, und die
+# Umgebung des Lesediensts enthaelt keine Zugaenge.
+docker exec taxtronik-app node -e '
+  fetch(new URL("/bereit", process.env.LESEDIENST_URL)).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))
+' || {
+  echo "Der Web-Container erreicht den Lesedienst nicht." >&2
+  exit 1
+}
+if docker exec taxtronik-lesedienst env | grep -Eq '^[A-Z0-9_]*(DATABASE|SECRET|PASSWORD|TOKEN|KEY|REDIS|S3_)'; then
+  echo "Der Lesedienst traegt Zugaenge in seiner Umgebung." >&2
+  exit 1
+fi
+# Die Betriebswerkzeuge laufen im selben Image als Einmal-Container (ADR 0018),
+# hier an den Netzen dieses Stacks: Bereitschaft, Sicherung samt Restore, Kette.
+werkzeug() {
+  S3_SECRET_KEY_WEB="$SMOKE_S3_WEB" S3_SECRET_KEY_WORKER="$SMOKE_S3_WORKER" \
+    TAXTRONIK_WERKZEUG_IMAGE="$WORKER_IMAGE" docker compose --project-name "$SMOKE_PROJECT_NAME-werkzeug" \
+    --env-file "$ENV_FILE" -f "$WERKZEUG" run --rm -T --no-deps \
+    -e S3_SECRET_KEY_WEB -e S3_SECRET_KEY_WORKER werkzeug "$@" </dev/null || {
+    echo "Werkzeug-Container fehlgeschlagen: $*" >&2
+    exit 1
+  }
+}
+werkzeug node dist/werkzeug/verify-deploy.js
+werkzeug sh /app/scripts/restore-selftest.sh
 
 expected_web_id="$(docker image inspect --format '{{.Id}}' "$WEB_IMAGE")"
 expected_worker_id="$(docker image inspect --format '{{.Id}}' "$WORKER_IMAGE")"

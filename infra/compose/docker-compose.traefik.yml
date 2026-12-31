@@ -16,6 +16,7 @@ services:
     stop_grace_period: 30s
     # Der tmpfs unten zählt zum Speicher des Containers.
     mem_limit: 512m
+    pids_limit: 256
     read_only: true
     security_opt:
       - no-new-privileges:true

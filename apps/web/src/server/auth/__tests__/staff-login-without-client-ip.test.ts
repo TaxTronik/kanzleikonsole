@@ -156,6 +156,7 @@ vi.mock('@/server/db/prisma-owner', () => ({
   },
 }));
 
+import { probeHash } from '@/__tests__/probe-hash';
 import { checkPasswordAction } from '@/app/staff/(auth)/login/actions';
 import { DUMMY_PASSWORD_HASH } from '@/server/auth/staff-password';
 import { STORM_CEILING_PER_SECOND, staffPasswordAccountRateLimitKey } from '@/server/rate-limit';
@@ -171,7 +172,7 @@ function account(id: string, email: string): Account {
     email,
     fullName: email,
     active: true,
-    passwordHash: 'hash:password',
+    passwordHash: probeHash('password'),
     authRevision: 0,
     totpSecretEnc: 'encrypted-secret',
     totpEnrolledAt: new Date('2026-09-01'),
@@ -220,7 +221,9 @@ beforeEach(() => {
   h.accounts.clear();
   h.accounts.set(TARGET, account(TARGET, 'ziel@example.test'));
   h.accounts.set(COLLEAGUE, account(COLLEAGUE, 'kollegin@example.test'));
-  h.compare.mockImplementation(async (plain: string, hashed: string) => hashed === `hash:${plain}`);
+  h.compare.mockImplementation(
+    async (plain: string, hashed: string) => hashed === probeHash(plain),
+  );
   h.verifyTotp.mockImplementation((code: string) => code === '123456');
   h.evidence.mockResolvedValue(undefined);
   h.del.mockImplementation(async (key: string) => {

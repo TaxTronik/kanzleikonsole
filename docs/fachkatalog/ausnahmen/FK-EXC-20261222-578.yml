@@ -1,0 +1,13 @@
+id: FK-EXC-20261222-578
+date: '2026-12-22'
+paths:
+  - apps/worker/src/jobs/audit-verify-check.ts
+rule_ids:
+  - AUDIT-VERIFY-ALERT-001
+reason: >-
+  Die Meldung nennt den Zeitpunkt des Bruchs in Kanzleizeit. Prüfung,
+  Alarmierung und Zusammenfassung je Bruchstelle bleiben gleich. Keine
+  fachliche Freigabe.
+tests:
+  - apps/worker/src/jobs/__tests__/audit-verify-check.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

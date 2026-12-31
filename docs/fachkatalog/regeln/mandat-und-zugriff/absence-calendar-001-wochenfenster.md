@@ -31,6 +31,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/calendar/page.tsx
   - apps/web/src/server/absences/coverage.ts
   - apps/web/src/app/staff/(protected)/absences/actions.ts
+  - apps/web/src/server/absences/bearbeiten.ts
   - apps/web/src/app/staff/(protected)/absences/page.tsx
   - apps/web/src/server/absences/team.ts
   - packages/db/prisma/migrations/20261228160400_abwesenheiten_team_funktion/migration.sql

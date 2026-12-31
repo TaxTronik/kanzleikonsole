@@ -58,9 +58,9 @@ ensure_compose_image_pinning() {
       die "Registry-Compose verweigert: .env/Prozessvertrag weicht vom verifizierten Last-Good-State ab. deploy/update/rollback verwenden."
   fi
   # TCMS Stufe 2: verwaltete TCMS-Images nur mit den Digests des signierten Stands.
-  ensure_tcms_image_pinning "$commit"
+  dienst_ensure_image_pinning tcms "$commit"
   # fibu (ADR 0016): verwaltete fibu-Images ebenso nur per signiertem Digest.
-  ensure_fibu_image_pinning "$commit"
+  dienst_ensure_image_pinning fibu "$commit"
 }
 
 # rc 0, wenn die globale Option (vor dem Unterkommando) ihren Wert als naechstes
@@ -280,6 +280,20 @@ compose() {
       docker compose "${compose_files[@]}" --env-file "$ENVFILE" "$@"
     fi
   fi
+}
+
+# Wartet, bis der Healthcheck von $1 gesund meldet und der Befehl $2... (falls
+# angegeben) gelingt. rc 1: nach 120 s nicht; _CONTAINER_ZUSTAND nennt die letzte
+# Meldung des Healthchecks.
+container_abwarten() {
+  local container="$1" deadline=$(( $(date +%s) + 120 ))
+  shift
+  while :; do
+    _CONTAINER_ZUSTAND="$(docker inspect --format '{{.State.Health.Status}}' "$container" 2>/dev/null || true)"
+    if [[ "$_CONTAINER_ZUSTAND" == "healthy" ]] && { (( $# == 0 )) || "$@"; }; then return 0; fi
+    (( $(date +%s) < deadline )) || return 1
+    sleep 2
+  done
 }
 
 _n8n_container_id() {

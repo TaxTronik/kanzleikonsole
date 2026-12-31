@@ -33,7 +33,7 @@ code_refs:
   - packages/tax/src/screening/source.ts
   - packages/tax/src/screening/persistence.ts
   - apps/web/src/server/screening/service.ts
-  - apps/web/src/server/screening/gwg-gate.ts
+  - apps/web/src/server/gwg/screening-gate.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/screening/actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/actions.ts
   - apps/worker/src/jobs/sanctions-refresh.ts
@@ -45,8 +45,8 @@ test_refs:
   - packages/tax/src/screening/screening.test.ts
   - packages/tax/src/screening/persistence.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/screening/__tests__/page.test.tsx
-  - apps/web/src/server/screening/__tests__/gwg-gate.test.ts
-  - apps/web/src/server/screening/__tests__/gwg-gate-db.test.ts
+  - apps/web/src/server/gwg/__tests__/screening-gate.test.ts
+  - apps/web/src/server/gwg/__tests__/screening-gate-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/form-input-retention.test.tsx
   - apps/web/src/app/staff/(protected)/__tests__/eingaben-nach-ablehnung.test.tsx
@@ -182,8 +182,8 @@ Vertreter des früheren Rechtsträgers abzugleichen?
 
 Parser-/Matcher-Tests, Quellschutz-/Idempotenztests, aktuelle Personen-/Fassungs-
 Gate-Tests und ein Action-Test zeigen die Sperre vor dem VERIFIED-Claim.
-`gwg-gate.test.ts` belegt auch, dass übrig gebliebene Vertreter einer natürlichen Person nicht zählen.
-`gwg-gate-db.test.ts` belegt gegen PostgreSQL, dass der Quellenstand auch für
+`screening-gate.test.ts` belegt auch, dass übrig gebliebene Vertreter einer natürlichen Person nicht zählen.
+`screening-gate-db.test.ts` belegt gegen PostgreSQL, dass der Quellenstand auch für
 zugeordnete Berufsträger ohne Leitungsrolle bis zum Commit festgehalten wird.
 Echte PostgreSQL-Tests führen die Produktions-Quellenablage und idempotente
 Folgeläufe mit allen Advisory-Locks über den Prisma-Adapter aus. Locks werden

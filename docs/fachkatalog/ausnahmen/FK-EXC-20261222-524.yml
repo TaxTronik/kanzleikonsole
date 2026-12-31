@@ -1,0 +1,21 @@
+id: FK-EXC-20261222-524
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/documents/folder-actions.ts
+  - apps/web/src/server/documents/folder-lock.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/folder-actions-access.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/folder-concurrency-db.test.ts
+  - apps/web/src/app/api/staff/documents/commit/route.ts
+  - apps/web/src/app/api/staff/documents/commit/__tests__/route-toctou.test.ts
+rule_ids:
+  - ACCESS-CLIENT-MODE-001
+  - DOC-UPLOAD-JOURNAL-001
+reason: >-
+  Ordneraktionen laufen je Kanzlei nacheinander, der Upload hält
+  seinen Zielordner fest. Zugriffsprüfung, Dokumentinhalt,
+  Schutzstufe, Frist und Freigabe bleiben unverändert. Keine fachliche
+  Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/documents/__tests__/folder-concurrency-db.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/folder-actions-access.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

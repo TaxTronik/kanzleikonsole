@@ -258,6 +258,19 @@ dbSuite('Umplanung offener Steuertermine', () => {
     ]);
   });
 
+  it('die Rücknahme gelingt auch nach vielen Änderungen dazwischen', async () => {
+    const clientId = await monatlichMitDauerfrist();
+    await speichere('2027-03-12T09:00:00Z', clientId, 'USTA_MONATLICH', {});
+    for (let i = 1; i <= 51; i++) {
+      await speichere('2027-03-12T09:01:00Z', clientId, 'USTA_MONATLICH', {
+        autoRequest: i % 2 === 1,
+      });
+    }
+    await speichere('2027-03-12T09:05:00Z', clientId, 'USTA_MONATLICH', { dauerfrist: true });
+
+    expect((await termine(clientId)).slice(2, 3)).toEqual(['2027-02 2027-04-12 PLANNED']);
+  }, 30_000);
+
   it('hält eine versäumte Frist auch bei nachträglicher Dauerfrist überfällig', async () => {
     const clientId = await mandant();
     await speichere('2027-02-01T09:00:00Z', clientId, 'USTA_MONATLICH', {});

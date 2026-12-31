@@ -28,9 +28,8 @@ import {
 } from '@taxtronik/db/staff-step-up';
 import { ActionError } from '@/server/actions/action-error';
 import { audit } from '@/server/actions/audit';
-import type { StaffCtx } from '@/server/actions/staff-action';
 import { isStepUpAction, stepUpActionLabel, type StepUpAction } from '@/lib/step-up-catalog';
-import type { StaffSession } from './staff';
+import type { StaffCtx, StaffSession } from './staff';
 
 const SESSION_REF_DOMAIN = 'taxtronik-step-up-session:v1';
 

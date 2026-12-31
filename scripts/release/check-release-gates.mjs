@@ -131,7 +131,7 @@ function requireAskpass(block, name) {
 
 export function checkReleaseGates({ release, ci, security, smoke, composeCi, trivySetup }) {
   const initStorage = smoke.match(/^"\$\{COMPOSE\[@\]\}" run --rm --no-deps seaweedfs-init$/m);
-  const startApps = smoke.match(/^"\$\{COMPOSE\[@\]\}" up [^\n]* app worker n8n$/m);
+  const startApps = smoke.match(/^"\$\{COMPOSE\[@\]\}" up [^\n]* app worker lesedienst n8n$/m);
   invariant(
     initStorage && startApps && initStorage.index < startApps.index,
     'Release-Image-Smoke muss den Object Store vor App und Worker initialisieren',
@@ -144,7 +144,7 @@ export function checkReleaseGates({ release, ci, security, smoke, composeCi, tri
   invariant(
     /docker-compose\.ci\.yml/.test(smoke) &&
       /COMPOSE=\([^\n]*-f "\$CI"/.test(smoke) &&
-      /"\$\{COMPOSE\[@\]\}" build postgres seaweedfs seaweedfs-init clamav n8n/.test(smoke) &&
+      /"\$\{COMPOSE\[@\]\}" build postgres redis seaweedfs seaweedfs-init clamav n8n/.test(smoke) &&
       /TAXTRONIK_SMOKE_POSTGRES_IMAGE/.test(smoke) &&
       /TAXTRONIK_SMOKE_N8N_IMAGE/.test(smoke) &&
       /app:\s*\n\s+image:[^\n]+\n\s+volumes: !override/.test(smoke) &&

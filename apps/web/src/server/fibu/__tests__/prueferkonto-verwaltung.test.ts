@@ -6,7 +6,7 @@
 // Kanzlei ist „nicht gefunden“), Sperren beendet Sitzungen, ohne Änderung kein
 // Prüfeintrag; Zugang neu: neues erstes Passwort (passend zum Hash, nie im
 // Prüfeintrag), zweiter Faktor und Sperrzähler zurückgesetzt, Sitzungen
-// beendet, Aktivstatus bleibt; unbekanntes Konto ohne bcrypt; „Nur
+// beendet, Aktivstatus bleibt; unbekanntes Konto ohne Hash; „Nur
 // Sicherheitsschlüssel“ wird abgewiesen. Das Recht prüft der Guard der Aktionen
 // (prueferkonten/__tests__/actions.test.ts) und der Trigger
 // (packages/db staff-auditor-account-guard.test.ts).
@@ -24,9 +24,9 @@ const m = vi.hoisted(() => ({
 
 vi.mock('@/server/auth/password-hash-pool', async (original) => ({
   ...(await original<typeof import('@/server/auth/password-hash-pool')>()),
-  hashPassword: async (wert: string, kosten: number) => {
-    m.reihenfolge.push('bcrypt');
-    m.hash(wert, kosten);
+  hashPassword: async (wert: string) => {
+    m.reihenfolge.push('hash');
+    m.hash(wert);
     return `hash:${wert}`;
   },
 }));
@@ -169,8 +169,8 @@ describe('prueferkontoZugangNeu', () => {
   it('neues erstes Passwort, zweiter Faktor zurück, Sitzungen beendet, Aktivstatus bleibt', async () => {
     const { erstpasswort } = await prueferkontoZugangNeu(CTX, PRUEFER);
     expect(erstpasswort).toMatch(/^[A-Za-z0-9_-]{24}$/);
-    expect(m.reihenfolge).toEqual(['laden', 'bcrypt', 'laden', 'sitzungen', 'schreiben', 'audit']);
-    expect(m.hash).toHaveBeenCalledWith(erstpasswort, 12);
+    expect(m.reihenfolge).toEqual(['laden', 'hash', 'laden', 'sitzungen', 'schreiben', 'audit']);
+    expect(m.hash).toHaveBeenCalledWith(erstpasswort);
     expect(m.updateMany).toHaveBeenCalledWith({
       where: { ...NUR_PRUEFER, hardwareOnlyEnabledAt: null },
       data: {
@@ -200,7 +200,7 @@ describe('prueferkontoZugangNeu', () => {
     );
   });
 
-  it('unbekanntes Konto oder Konto der Kanzlei: nicht gefunden, kein bcrypt', async () => {
+  it('unbekanntes Konto oder Konto der Kanzlei: nicht gefunden, kein Hash', async () => {
     m.findFirst.mockResolvedValue(null);
     await expect(prueferkontoZugangNeu(CTX, PRUEFER)).rejects.toMatchObject({
       errorCode: 'NOT_FOUND',
@@ -209,7 +209,7 @@ describe('prueferkontoZugangNeu', () => {
     expect(m.updateMany).not.toHaveBeenCalled();
   });
 
-  it('„Nur Sicherheitsschlüssel“: abgewiesen ohne bcrypt und ohne Schreiben', async () => {
+  it('„Nur Sicherheitsschlüssel“: abgewiesen ohne Hash und ohne Schreiben', async () => {
     m.findFirst.mockResolvedValue({ ...KONTO, hardwareOnlyEnabledAt: new Date() });
     await expect(prueferkontoZugangNeu(CTX, PRUEFER)).rejects.toMatchObject({
       message: PRUEFERKONTO_VERWALTUNG_TEXTE.schluessel,

@@ -5,8 +5,9 @@
 // Je Paket der übergebenen Liste: alle versionierten Dateien unter seinem
 // Quellpfad außer Tests (`__tests__/`, `*.test.*`) und den Ausschlüssen des
 // Pakets nach <zielPaket>/src, dort alles andere entfernen, VENDOR.json mit
-// Quell-Commit und SHA-256 je Datei schreiben. Ohne `--paket` alle Pakete der
-// Liste aus demselben Commit.
+// Quell-Commit und SHA-256 je Datei schreiben, bei einem Vertrag dazu
+// vertragsstand.json (Stand der Kopie und die früheren Stände aus der Historie
+// der Quelle). Ohne `--paket` alle Pakete der Liste aus demselben Commit.
 //
 // Quell-Commit:
 //   - `commitArgument: 'nein'` (TCMS): `HEAD` des Checkouts. Verweigert bei
@@ -36,11 +37,14 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   VENDOR_DATEI,
+  VERTRAGSSTAND_DATEI,
+  hatVertragsstand,
   istAusgeschlossen,
   istSichererPfad,
   paketAus,
   pruefeVendorDaten,
   sha256,
+  vertragsstand,
 } from './vendor-lib.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -59,6 +63,16 @@ function git(cwd, args) {
   return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
 }
 
+function blob(wurzel, objekt) {
+  return execFileSync('git', ['-C', wurzel, 'cat-file', 'blob', objekt], {
+    maxBuffer: 16 * 1024 * 1024,
+  });
+}
+
+function schreibeJson(pfad, daten) {
+  writeFileSync(pfad, `${JSON.stringify(daten, null, 2)}\n`);
+}
+
 /** Führt den Sync aus; beendet den Prozess mit Code 1 bei jedem Fehler. */
 export function fuehreSyncAus(/** @type {SyncOptionen} */ opts) {
   const fehler = (meldung) => {
@@ -72,6 +86,10 @@ export function fuehreSyncAus(/** @type {SyncOptionen} */ opts) {
   } catch {
     fehler('--from ist kein Git-Checkout');
   }
+  // In einem flachen Klon fehlten frühere Vertragsstände, ohne dass es auffiele.
+  if (git(wurzel, ['rev-parse', '--is-shallow-repository']).trim() === 'true') {
+    fehler('--from ist ein flacher Klon; die Historie des Vertrags fehlt (git fetch --unshallow)');
+  }
   const commit = quellCommit(wurzel, args.commit, fehler);
   const pakete = args.paket === null ? opts.pakete : [paketAus(opts.pakete, args.paket)];
 
@@ -80,9 +98,7 @@ export function fuehreSyncAus(/** @type {SyncOptionen} */ opts) {
   const plaene = pakete.map((paket) => {
     const dateien = baumDesPakets(wurzel, commit, paket, fehler).map(({ pfad, objekt }) => ({
       pfad,
-      bytes: execFileSync('git', ['-C', wurzel, 'cat-file', 'blob', objekt], {
-        maxBuffer: 16 * 1024 * 1024,
-      }),
+      bytes: blob(wurzel, objekt),
     }));
     const vendor = {
       beschreibung: paket.beschreibung,
@@ -91,17 +107,20 @@ export function fuehreSyncAus(/** @type {SyncOptionen} */ opts) {
     };
     const befunde = pruefeVendorDaten(vendor, paket);
     if (befunde.length > 0) fehler(`${paket.name}: ${befunde.join('; ')}`);
-    return { paket, ziel: args.ziel ?? join(args.wurzel, paket.zielPaket), dateien, vendor };
+    const ziel = args.ziel ?? join(args.wurzel, paket.zielPaket);
+    const staende = hatVertragsstand(paket) ? vertragsstaende(wurzel, commit, paket, vendor) : null;
+    return { paket, ziel, dateien, vendor, staende };
   });
 
-  for (const { paket, ziel, dateien, vendor } of plaene) {
+  for (const { paket, ziel, dateien, vendor, staende } of plaene) {
     const srcZiel = join(ziel, 'src');
     rmSync(srcZiel, { recursive: true, force: true });
     for (const { pfad, bytes } of dateien) {
       mkdirSync(dirname(join(srcZiel, pfad)), { recursive: true });
       writeFileSync(join(srcZiel, pfad), bytes);
     }
-    writeFileSync(join(ziel, VENDOR_DATEI), `${JSON.stringify(vendor, null, 2)}\n`);
+    schreibeJson(join(ziel, VENDOR_DATEI), vendor);
+    if (staende) schreibeJson(join(ziel, VERTRAGSSTAND_DATEI), staende);
     process.stdout.write(
       `${opts.kennung}: ${paket.name}: ${dateien.length} Dateien aus ${args.repo}@${commit.slice(0, 12)} übernommen.\n`,
     );
@@ -163,9 +182,38 @@ function quellCommit(wurzel, rev, fehler) {
   }
 }
 
-/** Einträge des Commits unter dem Quellpfad des Pakets, ohne Tests und Ausschlüsse. */
-function baumDesPakets(wurzel, commit, paket, fehler) {
-  const baum = git(wurzel, ['ls-tree', '-r', '-z', '--full-tree', commit, '--', paket.quellPfad])
+/**
+ * Stand der Kopie und alle früheren Stände des Vertrags, aus der Historie statt
+ * aus der vorigen Datei: So fehlt auch kein Stand, den die Konsole übersprungen
+ * hat. Die Suche beginnt, wo der Vertrag das Feld `vertragsstand` einführt; ein
+ * älterer Dienst nennt keinen Stand.
+ */
+function vertragsstaende(wurzel, commit, paket, vendor) {
+  const suche = (...args) => {
+    const pfad = ['--', paket.quellPfad];
+    return git(wurzel, ['log', '--format=%H', ...args, ...pfad])
+      .split('\n')
+      .filter(Boolean);
+  };
+  const stand = vertragsstand(vendor.dateien);
+  const beginn = suche('-S', 'VertragsstandSchema', commit).at(-1);
+  if (!beginn) return { stand, fruehere: [] };
+  const hashes = new Map();
+  const standVon = (rev) =>
+    vertragsstand(
+      eintraege(wurzel, rev, paket).map(({ pfad, objekt }) => {
+        if (!hashes.has(objekt)) hashes.set(objekt, sha256(blob(wurzel, objekt)));
+        return { pfad, sha256: hashes.get(objekt) };
+      }),
+    );
+  const fruehere = new Set([...suche(`${beginn}..${commit}`), beginn].map(standVon));
+  fruehere.delete(stand);
+  return { stand, fruehere: [...fruehere] };
+}
+
+/** Einträge eines Commits unter dem Quellpfad, ohne Tests und Ausschlüsse, nach Pfad sortiert. */
+function eintraege(wurzel, commit, paket) {
+  return git(wurzel, ['ls-tree', '-r', '-z', '--full-tree', commit, '--', paket.quellPfad])
     .split('\0')
     .filter(Boolean)
     .map((zeile) => {
@@ -180,6 +228,11 @@ function baumDesPakets(wurzel, commit, paket, fehler) {
     })
     .filter((eintrag) => !istAusgeschlossen(eintrag.pfad, paket))
     .sort((a, b) => (a.pfad < b.pfad ? -1 : a.pfad > b.pfad ? 1 : 0));
+}
+
+/** Einträge des übernommenen Commits; bricht bei allem ab, was keine normale Datei ist. */
+function baumDesPakets(wurzel, commit, paket, fehler) {
+  const baum = eintraege(wurzel, commit, paket);
   if (baum.length === 0) fehler(`${paket.quellPfad} enthält keine Dateien`);
   for (const eintrag of baum) {
     if (!istSichererPfad(eintrag.pfad)) fehler(`unzulässiger Dateiname unter ${paket.quellPfad}`);

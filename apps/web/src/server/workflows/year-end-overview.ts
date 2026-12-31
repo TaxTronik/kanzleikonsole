@@ -23,11 +23,11 @@ import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import type { StaffSession } from '@/server/auth/staff';
 import {
   ANSWER_PROGRESS_SELECT,
+  formAnswerProgress,
   storedAnswerProgress,
   type AnswerProgress,
   type AnswerProgressColumns,
 } from '@/server/forms/answer-progress';
-import { formAnswerProgress } from './dashboard-policy';
 
 export const CAMPAIGNS_PER_PAGE = 5;
 export const ENTRIES_PER_PAGE = 50;

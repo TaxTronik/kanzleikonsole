@@ -11,21 +11,24 @@
 #
 # Dev-Komfort (Mailhog, n8n) liegt in docker-compose.dev.yml.
 #
-# P-4: Alle Infra-Ports werden explizit an 127.0.0.1 gebunden. Docker-Compose-
-# Default ist 0.0.0.0 — auf Hosts mit öffentlicher IP ohne sauberes Firewall-
-# Frontend wären Postgres und S3 direkt am Internet erreichbar. Zwischen
-# Containern reichen die Docker-Netze; Host-Mappings brauchen nur die
-# Host-Werkzeuge der Operator-CLI und die lokale Entwicklung. SeaweedFS-Master
-# und -Filer kennen keine Anmeldung und haben deshalb kein Host-Mapping, Redis
-# nur im Dev-Stack (docker-compose.dev.yml).
+# P-4: Die Infrastruktur hat keine Host-Ports: Container erreichen sie über die
+# Docker-Netze, die Werkzeuge der Operator-CLI laufen selbst im Container
+# (docker-compose.werkzeug.yml). Für die lokale Entwicklung veröffentlicht
+# docker-compose.dev.yml sie an 127.0.0.1.
 #
-# Netze (docs/architecture.md, geprüft in netztrennung-compose.test.mjs):
-#   default  (taxtronik)          Postgres, Redis, SeaweedFS, app, worker
+# Netze (docs/architecture.md, ADR 0019, geprüft in netztrennung-compose.test.mjs):
+#   daten    (taxtronik-daten)    Postgres, Redis, SeaweedFS, app, worker
 #   n8n      (taxtronik-n8n)      n8n mit Postgres, app und worker
 #   dienste  (taxtronik-dienste)  ClamAV, Risk-Layer, eric-bridge mit app/worker
 #   proxy    (taxtronik-proxy)    Reverse-Proxy im Container mit app und n8n
-# Ein Dienst ohne `networks` landet in `default` und erreicht damit Redis ohne
-# Passwort. Fremdsoftware braucht deshalb immer einen eigenen networks-Block.
+#   n8n-runner, lesedienst        intern: n8n mit seinem Runner; app und worker
+#                                 mit dem Lesedienst
+# Alle außer proxy sind `internal`: kein Weg ins Internet und keine Host-Ports.
+# Wer nach außen muss, hängt zusätzlich in einem eigenen Netz `…-ausgang`, in dem
+# sonst niemand steht; app, n8n und Traefik haben den Weg über `proxy`.
+# Jeder Dienst nennt seine Netze ausdrücklich. `default` bleibt ungenutzt: So hieß
+# bis v0.2.1 das eine gemeinsame Netz `taxtronik`; Compose hielte beim Update die
+# laufenden Container an, um ein Netz mit gleichem Schlüssel neu zu erstellen.
 # =============================================================================
 
 # =============================================================================
@@ -35,12 +38,15 @@
 #    via cap_add pro Service (Default für die meisten ist: nichts)
 # read_only: true ist nicht überall möglich (Postgres-Daten, Redis-AOF, n8n-
 # Workflows brauchen schreibbares FS) — wird pro Service entschieden.
+#  - pids_limit: gegen Fork-Bomben. Gemessen höchstens 38 Prozesse und Threads je
+#    Container, nur Postgres braucht mehr (ADR 0019). Jede Datei setzt den Wert.
 # =============================================================================
 x-hardening: &hardening
   security_opt:
     - no-new-privileges:true
   cap_drop:
     - ALL
+  pids_limit: 256
 
 # Log-Rotation für alle Services: der Docker-Default (json-file, unbegrenzt)
 # füllt auf On-Prem-Servern nach Monaten die Platte. 10 MB × 5 Dateien pro
@@ -65,6 +71,8 @@ services:
     # ist für „10-500 Mitarbeiter" zu klein). Werte per .env an den Host-RAM
     # anpassen; Richtwerte in docs/operations/day-2-operations.md.
     mem_limit: ${POSTGRES_MEM_LIMIT:-2g}
+    # Ein Prozess je Verbindung (POSTGRES_MAX_CONNECTIONS), dazu Hilfsprozesse.
+    pids_limit: 512
     command:
       - postgres
       - -c
@@ -124,10 +132,8 @@ services:
       TAXTRONIK_DRILL_PASSWORD: ${TAXTRONIK_DRILL_PASSWORD:-}
       N8N_DB_PASSWORD: ${N8N_DB_PASSWORD:-n8n}
     networks:
-      default: {}
+      daten: {}
       n8n: {}
-    ports:
-      - '127.0.0.1:5432:5432'
     volumes:
       # Postgres 18+ erwartet den Mount auf /var/lib/postgresql (nicht
       # mehr /var/lib/postgresql/data wie bei 16/17). PG legt darunter
@@ -158,13 +164,27 @@ services:
       - SETUID
       - SETGID
       - DAC_OVERRIDE
-    # Ohne Passwort: Zugriff haben nur die Dienste im Netz `default`. Ein
+    networks:
+      daten: {}
+    # Zugänge web, worker und betrieb mit eigenen Rechten, der Standardnutzer
+    # ist aus (ADR 0019). Fehlt ein Passwort, bricht der Entrypoint ab. Ein
     # Host-Port besteht nur im Dev-Stack (docker-compose.dev.yml).
+    entrypoint: ['/usr/local/bin/taxtronik-redis-entrypoint.sh']
     command: ['redis-server', '--appendonly', 'yes']
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_PASSWORD_WEB: ${REDIS_PASSWORD_WEB:-}
+      REDIS_PASSWORD_WORKER: ${REDIS_PASSWORD_WORKER:-}
+    tmpfs:
+      - /run/redis:size=1m,mode=0700
     volumes:
       - redis_data:/data
+      - ../scripts/redis-users.template.acl:/etc/redis/users.template.acl:ro
+      - ../scripts/redis-entrypoint.sh:/usr/local/bin/taxtronik-redis-entrypoint.sh:ro
     healthcheck:
-      test: ['CMD', 'redis-cli', 'ping']
+      test:
+        - 'CMD-SHELL'
+        - 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli --user betrieb ping | grep -qx PONG'
       interval: 5s
       timeout: 3s
       retries: 10
@@ -225,11 +245,8 @@ services:
       - '-filer'
       - '-filer.port=8888'
       - '-metricsPort=9091'
-    ports:
-      # Nur die S3-API, nur an Loopback: für die Bereitschaftsprüfung der
-      # Operator-CLI und die lokale Entwicklung. Überschreibbar, falls 8333 auf
-      # dem Host belegt oder (Windows, Hyper-V/WSL) reserviert ist.
-      - '127.0.0.1:${SEAWEED_S3_PORT:-8333}:8333'
+    networks:
+      daten: {}
     volumes:
       - seaweed_data:/data
       - ../scripts/seaweedfs-s3.template.json:/etc/seaweedfs/s3.template.json:ro
@@ -268,6 +285,8 @@ services:
       AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY_INIT:?S3_SECRET_KEY_INIT nicht gesetzt - ./taxtronik doctor --fix}
       AWS_DEFAULT_REGION: us-east-1
       S3_ENDPOINT: http://seaweedfs:8333
+    networks:
+      daten: {}
     volumes:
       - ../scripts/init-storage.sh:/init-storage.sh:ro
     entrypoint: ['/bin/sh', '/init-storage.sh']
@@ -290,13 +309,10 @@ services:
       - FOWNER
       - DAC_OVERRIDE
     # ClamAV verarbeitet fremde Dateien und teilt deshalb kein Netz mit
-    # Object-Store, Redis und Postgres.
+    # Object-Store, Redis und Postgres. Nach außen nur für freshclam.
     networks:
       dienste: {}
-    ports:
-      # Host-Port überschreibbar (CI: Deploy-Readiness-Job weicht Kollisionen
-      # mit parallel laufenden Jobs aus); die App spricht clamav:3310 intern.
-      - '127.0.0.1:${CLAMAV_HOST_PORT:-3310}:3310'
+      clamav-ausgang: {}
     volumes:
       - clamav_data:/var/lib/clamav
       # RF-14: Stock-Conf des Images limitiert INSTREAM auf 25 MB — die App
@@ -320,9 +336,17 @@ volumes:
   clamav_data:
 
 networks:
-  default:
-    name: taxtronik
+  daten:
+    name: taxtronik-daten
+    internal: true
   n8n:
     name: taxtronik-n8n
+    internal: true
   dienste:
     name: taxtronik-dienste
+    internal: true
+  # Fester Bridge-Name: Regeln der Host-Firewall je Dienst (day-2-operations.md).
+  clamav-ausgang:
+    name: taxtronik-clamav-ausgang
+    driver_opts:
+      com.docker.network.bridge.name: kk-aus-clamav

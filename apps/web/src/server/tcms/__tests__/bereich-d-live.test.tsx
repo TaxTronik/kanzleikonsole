@@ -594,11 +594,15 @@ const ZEIT = 60_000;
       // Dienst vorbei gemeldet): gesperrt, nur „zuordnen“.
       const gebunden = await ungeklaert(0x62);
       const { getTcmsConfig } = await import('@taxtronik/config/env-schema');
-      const { TcmsClient, rufeEndpunkt } = await import('@taxtronik/tcms-client');
+      const { PERSONEN_AKTEURE, TcmsClient } = await import('@taxtronik/tcms-client');
       const config = getTcmsConfig({ ...process.env, TCMS_DEPLOYMENT: 'external' });
       if (!config) throw new Error('TCMS nicht konfiguriert');
-      const client = new TcmsClient({ config, wiederholung: { retries: 0, baseDelayMs: 0 } });
-      await rufeEndpunkt(client, ENDPUNKTE.portalMeldungErfassen, {
+      const client = new TcmsClient({
+        config,
+        akteurArten: PERSONEN_AKTEURE,
+        wiederholung: { retries: 0, baseDelayMs: 0 },
+      });
+      await client.rufe(ENDPUNKTE.portalMeldungErfassen, {
         akteur: {
           tnt: DEMO.tenant,
           sub: DEMO.jana,

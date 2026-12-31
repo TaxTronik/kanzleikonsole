@@ -5,9 +5,9 @@
 //   - Eine Bestätigung der Art SYSTEM bildet allein tcms/systemakteur.ts.
 //   - Den Client mit NUR_SYSTEMAKTEUR baut allein tcms/dienst.ts; er ruft nur
 //     holeOffeneNachrichten/meldeNachrichtZugestellt/meldeNachrichtUnzustellbar
-//     (die drei Endpunkte, die den Systemakteur zulassen; rufeEndpunkt prüft
+//     (die drei Endpunkte, die den Systemakteur zulassen; `rufe` prüft
 //     `akteure`).
-//   - Kein anderer Worker-Code ruft das Tax-CMS (kein rufeEndpunkt, kein
+//   - Kein anderer Worker-Code ruft das Tax-CMS (kein `rufe`, kein
 //     ENDPUNKTE, kein eigener Client).
 // fibu (F5) hat einen eigenen Systemakteur mit eigenem Guard
 // (fibu-systemakteur-guard.test.ts); dessen zwei Module sind hier für die
@@ -44,10 +44,10 @@ const REGELN: ReadonlyArray<{ name: string; muster: RegExp; erlaubtIn: readonly 
   },
   {
     name: 'Endpunktregister',
-    muster: /\b(?:rufeEndpunkt|ENDPUNKTE|ENDPUNKT_LISTE)\b/,
+    muster: /\b(?:ENDPUNKTE|ENDPUNKT_LISTE)\b/,
     erlaubtIn: ['fibu/dienst.ts'],
   },
-  { name: 'generischer Aufruf', muster: /\.aufruf\s*\(/, erlaubtIn: [] },
+  { name: 'Aufruf', muster: /\.rufe\s*\(/, erlaubtIn: ['fibu/dienst.ts'] },
 ];
 
 export function verstoesse(datei: string, code: string): string[] {
@@ -90,8 +90,8 @@ describe('Systemakteur nur an einer Stelle des Workers (TCMS Stufe 4)', () => {
       ['jobs/x.ts', 'const c = new TcmsClient({ config });', 'TcmsClient'],
       ['jobs/x.ts', 'await meldeNachrichtZugestellt(c, e);', 'Postausgang'],
       ['jobs/x.ts', 'await meldeNachrichtUnzustellbar(c, e);', 'Postausgang'],
-      ['tcms/dienst.ts', 'await rufeEndpunkt(c, ENDPUNKTE.ich, e);', 'Endpunktregister'],
-      ['jobs/x.ts', 'await client.aufruf({ methode: "GET" });', 'generischer Aufruf'],
+      ['tcms/dienst.ts', 'await c.rufe(ENDPUNKTE.ich, e);', 'Endpunktregister'],
+      ['jobs/x.ts', 'await client.rufe(endpunkt, eingabe);', 'Aufruf'],
     ];
     for (const [datei, code, regel] of proben) {
       expect(verstoesse(datei, code), code).toContain(regel);

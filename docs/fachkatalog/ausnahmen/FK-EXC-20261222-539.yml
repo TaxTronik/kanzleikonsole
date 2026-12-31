@@ -1,0 +1,16 @@
+id: FK-EXC-20261222-539
+date: '2026-12-22'
+paths:
+  - packages/db/prisma/migrations/20261222118001_n8n_callback_unsynced_since/migration.sql
+  - packages/db/prisma/schema.prisma
+rule_ids:
+  - AUDIT-HASH-CHAIN-001
+reason: >-
+  Neue Spalte n8n_connection.callback_unsynced_since: Zeitpunkt einer
+  Token-Rotation, die in n8n noch nicht nachgezogen ist. Liest beim
+  Einspielen das Audit-Protokoll, ändert es nicht; Rechte und RLS der
+  Tabelle bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - packages/db/src/__tests__/n8n-bestand-migration.test.ts
+  - apps/web/src/server/n8n-settings/__tests__/rueckkanal-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

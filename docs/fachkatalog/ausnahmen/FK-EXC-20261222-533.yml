@@ -1,0 +1,17 @@
+id: FK-EXC-20261222-533
+date: '2026-12-22'
+paths:
+  - apps/web/src/server/risk/marking-data.ts
+  - apps/web/src/server/risk/__tests__/risk-db-fixture.ts
+rule_ids:
+  - RISK-AI-SUGGESTION-001
+reason: >-
+  Die Feldabbildung der Markierungen liegt jetzt unverändert in
+  packages/risk-layer und wird von Web und Worker genutzt; dazu eine
+  gemeinsame Testvorlage. Kein geändertes Verhalten. Keine fachliche
+  Freigabe.
+tests:
+  - packages/risk-layer/src/__tests__/marking-data.test.ts
+  - apps/web/src/server/risk/__tests__/reanalyze.test.ts
+  - apps/worker/src/jobs/__tests__/risk-analyse-llm.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

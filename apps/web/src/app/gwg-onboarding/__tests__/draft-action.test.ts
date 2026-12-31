@@ -66,7 +66,7 @@ vi.mock('@/server/gwg-onboarding/bound-review', () => ({
   canStartUnboundGwgInviteTx: vi.fn(),
   resolveBoundGwgInviteDraftTx: vi.fn(),
 }));
-vi.mock('@/server/gwg-onboarding/document-folders', () => ({
+vi.mock('@/server/gwg/document-folders', () => ({
   ensureGwgRootFolderTx: vi.fn(),
   ensureGwgPersonFolderTx: vi.fn(),
 }));

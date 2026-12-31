@@ -32,13 +32,13 @@ function Warn([string]$Message) { Write-Host "    !! $Message" -ForegroundColor 
 function Fail([string]$Message) { throw $Message }
 
 # .env lesen/schreiben und Secrets erzeugen ueber die gemeinsame Hilfe
-# scripts/env-tool.mjs (wie setup.sh/setup.ps1): Werte werden woertlich
+# scripts/ops/betrieb.mts (wie setup.sh/setup.ps1): Werte werden woertlich
 # geschrieben, nie per Kommandozeile uebergeben, UTF-8 ohne BOM; Secrets sind
 # base64url.
-$EnvTool = Join-Path $Root 'scripts\env-tool.mjs'
+$EnvTool = Join-Path $Root 'scripts\ops\betrieb.mts'
 function Invoke-EnvTool {
-  $output = & node $EnvTool @args
-  if ($LASTEXITCODE -ne 0) { Fail "env-tool $($args[0]) failed (exit $LASTEXITCODE)." }
+  $output = & node $EnvTool env @args
+  if ($LASTEXITCODE -ne 0) { Fail "betrieb.mts env $($args[0]) failed (exit $LASTEXITCODE)." }
   return [string]$output
 }
 
@@ -51,8 +51,8 @@ function Get-EnvValue([string]$Key) {
 }
 
 function Set-EnvValue([string]$Key, [string]$Value) {
-  $env:ENV_TOOL_VALUE = $Value
-  try { $result = Invoke-EnvTool set $EnvFile $Key } finally { Remove-Item Env:ENV_TOOL_VALUE -ErrorAction SilentlyContinue }
+  $env:BETRIEB_WERT = $Value
+  try { $result = Invoke-EnvTool set $EnvFile $Key } finally { Remove-Item Env:BETRIEB_WERT -ErrorAction SilentlyContinue }
   if ($result -eq 'changed') { $script:EnvChanged = $true }
 }
 

@@ -1,0 +1,96 @@
+id: FK-EXC-20261222-546
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/poa/sign/sign-flow.tsx
+  - apps/web/src/app/portal/(protected)/appointments/request-form.tsx
+  - apps/web/src/app/portal/(protected)/forms/[id]/filler.tsx
+  - apps/web/src/app/portal/(protected)/inbox/composer.tsx
+  - apps/web/src/app/portal/(protected)/inbox/mark-read.tsx
+  - apps/web/src/app/staff/(auth)/login/page.tsx
+  - apps/web/src/app/staff/(protected)/admin/audit/audit-notification-acknowledger.tsx
+  - apps/web/src/app/staff/(protected)/admin/email-templates/editor.tsx
+  - apps/web/src/app/staff/(protected)/admin/quantenlos/quantenlos-hooks.ts
+  - apps/web/src/app/staff/(protected)/admin/settings/tsa-form.tsx
+  - apps/web/src/app/staff/(protected)/calendar/edit-appointment-dialog.tsx
+  - apps/web/src/app/staff/(protected)/calendar/new-appointment-dialog.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/billing/billing-form.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/binders/binders-block.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/change-requests/row.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/filings-section.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/status-select.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/phone-notes-list.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/reminders/reminders-block.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/tax-schedule-form.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/workflows/pause-restore-buttons.tsx
+  - apps/web/src/app/staff/(protected)/clients/onboarding/[id]/actions.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/acknowledge-button.test.tsx
+  - apps/web/src/app/staff/(protected)/documents/acknowledge-button.tsx
+  - apps/web/src/app/staff/(protected)/forms/[id]/editor.tsx
+  - apps/web/src/app/staff/(protected)/inbox/attachment-review.tsx
+  - apps/web/src/app/staff/(protected)/interactions/page.tsx
+  - apps/web/src/app/staff/(protected)/invoices/[id]/mark-sent-form.tsx
+  - apps/web/src/app/staff/(protected)/invoices/new/external-form.tsx
+  - apps/web/src/app/staff/(protected)/invoices/new/form.tsx
+  - apps/web/src/app/staff/(protected)/mailbox/page.tsx
+  - apps/web/src/app/staff/(protected)/mandate-expansion/dependencies/page.tsx
+  - apps/web/src/app/staff/(protected)/mandate-expansion/vdb/page.tsx
+  - apps/web/src/app/staff/(protected)/poa/[id]/revoke-poa-form.tsx
+  - apps/web/src/app/staff/(protected)/poa/__tests__/client-context.test.tsx
+  - apps/web/src/app/staff/(protected)/poa/new/form.tsx
+  - apps/web/src/app/staff/(protected)/reminders/new-reminder-form.tsx
+  - apps/web/src/app/staff/(protected)/stbvv/calculator-form.tsx
+  - apps/web/src/app/staff/(protected)/year-end/page.tsx
+  - apps/web/src/components/bwa/plan-editor.tsx
+  - apps/web/src/components/bwa/plan-wizard.tsx
+  - apps/web/src/components/knowledge-context.tsx
+  - apps/web/src/components/requests/new-request-form.tsx
+  - apps/web/src/components/step-up-dialog.tsx
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+  - APPT-BERLIN-WALLCLOCK-001
+  - AUDIT-RFC3161-ANCHOR-001
+  - AUDIT-VERIFY-ALERT-001
+  - BWA-IMPORT-MAPPING-001
+  - BWA-PROJECTION-001
+  - CLIENT-FEEDBACK-001
+  - DOC-UPLOAD-JOURNAL-001
+  - FIBU-AKTEUR-001
+  - FORM-PRESUBMIT-UPLOAD-001
+  - FORM-SCHEMA-SNAPSHOT-001
+  - INV-NUMBER-ALLOCATION-001
+  - INV-VAT-TOTALS-001
+  - KNOWLEDGE-CONTEXT-001
+  - MAIL-INBOX-001
+  - MAIL-OUTBOX-001
+  - POA-LIFECYCLE-001
+  - POA-SIGNING-CONFIRMATION-001
+  - PORTAL-INBOX-SUBMISSION-001
+  - REMINDER-TICKET-001
+  - REQ-LIFECYCLE-001
+  - RISK-ARCHIVE-SNAPSHOT-001
+  - STBVV-CALCULATION-001
+  - TAX-CONTROL-STATUS-001
+  - TAX-DEADLINE-ANNUAL-001
+  - TAX-NOTICE-APPEAL-001
+  - TCMS-SAMPLE-PROOF-001
+  - TENANT-DISPLAY-NAME-001
+  - VDB-PREPARATION-001
+  - WORKFLOW-DEPENDENCY-001
+  - WORKFLOW-LIFECYCLE-001
+  - YEAR-END-CAMPAIGN-001
+reason: >-
+  Umstellung auf die gemeinsame Formularhülle beziehungsweise
+  callAction: Eingaben bleiben nach Fehlern stehen, fehlende Antworten
+  und Ablehnungen erscheinen als Meldung. Übergaben an die
+  Server-Actions, Berechnungen, Fristen und Berechtigungen sind
+  unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/components/__tests__/form-input-retention.test.tsx
+  - apps/web/src/app/staff/(protected)/__tests__/eingaben-nach-ablehnung.test.tsx
+  - apps/web/src/app/staff/(protected)/__tests__/abgelehnte-aktionen.test.tsx
+  - apps/web/src/__tests__/verbindungsabbruch.test.tsx
+  - apps/web/src/app/staff/(protected)/calendar/__tests__/appointment-edit-save.test.tsx
+  - apps/web/src/__tests__/action-form-contract.test.ts
+  - apps/web/src/app/staff/(protected)/__tests__/formulare-zweiter-versuch.test.tsx
+  - apps/web/src/app/staff/(protected)/documents/__tests__/acknowledge-button.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

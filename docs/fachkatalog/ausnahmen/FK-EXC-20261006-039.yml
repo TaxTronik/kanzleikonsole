@@ -1,0 +1,14 @@
+id: FK-EXC-20261006-039
+date: '2026-10-06'
+paths:
+  - .forgejo/workflows/ci.yml
+rule_ids:
+  - ASSURANCE-RELEASE-EVIDENCE-001
+reason: >-
+  Der Qualitäts-Job der CI installiert vor den Operator-CLI-Tests bei Bedarf
+  openssh-client, weil die Signaturtests des Source-Updates (S-04) ssh-keygen
+  brauchen und in CI Pflicht sind. Release-, Audit- und Anker-Nachweise bleiben
+  unverändert. Keine fachliche Freigabe.
+tests:
+  - scripts/tests/fachkatalog.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

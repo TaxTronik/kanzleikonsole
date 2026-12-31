@@ -1,0 +1,16 @@
+id: FK-EXC-20260830-011
+date: '2026-08-30'
+paths:
+  - apps/web/src/app/staff/(protected)/tax-deadlines/group/page.tsx
+rule_ids:
+  - TAX-DEADLINE-AUTOREQUEST-001
+  - TAX-CONTROL-STATUS-001
+reason: >-
+  Nach Integration des main-Refactorings verbleibt ausschließlich der
+  Wechsel vom Markenfarb-Fokusring auf den gemeinsamen kontrastgeprüften
+  Fokus-Token an der Auswahlcheckbox. Auswahlwerte, zugänglicher Name,
+  Filter, Fristen, Zuständigkeit, Actions und Persistenz bleiben unverändert.
+tests:
+  - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/actions.test.ts
+  - apps/web/src/lib/__tests__/brand-palette.test.ts
+reviewer: Codex (technischer UI-Abgleich ohne fachliche Freigabe)

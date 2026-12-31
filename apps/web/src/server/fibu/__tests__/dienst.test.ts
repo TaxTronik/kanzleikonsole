@@ -1,7 +1,7 @@
 // Fachkatalog: FIBU-DIENST-001
 // Fachkatalog: FIBU-AKTEUR-001
 // F5 (ADR 0016): Client einmal je Prozess, Gate „Modul an UND Deployment
-// aktiv“ (istFibuAktiv), nur Personen-Akteure in der Web-App, und Ende zu Ende:
+// aktiv“, nur Personen-Akteure in der Web-App, und Ende zu Ende:
 // Die Bestätigung im Header ist mit dem Schlüssel aus getFibuConfig() signiert
 // und besteht die Prüfung des Vertrags (`pruefeAkteur`) mit genau den Claims
 // der Konsole, auch `stp` (Vertragsregel FIBU-POST-STEPUP-001).
@@ -10,23 +10,20 @@ import { FibuUngueltig } from '@taxtronik/fibu-client';
 import { AKTEUR_HEADER, ENDPUNKTE, bodySha256, pruefeAkteur } from '@taxtronik/fibu-contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const modules = vi.hoisted(() => ({ readModules: vi.fn(), readModulesTx: vi.fn() }));
+const modules = vi.hoisted(() => ({ readModulesTx: vi.fn() }));
 vi.mock('@/server/settings/modules', () => modules);
 
 import {
   FibuInaktivError,
-  assertFibuAktiv,
   assertFibuAktivTx,
   fibuAktivTx,
   fibuClient,
   fibuDienstZuruecksetzen,
   fibuKonfiguriert,
-  istFibuAktiv,
 } from '../dienst';
 
 const ORIGINAL = process.env;
 const tx = {} as never;
-const ctx = { tenantId: 't', actorId: 's', actorType: 'STAFF' } as const;
 const TENANT = '7a1e0000-0000-4000-8000-00000000d3e0';
 const STAFF = 'c1000000-0000-4000-8000-0000000000aa';
 const MANDANT = 'c2000000-0000-4000-8000-0000000000bb';
@@ -56,16 +53,6 @@ afterEach(() => {
   fibuDienstZuruecksetzen();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
-});
-
-describe('istFibuAktiv', () => {
-  it('ist nur mit Modul an UND Konfiguration aktiv', () => {
-    const config = {} as never;
-    expect(istFibuAktiv(true, config)).toBe(true);
-    expect(istFibuAktiv(true, null)).toBe(false);
-    expect(istFibuAktiv(false, config)).toBe(false);
-    expect(istFibuAktiv(undefined as never, config)).toBe(false);
-  });
 });
 
 describe('fibuClient', () => {
@@ -174,16 +161,13 @@ describe('Gate: Modul fibu an UND FIBU_DEPLOYMENT aktiv', () => {
       if (konfig) konfiguriert();
       else process.env = { ...ORIGINAL, FIBU_DEPLOYMENT: 'disabled' };
       modules.readModulesTx.mockResolvedValue({ fibu: modulAn });
-      modules.readModules.mockResolvedValue({ fibu: modulAn });
       expect(await fibuAktivTx(tx, 't'), `${modulAn}/${konfig}`).toBe(erwartet);
       const tx1 = assertFibuAktivTx(tx, 't');
-      const ctx1 = assertFibuAktiv(ctx);
       if (erwartet) {
         await expect(tx1).resolves.toBeUndefined();
-        await expect(ctx1).resolves.toBeUndefined();
       } else {
         await expect(tx1).rejects.toBeInstanceOf(FibuInaktivError);
-        await expect(ctx1).rejects.toThrow('Die Finanzbuchführung ist nicht aktiv.');
+        await expect(tx1).rejects.toThrow('Die Finanzbuchführung ist nicht aktiv.');
       }
     }
   });

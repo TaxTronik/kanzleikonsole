@@ -37,7 +37,9 @@ entfallen (18. Dezember 2026).
 
 Antworten sind streng geprüft: Ein Feld, das der vendorte Stand nicht kennt,
 weist die Konsole als Protokollfehler ab. Ändert fibu Antworten, gehören Dienst
-und Konsole deshalb in dieselbe Auslieferung.
+und Konsole deshalb in dieselbe Auslieferung. Weichen die Stände ab, nennen
+`doctor`, `fibu status` und _Einstellungen → Integrationen_ die ältere Seite
+([Vertragsstand](dienst-client.md#4-vertragsstand)).
 
 - **Nie von Hand ändern.** Änderungen entstehen im fibu-Repo.
 - **Prüfung:** `pnpm guard:fibu-contract` (Teil von `pnpm lint`) prüft wie
@@ -72,15 +74,13 @@ und Konsole deshalb in dieselbe Auslieferung.
 
 ## 2. Client (`@taxtronik/fibu-client`)
 
-Reiner Transport ohne Geschäftslogik, ohne DB-Zugriff und ohne Logs.
-Adressiert wird ausschließlich über das Endpunktregister des Vertrags; ein
-Objekt, das nicht in `ENDPUNKT_LISTE` steht (auch keine Kopie eines Eintrags),
-wird nicht gesendet.
+Reiner Transport ohne Geschäftslogik, ohne DB-Zugriff und ohne Logs. Ablauf,
+Zeitlimit, Schutzschalter (FP-A5-06) und Fehlerklassen (`Fibu…`) teilt er mit dem
+Tax-CMS: [Gemeinsamer Dienst-Client](dienst-client.md). Hier steht nur, was für
+fibu gilt.
 
 ```ts
-const client = new FibuClient({
-  config: { url, serviceToken, actorKeyId, actorPrivateKey }, // KeyObject
-});
+const client = new FibuClient({ config: getFibuConfig()!, akteurArten: PERSONEN_AKTEURE });
 const { daten, requestId } = await client.rufe(ENDPUNKTE.stapelListeLesen, {
   params: { mandantId },
   query: { status: 'REVIEW' },
@@ -93,70 +93,18 @@ const { daten: datei } = await systemClient.holeDatei(ENDPUNKTE.abholungDateiLes
 await client.health(); // GET /v1/health, nur Dienst-Token
 ```
 
-- **Vorprüfungen vor dem Senden** (Verteidigung in der Tiefe; entscheiden
-  tut der Dienst): Akteursart laut `akteure` des Eintrags und laut
-  `akteurArten` des Clients, Pfadparameter mit `paramsSchema`, Bindung
-  `cli.id == :mandantId` und `pfg == :freigabeId` (`pruefeBindung` des
-  Vertrags), Query- und Body-Schema, Body-Art (`json`, `datei` oder keiner)
-  und Größe (`maxBodyBytes`), Claims mit `AkteurClaimsSchema` (z. B. `stp`
-  höchstens fünf Minuten alt). Ob ein Endpunkt eine erneute Anmeldung
-  verlangt, entscheidet der Aufrufer mit `verlangtStp`; der Client bildet
-  dafür nur das 403 `ERNEUTE_ANMELDUNG` ab.
-- **Akteursarten je Client.** Standard `PERSONEN_AKTEURE` (`KANZLEI`,
-  `MANDANT`, `PRUEFER`); `NUR_SYSTEMAKTEUR` (`SYSTEM`) nur allein, für den
-  Worker (Belege, Abholung).
-- **Bindung.** Target und Body entstehen je Aufruf genau einmal, der Hash
-  läuft über genau die gesendeten Bytes. JSON-Bodys werden nach dem
-  Serialisieren streng gelesen und gegen das Schema geprüft (geprüft wird,
-  was gesendet wird); Datei-Bodys gehen als Kopie mit
-  `content-type: application/octet-stream`. Pfad- und Query-Kodierung wie
-  beim Tax-CMS (kanonische Segmente `A-Z a-z 0-9 _ ~ -`, Query zusätzlich
-  `!'()*` kodiert); vor dem Senden wird `pathname + search` gegen das
-  signierte Target geprüft.
-- **Header.** `Authorization: Bearer <Dienst-Token>`, Bestätigung in
-  `x-fibu-akteur` (`AKTEUR_HEADER`), frisches `jti`, Lebensdauer 30 s
-  (höchstens 60 s; der Vertrag erlaubt 120 s), neue Bestätigung je Versuch.
-- **Antworten.** `redirect: 'error'`, Zeitlimit je Aufruf samt
-  Wiederholungen (Standard 10 s, Health 3 s; nennt das Register beim Endpunkt
-  ein eigenes `zeitlimitMs`, gilt dieses, etwa 60 s für Stapelvorgänge und
-  PDF-Druck, FP-A4-02). Außerhalb von `/api/` bricht nginx nach 60 s ab;
-  deshalb wartet eine Server-Action insgesamt höchstens 45 s
-  (`AKTION_WARTEZEIT_MS`) und eine Seite höchstens 50 s
-  (`SEITE_WARTEZEIT_MS`). Erfolg nur mit dem
-  `erfolgStatus` des Eintrags. JSON nur als
-  `application/json`, Größe hart begrenzt (Standard 8 MiB), strenges JSON,
-  Umschlag und Daten mit dem Schema des Eintrags. Datei-Antworten: Metadaten
-  als base64url-JSON in `x-fibu-datei` (`DateiKopfSchema`), geprüft vor dem
-  Lesen; Länge und SHA-256 der Bytes müssen dazu passen (Standardgrenze
-  64 MiB).
-- **Fehler.** `FibuUngueltig` (400 mit `felder`, oder `lokal: true`),
-  `FibuNichtAuthentifiziert` (401), `FibuNichtBerechtigt` (403, `grund` aus
-  `VERWEIGERUNG_GRUENDE`), `FibuNichtGefunden` (404), `FibuKonflikt` (409,
-  `konflikt` aus `KONFLIKT_GRUENDE`), `FibuNichtVerfuegbar` (Transport mit
-  `systemCode`, Zeitlimit, 500/502/503/504 – ein 503 mit dem Umschlag
-  `ZEITLIMIT` trägt diesen `code`: abgebrochen, nichts geändert –, Pause des Schutzschalters), `FibuProtokollFehler` (alles Unerwartete).
-  Jede Fehlerantwort wird mit `fehlerSchemaFuer(endpunkt)` geprüft: Ein 403
-  oder 409 ohne Grund oder mit einem Grund, den der Eintrag nicht nennt, ist
-  ein Protokollfehler. Abweichend vom TCMS-Client heißen die Gründe wie im
-  Vertrag (`grund`, `konflikt`); den Text des Dienstes trägt `meldung`.
-  `message` enthält nur Status und Code, nie Antwortkörper oder Header-Werte.
-- **Wiederholung.** Nur `GET` bei Transportfehler oder 503, mit neuer
-  Bestätigung.
-- **Schutzschalter** (`schutzschalter.ts`, FP-A5-06). Der Client gilt für alle
-  Kanzleien des Prozesses, deshalb zwei Stufen. Hängen fünf Aufrufe eines
-  Mandanten nacheinander (Transport, Zeitlimit, 502/503/504), pausiert nur er
-  30 Sekunden (`grund: 'BREAKER'`); danach geht ein Versuch durch. Alle
-  pausieren erst, wenn fünf verschiedene Mandanten nacheinander gar keine
-  Antwort bekamen (Transport, Zeitlimit, 502/504); ein Mandant zählt dabei
-  einmal. Eine Antwort von fibu, auch 500, 503 oder ein Vertragsbruch, setzt
-  diese Zählung zurück: fibu läuft, und die Ursache kann bei wenigen Mandanten
-  liegen. Aufrufe ohne Mandant zählen für die
-  Prüferfreigabe oder die Kanzlei.
-- **Geheimnisse.** Token und Schlüssel stehen nur in privaten Feldern;
-  `JSON.stringify(client)` zeigt Origin und kid.
-- **Typen.** Das Register des Vertrags führt seine Schemas als `z.ZodType`;
-  `daten` ist deshalb `unknown`, bis der Aufrufer mit dem passenden Schema des
-  Vertrags typisiert. Geprüft ist der Inhalt trotzdem.
+- **Bindung.** `cli.id == :mandantId` und `pfg == :freigabeId` (`pruefeBindung` des
+  Vertrags). Die Bestätigung steht in `x-fibu-akteur` (`AKTEUR_HEADER`). Ob ein
+  Endpunkt eine erneute Anmeldung verlangt, entscheidet der Aufrufer mit
+  `verlangtStp`; der Client bildet dafür nur das 403 `ERNEUTE_ANMELDUNG` ab.
+- **Akteursarten.** `PERSONEN_AKTEURE` (`KANZLEI`, `MANDANT`, `PRUEFER`) oder
+  `NUR_SYSTEMAKTEUR` (`SYSTEM`) für den Worker (Belege, Abholung).
+- **Datei-Bodys** gehen als Kopie mit `content-type: application/octet-stream`.
+- **Datei-Antworten** (`datei.ts`): Metadaten als base64url-JSON in `x-fibu-datei`
+  (`DateiKopfSchema`), geprüft vor dem Lesen; Länge und SHA-256 der Bytes müssen
+  dazu passen (Standardgrenze 64 MiB).
+- **Zeitlimit.** Nennt das Register beim Endpunkt ein eigenes `zeitlimitMs`, gilt
+  dieses, etwa 60 s für Stapelvorgänge und PDF-Druck (FP-A4-02).
 
 Noch mit dem Dienst (F3b) abzugleichen, weil der Vertrag es nicht ausdrücklich
 festlegt: Dienst-Token als `Authorization: Bearer`, kanonische Pfadsegmente
@@ -192,16 +140,16 @@ den Teil beim Start (Profile `web` und `worker`).
 
 Modulschalter `fibu` (`tenant_setting.modules`, Standard aus, in den
 Moduleinstellungen schaltbar). Aktiv ist fibu für einen Tenant nur mit Schalter
-an und `FIBU_DEPLOYMENT` ≠ `disabled` (`istFibuAktiv`,
-`apps/web/src/server/fibu/dienst.ts`; anders als beim Tax-CMS nicht im
-Client-Paket, weil `@taxtronik/fibu-client` nicht von `@taxtronik/config`
-abhängt). Die Modul-Registry führt den Bereich `fibu` mit `/staff/fibu`,
+an und `FIBU_DEPLOYMENT` ≠ `disabled` (`istDienstAktiv` aus
+`@taxtronik/http-utils/dienst-client`, wie beim Tax-CMS; Web:
+`assertFibuAktivTx`, Worker: `apps/worker/src/module-gate.ts`). Die Modul-Registry führt den Bereich `fibu` mit `/staff/fibu`,
 `/staff/clients/[id]/fibu`, `/staff/clients/[id]/taxone`, `/staff/pruefer` und
 `/portal/taxone`. Die Navigation (Arbeitsliste, Reiter der Mandantenakte,
 „Mein Betrieb“ im Portal) zeigt die Einträge nur mit konfiguriertem Dienst
 (`dienst: 'fibu'` in `lib/navigation-registry.ts`, wie beim Tax-CMS); ohne
 Dienst zeigen die Seiten einen festen Hinweis statt eines Fehlers. `checkFibu()` (`server/health/checks.ts`) ruft
-`GET /v1/health` mit festen Texten nach außen. Rechte der Konsole:
+`GET /v1/health` mit festen Texten nach außen und nennt bei abweichendem
+Vertragsstand die ältere Seite ([Vertragsstand](dienst-client.md#4-vertragsstand)). Rechte der Konsole:
 `FIBU_BOOK`, `FIBU_POST`, `FIBU_ADMIN` (Einzelrechte wie die übrigen, in der
 Benutzerverwaltung vergeben; ADMIN und PARTNER haben sie implizit).
 
@@ -258,7 +206,8 @@ Wie beim Tax-CMS (`server/tcms/*`): `fibuMandantSeite`, `fibuKanzleiSeite`
 mit `fibuLesen` (`server/fibu/seite.ts`); `fibuKanzleiAktion` und
 `fibuPortalAktion` (`server/fibu/aktion.ts`); `fibuMandantRoute`,
 `fibuPortalRoute`, `fibuRouteLesen` und `fibuRouteDatei`
-(`server/fibu/route.ts`). Fehler bildet `server/fibu/zustand.ts` auf feste
+(`server/fibu/route.ts`). Der Ablauf dahinter steht für beide Dienste einmal in
+`server/dienstanbindung`. Fehler bildet `server/fibu/zustand.ts` auf feste
 Texte ab; Texte des Dienstes erreichen weder Oberfläche noch Log.
 
 ## 8. Oberflächen (F6)

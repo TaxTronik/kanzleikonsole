@@ -98,6 +98,21 @@ describe('globale Suche als Combobox', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/staff/search?q=Ma');
   });
 
+  it('sagt sichtbar und im Live-Status, dass es weitere Treffer gibt', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ results: RESULTS, limited: true }),
+    });
+    const { input } = setup();
+    await typeQuery(input, 'Ma');
+    const hinweis = 'Es gibt weitere Treffer. Bitte genauer suchen.';
+    expect(within(screen.getByRole('listbox')).getByText(hinweis)).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe(`3 Treffer verfügbar. ${hinweis}`);
+
+    fireEvent.change(input, { target: { value: 'Mandanten' } });
+    expect(screen.queryByText(hinweis)).toBeNull();
+  });
+
   it('zeigt die aktive Option nach Tastaturnavigation im eigenen Panel (ohne scrollIntoView)', async () => {
     const scrollIntoView = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoView;

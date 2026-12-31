@@ -2,7 +2,6 @@ import { createElement, type ReactNode } from 'react';
 import { expect, it } from 'vitest';
 import { within } from '@testing-library/dom';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
-import { rufeEndpunkt } from '@taxtronik/tcms-client';
 import {
   ergaenzeTestnachweise,
   neuerNachtrag,
@@ -74,11 +73,7 @@ export function pruefeDurchfuehrungsformulare(als: (person: Person) => void, ren
       );
       const ziel = { params, akteur: await akteur(portal ? 'murat' : 'leon') };
       const lesen = () =>
-        rufeEndpunkt(
-          client,
-          portal ? ENDPUNKTE.portalAufgabeLesen : ENDPUNKTE.durchfuehrungLesen,
-          ziel,
-        );
+        client.rufe(portal ? ENDPUNKTE.portalAufgabeLesen : ENDPUNKTE.durchfuehrungLesen, ziel);
       const { daten: aufgabe } = await lesen();
       await ergaenzeTestnachweise(
         client,
@@ -155,11 +150,11 @@ export function pruefeDurchfuehrungsformulare(als: (person: Person) => void, ren
       });
       // Gegengezeichnet wird die gelesene Fassung (Angaben und Nachweise).
       const anna = await akteur('anna');
-      const { daten: gesehen } = await rufeEndpunkt(client, ENDPUNKTE.durchfuehrungLesen, {
+      const { daten: gesehen } = await client.rufe(ENDPUNKTE.durchfuehrungLesen, {
         params,
         akteur: anna,
       });
-      await rufeEndpunkt(client, ENDPUNKTE.durchfuehrungGegenzeichnen, {
+      await client.rufe(ENDPUNKTE.durchfuehrungGegenzeichnen, {
         params,
         akteur: anna,
         body: { bisher: gesehen.fassung },
@@ -184,7 +179,7 @@ export function pruefeDurchfuehrungsformulare(als: (person: Person) => void, ren
     }
     async function freigabe() {
       const ziel = { params, akteur: await akteur('anna') };
-      const { daten } = await rufeEndpunkt(client, ENDPUNKTE.durchfuehrungLesen, ziel);
+      const { daten } = await client.rufe(ENDPUNKTE.durchfuehrungLesen, ziel);
       const dom = await oeffnen(id, 'Kanzlei');
       const merkmal = dom.querySelector<HTMLInputElement>('input[name="antrag"]')!;
       const fd = formularDaten(
@@ -214,7 +209,7 @@ export function pruefeDurchfuehrungsformulare(als: (person: Person) => void, ren
       ok: true,
       meldung: expect.stringMatching(/Entfallen freigegeben/),
     });
-    const detail = await rufeEndpunkt(client, ENDPUNKTE.durchfuehrungLesen, {
+    const detail = await client.rufe(ENDPUNKTE.durchfuehrungLesen, {
       params,
       akteur: await akteur('anna'),
     });

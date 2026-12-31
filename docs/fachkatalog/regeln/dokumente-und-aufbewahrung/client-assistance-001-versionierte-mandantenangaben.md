@@ -30,6 +30,7 @@ code_refs:
   - apps/web/src/server/client-assistance/definitions.ts
   - apps/web/src/server/client-assistance/snapshot.ts
   - apps/web/src/server/client-assistance/outputs.ts
+  - packages/lesedienst/src/dienst/auftraege/pdf.ts
   - apps/web/src/server/client-assistance/download.ts
   - apps/web/src/server/client-assistance/report.ts
   - apps/web/src/components/client-assistance/assistance-page.tsx
@@ -43,6 +44,7 @@ test_refs:
   - apps/web/src/server/client-assistance/__tests__/snapshot.test.ts
   - apps/web/src/server/client-assistance/__tests__/service.test.ts
   - apps/web/src/server/client-assistance/__tests__/outputs.test.ts
+  - packages/lesedienst/src/__tests__/dateien.test.ts
   - apps/web/src/server/documents/__tests__/pdf-fonts.test.ts
   - packages/db/src/__tests__/mandate-assistance-expansion.test.ts
   - packages/db/src/__tests__/dsgvo-contact-export.test.ts
@@ -107,7 +109,7 @@ Extern bearbeitetes Word wird als neue eingereichte Fassung mit Dateihash übern
 
 ## Umsetzung in TaxTronik
 
-`ClientAssistanceCase`, `ClientAssistanceRevision` und `ClientAssistanceOutput` verbinden aktuellen Zustand, append-only Historie und gespeicherte Ausgaben. Dokumentversions-Fremdschlüssel verhindern stille Neuzuordnung. RLS, Trigger und aktuelle Modul-/Mandatsguards ergänzen einander. Generator, Snapshot- und Quellenhash stehen im Manifest. Die technische 8-/10-Jahresklasse und der Anker am Revisionsjahr ersetzen keine individuelle Aufbewahrungsentscheidung.
+`ClientAssistanceCase`, `ClientAssistanceRevision` und `ClientAssistanceOutput` verbinden aktuellen Zustand, append-only Historie und gespeicherte Ausgaben. Dokumentversions-Fremdschlüssel verhindern stille Neuzuordnung. RLS, Trigger und aktuelle Modul-/Mandatsguards ergänzen einander. Generator, Snapshot- und Quellenhash stehen im Manifest. Originalbeleg und Ergänzung fügt der Lesedienst zusammen (`packages/lesedienst`), ein eigener Dienst ohne Zugangsdaten. Ist der Originalbeleg nicht lesbar oder der Dienst nicht erreichbar, entsteht keine Ausgabe, und die Oberfläche nennt den Grund. Die technische 8-/10-Jahresklasse und der Anker am Revisionsjahr ersetzen keine individuelle Aufbewahrungsentscheidung.
 
 Der SYSTEM-Kontext darf Vorgänge des eigenen Tenants lesen, damit das
 Auskunftspaket nach DSGVO-CONTACT-EXPORT-001 sie enthält. Fassungen und Ausgaben
@@ -150,4 +152,4 @@ Reichen Angaben und Originale im Einzelfall? Welche Kontrollen und Nachweise feh
 
 ## Technische Nachweise
 
-Tests mit `Fachkatalog: CLIENT-ASSISTANCE-001` prüfen gefrorene Vorlagen, vollständige Snapshots, Word-Revisionen, erneute Prüfung, Zugriff, identische PDF-/DOCX-Recoverybytes, konkrete Store-Versionen und Byteintegrität. `assistance-page-db.test.tsx` öffnet als App-Rolle den 101. Vorgang, blättert durch 101 Vorgänge und Fassungen und findet den 201. Beleg über den Titel. `17-expansion.spec.ts` speichert im Browser einen Entwurf und reicht ihn ein; erst danach erscheint die Prüfung. `portal-ablage-db.test.ts` legt als Kontakt eine Ausgabe ab, setzt sie nach einem Speicherfehler fort und bindet einen Originalbeleg nur, solange er freigegeben ist. Tests sind keine fachliche Freigabe.
+Tests mit `Fachkatalog: CLIENT-ASSISTANCE-001` prüfen gefrorene Vorlagen, vollständige Snapshots, Word-Revisionen, erneute Prüfung, Zugriff, identische PDF-/DOCX-Recoverybytes, konkrete Store-Versionen und Byteintegrität sowie eine gemeinsame PDF aus Originalbeleg und Ergänzung, die bei unlesbarem Beleg oder ausgefallenem Lesedienst nicht entsteht. `assistance-page-db.test.tsx` öffnet als App-Rolle den 101. Vorgang, blättert durch 101 Vorgänge und Fassungen und findet den 201. Beleg über den Titel. `17-expansion.spec.ts` speichert im Browser einen Entwurf und reicht ihn ein; erst danach erscheint die Prüfung. `portal-ablage-db.test.ts` legt als Kontakt eine Ausgabe ab, setzt sie nach einem Speicherfehler fort und bindet einen Originalbeleg nur, solange er freigegeben ist. Tests sind keine fachliche Freigabe.

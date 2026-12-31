@@ -82,6 +82,7 @@ infra/compose/.volumes/
 # Zwischen- und Stand-Dateien, Rotationszustand und letzte Sicherung.
 /.taxtronik/fibu-geheim/
 /.taxtronik/fibu-laufzeit/
+/.taxtronik/zugang.*
 /.taxtronik/.fibu-laufzeit.*
 /.taxtronik.fibu-laufzeit-stand
 /.taxtronik.fibu-laufzeit-stand.tmp

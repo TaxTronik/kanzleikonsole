@@ -23,7 +23,7 @@
 // TRUST_PROXY_REQUIRED) gibt es KEINE harte Sperre mehr. Vorher fiel der Pfad
 // auf reines Zählen zurück: fünf anonyme Fehlversuche sperrten jedes bekannte
 // Konto 30 min, auch für den Inhaber mit korrektem Passwort und TOTP. Den
-// Brute-Force-Schutz tragen dann die kontogebundenen Limits vor bcrypt bzw.
+// Brute-Force-Schutz tragen dann die kontogebundenen Limits vor dem Hashvergleich bzw.
 // vor der Codeprüfung (20 Passwortversuche/10 min, 5 TOTP-/Backup-Code-Versuche
 // je 5 min, siehe server/rate-limit). Ein Angreifer kann damit höchstens die
 // Passwortanmeldung eines bekannten Kontos drosseln, solange er das Limit

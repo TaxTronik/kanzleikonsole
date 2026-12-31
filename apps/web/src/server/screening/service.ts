@@ -10,7 +10,7 @@ import { fetchEuSanctions } from '@taxtronik/tax/screening/source';
 import { screeningJson, storeSanctionsSnapshot } from '@taxtronik/tax/screening/persistence';
 import { evidenceService } from '@/server/container';
 import { ActionError } from '@/server/actions/staff-action';
-import { bindScreeningSubjectTx } from './gwg-gate';
+import { bindScreeningSubjectTx } from '@/server/gwg/screening-gate';
 
 export async function refreshEuSource(ctx: TenantContext) {
   try {

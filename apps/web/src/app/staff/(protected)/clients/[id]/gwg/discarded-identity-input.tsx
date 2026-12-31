@@ -7,9 +7,11 @@ import { discardedEntries } from './discarded-input';
 import { DiscardedInputNotice } from './discarded-input-notice';
 import {
   isChosenPerson,
+  lostIdentityInput,
   type IdentityReviewInput,
   type IdentityReviewState,
 } from './identity-review-state';
+import { shownRecord } from './record-draft';
 import { useEndedIdentityInputs, useGwgIdentitySubjects } from './identity-subjects-context';
 
 const IDENTITY_INPUT_LABELS: Record<keyof IdentityReviewInput, string> = {
@@ -37,19 +39,19 @@ export function DiscardedIdentityInput({
   selected,
 }: {
   documentSetId: string;
-  review: Pick<IdentityReviewState, 'fields' | 'discarded' | 'replacedBy'>;
+  review: IdentityReviewState;
   selected: IdentitySubjectOption | undefined;
 }) {
   const { dismissDiscardedInput } = useGwgIdentitySubjects();
-  const { fields, discarded } = review;
+  const discarded = lostIdentityInput(review);
   const { person } = discarded;
   const shown = {
-    ...fields,
+    ...shownRecord(review.draft),
     person: person && isChosenPerson(person, selected) ? person : undefined,
   };
   return (
     <DiscardedInputNotice
-      occasion={review.replacedBy}
+      occasion={review.draft.conflict}
       entries={discardedEntries(IDENTITY_INPUT_LABELS, discarded, shown, identityInputText)}
       onDismiss={() => dismissDiscardedInput(documentSetId)}
     />

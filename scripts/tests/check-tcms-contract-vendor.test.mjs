@@ -4,6 +4,7 @@
 // Fall, der ohne die Regel durchginge.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   cpSync,
   existsSync,
@@ -17,7 +18,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pruefeTcmsVendor } from '../check-tcms-contract-vendor.mjs';
 import {
   VENDOR_PAKETE,
@@ -302,6 +303,104 @@ describe('sync-contract mit mehreren Paketen (TCMS Stufe 3)', () => {
   });
 });
 
+describe('vertragsstand.json', () => {
+  const lies = (ziel) => JSON.parse(readFileSync(join(ziel, 'vertragsstand.json'), 'utf8'));
+  /** Rechnung des Dienstes (`apps/api/src/vertragsstand.ts`), hier unabhängig nachgebaut. */
+  const standAus = (dateien) =>
+    hash(
+      Object.entries(dateien)
+        .map(([pfad, text]) => `${hash(text)}  ${pfad}\n`)
+        .join(''),
+    );
+  const hash = (text) => createHash('sha256').update(text).digest('hex');
+  function commit(quelle, dateien) {
+    for (const [pfad, inhalt] of Object.entries(dateien)) schreibe(quelle, pfad, inhalt);
+    git(quelle, 'add', '-A');
+    git(quelle, 'commit', '-q', '-m', 'Änderung');
+  }
+
+  test('nennt den Stand der Kopie und die früheren Stände seit Einführung des Felds', () => {
+    const { quelle, ziel } = gueltigesPaket('staende');
+    const dateien = {
+      'akteur.ts': 'export const A = 1;\n',
+      'bereiche/lesen.ts': 'export const L = 2;\n',
+      'index.ts': "export * from './akteur';\n",
+    };
+    // Vor dem Feld `vertragsstand` nennt kein Dienst einen Stand.
+    assert.deepEqual(lies(ziel), { stand: standAus(dateien), fruehere: [] });
+
+    const staende = [];
+    for (const index of ['VertragsstandSchema;\n', 'VertragsstandSchema;\nzwei;\n', 'drei;\n']) {
+      dateien['index.ts'] = index;
+      staende.push(standAus(dateien));
+      commit(quelle, { 'packages/contract/src/index.ts': index });
+    }
+    // Weder Tests noch andere Pakete ändern den Stand.
+    commit(quelle, {
+      'packages/contract/src/__tests__/akteur.test.ts': 'anders\n',
+      'packages/domain/src/format.ts': 'export const F = 2;\n',
+    });
+    assert.equal(sync(quelle, ziel).status, 0);
+    // Die Konsole hat zwei Stände übersprungen; beide sind bekannt.
+    assert.deepEqual(lies(ziel), { stand: staende[2], fruehere: [staende[1], staende[0]] });
+    assert.deepEqual(pruefeVendor(ziel), []);
+
+    // Kehrt ein früherer Inhalt zurück, ist sein Stand der heutige und kein früherer.
+    commit(quelle, { 'packages/contract/src/index.ts': 'VertragsstandSchema;\n' });
+    assert.equal(sync(quelle, ziel).status, 0);
+    assert.deepEqual(lies(ziel), { stand: staende[0], fruehere: [staende[2], staende[1]] });
+  });
+
+  test('der Guard verlangt den Stand der eigenen Dateien und eine Liste anderer Stände', () => {
+    const { ziel } = gueltigesPaket('stand-guard');
+    const pfad = join(ziel, 'vertragsstand.json');
+    const { stand } = lies(ziel);
+    const [a, b] = ['a'.repeat(64), 'b'.repeat(64)];
+    const pruefe = (daten) => {
+      writeFileSync(pfad, typeof daten === 'string' ? daten : JSON.stringify(daten));
+      return pruefeVendor(ziel);
+    };
+    assert.deepEqual(pruefe({ stand, fruehere: [a, b] }), []);
+    for (const daten of [
+      { stand: a, fruehere: [] },
+      { stand: null, fruehere: [] },
+    ]) {
+      assert.deepEqual(pruefe(daten), [
+        'vertragsstand.json: stand passt nicht zu den Dateien der Kopie',
+      ]);
+    }
+    for (const daten of [
+      { stand },
+      { stand, fruehere: 'x' },
+      { stand, fruehere: [stand] },
+      { stand, fruehere: [a, a] },
+      { stand, fruehere: ['kurz'] },
+      { stand, fruehere: [], mehr: 1 },
+    ]) {
+      assert.deepEqual(pruefe(daten), [
+        'vertragsstand.json: fruehere ist keine Liste anderer Stände',
+      ]);
+    }
+    assert.deepEqual(pruefe('{'), ['vertragsstand.json fehlt oder ist kein gültiges JSON']);
+    rmSync(pfad);
+    assert.deepEqual(pruefeVendor(ziel), ['vertragsstand.json fehlt oder ist kein gültiges JSON']);
+  });
+
+  test('nur der Vertrag hat einen Stand; ein flacher Klon reicht als Quelle nicht', () => {
+    const quelle = quellRepo('stand-domain');
+    const ziel = join(temp, 'stand-domain-ziel');
+    mkdirSync(ziel);
+    assert.equal(sync(quelle, ziel, 'domain').status, 0);
+    assert.equal(existsSync(join(ziel, 'vertragsstand.json')), false);
+    commit(quelle, { 'packages/contract/src/index.ts': 'VertragsstandSchema;\n' });
+    const flach = join(temp, 'stand-flach');
+    git(temp, 'clone', '-q', '--depth', '1', pathToFileURL(quelle).href, flach);
+    const r = sync(flach, ziel);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /flacher Klon/);
+  });
+});
+
 describe('check-tcms-contract-vendor', () => {
   test('die eingecheckten Pakete entsprechen ihrem VENDOR.json', () => {
     assert.deepEqual(pruefeTcmsVendor(REPO_ROOT), []);
@@ -320,6 +419,8 @@ describe('check-tcms-contract-vendor', () => {
       mkdirSync(ziel, { recursive: true });
       cpSync(join(quelle, 'src'), join(ziel, 'src'), { recursive: true });
       cpSync(join(quelle, 'VENDOR.json'), join(ziel, 'VENDOR.json'));
+      const stand = join(quelle, 'vertragsstand.json');
+      if (existsSync(stand)) cpSync(stand, join(ziel, 'vertragsstand.json'));
     }
     assert.deepEqual(pruefeTcmsVendor(wurzel), []);
     writeFileSync(join(wurzel, 'packages/tcms-domain/src/format.ts'), 'export {};\n');
@@ -381,6 +482,7 @@ describe('check-tcms-contract-vendor', () => {
     const ohneEintrag = { ...gut, dateien: gut.dateien.filter((d) => d.pfad !== 'akteur.ts') };
     writeFileSync(vendorPfad, JSON.stringify(ohneEintrag));
     assert.deepEqual(pruefeVendor(ziel), [
+      'vertragsstand.json: stand passt nicht zu den Dateien der Kopie',
       'src/akteur.ts: nicht in VENDOR.json (zusätzliche Datei)',
     ]);
   });

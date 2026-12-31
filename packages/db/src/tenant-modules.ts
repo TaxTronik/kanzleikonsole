@@ -33,7 +33,7 @@ export const BOOLEAN_MODULE_KEYS = [
   // TCMS Stufe 2: Tax-CMS; wirkt nur zusammen mit TCMS_DEPLOYMENT != disabled.
   'tcms',
   // F5 (ADR 0016): Finanzbuchführung fibu; wirkt nur zusammen mit
-  // FIBU_DEPLOYMENT != disabled (istFibuAktiv in apps/web/src/server/fibu/dienst.ts).
+  // FIBU_DEPLOYMENT != disabled (istDienstAktiv in @taxtronik/http-utils/dienst-client).
   'fibu',
 ] as const;
 

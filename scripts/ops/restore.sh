@@ -17,8 +17,8 @@ RESTORE_RELEASE_VERSION=""
 RESTORE_FILE=""
 RESTORE_ARGS=()
 
-# Dump-Pfad des Aufrufers pruefen und absolut machen: pnpm startet restore.ts in
-# apps/web, ein relativer Pfad zeigte dort ins Leere.
+# Dump-Pfad des Aufrufers pruefen und absolut machen: Der Werkzeug-Container
+# bindet genau diese Datei unter demselben Pfad ein.
 resolve_restore_file() {
   local file="$1" dir
   [[ -f "$file" && -r "$file" && -s "$file" ]] || \
@@ -143,17 +143,52 @@ restore_needs_s3() {
   return 0
 }
 
-# restore.ts mit den Host-Werkzeugen. Ohne `--` vor den Argumenten: pnpm reicht es
-# woertlich weiter, restore.ts weist es als unbekannte Option ab.
-run_restore_cli() {
-  require_cmd pnpm
-  generate_prisma_client_for_host_tools
-  if ! command -v pg_restore >/dev/null 2>&1; then
-    export PG_RESTORE_PATH="$ROOT/infra/scripts/pg_restore-via-container.sh"
-    info "pg_restore fehlt auf dem Host -> nutze pg_restore aus dem Postgres-Container (PG_RESTORE_PATH)."
+# --target-url fuer den Werkzeug-Container. Loopback mit Port 5432 meint die
+# Datenbank des Stacks (so steht sie in .env und Anleitungen) und heisst dort
+# postgres. Ein anderer Loopback-Port ist vom Container aus nicht erreichbar.
+restore_target_url() {
+  local url="$1" adresse='^(postgres(ql)?://([^@/]*@)?)(localhost|127\.0\.0\.1|\[::1\])(:([0-9]+))?(.*)$'
+  if [[ "$url" =~ $adresse ]]; then
+    [[ "${BASH_REMATCH[6]:-5432}" == "5432" ]] || \
+      die "--target-url: Der Restore laeuft im Container und erreicht ${BASH_REMATCH[4]}:${BASH_REMATCH[6]} nicht. Eine Adresse des Hosts im Netz angeben oder Port 5432 fuer die Datenbank des Stacks."
+    url="${BASH_REMATCH[1]}postgres:5432${BASH_REMATCH[7]}"
   fi
-  ( cd "$ROOT" && pnpm --filter @taxtronik/web backup:restore "$@" )
+  printf '%s' "$url"
 }
+
+# restore.ts im Werkzeug-Container. Das Ziel enthaelt ein Passwort und geht nur
+# ueber die Umgebung hinein; ein S3-Dump liegt zwischendurch auf der Platte,
+# nicht im Arbeitsspeicher des Containers.
+# Zieladresse als Umgebungsvariable und den Werkzeugdienst dazu festlegen; den Weg
+# nach aussen bekommt nur ein Lauf mit fremdem Ziel.
+restore_ziel_festlegen() {
+  RESTORE_TARGET_URL="$(restore_target_url "$1")" || exit
+  export RESTORE_TARGET_URL
+  [[ "$RESTORE_TARGET_URL" =~ ^postgres(ql)?://([^@/]*@)?postgres[:/] ]] || _TAXTRONIK_INTERNAL_WERKZEUG_DIENST=werkzeug-ausgang
+}
+run_restore_cli() (
+  optionen=() argumente=() _TAXTRONIK_INTERNAL_WERKZEUG_DIENST=werkzeug
+  while (( $# > 0 )); do
+    if [[ "$1" == "--target-url" ]]; then
+      restore_ziel_festlegen "$2"
+      optionen+=(-e RESTORE_TARGET_URL)
+      argumente+=(--target-url env:RESTORE_TARGET_URL)
+      shift 2
+    else
+      argumente+=("$1")
+      shift
+    fi
+  done
+  if [[ -n "$RESTORE_FILE" ]]; then
+    optionen+=(--user "$(werkzeug_nutzer "$RESTORE_FILE")" -v "$RESTORE_FILE:$RESTORE_FILE:ro")
+  elif [[ "$RESTORE_LIST_ONLY" != "1" ]]; then
+    arbeit="$(werkzeug_arbeitsverzeichnis)" || exit
+    trap 'rm -rf -- "$arbeit"' EXIT
+    optionen+=(--user "$(werkzeug_nutzer "$arbeit")" -v "$arbeit:$arbeit" -e TMPDIR="$arbeit")
+  fi
+  werkzeug "${optionen[@]}" -e TAXTRONIK_PRODUCTION_RESTORE_QUIESCED -- \
+    node dist/werkzeug/sicherung.js restore "${argumente[@]}"
+)
 
 run_restore() {
   info "Restore starten"
@@ -204,6 +239,11 @@ cmd_restore() {
   [[ "$RESTORE_LIST_ONLY" == "1" ]] || dienstlauf_sperren
   load_env; preflight_common; assert_production_env
   unset TAXTRONIK_PRODUCTION_RESTORE_QUIESCED
+  # Neuer Host ohne Release-Stand: Das Worker-Image stellt der signierte Vertrag
+  # bereit. Den Produktions-Restore prueft unten `compose config`.
+  if images_from_registry && [[ ! -f "$STATE" && "$RESTORE_PRODUCTION_TARGET" != "1" ]]; then
+    prepare_release_contract
+  fi
 
   if [[ "$RESTORE_LIST_ONLY" == "1" ]]; then
     run_restore "$@" || { restore_rc=$?; return "$restore_rc"; }
@@ -274,49 +314,18 @@ cmd_restore() {
 # SIGINT, SIGTERM und SIGHUP beenden den Restore an jeder Stelle
 # (tcms_restore_unterbrochen).
 # ---------------------------------------------------------------------------
-TCMS_RESTORE_CONFIRMATION="RESTORE_TCMS_DATABASE"
 TCMS_RESTORE_DB="tcms_restore_neu"
 TCMS_PRE_RESTORE_DIR="tcms-pre-restore"
 # Startet tcms-api mit dem aktiven Stand, ohne Migration.
 TCMS_API_START="./taxtronik compose --profile tcms up -d --no-deps tcms-api"
 TCMS_RESTORE_FILE=""
 
-# Vor jeder Seitenwirkung (auch vor load_env): Optionen, Bestaetigung, Datei,
-# Pruefsumme. <dump>.sha256 ist Pflicht (Backup und Bucket fuehren sie mit):
-# Ein Dump ohne passende Pruefsumme wird nie eingespielt.
-validate_tcms_restore_args() {
-  local file="" confirm="" seen_confirm=0
-  while (( $# > 0 )); do
-    case "$1" in
-      --file)
-        [[ $# -ge 2 && -n "$2" && "$2" != --* && -z "$file" ]] || die "--file erwartet genau einen Pfad."
-        file="$2"; shift 2 ;;
-      --confirm-overwrite)
-        [[ $# -ge 2 && "$seen_confirm" == "0" ]] || die "--confirm-overwrite erwartet genau einen Wert."
-        confirm="$2"; seen_confirm=1; shift 2 ;;
-      *) die "Unbekannte Option: $1 (Nutzung: ./taxtronik tcms restore --file <dump> --confirm-overwrite $TCMS_RESTORE_CONFIRMATION)" ;;
-    esac
-  done
-  [[ -n "$file" ]] || die "Nutzung: ./taxtronik tcms restore --file <dump> --confirm-overwrite $TCMS_RESTORE_CONFIRMATION"
-  [[ "$confirm" == "$TCMS_RESTORE_CONFIRMATION" ]] || \
-    die "Der TCMS-Restore ersetzt die TCMS-Datenbank. Bestaetigung exakt: --confirm-overwrite $TCMS_RESTORE_CONFIRMATION"
-  [[ -f "$file" && -r "$file" && ! -L "$file" ]] || die "Dump ist keine lesbare regulaere Datei: $file"
-  [[ -f "$file.sha256" && ! -L "$file.sha256" ]] || \
-    die "Pruefsummen-Datei $file.sha256 fehlt; Restore verweigert (sie liegt neben jedem Backup und im Bucket)."
-  ( cd "$(dirname "$file")" && sha256sum --check --quiet -- "$(basename "$file").sha256" ) >/dev/null 2>&1 || \
-    die "SHA-256 des Dumps stimmt nicht mit $file.sha256 ueberein; Restore verweigert."
-  [[ "$(cut -d' ' -f3- "$file.sha256")" == "$(basename "$file")" && "$(wc -l <"$file.sha256")" -eq 1 ]] || \
-    die "Pruefsummen-Datei $file.sha256 muss genau den Dump nennen; Restore verweigert."
-  TCMS_RESTORE_FILE="$file"
-}
+# Der TCMS-Restore kennt nur die gemeinsamen Optionen.
+tcms_restore_option() { return 1; }
 
 # Aufruf: <begonnen> <dump> <sicherung des bisherigen Stands>
 tcms_restore_merker_schreiben() {
-  local inhalt
-  printf -v inhalt 'format=1\nbegonnen=%s\nquelle=%s\nvorab=%s\n' "$1" "$2" "$3"
-  datei_ersetzen "$TCMS_RESTORE_STATE" "$inhalt" || return 1
-  # Der Merker muss einen Stromausfall vor der Datenbank ueberstehen.
-  sync -- "$TCMS_RESTORE_STATE" "$(dirname "$TCMS_RESTORE_STATE")" 2>/dev/null || true
+  dienst_restore_merker_schreiben tcms "begonnen=$1" "quelle=$2" "vorab=$3"
 }
 
 # Die Abbruchfunktionen lesen _TCMS_RESTORE_PHASE und _TCMS_RESTORE_ALT (Name der
@@ -333,8 +342,7 @@ tcms_restore_ende() {
 }
 
 tcms_restore_neue_loeschen() {
-  printf 'DROP DATABASE IF EXISTS %s WITH (FORCE);\n' "$TCMS_RESTORE_DB" | \
-    docker exec -i "$TCMS_DB_CONTAINER" psql -X -q -U tcms -d postgres -v ON_ERROR_STOP=1
+  printf 'DROP DATABASE IF EXISTS %s WITH (FORCE);\n' "$TCMS_RESTORE_DB" | dienst_db_psql tcms
 }
 
 # Abbruch, solange die Datenbank tcms nicht getauscht ist. $2: Exit-Code.
@@ -348,7 +356,7 @@ tcms_restore_abbrechen() {
     tcms_restore_neue_loeschen || \
       warn "Unvollstaendige Datenbank $TCMS_RESTORE_DB nicht entfernt; der naechste Restore entfernt sie."
   fi
-  if tcms_restore_offen; then
+  if dienst_restore_offen tcms; then
     tcms_restore_ende "${2:-1}" "$1 Es gibt keinen gueltigen TCMS-Stand: tcms-api bleibt gestoppt, deploy, update und Sicherung bleiben gesperrt (Merker $TCMS_RESTORE_STATE), bis ein Restore gelingt. $TCMS_RESTORE_HINWEIS"
   fi
   tcms_restore_ende "${2:-1}" "$1 Die bisherige TCMS-Datenbank ist unveraendert; tcms-api ist gestoppt. Restore wiederholen oder mit dem bisherigen Stand weiterarbeiten: $TCMS_API_START"
@@ -361,7 +369,7 @@ tcms_restore_abbrechen() {
 tcms_restore_tausch_klaeren() {
   local getauscht=""
   if tcms_restore_neue_loeschen; then
-    getauscht="$(tcms_db_query "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = '${_TCMS_RESTORE_ALT:-tcms}')" postgres || true)"
+    getauscht="$(dienst_db_query tcms "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = '${_TCMS_RESTORE_ALT:-tcms}')" postgres || true)"
   fi
   case "$getauscht" in
     t) return 0 ;;
@@ -393,28 +401,12 @@ tcms_restore_unterbrochen() {
   tcms_restore_ende "$code" "$text Die TCMS-Datenbank ist wiederhergestellt und geprueft; ein weiterer Restore ist nicht noetig. Dienst starten: $TCMS_API_START"
 }
 
-# Vor jeder Wirkung. Auf einem neuen Host haelt deploy vor der leeren
-# Datenbank an und schreibt deshalb noch kein $STATE: Dann loest der Restore
-# den signierten Release-Vertrag wie deploy fuer diesen Aufruf auf. Fehlende
-# Images fielen sonst erst mitten im Restore auf (pull_policy never); sind
-# beide da, geht es ohne Registry.
-tcms_restore_release_bereitstellen() {
-  local prefix="${TAXTRONIK_IMAGE_PREFIX:-taxtronik}"
-  if images_from_registry && [[ ! -f "$STATE" ]]; then prepare_release_contract; fi
-  ensure_compose_image_pinning
-  if docker image inspect "${prefix%/}/tcms-migrate:${TCMS_VERSION:-}${TCMS_MIGRATE_DIGEST_SUFFIX:-}" >/dev/null 2>&1 && \
-      docker image inspect "${prefix%/}/tcms-api:${TCMS_VERSION:-}${TCMS_API_DIGEST_SUFFIX:-}" >/dev/null 2>&1; then
-    return 0
-  fi
-  provide_tcms_images
-}
-
 # Der Datenbankserver antwortet und kann schreiben (4 MB, vergaenglich). Ein
 # Schaden kann ihn beim Lesen neu starten lassen: bis zu 30 Versuche.
 tcms_restore_server_bereit() {
   local versuch
   for versuch in {1..30}; do
-    if tcms_db_query "CREATE TEMP TABLE schreibprobe AS SELECT repeat('x', 1000) FROM generate_series(1, 4000)" postgres >/dev/null 2>&1; then return 0; fi
+    if dienst_db_query tcms "CREATE TEMP TABLE schreibprobe AS SELECT repeat('x', 1000) FROM generate_series(1, 4000)" postgres >/dev/null 2>&1; then return 0; fi
     (( versuch == 30 )) || tcms_sleep 1
   done
   return 1
@@ -432,22 +424,17 @@ tcms_restore_db_unlesbar() {
   tcms_restore_server_bereit || return 2
 }
 
-# Dump in TCMS_RESTORE_DB einspielen. template0: Sitzungen auf template1
-# verhindern das Anlegen nicht.
 tcms_restore_einspielen() {
-  printf 'DROP DATABASE IF EXISTS %s WITH (FORCE);\nCREATE DATABASE %s OWNER tcms TEMPLATE template0;\n' \
-    "$TCMS_RESTORE_DB" "$TCMS_RESTORE_DB" | \
-    docker exec -i "$TCMS_DB_CONTAINER" psql -X -q -U tcms -d postgres -v ON_ERROR_STOP=1 || \
+  dienst_restore_db_anlegen tcms || \
     tcms_restore_abbrechen "Neue Datenbank $TCMS_RESTORE_DB konnte nicht angelegt werden."
-  docker exec -i "$TCMS_DB_CONTAINER" pg_restore -U tcms -d "$TCMS_RESTORE_DB" --exit-on-error --single-transaction <"$1" || \
-    tcms_restore_abbrechen "pg_restore fehlgeschlagen (Meldung oben)."
+  dienst_restore_dump_laden tcms "$1" || tcms_restore_abbrechen "pg_restore fehlgeschlagen (Meldung oben)."
 }
 
 # Inhalt von TCMS_RESTORE_DB: Kerntabellen des Tax-CMS vorhanden, mindestens
 # eine Migration gelaufen, keine unvollstaendig. $1: Zeitpunkt der Pruefung.
 tcms_restore_pruefen() {
   local ergebnis
-  ergebnis="$(tcms_db_query "SELECT CASE
+  ergebnis="$(dienst_db_query tcms "SELECT CASE
       WHEN to_regclass('public.\"TcmsProgramm\"') IS NULL OR to_regclass('public.\"AuditEvent\"') IS NULL THEN 'Kerntabellen des Tax-CMS fehlen'
       WHEN count(*) FILTER (WHERE finished_at IS NOT NULL) = 0 THEN 'keine abgeschlossene Migration'
       WHEN count(*) FILTER (WHERE finished_at IS NULL AND rolled_back_at IS NULL) > 0 THEN 'unvollstaendige Migration im Migrationsstand'
@@ -455,33 +442,15 @@ tcms_restore_pruefen() {
   [[ "$ergebnis" == "ok" ]] || tcms_restore_abbrechen "Pruefung $1 nicht bestanden: ${ergebnis:-keine Antwort}."
 }
 
-# Beide Umbenennungen in einer Transaktion: tcms ist danach entweder die alte
-# oder die neue Datenbank. $1: neuer Name der bisherigen, leer = es gab keine.
-tcms_restore_tauschen() {
-  {
-    printf "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('tcms', '%s') AND pid <> pg_backend_pid();\n" "$TCMS_RESTORE_DB"
-    printf 'BEGIN;\n'
-    [[ -z "$1" ]] || printf 'ALTER DATABASE tcms RENAME TO %s;\n' "$1"
-    printf 'ALTER DATABASE %s RENAME TO tcms;\nCOMMIT;\n' "$TCMS_RESTORE_DB"
-  } | docker exec -i "$TCMS_DB_CONTAINER" psql -X -q -U tcms -d postgres -v ON_ERROR_STOP=1 >/dev/null
-}
-
-# Erst bei gesundem tcms-api; der bisherige Stand liegt als gepruefter Dump
-# vor. tcms_ungesichert_* bleibt fuer den Betreiber.
-tcms_restore_alte_loeschen() {
-  printf "SELECT format('DROP DATABASE IF EXISTS %%I WITH (FORCE)', datname) FROM pg_database WHERE datname ~ '^tcms_vor_restore_[0-9t]+\$' \\\\gexec\n" | \
-    docker exec -i "$TCMS_DB_CONTAINER" psql -X -q -U tcms -d postgres -v ON_ERROR_STOP=1
-}
-
 cmd_tcms_restore() {
   local file container bestand="" zeit begonnen vorab="" ablage rc=0 inhalt tabelle sperre
-  validate_tcms_restore_args "$@"
+  dienst_validate_restore_args tcms "$@"
   file="$TCMS_RESTORE_FILE"
   # Vor der eigenen Sperre: Solange dieser Aufruf noch wartet, hielte der
   # laufende sonst den Restore fuer aktiv und liesse tcms-api gestoppt.
   dienstlauf_sperren
   load_env
-  [[ "$(tcms_deployment_mode)" == "managed" ]] || die "TCMS-Restore gilt fuer TCMS_DEPLOYMENT=managed."
+  tcms_managed || die "TCMS-Restore gilt fuer TCMS_DEPLOYMENT=managed."
   require_env TCMS_DB_SUPERUSER_PASSWORD TCMS_DB_OWNER_PASSWORD TCMS_DB_APP_PASSWORD
   require_cmd flock
   tcms_assert_code_key_ready
@@ -492,7 +461,7 @@ cmd_tcms_restore() {
   exec {sperre}>>"$TCMS_RESTORE_LOCK" || die "Sperrdatei $TCMS_RESTORE_LOCK nicht schreibbar; nichts veraendert."
   flock -w 3 "$sperre" || die "Ein TCMS-Restore laeuft bereits; nichts veraendert."
   local _TAXTRONIK_INTERNAL_TCMS_RESTORE=1
-  tcms_restore_release_bereitstellen
+  dienst_restore_release_bereitstellen tcms
   warn "TCMS-RESTORE: tcms-api wird gestoppt und die TCMS-Datenbank aus $file ersetzt."
   export _TCMS_RESTORE_PHASE=vorbereiten _TCMS_RESTORE_ALT=""
   notfall_traps tcms_restore_unterbrochen EXIT HUP INT TERM
@@ -547,12 +516,12 @@ cmd_tcms_restore() {
   esac
   if [[ "$bestand" != "schema" ]]; then
     # Wiederholung: Der Merker nennt weiter den Beginn des ersten Versuchs.
-    ! tcms_restore_offen || begonnen="$(tcms_restore_merker_wert begonnen)"
+    ! dienst_restore_offen tcms || begonnen="$(dienst_restore_merker_wert tcms begonnen)"
     tcms_restore_merker_schreiben "$begonnen" "$file" "$vorab" || \
       tcms_restore_abbrechen "Merker $TCMS_RESTORE_STATE nicht schreibbar."
   fi
 
-  sync_tcms_roles_from_env || tcms_restore_abbrechen "TCMS-Rollen konnten nicht angeglichen werden."
+  dienst_sync_roles_from_env tcms || tcms_restore_abbrechen "TCMS-Rollen konnten nicht angeglichen werden."
   _TCMS_RESTORE_PHASE=einspielen
   tcms_restore_einspielen "$file"
   tcms_restore_pruefen "des Dumps"
@@ -561,7 +530,7 @@ cmd_tcms_restore() {
     tcms_restore_abbrechen "Migrationsschritt in der neuen Datenbank fehlgeschlagen (Exit ${_TCMS_MIGRATE_EXIT:-unbekannt, tcms-migrate startete nicht}; docs/operations/tcms-betrieb.md, Abschnitte 3 und 9)."
   tcms_restore_pruefen "nach dem Migrationsschritt"
   _TCMS_RESTORE_PHASE=tauschen
-  tcms_restore_tauschen "$_TCMS_RESTORE_ALT" || tcms_restore_tausch_klaeren "Datenbanken konnten nicht getauscht werden."
+  dienst_restore_tauschen tcms "$_TCMS_RESTORE_ALT" || tcms_restore_tausch_klaeren "Datenbanken konnten nicht getauscht werden."
   _TCMS_RESTORE_PHASE=eingesetzt
   rm -f -- "$TCMS_RESTORE_STATE" || tcms_restore_ende 1 "Die TCMS-Datenbank ist wiederhergestellt, aber der Merker $TCMS_RESTORE_STATE laesst sich nicht entfernen. Von Hand entfernen, dann: $TCMS_API_START"
 
@@ -572,9 +541,9 @@ cmd_tcms_restore() {
     warn "tcms-migrate auf der eingesetzten Datenbank fehlgeschlagen (Exit ${_TCMS_MIGRATE_EXIT:-unbekannt}); ./taxtronik deploy wiederholt den Schritt."
 
   if ! tcms_restart_api; then
-    tcms_restore_ende 1 "Die TCMS-Datenbank ist wiederhergestellt und geprueft, aber tcms-api ist nicht healthy (Diagnose oben, ohne Werte). Nach der Korrektur: $TCMS_API_START --force-recreate${_TCMS_RESTORE_ALT:+. Die bisherige Datenbank bleibt bis zum naechsten gelungenen Restore als $_TCMS_RESTORE_ALT in tcms-db}${vorab:+; zurueck zum bisherigen Stand: ./taxtronik tcms restore --file $vorab --confirm-overwrite $TCMS_RESTORE_CONFIRMATION}."
+    tcms_restore_ende 1 "Die TCMS-Datenbank ist wiederhergestellt und geprueft, aber tcms-api ist nicht healthy (Diagnose oben, ohne Werte). Nach der Korrektur: $TCMS_API_START --force-recreate${_TCMS_RESTORE_ALT:+. Die bisherige Datenbank bleibt bis zum naechsten gelungenen Restore als $_TCMS_RESTORE_ALT in tcms-db}${vorab:+; zurueck zum bisherigen Stand: ./taxtronik tcms restore --file $vorab --confirm-overwrite RESTORE_TCMS_DATABASE}."
   fi
-  tcms_restore_alte_loeschen || warn "Bisherige Datenbank tcms_vor_restore_* nicht geloescht (doctor nennt sie)."
+  dienst_restore_alte_loeschen tcms || warn "Bisherige Datenbank tcms_vor_restore_* nicht geloescht (doctor nennt sie)."
   trap - EXIT HUP INT TERM
   exec {sperre}>&-
   dienstlauf_freigeben
@@ -596,14 +565,14 @@ cmd_tcms_backup() {
     *) die "Nutzung: ./taxtronik tcms backup [--zeitplan]" ;;
   esac
   load_env
-  [[ "$(tcms_deployment_mode)" == "managed" ]] || die "TCMS-Backup gilt fuer TCMS_DEPLOYMENT=managed."
+  tcms_managed || die "TCMS-Backup gilt fuer TCMS_DEPLOYMENT=managed."
   if (( zeitplan == 1 )); then
     keep="$(tcms_backup_keep)" || die "TCMS_BACKUP_KEEP muss eine Ganzzahl von 1 bis 365 sein."
     info "Zeitplan-Lauf der TCMS-Sicherung ($(date -u +'%Y-%m-%dT%H:%M:%SZ'))"
   fi
   prepare_backup_host_dir
   if (( zeitplan == 1 )); then
-    dest="$(resolve_backup_host_dir)/$TCMS_BACKUP_SCHEDULE_DIR"
+    dest="$(resolve_backup_host_dir)/tcms-zeitplan"
     if ! { mkdir -p "$dest" && chmod 0700 "$dest"; }; then
       die "Verzeichnis des Zeitplans nicht anlegbar: $dest"
     fi
@@ -617,36 +586,4 @@ cmd_tcms_backup() {
   fi
   (( rc == 0 )) || die "TCMS-Backup fehlgeschlagen${_TCMS_BACKUP_FILE:+; nur lokal vorhanden: $_TCMS_BACKUP_FILE}."
   info "TCMS-Backup fertig: ${_TCMS_BACKUP_FILE:-kein Dump (noch keine Daten)}"
-}
-
-# ./taxtronik tcms backup-schedule [status|install|remove]
-cmd_tcms_backup_schedule() {
-  local sub="${1:-status}" rc=0 zeit
-  load_env
-  case "$sub" in
-    install)
-      [[ "$(tcms_deployment_mode)" == "managed" ]] || die "Zeitplan gilt fuer TCMS_DEPLOYMENT=managed."
-      tcms_backup_schedule_install || die "TCMS-Zeitplan nicht eingetragen (Hinweis oben)."
-      ;;
-    remove) tcms_backup_schedule_remove || die "TCMS-Zeitplan nicht entfernt." ;;
-    status)
-      printf 'Modus            : %s\n' "$(tcms_deployment_mode 2>/dev/null || printf 'ungueltig')"
-      printf 'Planung          : %s\n' "$(tcms_backup_schedule_mode 2>/dev/null || printf 'ungueltig (TCMS_BACKUP_SCHEDULE)')"
-      tcms_backup_schedule_installed || rc=$?
-      case "$rc" in
-        0) printf 'Zeitplan         : eingetragen (%s Host-Zeit)\n' "$TCMS_BACKUP_SCHEDULE_TIME" ;;
-        2) printf 'Zeitplan         : crontab fehlt\n' ;;
-        3) printf 'Zeitplan         : crontab nicht lesbar oder TCMS-Markierung unklar\n' ;;
-        *) printf 'Zeitplan         : fehlt (./taxtronik tcms backup-schedule install)\n' ;;
-      esac
-      printf 'Aufbewahrung     : lokal %s Sicherungen in %s/, Bucket 90 Tage\n' \
-        "$(tcms_backup_keep 2>/dev/null || printf 'ungueltig')" "$TCMS_BACKUP_SCHEDULE_DIR"
-      if zeit="$(tcms_backup_stamp_time)"; then
-        printf 'Letzte Sicherung : %s\n' "$(tcms_format_epoch "$zeit")"
-      else
-        printf 'Letzte Sicherung : keine erfasst\n'
-      fi
-      ;;
-    *) die "Nutzung: ./taxtronik tcms backup-schedule [status|install|remove]" ;;
-  esac
 }

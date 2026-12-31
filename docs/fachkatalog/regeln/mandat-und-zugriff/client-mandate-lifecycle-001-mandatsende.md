@@ -53,6 +53,7 @@ code_refs:
   - apps/web/src/server/poa/create-poa.ts
   - apps/web/src/server/mandate-expansion/offboarding.ts
   - apps/web/src/server/gwg-onboarding/invite-lifecycle.ts
+  - apps/web/src/server/gwg/open-invites.ts
   - apps/web/src/server/gwg-onboarding/invite-binding.ts
   - apps/web/src/server/gwg/check-decisions.ts
   - apps/worker/src/jobs/gwg-expiry-check.ts

@@ -12,40 +12,55 @@
 # =============================================================================
 
 # ---------------------------------------------------------------------------
-# .env laden / schreiben
+# .env laden / schreiben: Regeln und Schreiben stehen in betrieb.mts
 # ---------------------------------------------------------------------------
-load_env() {
-  [[ -f "$ENVFILE" ]] || die "$ENVFILE nicht gefunden. Prod: ./taxtronik deploy. Dev: ./scripts/setup.sh"
-  chmod 0600 "$ENVFILE" || die "Dateirechte fuer $ENVFILE konnten nicht auf 0600 gesetzt werden."
-  local paar
-  local -a paare
-  mapfile -t paare < <(_env_paare)
-  wait "$!" || die "$ENVFILE konnte nicht gelesen werden."
-  # shellcheck disable=SC2163 # KEY=value, nicht der Name der Variablen
-  for paar in "${paare[@]}"; do export "$paar"; done
+# betrieb <bereich> <befehl> [<argument>...]; Geheimnisse nur auf stdin.
+betrieb() {
+  local rc=0
+  BETRIEB_WURZEL="$ROOT" node --input-type=module-typescript -e "$BETRIEB_MTS" -- betrieb "$@" || rc=$?
+  (( rc <= 2 || rc > 128 )) || \
+    printf 'FEHLER: ./taxtronik braucht Node.js >=24.11.0 <25 (gefunden: %s).\n' "$(node --version 2>/dev/null || printf 'keines')" >&2
+  return "$rc"
 }
 
-# Die Zuweisungen der .env als KEY=value, je Zeile eine. Nur in einer Subshell
-# (LC_ALL=C, Grund bei set_env); mapfile trennt in jeder Locale am Byte.
-_env_paare() {
-  local line key value
-  LC_ALL=C
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    line="${line%$'\r'}"
-    [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
-    [[ "$line" == *"="* ]] || continue
-    key="${line%%=*}"; value="${line#*=}"
-    key="${key#"${key%%[![:space:]]*}"}"; key="${key%"${key##*[![:space:]]}"}"
-    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
-    # Interne Ablauf-Flags duerfen niemals ueber eine persistierte .env einen
-    # Sicherheitscheck umgehen. Sie existieren ausschliesslich im laufenden
-    # deploy/update/rollback-Prozess.
-    [[ "$key" == _TAXTRONIK_INTERNAL_* ]] && continue
-    value="${value#"${value%%[![:space:]]*}"}"; value="${value%"${value##*[![:space:]]}"}"
-    if [[ "$value" == \"*\" && "$value" == *\" ]]; then value="${value:1:${#value}-2}"
-    elif [[ "$value" == \'*\' && "$value" == *\' ]]; then value="${value:1:${#value}-2}"; fi
-    printf '%s\n' "$key=$value"
-  done < "$ENVFILE"
+# Werte der .env, wie sie auf der Platte stehen, solange _ENV_STAND zur Datei passt.
+declare -gA _ENV_WERTE=()
+_ENV_STAND=""
+
+# _env_aufruf <befehl> [<argument>...]: betrieb.mts auf $ENVFILE; das Ergebnis steht
+# in _ENV_ERGEBNIS, und diese Shell kennt danach die Werte. rc 2: gescheitert,
+# Ursache auf stderr. Geschrieben wird nacheinander, sonst stellte ein zweiter
+# Aufruf den alten Stand wieder her. Die Sperre liegt auf dem Verzeichnis, weil
+# jeder Aufruf die Datei ersetzt; sie endet mit dem Kindprozess, damit das
+# Aufraeumen nach einem Abbruch (notfall_traps) sie nicht erbt.
+_env_aufruf() {
+  local i
+  local -a zeilen
+  mapfile -t zeilen < <(
+    if [[ "$1" != lesen ]]; then
+      { exec 5<"${ENVFILE%/*}" && flock -w 30 5; } || die "$ENVFILE ist durch einen anderen Aufruf gesperrt."
+    fi
+    betrieb env "$1" "$ENVFILE" "${@:2}" --werte
+  )
+  wait "$!" || return 2
+  _ENV_ERGEBNIS="${zeilen[0]%% *}"
+  _ENV_STAND="$ENVFILE ${zeilen[0]#* }"
+  _ENV_WERTE=()
+  for (( i = 1; i < ${#zeilen[@]}; i += 2 )); do _ENV_WERTE["${zeilen[i]}"]="${zeilen[i+1]}"; done
+}
+
+# Vor mehreren get_env in Folge: In $(...) gelesene Werte gehen dem Aufrufer verloren.
+env_einlesen() {
+  [[ "$_ENV_STAND" != "$ENVFILE $(TZ=UTC0 stat -Lc '%d:%i:%s:%y' -- "$ENVFILE" 2>/dev/null)" ]] || return 0
+  _env_aufruf lesen
+}
+
+load_env() {
+  local key
+  [[ -f "$ENVFILE" ]] || die "$ENVFILE nicht gefunden. Prod: ./taxtronik deploy. Dev: ./scripts/setup.sh"
+  chmod 0600 "$ENVFILE" || die "Dateirechte fuer $ENVFILE konnten nicht auf 0600 gesetzt werden."
+  env_einlesen || die "$ENVFILE konnte nicht gelesen werden."
+  for key in "${!_ENV_WERTE[@]}"; do export "$key=${_ENV_WERTE[$key]}"; done
 }
 
 require_env() {
@@ -56,29 +71,16 @@ require_env() {
 }
 
 # Wert aus .env lesen OHNE shell-Variablen (für Render/Checks vor load_env).
-# get_env/set_env bleiben Bash: `./taxtronik deploy` schreibt die .env
-# (Initialplan) bereits, bevor der 1-Klick-Pfad Node.js installiert. Setup- und
-# Startskripte nutzen scripts/env-tool.mjs mit demselben Verhalten
-# (Paritaetstest in scripts/tests/env-tool.test.mjs).
 # Ein fehlender Schluessel ist leer (rc 0). Ein Lesefehler erscheint auf stderr
 # und liefert rc 2, statt wie "nicht gesetzt" auszusehen (frueher maskiert).
-# LC_ALL=C (Grund bei set_env) auch fuer grep: In einer UTF-8-Locale haelt es
-# eine Zeile mit einem Umlaut aus einer ANSI-Datei fuer binaer und gibt sie nicht aus.
-get_env() (
-  export LC_ALL=C
-  local key="$1" line="" rc=0
+get_env() {
   [[ -f "$ENVFILE" ]] || return 0
-  line="$(grep -m1 -E "^${key}=" "$ENVFILE")" || rc=$?
-  case "$rc" in
-    0) line="${line#*=}"; printf '%s\n' "${line//\"/}" ;;
-    1) return 0 ;;
-    *)
-      printf 'FEHLER: %s konnte nicht gelesen werden (grep-Exit %s); Wert von %s unbekannt.\n' \
-        "$ENVFILE" "$rc" "$key" >&2
-      return 2
-      ;;
-  esac
-)
+  env_einlesen || {
+    printf 'FEHLER: %s konnte nicht gelesen werden; Wert von %s unbekannt.\n' "$ENVFILE" "$1" >&2
+    return 2
+  }
+  printf '%s\n' "${_ENV_WERTE[$1]:-}"
+}
 
 # N-1: base64url statt Standard-Base64 — Werte landen u. a. in der Postgres-
 # URL; ein '/' im Passwort würde den URL-Password-Teil terminieren.
@@ -145,81 +147,57 @@ _datei_hat_inhalt() { cmp -s -- "$1" <(printf '%s' "$2" 2>/dev/null); }
 # AUTH_SECRET verschluesselt sind; dort ist zuerst ein Re-Wrap noetig.
 # shellcheck disable=SC2120 # Funktion optional: provision.sh uebergibt sie, ohne Assistent bleibt die Vorlage
 env_neu_anlegen() {
-  local vorlage
   [[ -f "$ROOT/.env.example" ]] || die ".env.example fehlt."
   # Links von `||` gilt set -e nicht: Jeder Schritt beendet den Block selbst.
   # set_env und die Funktion schreiben in die Datei, die ENVFILE nennt. Endet eine
   # Funktion mit die, sieht der EXIT-Trap noch deren lokale Variablen: Der Name des
-  # Entwurfs darf dort nicht vorkommen (set_env hat ein eigenes `neu`).
+  # Entwurfs darf dort nicht vorkommen.
   (
-    _env_entwurf="$(mktemp "$ENVFILE.tmp.XXXXXX")" || exit 1
+    _env_entwurf="$ENVFILE.tmp.$BASHPID"
     entwurf_loeschen_bei_ende _env_entwurf
-    # Der Punkt bewahrt abschliessende Zeilenumbrueche vor der Befehlsersetzung.
-    vorlage="$(cat -- "$ROOT/.env.example" && printf '.')" || exit 1
-    datei_ersetzen "$_env_entwurf" "${vorlage%.}" || die ".env.example konnte nicht kopiert werden."
-    ENVFILE="$_env_entwurf" ensure_secret SECRET_BOX_KEY 32
+    rm -f -- "$_env_entwurf"
+    ENVFILE="$_env_entwurf" _env_aufruf create "$ROOT/.env.example" SECRET_BOX_KEY 32 || \
+      die ".env.example konnte nicht kopiert werden."
     (( $# == 0 )) || ENVFILE="$_env_entwurf" "$@"
     mv -f -- "$_env_entwurf" "$ENVFILE"
   ) || die "$ENVFILE wurde nicht angelegt (Meldung oben; freier Speicherplatz, Rechte). Nach der Korrektur denselben Befehl wiederholen."
 }
 
-# Schreibt KEY=value woertlich: ersetzt jede Zeile KEY=..., haengt sonst an
-# (Paritaet mit scripts/env-tool.mjs, Test in scripts/tests/env-tool.test.mjs).
-# Der Wert erreicht kein externes Programm. Frueher stand er als sed-Ausdruck
-# in dessen Kommandozeile und war damit waehrend des Aufrufs fuer jeden
-# lokalen Benutzer in der Prozessliste lesbar (TCMS Stufe 2: Tokens und
-# private Schluessel werden ueber set_env geschrieben). Jetzt bleibt er in der
-# Shell; cat sieht nur den Pfad, geschrieben wird mit datei_ersetzen.
-# LC_ALL=C, weil die .env als ANSI gespeichert sein kann: In einer UTF-8-Locale
-# verschluckt read den Umbruch nach einem Umlaut, und `${content%.}` ergibt in
-# bash 5.2 nach `\<Umlaut>\` Speicherreste statt der uebrigen Zeilen. In einer
-# Subshell: Beim Zuruecksetzen warnt bash, wenn die Locale auf dem Host fehlt.
+# set_env KEY <wert> [KEY <wert>...]: alle Werte in einem Schreibvorgang, woertlich;
+# ersetzt jede Zeile KEY=..., haengt sonst an. Kein Wert erreicht eine
+# Kommandozeile: Dort waere er fuer jeden lokalen Benutzer in der Prozessliste
+# lesbar (TCMS Stufe 2: Tokens und private Schluessel).
 set_env() {
-  local key="$1" value="$2" content line neu="" found=0 rc=0
-  [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "Ungueltiger .env-Schluessel: $key"
-  [[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] || \
-    die "$key: Wert darf keinen Zeilenumbruch enthalten; .env bleibt unveraendert."
-  (
-    LC_ALL=C
-    # Ein Lesefehler ist nicht "Schluessel fehlt": Anhaengen ergaebe ein Duplikat,
-    # dessen neuer Wert beim Laden gewinnt, waehrend get_env den alten liest.
-    # Der Punkt bewahrt abschliessende Zeilenumbrueche vor der Befehlsersetzung.
-    content="$(cat -- "$ENVFILE" && printf '.')" || rc=$?
-    (( rc == 0 )) || die "$ENVFILE konnte nicht gelesen werden (cat-Exit $rc); $key wird nicht geschrieben."
-    content="${content%.}"
-    if [[ -n "$content" ]]; then
-      # Bash legt den Text dafuer notfalls in TMPDIR ab; auch das kann scheitern.
-      while IFS= read -r line; do
-        if [[ "$line" == "${key}="* ]]; then
-          line="${key}=${value}"
-          found=1
-        fi
-        neu+="$line"$'\n'
-      done <<<"${content%$'\n'}" || die "$ENVFILE konnte nicht verarbeitet werden; $key bleibt unveraendert."
-    fi
-    (( found == 1 )) || neu+="${key}=${value}"$'\n'
-    datei_ersetzen "$ENVFILE" "$neu" || die "$ENVFILE konnte nicht geschrieben werden; $key bleibt unveraendert."
-  ) || exit 1
+  local i key value
+  for (( i = 1; i < $#; i += 2 )); do
+    key="${!i}" value="${*:i+1:1}"
+    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "Ungueltiger .env-Schluessel: $key"
+    # Hier geprueft, weil der Umbruch im Datenstrom an betrieb.mts das naechste Feld beginnt.
+    [[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] || \
+      die "$key: Wert darf keinen Zeilenumbruch enthalten; .env bleibt unveraendert."
+  done
+  (( $# == 2 )) || key="der bisherige Inhalt"
+  _env_aufruf set < <(printf '%s\n' "$@") || \
+    die "$ENVFILE konnte nicht geschrieben werden; $key bleibt unveraendert."
+}
+
+env_entfernen() {
+  _env_aufruf unset "$1" || die "$1 konnte nicht aus $ENVFILE entfernt werden; die Datei ist unveraendert."
 }
 
 # Fuellt nur leere Secrets. Bekannte Dev-/CI-Defaults (dieselbe Liste wie das
-# Prod-Gate in @taxtronik/config, via scripts/env-tool.mjs) werden gemeldet,
-# aber nicht ersetzt: DB-/n8n-Zugaenge liegen auch in bestehenden Volumes und
-# AUTH_SECRET kann Legacy-Secret-Box-Ciphertexte schuetzen.
+# Prod-Gate in @taxtronik/config) werden gemeldet, aber nicht ersetzt: DB-/n8n-
+# Zugaenge liegen auch in bestehenden Volumes und AUTH_SECRET kann Legacy-Secret-
+# Box-Ciphertexte schuetzen.
 ensure_secret() {
-  local key="$1" bytes="$2" current=""
   # Ein Lesefehler darf nie als "leer" gelten: Sonst ersetzte ein neu
   # generiertes Secret einen vorhandenen Wert (DB-/n8n-Zugaenge, Box-Wurzel).
-  current="$(get_env "$key")" || \
-    die "$key ist in $ENVFILE nicht lesbar; es wird kein neues Secret erzeugt."
-  if [[ -z "$current" ]]; then
-    set_env "$key" "$(rand_b64 "$bytes")"
-    info "$key generiert."
-  # Optionaler Hinweis: scheitert die Sonde, entfaellt nur die Warnung.
-  elif command -v node >/dev/null 2>&1 && \
-      [[ "$(node "$ROOT/scripts/env-tool.mjs" weak "$ENVFILE" "$key" 2>/dev/null || true)" == "weak" ]]; then
-    warn "$key ist ein bekannter Dev-/CI-Default, den die App in Produktion ablehnt; kontrolliert rotieren (docs/operations/secret-rotation.md)."
-  fi
+  _env_aufruf ensure "$1" "$2" || \
+    die "$1: $ENVFILE nicht lesbar oder nicht schreibbar; es wird kein neues Secret erzeugt."
+  case "$_ENV_ERGEBNIS" in
+    generated) info "$1 generiert." ;;
+    weak) warn "$1 ist ein bekannter Dev-/CI-Default, den die App in Produktion ablehnt; kontrolliert rotieren (docs/operations/secret-rotation.md)." ;;
+  esac
 }
 
 configure_smtp_interactive() {
@@ -267,6 +245,7 @@ url_hostname() {
 
 validate_cookie_domains_or_die() {
   local staff_dom portal_dom portal_url
+  env_einlesen || die "$ENVFILE konnte nicht gelesen werden."
   staff_dom="$(get_env STAFF_COOKIE_DOMAIN)"
   portal_dom="$(get_env PORTAL_COOKIE_DOMAIN)"
   portal_url="$(get_env PORTAL_PUBLIC_URL)"
@@ -354,9 +333,7 @@ configure_n8n_domain_interactive() {
     if valid_public_fqdn "$input" && [[ "$input" != "$staff_host" && "$input" != "$portal_host" ]]; then break; fi
     warn "n8n-Domain muss gueltig und von Kanzlei- und Mandantenportal verschieden sein."
   done
-  set_env N8N_HOST "$input"
-  set_env N8N_WEBHOOK_URL "https://${input}/"
-  set_env N8N_PROXY_HOPS 1
+  set_env N8N_HOST "$input" N8N_WEBHOOK_URL "https://${input}/" N8N_PROXY_HOPS 1
 }
 
 # ---------------------------------------------------------------------------
@@ -373,6 +350,7 @@ configure_n8n_domain_interactive() {
 # docker-compose.app.yml ohnehin ueberschrieben.
 bake_db_urls_into_env() {
   local pg_pw app_pw cur_db cur_app
+  env_einlesen || die "$ENVFILE konnte nicht gelesen werden."
   pg_pw="$(get_env POSTGRES_PASSWORD)"; app_pw="$(get_env TAXTRONIK_APP_PASSWORD)"
   cur_db="$(get_env DATABASE_URL)";     cur_app="$(get_env DATABASE_APP_URL)"
   [[ -n "$pg_pw"  && ( -z "$cur_db"  || "$cur_db"  == *'$'"{POSTGRES_PASSWORD}"* ) ]] && \
@@ -404,8 +382,7 @@ prepare_env_interactive() {
     local source_version=""
     source_version="$(source_version_for_checkout)" || \
       die "Source-Kennung nicht bestimmbar; TAXTRONIK_VERSION in $ENVFILE bleibt unveraendert."
-    set_env TAXTRONIK_IMAGE_PREFIX taxtronik
-    set_env TAXTRONIK_VERSION "$source_version"
+    set_env TAXTRONIK_IMAGE_PREFIX taxtronik TAXTRONIK_VERSION "$source_version"
   fi
   # Prod-Default (NODE_ENV, TAXTRONIK_VERSION) + fehlende Secrets generieren.
   doctor --fix >/dev/null || true

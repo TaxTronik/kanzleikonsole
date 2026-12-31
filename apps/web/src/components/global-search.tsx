@@ -41,6 +41,9 @@ const ICON: Record<SearchResult['type'], ComponentType<{ className?: string }>> 
   nav: ArrowRight,
 };
 
+/** Die Suche liefert je Art nur die ersten Treffer (`limited` der Antwort). */
+const WEITERE_TREFFER = 'Es gibt weitere Treffer. Bitte genauer suchen.';
+
 interface SearchNavItem {
   label: string;
   href: string;
@@ -65,6 +68,7 @@ function GlobalSearchForPath({ navItems }: { navItems: SearchNavItem[] }) {
   const statusId = useId();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
+  const [limited, setLimited] = useState(false);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -129,6 +133,7 @@ function GlobalSearchForPath({ navItems }: { navItems: SearchNavItem[] }) {
     // Alte Datensatztreffer dürfen während Debounce/Request nicht auswählbar
     // bleiben; Nav-Kommandos werden bereits für den neuen Begriff berechnet.
     setResults([]);
+    setLimited(false);
   }
 
   // Debounced search (API erst ab 2 Zeichen)
@@ -146,8 +151,11 @@ function GlobalSearchForPath({ navItems }: { navItems: SearchNavItem[] }) {
           }
           return;
         }
-        const data = (await res.json()) as { results: SearchResult[] };
-        if (!cancelled) setResults(data.results);
+        const data = (await res.json()) as { results: SearchResult[]; limited: boolean };
+        if (!cancelled) {
+          setResults(data.results);
+          setLimited(data.limited);
+        }
       } catch {
         // Netzwerk-/Offline-Fehler: Fehlerzustand statt „Keine Treffer".
         if (!cancelled) {
@@ -226,7 +234,7 @@ function GlobalSearchForPath({ navItems }: { navItems: SearchNavItem[] }) {
         ? error
         : items.length === 0
           ? 'Keine Treffer.'
-          : `${items.length} Treffer verfügbar.`;
+          : `${items.length} Treffer verfügbar.${limited ? ` ${WEITERE_TREFFER}` : ''}`;
 
   return (
     <div ref={containerRef} className="relative w-full max-w-md">
@@ -339,6 +347,14 @@ function GlobalSearchForPath({ navItems }: { navItems: SearchNavItem[] }) {
                 );
               })}
             </ul>
+          )}
+          {limited && (
+            <p
+              role="presentation"
+              className="border-t border-default px-4 py-2 text-center text-xs text-muted"
+            >
+              {WEITERE_TREFFER}
+            </p>
           )}
         </div>
       )}

@@ -14,7 +14,7 @@ import type { TxClient } from '@taxtronik/db';
 import { ActionError } from '@/server/actions/action-error';
 import { assertClientAccessTx } from '@/server/auth/rbac';
 import { evidenceService } from '@/server/container';
-import { cancelOpenGwgInvitesTx } from '@/server/gwg-onboarding/invite-lifecycle';
+import { cancelOpenGwgInvitesTx } from './open-invites';
 import { resolveGwgCheckNotificationsTx } from './check-decisions';
 import { withEditableGwgCheckTx, type GwgStaffActor } from './editable-check';
 import {

@@ -1,10 +1,12 @@
 // Fachkatalog: ACCESS-TENANT-RLS-001
 // Staff-Passwortvergleiche und neue Hashes laufen in einem begrenzten
-// worker_threads-Pool: identische Ergebnisse wie bcryptjs, echte Parallelität,
-// sofortige Abweisung bei voller Warteschlange, Neustart nach Thread-Ausfall
-// und eine reaktionsfähige Event-Loop bei Produktionskosten.
+// worker_threads-Pool: argon2id für neue Hashes, bei alten bcrypt-Hashes dieselben
+// Ergebnisse wie bcryptjs, echte Parallelität, sofortige Abweisung bei voller
+// Warteschlange, Neustart nach Thread-Ausfall und eine reaktionsfähige Event-Loop
+// bei Produktionskosten.
 import type { Worker } from 'node:worker_threads';
 import bcrypt from 'bcryptjs';
+import { hashPassword, isOutdatedPasswordHash } from '@taxtronik/crypto/password-hash';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -24,17 +26,16 @@ import {
 } from '../password-hash-pool';
 import {
   compareStaffPassword,
-  DUMMY_PASSWORD_HASH,
+  DUMMY_BCRYPT_HASH,
   hashStaffBackupCodes,
   hashStaffPassword,
-  STAFF_PASSWORD_HASH_COST,
   verifyStaffPassword,
 } from '../staff-password';
 
 // Schnelle Hashes für Ergebnisvergleiche; Produktionskosten nur, wo die
 // Laufzeit selbst Gegenstand ist.
 const FAST_HASH = bcrypt.hashSync('richtiges-passwort', 4);
-const SLOW_HASH = DUMMY_PASSWORD_HASH;
+const SLOW_HASH = DUMMY_BCRYPT_HASH;
 
 const pools: PasswordHashPool[] = [];
 
@@ -78,7 +79,7 @@ describe('Passwort-Pool: Größe und Grenzen', () => {
   });
 });
 
-describe('Passwort-Pool: Ergebnisse wie bcryptjs.compare', () => {
+describe('Passwort-Pool: alte Hashes, Ergebnisse wie bcryptjs.compare', () => {
   const unicodeHash = bcrypt.hashSync('Grüße 🔐 Kanzlei', 4);
   const longHash = bcrypt.hashSync('a'.repeat(72), 4);
   const legacyPrefixHash = FAST_HASH.replace(/^\$2b\$/, '$2a$');
@@ -92,7 +93,7 @@ describe('Passwort-Pool: Ergebnisse wie bcryptjs.compare', () => {
     ['über 72 Byte (bcrypt kürzt)', 'a'.repeat(80), longHash],
     ['$2a$-Präfix', 'richtiges-passwort', legacyPrefixHash],
     ['Hash mit falscher Länge', 'richtiges-passwort', FAST_HASH.slice(0, 59)],
-    ['Dummy-Hash mit Produktionskosten', 'richtiges-passwort', DUMMY_PASSWORD_HASH],
+    ['Dummy-Hash mit den früheren Kosten', 'richtiges-passwort', DUMMY_BCRYPT_HASH],
   ])(
     '%s',
     async (_case, password, hash) => {
@@ -117,16 +118,49 @@ describe('Passwort-Pool: Ergebnisse wie bcryptjs.compare', () => {
     await expect(created.compare('richtiges-passwort', FAST_HASH)).resolves.toBe(true);
     expect(created.stats().workers).toBe(1);
   });
+});
 
-  it('prüft die Staff-Anmeldung mit genau einem Vergleich im Pool', async () => {
-    expect(bcrypt.getRounds(DUMMY_PASSWORD_HASH)).toBe(STAFF_PASSWORD_HASH_COST);
-    await expect(
-      verifyStaffPassword('richtiges-passwort', { passwordHash: FAST_HASH }),
-    ).resolves.toBe(true);
-    await expect(verifyStaffPassword('falsch', { passwordHash: FAST_HASH })).resolves.toBe(false);
-    // Ohne zulässiges Konto: Vergleich gegen den Dummy-Hash, Ergebnis immer false.
-    await expect(verifyStaffPassword('richtiges-passwort', null)).resolves.toBe(false);
-  }, 30_000);
+describe('Passwort-Pool: übergroße Eingaben', () => {
+  // Beide Hashes gehören zur Eingabe: bcrypt wertet nur die ersten 72 Byte aus.
+  it('passen zu keinem Hash; der Vergleich läuft trotzdem', async () => {
+    const zuLang = 'a'.repeat(4097);
+    const { pool: created } = pool({ size: 1 });
+    for (const hash of [bcrypt.hashSync(zuLang.slice(0, 72), 4), await hashPassword(zuLang)]) {
+      const vergleich = created.compare(zuLang, hash);
+      expect(created.stats().active).toBe(1);
+      await expect(vergleich).resolves.toBe(false);
+      await expect(created.compare(zuLang.slice(1), hash)).resolves.toBe(hash.startsWith('$2'));
+    }
+  });
+
+  it('beenden den Prozess nicht', async () => {
+    const { pool: created, workers } = pool({ size: 1 });
+    await expect(created.compare('a'.repeat(20 * 1024 * 1024), FAST_HASH)).resolves.toBe(false);
+    await expect(created.compare('richtiges-passwort', FAST_HASH)).resolves.toBe(true);
+    expect(workers).toHaveLength(1);
+  });
+});
+
+describe('Passwort-Pool: Staff-Anmeldung', () => {
+  it.each([
+    ['nur neue Hashes', false],
+    ['Mischbestand', true],
+  ])(
+    '%s: neuer und alter Hash passen, ohne Konto nie',
+    async (_bestand, bcryptInUse) => {
+      const argon2id = { passwordHash: await hashPassword('richtiges-passwort') };
+      const alt = { passwordHash: FAST_HASH };
+      const pruefe = (password: string, account: { passwordHash: string } | null) =>
+        verifyStaffPassword(password, account, bcryptInUse);
+      await expect(pruefe('richtiges-passwort', argon2id)).resolves.toBe(true);
+      await expect(pruefe('falsch', argon2id)).resolves.toBe(false);
+      // Auch ohne gemeldeten Mischbestand entscheidet der Hash des Kontos.
+      await expect(pruefe('richtiges-passwort', alt)).resolves.toBe(true);
+      await expect(pruefe('falsch', alt)).resolves.toBe(false);
+      await expect(pruefe('richtiges-passwort', null)).resolves.toBe(false);
+    },
+    30_000,
+  );
 });
 
 describe('Passwort-Pool: Parallelität und Warteschlange', () => {
@@ -188,8 +222,8 @@ describe('Passwort-Pool: Backup-Codes, je Versuch alle Hashes (S-09)', () => {
         size: 2,
         onWorkerStart: (worker) => {
           const post = worker.postMessage.bind(worker);
-          worker.postMessage = (task: { hash: string }) => {
-            posted.push(task.hash);
+          worker.postMessage = (task: { job: { bcryptHash: string } }) => {
+            posted.push(task.job.bcryptHash);
             post(task);
           };
         },
@@ -262,46 +296,54 @@ describe('Passwort-Pool: Backup-Codes, je Versuch alle Hashes (S-09)', () => {
 });
 
 describe('Passwort-Pool: neue Hashes', () => {
-  it('liefert Hashes mit den verlangten Kosten, die bcryptjs bestätigt', async () => {
+  it('liefert argon2id mit den aktuellen Parametern; nur dasselbe Passwort passt', async () => {
     const { pool: created } = pool({ size: 1 });
-    for (const password of ['richtiges-passwort', 'Grüße 🔐 Kanzlei', 'a'.repeat(80)]) {
-      const hash = await created.hash(password, 5);
-      expect(bcrypt.getRounds(hash)).toBe(5);
-      expect(bcrypt.compareSync(password, hash)).toBe(true);
-      expect(bcrypt.compareSync('falsch', hash)).toBe(false);
+    const lang = 'a'.repeat(80);
+    for (const password of ['richtiges-passwort', 'Grüße 🔐 Kanzlei', lang]) {
+      const hash = await created.hash(password);
+      expect(isOutdatedPasswordHash(hash)).toBe(false);
       await expect(created.compare(password, hash)).resolves.toBe(true);
+      await expect(created.compare('falsch', hash)).resolves.toBe(false);
     }
+    // Anders als bcrypt schneidet argon2id nicht nach 72 Byte ab.
+    await expect(created.compare(lang.slice(0, 72), await created.hash(lang))).resolves.toBe(false);
     // Je Aufruf ein eigenes Salz.
-    expect(await created.hash('gleich', 4)).not.toBe(await created.hash('gleich', 4));
+    expect(await created.hash('gleich')).not.toBe(await created.hash('gleich'));
   }, 30_000);
 
   it('hasht mehrere Codes in ihrer Reihenfolge, gemeinsam oder gar nicht', async () => {
     const codes = ['BACKUP0001', 'BACKUP0002', 'BACKUP0003', 'BACKUP0004'];
     const { pool: created } = pool({ size: 1, maxQueue: 2 });
-    await expect(created.hashEach(codes, 4)).rejects.toBeInstanceOf(PasswordHashPoolSaturatedError);
+    await expect(created.hashEach(codes)).rejects.toBeInstanceOf(PasswordHashPoolSaturatedError);
     expect(created.stats()).toMatchObject({ active: 0, queued: 0 });
 
-    const hashes = await created.hashEach(codes.slice(0, 3), 4);
-    expect(hashes.map((hash, index) => bcrypt.compareSync(codes[index]!, hash))).toEqual([
-      true,
-      true,
-      true,
-    ]);
-    await expect(created.hashEach([], 4)).resolves.toEqual([]);
+    const hashes = await created.hashEach(codes.slice(0, 3));
+    await expect(created.compareEach(codes[1]!, hashes)).resolves.toEqual(
+      [false, true, false].map((value) => ({ status: 'fulfilled', value })),
+    );
+    await expect(created.hashEach([])).resolves.toEqual([]);
 
     await created.close();
-    await expect(created.hash('passwort', 4)).rejects.toBeInstanceOf(
-      PasswordHashPoolUnavailableError,
+    await expect(created.hash('passwort')).rejects.toBeInstanceOf(PasswordHashPoolUnavailableError);
+  }, 30_000);
+
+  it('prüft Backup-Codes gegen einen Bestand aus alten und neuen Hashes', async () => {
+    const [neu] = await hashStaffBackupCodes(['BACKUP0001']);
+    const alt = bcrypt.hashSync('BACKUP0002', 4);
+    await expect(comparePasswordHashes('BACKUP0002', [neu!, alt])).resolves.toEqual(
+      [false, true].map((value) => ({ status: 'fulfilled', value })),
+    );
+    await expect(comparePasswordHashes('BACKUP0001', [neu!, alt])).resolves.toEqual(
+      [true, false].map((value) => ({ status: 'fulfilled', value })),
     );
   }, 30_000);
 
-  it('hasht Staff-Passwörter und Backup-Codes mit den Produktionskosten', async () => {
+  it('hasht Staff-Passwörter und Backup-Codes mit demselben Verfahren', async () => {
     const [password, [code]] = await Promise.all([
       hashStaffPassword('Neues-Passwort-2026!'),
       hashStaffBackupCodes(['BACKUP0001']),
     ]);
-    expect(bcrypt.getRounds(password)).toBe(STAFF_PASSWORD_HASH_COST);
-    expect(bcrypt.getRounds(code!)).toBe(STAFF_PASSWORD_HASH_COST);
+    expect([password, code!].map(isOutdatedPasswordHash)).toEqual([false, false]);
     await expect(compareStaffPassword('Neues-Passwort-2026!', password)).resolves.toBe(true);
     await expect(compareStaffPassword('BACKUP0002', code!)).resolves.toBe(false);
   }, 30_000);
@@ -347,6 +389,16 @@ describe('Passwort-Pool: Ausfall und Neustart', () => {
     );
     expect(workers).toHaveLength(3);
   }, 30_000);
+
+  it('argon2id braucht bcryptjs nicht', async () => {
+    const { pool: created, workers } = pool({
+      size: 1,
+      bcryptPath: '/nicht/vorhanden/bcryptjs.js',
+    });
+    const hash = await created.hash('passwort');
+    await expect(created.compare('passwort', hash)).resolves.toBe(true);
+    expect(workers).toHaveLength(1);
+  }, 30_000);
 });
 
 describe('Passwort-Pool: Auslieferung', () => {
@@ -363,7 +415,7 @@ describe('Passwort-Pool: Auslieferung', () => {
 });
 
 describe('Passwort-Pool: Event-Loop bleibt reaktionsfähig', () => {
-  it('blockiert den Haupt-Thread nicht, während Vergleiche und Hashes mit Kosten 12 laufen', async () => {
+  it('blockiert den Haupt-Thread nicht, während Vergleiche und Hashes mit Produktionskosten laufen', async () => {
     // Rechenzeit des Haupt-Threads statt verstrichener Zeit: Verdrängt ein anderer
     // Prozess den Thread, vergeht Zeit, ohne dass hier etwas blockiert.
     const cpuMs = (since?: NodeJS.CpuUsage) => {
@@ -385,10 +437,7 @@ describe('Passwort-Pool: Event-Loop bleibt reaktionsfähig', () => {
       // Zwei Anmeldeversuche und acht neue Backup-Codes.
       const [results, hashes] = await Promise.all([
         Promise.all([0, 1].map((index) => created.compare(`versuch-${index}`, SLOW_HASH))),
-        created.hashEach(
-          Array.from({ length: 8 }, (_, index) => `BACKUP000${index}`),
-          STAFF_PASSWORD_HASH_COST,
-        ),
+        created.hashEach(Array.from({ length: 8 }, (_, index) => `BACKUP000${index}`)),
       ]);
       expect(results).toEqual([false, false]);
       expect(new Set(hashes).size).toBe(8);

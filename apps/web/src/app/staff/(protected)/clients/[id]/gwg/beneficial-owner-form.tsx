@@ -1,13 +1,20 @@
 'use client';
 
-import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Trash2 } from 'lucide-react';
 import { removeBeneficialOwnerAction, updateBeneficialOwnerAction } from './owner-actions';
 import { type ActionResult, type SavedBeneficialOwner } from './actions';
 import type { IdentitySetChanges } from './_action-helpers';
 import { useGwgIdentitySubjects } from './identity-subjects-context';
-import { pageMissesSave } from './own-identity-sets';
+import { SHARE_RULES, type OwnerShare } from './person-roles-state';
+import {
+  applySave,
+  enterInput,
+  latestVersion,
+  shownRecord,
+  showsOwnSave,
+  type RecordDraft,
+} from './record-draft';
 import { useGwgEditState } from './edit-state-context';
 import { GwgCheckFields } from './shown-check';
 import { confirmDialog } from '@/components/ui/modal';
@@ -15,80 +22,9 @@ import { useActionForm } from '@/components/action-form';
 import { callAction } from '@/lib/call-action';
 import { fmtDecimal } from '@/lib/fmt';
 
-type BeneficialOwnerFormValue = {
-  fullName: string;
-  birthDate: string;
-  birthPlace: string;
-  residence: string;
-  nationality: string;
-  ownershipPct: string;
-  isPep: boolean;
-};
-
 function shareText(ownershipPct: string, shareNote: string | null): string {
   const share = ownershipPct ? `${fmtDecimal(Number(ownershipPct))} %` : 'nicht beziffert';
   return shareNote ? `${share} · laut Selbstauskunft: ${shareNote}` : share;
-}
-
-/** Gleicher Anteil unabhängig von der Schreibweise (`50` und `50.00`). */
-function sameShare(left: string, right: string): boolean {
-  return left === right || (left !== '' && right !== '' && Number(left) === Number(right));
-}
-
-/**
- * Angezeigter und bearbeiteter Stand samt Revision. Jeder neue Stand der Seite gilt
- * auch hier; ein eingegebener Anteil bleibt stehen. Wurde der Anteil inzwischen anderswo
- * geändert, behält die offene Eingabe ihre Revision, bis der Server sie einmal abgewiesen
- * hat: Erst danach ersetzt erneutes Speichern den fremden Anteil. Eine vor dem eigenen
- * Speichern geladene Seite gilt nicht mehr. `value` ist je Seitenstand ein neues Objekt;
- * die Revision allein erkennt eine Rücknahme nicht.
- */
-function useOwnerState(value: BeneficialOwnerFormValue, revision: string, pageLoadedAt: number) {
-  const [displayValue, setDisplayValue] = useState(value);
-  const [draftValue, setDraftValue] = useState(value);
-  const [currentRevision, setCurrentRevision] = useState(revision);
-  const [savedAt, setSavedAt] = useState<number | null>(null);
-  // Gespeicherter Anteil, auf dem die offene Eingabe beruht.
-  const [baseShare, setBaseShare] = useState(value.ownershipPct);
-  const [rejected, setRejected] = useState(false);
-  // „Gespeichert.“ gilt nur, solange der gespeicherte Anteil noch der angezeigte ist.
-  const [savedHolds, setSavedHolds] = useState(false);
-  const [adopted, setAdopted] = useState(value);
-  const shareOpen = !sameShare(draftValue.ownershipPct, displayValue.ownershipPct);
-  if (adopted !== value) setAdopted(value);
-  if (adopted !== value && !pageMissesSave({ loadedAt: pageLoadedAt }, savedAt)) {
-    const share = value.ownershipPct;
-    const keepsInput = shareOpen && !sameShare(draftValue.ownershipPct, share);
-    if (!keepsInput || rejected || sameShare(share, baseShare)) {
-      setCurrentRevision(revision);
-      setBaseShare(share);
-      setRejected(false);
-    }
-    if (!sameShare(share, displayValue.ownershipPct)) setSavedHolds(false);
-    setDisplayValue(value);
-    setDraftValue(keepsInput ? { ...value, ownershipPct: draftValue.ownershipPct } : value);
-  }
-  const applySaved = (
-    saved: BeneficialOwnerFormValue,
-    result: { revision?: string; savedAt?: number },
-  ) => {
-    setDisplayValue(saved);
-    setDraftValue(saved);
-    setBaseShare(saved.ownershipPct);
-    setSavedHolds(true);
-    if (result.revision) setCurrentRevision(result.revision);
-    setSavedAt(result.savedAt ?? null);
-  };
-  return {
-    displayValue,
-    draftValue,
-    setDraftValue,
-    shareOpen,
-    currentRevision,
-    savedHolds,
-    applySaved,
-    markRejected: () => setRejected(true),
-  };
 }
 
 /** Erfolgsmeldung am Anteil; `reviewReset` nennt die zurückgesetzte Einreichung. */
@@ -109,11 +45,9 @@ export function BeneficialOwnerForm({
   ownerId,
   checkId,
   clientId,
-  value,
+  draft,
+  setDraft,
   shareNote = null,
-  revision,
-  defaultOpen = false,
-  onOpenShareChange,
   shareError,
   removeError,
   onSend,
@@ -122,13 +56,11 @@ export function BeneficialOwnerForm({
   ownerId: string;
   checkId: string;
   clientId: string;
-  value: BeneficialOwnerFormValue;
+  /** Der Rollenbereich hält die Eingabe; sie soll dieses Formular überdauern. */
+  draft: RecordDraft<OwnerShare>;
+  setDraft: (change: (draft: RecordDraft<OwnerShare>) => RecordDraft<OwnerShare>) => void;
   /** Anteil im Wortlaut der Selbstauskunft, wenn er keine Prozentangabe ist. */
   shareNote?: string | null;
-  revision: string;
-  defaultOpen?: boolean;
-  /** Meldet den eingegebenen, noch nicht gespeicherten Anteil; `null`: keiner. */
-  onOpenShareChange?: (share: string | null) => void;
   /** Grund der letzten Abweisung; der Rollenbereich führt ihn für alle seine Formulare. */
   shareError: string | undefined;
   removeError: string | undefined;
@@ -138,28 +70,10 @@ export function BeneficialOwnerForm({
   onResult: (form: 'share' | 'remove', result: ActionResult) => void;
 }) {
   const router = useRouter();
-  const { updatePerson, removeBeneficialOwner, identitySetsChanged, pageLoadedAt } =
-    useGwgIdentitySubjects();
+  const { updatePerson, removeBeneficialOwner, identitySetsChanged } = useGwgIdentitySubjects();
   const { markDraft, markRiskInvalidated } = useGwgEditState();
-  const {
-    displayValue,
-    draftValue,
-    setDraftValue,
-    shareOpen,
-    currentRevision,
-    savedHolds,
-    applySaved,
-    markRejected,
-  } = useOwnerState(value, revision, pageLoadedAt);
-  const openShare = shareOpen ? draftValue.ownershipPct : null;
-  useEffect(() => {
-    onOpenShareChange?.(openShare);
-    return () => onOpenShareChange?.(null);
-  }, [onOpenShareChange, openShare]);
-  const handleResult = (form: 'share' | 'remove', result: ActionResult) => {
-    onResult(form, result);
-    if (result.errorCode === 'CONFLICT') markRejected();
-  };
+  const { value: stored } = latestVersion(draft);
+  const shown = shownRecord(draft);
   const { state, pending, formProps } = useActionForm<
     ActionResult &
       IdentitySetChanges & {
@@ -171,10 +85,13 @@ export function BeneficialOwnerForm({
   >(
     async (previous, data) => {
       const result = await callAction(() => updateBeneficialOwnerAction(previous, data));
-      handleResult('share', result);
-      if (!result.ok || !result.saved) return result;
-      updatePerson({ ...result.saved, ownerId, representativeId: null }, result.savedAt);
-      applySaved(result.saved, result);
+      onResult('share', result);
+      const { saved, revision, savedAt } = result;
+      if (!result.ok || !saved) return result;
+      updatePerson({ ...saved, ownerId, representativeId: null }, savedAt);
+      setDraft((current) =>
+        applySave(current, { value: { ...current.stored, ...saved }, revision, savedAt }),
+      );
       identitySetsChanged(result);
       // Setzt der Server die Risikobewertung zurück, muss das Risiko-Formular
       // seine CAS-Revision sofort nachziehen.
@@ -194,7 +111,7 @@ export function BeneficialOwnerForm({
   >(
     async (previous, data) => {
       const result = await callAction(() => removeBeneficialOwnerAction(previous, data));
-      handleResult('remove', result);
+      onResult('remove', result);
       if (!result.ok || !result.removedOwnerId) return result;
       removeBeneficialOwner(result.removedOwnerId, result.savedAt);
       identitySetsChanged(result);
@@ -207,7 +124,7 @@ export function BeneficialOwnerForm({
       onSend,
       beforeSubmit: () =>
         confirmDialog(
-          `${displayValue.fullName} wirklich aus dem aktuellen Prüfsnapshot entfernen? Ihre Ausweise müssen danach neu bestätigt und, falls nötig, neu zugeordnet werden.`,
+          `${stored.fullName} wirklich aus dem aktuellen Prüfsnapshot entfernen? Ihre Ausweise müssen danach neu bestätigt und, falls nötig, neu zugeordnet werden.`,
           {
             title: 'Wirtschaftlich Berechtigten entfernen',
             confirmLabel: 'Entfernen',
@@ -229,26 +146,21 @@ export function BeneficialOwnerForm({
 
   return (
     <div className="min-w-0 w-full">
-      <p className="text-xs text-muted">
-        Anteil: {shareText(displayValue.ownershipPct, shareNote)}
-      </p>
-      <details
-        className="mt-3 rounded-md border border-default bg-surface-raised px-3 py-2"
-        open={defaultOpen || undefined}
-      >
+      <p className="text-xs text-muted">Anteil: {shareText(stored.ownershipPct, shareNote)}</p>
+      <details className="mt-3 rounded-md border border-default bg-surface-raised px-3 py-2" open>
         <summary className="cursor-pointer text-xs font-medium text-secondary">
           Angaben zur wirtschaftlichen Berechtigung
         </summary>
         <form {...formProps} className="mt-3 space-y-3">
           <input type="hidden" name="ownerId" value={ownerId} />
           <GwgCheckFields checkId={checkId} clientId={clientId} />
-          <input type="hidden" name="expectedRevision" value={currentRevision} />
-          <input type="hidden" name="fullName" value={draftValue.fullName} />
-          <input type="hidden" name="birthDate" value={draftValue.birthDate} />
-          <input type="hidden" name="birthPlace" value={draftValue.birthPlace} />
-          <input type="hidden" name="nationality" value={draftValue.nationality} />
-          <input type="hidden" name="residence" value={draftValue.residence} />
-          <input type="hidden" name="isPep" value={draftValue.isPep ? 'true' : 'false'} />
+          <input type="hidden" name="expectedRevision" value={draft.revision} />
+          <input type="hidden" name="fullName" value={shown.fullName} />
+          <input type="hidden" name="birthDate" value={shown.birthDate} />
+          <input type="hidden" name="birthPlace" value={shown.birthPlace} />
+          <input type="hidden" name="nationality" value={shown.nationality} />
+          <input type="hidden" name="residence" value={shown.residence} />
+          <input type="hidden" name="isPep" value={shown.isPep ? 'true' : 'false'} />
 
           <div className="max-w-xs">
             <label className="label-sm" htmlFor={id('ownershipPct')}>
@@ -259,9 +171,9 @@ export function BeneficialOwnerForm({
               name="ownershipPct"
               type="number"
               className="input"
-              value={draftValue.ownershipPct}
+              value={shown.ownershipPct}
               onChange={(event) =>
-                setDraftValue((current) => ({ ...current, ownershipPct: event.target.value }))
+                setDraft((current) => enterInput(current, { ownershipPct: event.target.value }))
               }
               step="0.01"
               min="0"
@@ -274,7 +186,7 @@ export function BeneficialOwnerForm({
             Eine Änderung setzt eine bereits eingereichte Prüfung wieder auf Entwurf zurück.
           </p>
           <RejectionMessage error={shareError} />
-          {state?.ok && savedHolds && !shareOpen && (
+          {state?.ok && showsOwnSave(draft, SHARE_RULES) && (
             <ShareSavedMessage reviewReset={state.reviewReset} />
           )}
           <button type="submit" className="btn-secondary text-xs" disabled={pending}>
@@ -284,7 +196,7 @@ export function BeneficialOwnerForm({
         <form {...removeFormProps} className="mt-3 border-t border-default pt-3">
           <input type="hidden" name="ownerId" value={ownerId} />
           <GwgCheckFields checkId={checkId} clientId={clientId} />
-          <input type="hidden" name="expectedRevision" value={currentRevision} />
+          <input type="hidden" name="expectedRevision" value={draft.revision} />
           <RejectionMessage error={removeError} />
           <button
             type="submit"

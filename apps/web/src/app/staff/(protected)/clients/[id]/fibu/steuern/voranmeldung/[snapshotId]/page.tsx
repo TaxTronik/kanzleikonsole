@@ -33,6 +33,7 @@ import {
 } from '@taxtronik/fibu-contract/anzeige';
 import { TonBadge } from '@/components/fibu/ton';
 import { Rollbereich } from '@/components/fibu/rollbereich';
+import { EmptyState, TableHead } from '@/components/list-parts';
 import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { elsterPrivacyStatusTx } from '@/server/elster/privacy-notice';
 import { elsterProtokollTx, type ElsterProtokollZeile } from '@/server/fibu/elster';
@@ -350,17 +351,17 @@ function ElsterProtokoll({
         erreichen die Finanzbuchführung nicht.
       </p>
       {zeilen.length === 0 ? (
-        <p className="py-3 text-sm text-muted">Noch keine Übermittlung.</p>
+        <EmptyState>Noch keine Übermittlung.</EmptyState>
       ) : (
         <table className="mt-2 w-full min-w-[40rem] text-sm" data-testid="vat-elster-protokoll">
-          <thead>
-            <tr className="border-b border-default bg-gray-50">
-              <th className="th">Angefordert</th>
-              <th className="th">Betriebsart</th>
-              <th className="th">Ergebnis</th>
-              <th className="th">Rückmeldung an die Finanzbuchführung</th>
-            </tr>
-          </thead>
+          <TableHead
+            columns={[
+              'Angefordert',
+              'Betriebsart',
+              'Ergebnis',
+              'Rückmeldung an die Finanzbuchführung',
+            ]}
+          />
           <tbody className="divide-y divide-border-subtle">
             {zeilen.map((zeile) => (
               <tr key={zeile.id}>

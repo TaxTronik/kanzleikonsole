@@ -96,7 +96,7 @@ function endedIdentityInputs(
   const current = new Set(page.sets.map((group) => group.documentSetId));
   const ended = Object.entries(reviews).flatMap(([documentSetId, review]) => {
     if (current.has(documentSetId)) return [];
-    const { ownerName } = review.stored;
+    const { ownerName } = review.draft.stored;
     return [{ documentSetId, ownerName, ...endedIdentityReview(review, subjectOptions, subjects) }];
   });
   return [...state.endedInputs, ...ended].filter(
@@ -129,7 +129,12 @@ function withSubjects(
     ),
     endedInputs: state.endedInputs.map((entry) => ({
       ...entry,
-      input: followChosenPerson(entry.input, previous, subjectOptions),
+      input: entry.input.person
+        ? {
+            ...entry.input,
+            person: followChosenPerson(entry.input.person, previous, subjectOptions),
+          }
+        : entry.input,
       subjectKey: followSubjectKey(entry.subjectKey, previous, subjectOptions) ?? '',
     })),
   };

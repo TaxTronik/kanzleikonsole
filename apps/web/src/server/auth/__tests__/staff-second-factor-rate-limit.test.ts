@@ -107,6 +107,7 @@ vi.mock('@/server/db/prisma-owner', () => ({
   },
 }));
 
+import { probeHash } from '@/__tests__/probe-hash';
 import { checkPasswordAction } from '@/app/staff/(auth)/login/actions';
 import { staffSecondFactorAccountRateLimitKey } from '@/server/rate-limit';
 import { DUMMY_PASSWORD_HASH } from '../staff-password';
@@ -122,12 +123,12 @@ function initialAccount() {
     email: 'staff@example.test',
     fullName: 'Staff Test',
     active: true,
-    passwordHash: 'hash:password',
+    passwordHash: probeHash('password'),
     authRevision: 0,
     totpSecretEnc: 'encrypted-secret',
     totpEnrolledAt: new Date('2026-09-01'),
     totpSetupStartedAt: null,
-    totpBackupCodes: ['hash:RECOVERY23'],
+    totpBackupCodes: [probeHash('RECOVERY23')],
     hardwareOnlyEnabledAt: null as Date | null,
     lockedUntil: null as Date | null,
     failedLoginCount: 0,
@@ -168,7 +169,11 @@ beforeEach(() => {
   counters.clear();
   distinctIps.clear();
   h.tickets.clear();
-  h.findFirst.mockImplementation(async () => structuredClone(account));
+  // Die Frage nach Konten mit altem Hash (startsWith) beantwortet das Konto selbst: nein.
+  h.findFirst.mockImplementation(
+    async ({ where }: { where: { passwordHash?: string | { startsWith: string } } }) =>
+      typeof where.passwordHash === 'object' ? null : structuredClone(account),
+  );
   h.update.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
     const { failedLoginCount, ...rest } = data;
     Object.assign(account, rest);
@@ -180,7 +185,9 @@ beforeEach(() => {
     fn({ staffUser: { update: h.update }, $queryRaw: h.queryRaw }),
   );
   h.queryRaw.mockImplementation(async () => [{ totp_backup_codes: [...account.totpBackupCodes] }]);
-  h.compare.mockImplementation(async (plain: string, hashed: string) => hashed === `hash:${plain}`);
+  h.compare.mockImplementation(
+    async (plain: string, hashed: string) => hashed === probeHash(plain),
+  );
   h.verifyTotp.mockImplementation((code: string) => code === '123456');
   h.consumeTotp.mockResolvedValue(true);
   h.evidence.mockResolvedValue(undefined);

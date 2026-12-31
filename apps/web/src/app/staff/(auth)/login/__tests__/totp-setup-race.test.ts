@@ -19,7 +19,7 @@ vi.mock('@/server/auth/password-hash-pool', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/server/auth/password-hash-pool')>()),
   comparePasswordHash: async (password: string, encoded: string) => {
     h.onCompare();
-    return password === 'current-password' && encoded === 'current-hash';
+    return password === 'current-password' && encoded === probeHash('current-password');
   },
   hashPasswords: async (values: readonly string[]) => {
     h.onHash();
@@ -86,6 +86,9 @@ vi.mock('@/server/db/prisma-owner', () => {
     Object.entries(where).every(([key, value]) => {
       if (value === undefined) return true;
       if (key === 'OR') return (value as Array<Record<string, unknown>>).some(matches);
+      if (value && typeof value === 'object' && 'startsWith' in value) {
+        return String(h.state[key]).startsWith(String(value.startsWith));
+      }
       if (value && typeof value === 'object' && !(value instanceof Date)) {
         const range = value as { gte?: Date; lte?: Date };
         const current = h.state[key];
@@ -132,6 +135,7 @@ vi.mock('@/server/db/prisma-owner', () => {
   };
 });
 
+import { probeHash } from '@/__tests__/probe-hash';
 import { checkPasswordAction, confirmTotpEnrollmentAction } from '../actions';
 import { issueStaffLoginTicket } from '@/server/auth/staff-login-ticket';
 
@@ -161,7 +165,7 @@ beforeEach(() => {
     id: '11111111-1111-4111-8111-111111111111',
     tenantId: 'tenant',
     email: 'staff@example.test',
-    passwordHash: 'current-hash',
+    passwordHash: probeHash('current-password'),
     authRevision: 0,
     active: true,
     lockedUntil: null,

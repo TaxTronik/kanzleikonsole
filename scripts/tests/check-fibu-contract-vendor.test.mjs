@@ -242,7 +242,9 @@ describe('check-fibu-contract-vendor', () => {
     const ziel = join(wurzel, 'packages/fibu-contract');
     mkdirSync(ziel, { recursive: true });
     cpSync(join(quelle, 'src'), join(ziel, 'src'), { recursive: true });
-    cpSync(join(quelle, 'VENDOR.json'), join(ziel, 'VENDOR.json'));
+    for (const datei of ['VENDOR.json', 'vertragsstand.json']) {
+      cpSync(join(quelle, datei), join(ziel, datei));
+    }
     assert.deepEqual(pruefeFibuVendor(wurzel), []);
     writeFileSync(join(ziel, 'src/basis/json.ts'), 'export {};\n');
     rmSync(join(ziel, 'src/basis/VENDOR.json'));

@@ -20,6 +20,7 @@ vi.mock('@/server/health/checks', () => ({
   checkRedis: async () => ({ ok: true, latencyMs: 1 }),
   checkObjectStore: async () => ({ ok: true, latencyMs: 1 }),
   checkClamAV: async () => ({ ok: true, latencyMs: 1 }),
+  checkLesedienst: async () => ({ ok: true, latencyMs: 1 }),
   checkSignalEngine: async () => null,
   checkFibu: async () => h.fibu,
   checkTcms: async () => h.tcms,
@@ -100,6 +101,7 @@ describe('GET /api/health/detail', () => {
     let body = (await (await GET()).json()) as { services: Record<string, unknown> };
     expect(Object.keys(body.services).sort()).toEqual([
       'clamav',
+      'lesedienst',
       'objectStore',
       'postgres',
       'redis',

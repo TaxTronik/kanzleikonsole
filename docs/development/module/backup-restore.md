@@ -9,8 +9,8 @@ monatlich per Restore-Drill (Art. 32 Abs. 1 lit. d DSGVO).
 
 ## Komponenten
 
-- **Manueller Runner** (`apps/web/src/server/backup/runner.ts`, läuft als
-  Host-Prozess der Operator-CLI, nie im Web-Container): `pg_dump`
+- **Manueller Runner** (`apps/web/src/server/backup/runner.ts`, läuft im
+  Werkzeug-Container der Operator-CLI, nie im Web-Container): `pg_dump`
   (custom-Format, komprimiert; Passwort via PGPASSWORD, nie in Prozess-Args)
   → lokale Operator-Kopie unter `BACKUP_LOCAL_DIR` (in Produktion Pflicht;
   `./taxtronik` setzt es auf `BACKUP_HOST_DIR`; Development-Default `backups/`) →
@@ -123,7 +123,9 @@ monatlich per Restore-Drill (Art. 32 Abs. 1 lit. d DSGVO).
 ## Zugriff auf das Sicherungsverzeichnis
 
 `BACKUP_HOST_DIR` enthält alle lokalen Sicherungen: Dumps, Dateiexporte und
-Full-Backups. Vollen Zugriff hat nur die Operator-CLI auf dem Host.
+Full-Backups. Vollen Zugriff hat nur die Operator-CLI auf dem Host; ihr
+Werkzeug-Container ([ADR 0018](../../adr/0018-betriebswerkzeuge-im-container.md))
+bekommt das Verzeichnis nur für `./taxtronik backup`.
 
 | Dienst            | Mount                             | PostgreSQL-Client | Zweck                                                   |
 | ----------------- | --------------------------------- | ----------------- | ------------------------------------------------------- |

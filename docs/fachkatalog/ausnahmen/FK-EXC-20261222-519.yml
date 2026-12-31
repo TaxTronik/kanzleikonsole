@@ -1,0 +1,14 @@
+id: FK-EXC-20261222-519
+date: '2026-12-22'
+paths:
+  - apps/web/src/server/invoicing/list-cursor.ts
+rule_ids:
+  - INV-DUE-OVERDUE-001
+reason: >-
+  Nur Sortierung und Blättern der Rechnungsliste sind geändert
+  (Rechnungsdatum und ID absteigend, geprüfter Cursor). Status,
+  Überfälligkeitsanzeige und Zugriffsfilter bleiben unverändert. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/invoices/__tests__/liste-db.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

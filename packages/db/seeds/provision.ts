@@ -19,7 +19,7 @@
 // =============================================================================
 
 import { PrismaClient } from '../src/prisma-client';
-import bcrypt from 'bcryptjs';
+import { hashPassword } from '@taxtronik/crypto/password-hash';
 import { createPostgresAdapter, requireDatabaseUrl } from '../src/prisma-adapter';
 import { ensureDefaultDocumentTypes, generateAdminPassword, writeAdminCredentials } from './lib';
 
@@ -73,7 +73,7 @@ async function main() {
   await ensureDefaultDocumentTypes(prisma, tenant.id);
 
   const adminPassword = explicitPassword ?? generateAdminPassword();
-  const passwordHash = await bcrypt.hash(adminPassword, 12);
+  const passwordHash = await hashPassword(adminPassword);
 
   const admin = await prisma.staffUser.create({
     data: {

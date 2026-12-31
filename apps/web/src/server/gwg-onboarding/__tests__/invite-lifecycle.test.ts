@@ -2,10 +2,9 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TxClient } from '@taxtronik/db';
 import { gwgInviteClientBaselineHash } from '../invite-draft-revision';
+import { cancelOpenGwgInvitesTx, GWG_INVITE_MANDATE_ENDED } from '@/server/gwg/open-invites';
 import {
-  cancelOpenGwgInvitesTx,
   claimCurrentGwgInviteSubmitTx,
-  GWG_INVITE_MANDATE_ENDED,
   prepareGwgInviteIssueTx,
   revalidateOpenGwgInviteRevisionTx,
 } from '../invite-lifecycle';

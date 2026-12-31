@@ -79,10 +79,7 @@ import {
   runOnboardingSubmissionTransactionTx,
 } from '@/server/gwg-onboarding/submission-transaction';
 import { compensateFailedInviteUpload } from '@/server/gwg-onboarding/upload-compensation';
-import {
-  ensureGwgPersonFolderTx,
-  ensureGwgRootFolderTx,
-} from '@/server/gwg-onboarding/document-folders';
+import { ensureGwgPersonFolderTx, ensureGwgRootFolderTx } from '@/server/gwg/document-folders';
 
 // M4: GwG-Uploads sind enger gecappt als der globale MAX_UPLOAD_BYTES (25 MiB).
 // Ausweis-Scans sind typischerweise ≤5 MB; 10 MB ist großzügig für hochauflösende
@@ -363,7 +360,7 @@ export async function uploadIdImageAction(
       tenantId: invite.tenantId,
     });
     // P-13: PDF-Seitenzahl einmalig nach dem Virenscan aus genau diesen Bytes
-    // (begrenzter Worker-Thread); die spätere Ausschnittsprüfung liest sie nur.
+    // (Lesedienst); die spätere Ausschnittsprüfung liest sie nur.
     const pdfPageCount = await identityPdfPageCountForUpload({
       classification,
       mimeType,

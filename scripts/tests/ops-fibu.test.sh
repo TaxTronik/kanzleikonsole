@@ -270,7 +270,7 @@ fibu_isolated() {
     if [[ "$(id -u)" != "0" && "${LAUFZEIT_DOCTOR_ECHT:-0}" != "1" ]]; then
       # Ohne root sind die Eigentuemer nur protokolliert, nicht gesetzt: doctor
       # koennte sie nicht bestaetigen (eigene Tests pruefen das als root).
-      _doctor_fibu_laufzeit() { _doctor_fibu_row "INFO" "FIBU_LAUFZEIT" "im Test ohne root nicht pruefbar"; }
+      _doctor_fibu_laufzeit() { _doctor_zeile "INFO" "FIBU_LAUFZEIT" "im Test ohne root nicht pruefbar"; }
     fi
     ENVFILE="$env_file"
     STATE="${INSTALL_STATE:-$TMP_DIR/no-install-state}"
@@ -466,13 +466,21 @@ test_writer_guard_spares_only_fibu_services() {
 # ---------------------------------------------------------------------------
 # Release-Pins (Digest- und Signaturpflicht)
 # ---------------------------------------------------------------------------
+# Pins eines Commits: Version und je Rolle der Digest, eine Zeile je Wert.
+pins_lesen() {
+  local role
+  ROOT="$1" dienst_pins_lesen fibu "$2" || return 1
+  printf '%s\n' "${_PIN[version]}"
+  for role in ${DIENST[fibu.rollen]}; do printf '%s\n' "${_PIN[$role]}"; done
+}
+
 test_release_pins_are_read_strictly_from_a_commit() {
   local repo="$TMP_DIR/pins-read" commit out bad
   commit="$(pin_repo "$repo" "$(pins_text 1.4.0 "$DIGEST_API" "$DIGEST_WORKER" "$DIGEST_MIGRATE")")"
-  out="$(ROOT="$repo" fibu_read_release_pins "$commit")"
+  out="$(pins_lesen "$repo" "$commit")"
   [[ "$out" == "$(printf '1.4.0\n%s\n%s\n%s' "$DIGEST_API" "$DIGEST_WORKER" "$DIGEST_MIGRATE")" ]] || test_fail "pins not read: $out"
   pins_text 9.9.9 "$DIGEST_MIGRATE" "$DIGEST_API" "$DIGEST_WORKER" >"$repo/infra/compose/fibu-release.env"
-  out="$(ROOT="$repo" fibu_read_release_pins "$commit")"
+  out="$(pins_lesen "$repo" "$commit")"
   [[ "$(head -n1 <<<"$out")" == "1.4.0" ]] || test_fail "pins were read from the working tree"
   for bad in \
     "$(pins_text 1.4.0 "$DIGEST_API" "$DIGEST_WORKER" "")" \
@@ -485,17 +493,17 @@ test_release_pins_are_read_strictly_from_a_commit() {
     "$(pins_text 1.4.0 "$DIGEST_API" "$DIGEST_WORKER" "$DIGEST_MIGRATE")"$'\nFIBU_EXTRA=1' \
     $'FIBU_RELEASE_VERSION=\nFIBU_RELEASE_API_DIGEST=\nFIBU_RELEASE_WORKER_DIGEST='; do
     rm -rf "$repo"; commit="$(pin_repo "$repo" "$bad")"
-    if ROOT="$repo" fibu_read_release_pins "$commit" >/dev/null 2>&1; then
+    if pins_lesen "$repo" "$commit" >/dev/null 2>&1; then
       test_fail "invalid pin file accepted: $bad"
     fi
   done
   # Worker und Migrationslaeufer ohne fibu-api verankern kein fibu-Release
   # (fail closed, Meldung nennt den Grund: fibu-Tag mit allen drei Images fehlt).
   rm -rf "$repo"; commit="$(pin_repo "$repo" "$(pins_text 1.4.0 "" "$DIGEST_WORKER" "$DIGEST_MIGRATE")")"
-  if ROOT="$repo" fibu_read_release_pins "$commit" >"$TMP_DIR/pins-api.out" 2>&1; then test_fail "pins without fibu-api accepted"; fi
+  if pins_lesen "$repo" "$commit" >"$TMP_DIR/pins-api.out" 2>&1; then test_fail "pins without fibu-api accepted"; fi
   assert_contains "$TMP_DIR/pins-api.out" "FIBU_RELEASE_API_DIGEST fehlt. Ohne fibu-api-Pin wird kein fibu-Release verankert (fibu-Tag mit fibu-api, fibu-worker und fibu-migrate steht aus)"
   rm -rf "$repo"; commit="$(pin_repo "$repo" "$(pins_text "" "" "" "")")"
-  out="$(ROOT="$repo" fibu_read_release_pins "$commit")"
+  out="$(pins_lesen "$repo" "$commit")"
   [[ -z "${out//$'\n'/}" ]] || test_fail "empty pins not accepted"
   [[ "$(git -C "$REPO_ROOT" show HEAD:infra/compose/fibu-release.env 2>/dev/null || cat "$REPO_ROOT/infra/compose/fibu-release.env")" == *"FIBU_RELEASE_MIGRATE_DIGEST="* ]] || \
     test_fail "repository pin file lacks the migrate key"
@@ -981,11 +989,11 @@ test_external_setup_needs_https_origin_and_prints_public_key_only() {
   token="wegwerfExternToken0123456789ABCDEFGHIJ"
   printf 'FIBU_SERVICE_TOKEN=%s\n' "$token" >>"$env_file"
   for url in "http://fibu.example.test" "https://fibu.example.test/pfad" "https://user:pw@fibu.example.test" "http://fibu-api:3300"; do
-    if fibu_run "$env_file" 'load_env; FIBU_URL="$1"; fibu_configure_external' "$url" >"$out" 2>&1 </dev/null; then
+    if fibu_run "$env_file" 'load_env; FIBU_URL="$1"; dienst_configure_external fibu' "$url" >"$out" 2>&1 </dev/null; then
       test_fail "external URL accepted: $url"
     fi
   done
-  fibu_isolated "$env_file" eval 'load_env; FIBU_URL=https://fibu.example.test:8443; fibu_configure_external' >"$out" 2>&1 </dev/null || \
+  fibu_isolated "$env_file" eval 'load_env; FIBU_URL=https://fibu.example.test:8443; dienst_configure_external fibu' >"$out" 2>&1 </dev/null || \
     { cat "$out" >&2; test_fail "external setup failed"; }
   assert_key_equals "$env_file" FIBU_DEPLOYMENT external
   assert_key_equals "$env_file" FIBU_URL "https://fibu.example.test:8443"
@@ -1013,7 +1021,7 @@ test_setup_and_rotation_never_expose_secrets() {
     PATH="'"$spies"':$PATH"
     compose() { printf "compose %s\n" "$*" >>"'"$calls"'"; }
     docker() { printf "docker %s\n" "$*" >>"'"$calls"'"; [[ "$*" == *State.Running* ]] && printf true; return 0; }
-    smoke_health() { :; }
+    smoke_app() { :; }
     FAKE_NOW=1700000000
     tcms_now() { printf "%s" "$FAKE_NOW"; }
     tcms_sleep() { FAKE_NOW=$(( FAKE_NOW + $1 )); }
@@ -1068,7 +1076,7 @@ compose() {
   return 0
 }
 docker() { return 0; }
-smoke_health() { :; }
+smoke_app() { :; }
 tcms_now() { printf '%s' "$FAKE_NOW"; }
 tcms_sleep() {
   FAKE_NOW=$(( FAKE_NOW + $1 ))
@@ -1156,12 +1164,12 @@ test_disable_keeps_volume_ring_and_passwords_and_restarts_writers_first() {
   export SECRETS_DIR="$TMP_DIR/disable.geheim" INSTALL_STATE="$TMP_DIR/disable.state"
   managed_env "$env_file"
   : >"$INSTALL_STATE"
-  printf '%s\n%s\n%s\n' "$FIBU_BACKUP_SCHEDULE_BEGIN" "45 1 * * * x" "$FIBU_BACKUP_SCHEDULE_END" >"$TMP_DIR/disable.crontab"
+  printf '%s\n%s\n%s\n' "$(dienst_crontab_anfang fibu)" "45 1 * * * x" "$(dienst_crontab_ende fibu)" >"$TMP_DIR/disable.crontab"
   : >"$calls"
   FAKE_CRONTAB="$TMP_DIR/disable.crontab" fibu_isolated "$env_file" eval '
     compose() { printf "compose %s\n" "$*" >>"'"$calls"'"; }
     docker() { printf "docker %s\n" "$*" >>"'"$calls"'"; return 0; }
-    smoke_health() { :; }
+    smoke_app() { :; }
     load_env; cmd_fibu_disable' >/dev/null 2>&1 || test_fail "disable failed"
   assert_key_equals "$env_file" FIBU_DEPLOYMENT disabled
   for key in FIBU_URL FIBU_SERVICE_TOKEN FIBU_ACTOR_PRIVATE_KEY FIBU_ACTOR_KEY_ID FIBU_SERVICE_TOKENS FIBU_ACTOR_PUBLIC_KEYS; do
@@ -1186,8 +1194,7 @@ test_write_errors_never_replace_fibu_files() {
   export SECRETS_DIR="$TMP_DIR/schreibfehler.geheim" ROTATION_STATE="$TMP_DIR/schreibfehler.rotation"
   managed_env "$env_file"
   fibu_isolated "$env_file" eval 'fibu_siegel_ring_schreiben neu
-    _FIBU_ROT_KIND=token _FIBU_ROT_PHASE=prepared _FIBU_ROT_OLD=a _FIBU_ROT_NEW=b _FIBU_ROT_CREATED=1700000000 _FIBU_ROT_SWITCHED=
-    fibu_write_rotation_state'
+    dienst_rotation_schritt fibu beginnen token a b 1700000000'
   cp "$SECRETS_DIR/siegel-schluesselring.json" "$TMP_DIR/schreibfehler.ring"
   fibu_isolated "$env_file" eval 'fibu_siegel_ring_schreiben rotieren'
   # Altstand in der .env, darunter mehr als 4 KiB: Der Umzug entfernt die Zeile.
@@ -1207,10 +1214,10 @@ test_write_errors_never_replace_fibu_files() {
 $env_file|0|fibu_env_zeile_entfernen FIBU_SERVICE_TOKEN
 $env_file|4|fibu_env_zeile_entfernen FIBU_SERVICE_TOKEN
 $SECRETS_DIR/dienst-token|0|fibu_geheimnis_schreiben FIBU_SERVICE_TOKEN neuer-wert
-$ROTATION_STATE|0|_FIBU_ROT_KIND=token _FIBU_ROT_PHASE=published _FIBU_ROT_OLD=a _FIBU_ROT_NEW=b _FIBU_ROT_CREATED=1700000000 _FIBU_ROT_SWITCHED=; fibu_write_rotation_state
+$ROTATION_STATE|0|dienst_rotation_schritt fibu weiter dienst published 1700000000
 $SECRETS_DIR/siegel-schluesselring.json|0|fibu_siegel_ring_schreiben rotieren
 $SECRETS_DIR/siegel-schluesselring.json|0|fibu_material_speichern siegel-schluesselring $TMP_DIR/schreibfehler.ring
-$env_file|0|compose() { :; }; docker() { :; }; smoke_health() { :; }; fibu_sperren() { :; }; cmd_fibu_disable
+$env_file|0|compose() { :; }; docker() { :; }; smoke_app() { :; }; fibu_sperren() { :; }; cmd_fibu_disable
 EOF
   pass "a write error never replaces .env, store, seal ring or rotation state of fibu"
 }
@@ -1338,7 +1345,22 @@ test_doctor_live_checks_networks_and_seal_keys() {
   assert_contains "$out" "haengt im fibu-Backend- oder Ausgangsnetz"
   doctor_rows "$env_file" "$out" "$(live_docker_stub); WORKER_NETZE='taxtronik-fibu-backend taxtronik-fibu-egress taxtronik-fibu-frontend '"
   assert_contains "$out" "fibu-worker haengt im Frontend-Netz der Konsole"
-  pass "doctor reports wrong network membership, unverifiable seals and missing timestamps"
+  # Vertragsstand aus der Ausgabe des Healthchecks von fibu-api, auch in status.
+  local mit_stand='
+    eval "docker_live() $(declare -f docker | tail -n +2)"
+    docker() {
+      if [[ "$*" == *State.Health.Log*fibu-api ]]; then printf "vertragsstand=%s\n" "$STAND"; else docker_live "$@"; fi
+    }' stand
+  stand="$(sed -n 's/^ *"stand": *"\([0-9a-f]*\)".*/\1/p' "$ROOT/packages/fibu-contract/vertragsstand.json")"
+  STAND="$stand" doctor_rows "$env_file" "$out" "$(live_docker_stub); $mit_stand; SIEGEL_IDS=$aktiv"
+  grep -Eq "OK +FIBU_VERTRAG +gleicher Stand wie die Konsole \\(${stand:0:12}" "$out" || { cat "$out" >&2; test_fail "same contract state not reported"; }
+  STAND="$(printf 'f%.0s' {1..64})" doctor_rows "$env_file" "$out" "$(live_docker_stub); $mit_stand; SIEGEL_IDS=$aktiv"
+  grep -Eq 'WARN +FIBU_VERTRAG +Konsole ist aelter als fibu' "$out" || { cat "$out" >&2; test_fail "older console not reported"; }
+  STAND="" doctor_rows "$env_file" "$out" "$(live_docker_stub); $mit_stand; SIEGEL_IDS=$aktiv"
+  grep -Eq 'WARN +FIBU_VERTRAG +fibu ist aelter als die Konsole' "$out" || { cat "$out" >&2; test_fail "older fibu not reported"; }
+  STAND="$stand" fibu_run "$env_file" "$(live_docker_stub); $mit_stand; SIEGEL_IDS=$aktiv; cmd_fibu_status" >"$out" 2>&1 || { cat "$out" >&2; test_fail "status failed"; }
+  assert_contains "$out" "Vertragsstand    : gleicher Stand wie die Konsole"
+  pass "doctor reports wrong network membership, unverifiable seals, missing timestamps and the older side of the contract"
 }
 
 # FP-L1-N02: Eine fehlende oder leere Datenbank und fehlende Siegeltabellen
@@ -1872,7 +1894,7 @@ test_dr_runbooks_end_with_schedule_and_signal_on_a_new_host() {
   # shellcheck disable=SC2016 # Expansion erst in fibu_run
   local ablauf='
     ROOT="$HOST_REPO"; MIGRATION_PENDING="$ROOT.pending"; DB_RESTORE_AUTHORIZATION="$ROOT.restored"; INSTALL_PENDING="$ROOT.install"
-    require_cmd() { :; }; preflight_common() { :; }; assert_production_env() { :; }; ensure_host_tool_deps() { :; }
+    require_cmd() { :; }; preflight_common() { :; }; assert_production_env() { :; }
     start_infra() { printf "start_infra\n" >>"$CALLS"; }
     wait_postgres_healthy() { :; }; sync_postgres_roles_from_env() { :; }; provide_images() { :; }; assert_app_env_schema() { :; }
     provide_signal_for_deploy() { :; }; backup_before_migrations() { :; }; run_migrations() { :; }
@@ -1942,7 +1964,7 @@ test_dr_runbooks_end_with_schedule_and_signal_on_a_new_host() {
           [[ ! -e "$FAKE_CRONTAB" ]] || test_fail "rollback installs the schedule; the runbooks can drop the step after it"
           assert_not_contains "$CALLS" " risk-layer" ;;
         "./taxtronik doctor")
-          fibu_run "$env_file" "$code"'; load_env; _doctor_fibu_backup' >"$out" 2>&1 || test_fail "$dokument: doctor failed" ;;
+          fibu_run "$env_file" "$code"'; load_env; _doctor_dienst_backup fibu' >"$out" 2>&1 || test_fail "$dokument: doctor failed" ;;
         *) test_fail "$dokument: step with an unknown command: $befehl" ;;
       esac
     done < <(dr_schritte "$REPO_ROOT/docs/operations/$dokument.md")
@@ -1963,7 +1985,7 @@ test_dr_runbooks_end_with_schedule_and_signal_on_a_new_host() {
 # deshalb jedes gepruefte Werkzeug im ersten Schritt.
 test_dr_runbooks_name_every_tool_deploy_only_checks() {
   local bin="$TMP_DIR/werkzeuge" out="$TMP_DIR/werkzeuge.out" state="$TMP_DIR/werkzeuge.state" dokument werkzeug methode schritt
-  local alle=(docker node git curl pnpm)
+  local alle=(docker node git curl)
   : >"$state"
   werkzeuge_pruefen() (
     # shellcheck disable=SC2317 # Attrappen fuer ensure_bootstrap_host_requirements
@@ -2623,7 +2645,7 @@ test_repeated_signal_leaves_no_plain_dump_behind() {
             [[ "$STELLE" != 0 || -e "$MARKE.zweites" ]] || { : >"$MARKE.zweites"; kill -s "${FALL%%-*}" "$BASHPID"; }
           done
         }
-        load_env; '"$(zweites_signal cleanup_fibu_dump "$stelle")"'
+        load_env; '"$(zweites_signal dienst_dump_aufraeumen "$stelle")"'
         fibu_publish_dump "$1" fibu-db-20260101-000000-abc.dump; exit "$?"' "$dest" >"$out" 2>&1
       rc=0
       { wait "$!" || rc=$?; } 2>/dev/null # ohne "Hangup" der Test-Shell
@@ -2946,13 +2968,13 @@ test_backup_schedule_coexists_with_the_tcms_block() {
   local env_file="$TMP_DIR/cron.env" tab="$TMP_DIR/cron.tab" out="$TMP_DIR/cron.out"
   export SECRETS_DIR="$TMP_DIR/cron.geheim"
   managed_env "$env_file"
-  printf 'MAILTO=""\n%s\n30 1 * * * tcms\n%s\n' "$TCMS_BACKUP_SCHEDULE_BEGIN" "$TCMS_BACKUP_SCHEDULE_END" >"$tab"
+  printf 'MAILTO=""\n%s\n30 1 * * * tcms\n%s\n' "$(dienst_crontab_anfang tcms)" "$(dienst_crontab_ende tcms)" >"$tab"
   FAKE_CRONTAB="$tab" fibu_isolated "$env_file" eval 'load_env; fibu_backup_schedule_install' >"$out" 2>&1 || \
     { cat "$out" >&2; test_fail "schedule install failed"; }
   assert_contains "$tab" "30 1 * * * tcms"
   assert_contains "$tab" "./taxtronik fibu backup --zeitplan"
-  FAKE_CRONTAB="$tab" fibu_isolated "$env_file" eval 'load_env; fibu_backup_schedule_installed' || test_fail "schedule not detected"
-  FAKE_CRONTAB="$tab" fibu_isolated "$env_file" eval 'load_env; fibu_backup_schedule_remove' >"$out" 2>&1 || test_fail "schedule remove failed"
+  FAKE_CRONTAB="$tab" fibu_isolated "$env_file" eval 'load_env; dienst_backup_schedule_installed fibu' || test_fail "schedule not detected"
+  FAKE_CRONTAB="$tab" fibu_isolated "$env_file" eval 'load_env; dienst_backup_schedule_remove fibu' >"$out" 2>&1 || test_fail "schedule remove failed"
   assert_contains "$tab" "30 1 * * * tcms"
   assert_contains "$tab" 'MAILTO=""'
   assert_not_contains "$tab" "fibu backup"
@@ -3263,6 +3285,8 @@ test_full_backup_omits_the_stamp_of_a_proven_empty_dump() {
         "exec -i taxtronik-fibu-db pg_restore --list"*)
           cat >/dev/null; printf ";\n; Archive created at 2026-01-01 00:00:00 UTC\n;     dbname: fibu\n;\n" ;;
         *_prisma_migrations*) [[ "$SCHEMA" != kaputt ]] && printf "%s\n" "$SCHEMA" ;;
+        *"FROM pg_database"*) printf "t\n" ;;
+        *"FROM pg_class"*) printf "f\n" ;;
       esac
     }
     load_env
@@ -3527,8 +3551,8 @@ test_without_fibu_every_entry_point_stays_unchanged() {
       fibu_stage_release_pins "$ALT"
       fibu_stage_release_pins "$LEER"
       [[ -z "$FIBU_VERSION$FIBU_API_DIGEST_SUFFIX$FIBU_WORKER_DIGEST_SUFFIX$FIBU_MIGRATE_DIGEST_SUFFIX" ]] || exit 11
-      ensure_fibu_image_pinning "$ALT"
-      ensure_fibu_image_pinning "$LEER"
+      dienst_ensure_image_pinning fibu "$ALT"
+      dienst_ensure_image_pinning fibu "$LEER"
       provide_fibu_images
       start_fibu_for_deploy
       fibu_prepare_rollback "$ALT" "$LEER"

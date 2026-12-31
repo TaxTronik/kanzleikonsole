@@ -12,7 +12,7 @@ import {
 import { gwgProfessionalReviewSnapshotHash } from '@/server/gwg/review-snapshot';
 import { gwgLegalEntityRevision, gwgRiskRevision } from '@/server/gwg/revisions';
 import { computeRiskScore, DEFAULT_FACTORS } from '@/server/gwg/risk-score';
-import { SCREENING_GWG_INCLUDE } from '@/server/screening/gwg-gate';
+import { SCREENING_GWG_INCLUDE } from '@/server/gwg/screening-gate';
 import { dokument } from './bausteine';
 import type { Kanzlei } from './kanzlei';
 

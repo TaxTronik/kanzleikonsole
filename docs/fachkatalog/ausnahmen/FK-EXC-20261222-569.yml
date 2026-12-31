@@ -1,0 +1,12 @@
+id: FK-EXC-20261222-569
+date: '2026-12-22'
+paths:
+  - apps/web/src/components/gwg-submission-summary.tsx
+rule_ids:
+  - GWG-REVERIFICATION-VALIDITY-001
+reason: >-
+  Anteil mit Dezimalkomma. Inhalt und Prüfablauf der Einreichung
+  bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/components/__tests__/gwg-submission-summary.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -118,6 +118,11 @@ implementation:
     Ursache des Dienstes mit festem Text statt einer Liste möglicher Gründe.
     Eine Neubuchung übernimmt den Text des Originals unverändert, die
     AfA-Buchung schlägt die Konten vor, die fibu am Anlagegut nennt.
+    Stand 28. Dezember 2026 (ADR 0017, ungeprüfter Entwurf) – fibu nennt seinen
+    Vertragsstand; Verbindungsprüfung, doctor und fibu status sagen, ob fibu oder
+    die Konsole älter ist. Transport und Ablauf von Seite, Aktion und Route teilt
+    fibu mit dem Tax-CMS. Scheitert eine mehrstufige Aktion nach dem ersten
+    Schreibzugriff, lädt die Seite den Stand neu.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -150,7 +155,7 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/euer-wirkung.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/zuordnung.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/posting-components.tsx'
-  - apps/web/src/server/jobs/worker-lebenszeichen.ts
+  - apps/web/src/server/health/worker-lebenszeichen.ts
   - 'apps/web/src/app/staff/(protected)/admin/jobs/page.tsx'
   - 'apps/web/src/app/staff/(protected)/admin/settings/integrations/page.tsx'
   - 'apps/web/src/app/staff/(protected)/admin/settings/integrations/presentation.ts'
@@ -178,6 +183,8 @@ code_refs:
   - apps/worker/src/tsa-port.ts
   - packages/config/src/job-queues.ts
   - scripts/ops/fibu.sh
+  - scripts/ops/dienst.sh
+  - scripts/ops/betrieb.mts
   - apps/web/src/server/fibu/stammdaten.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_aktionen/einrichtung.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/_aktionen/taxone.ts'
@@ -190,7 +197,21 @@ code_refs:
   - apps/web/src/app/api/health/route.ts
   - apps/web/src/app/api/health/detail/route.ts
   - packages/fibu-client/src/client.ts
-  - packages/fibu-client/src/schutzschalter.ts
+  - packages/fibu-client/src/datei.ts
+  - apps/web/src/server/fibu/anbindung.ts
+  - apps/worker/src/module-gate.ts
+  - packages/http-utils/src/dienst-client/index.ts
+  - packages/http-utils/src/dienst-client/fehler.ts
+  - packages/http-utils/src/dienst-client/antwort.ts
+  - packages/http-utils/src/dienst-client/ziel.ts
+  - packages/http-utils/src/mandanten-schutzschalter.ts
+  - apps/web/src/server/dienstanbindung/dienst.ts
+  - apps/web/src/server/dienstanbindung/seite.ts
+  - apps/web/src/server/dienstanbindung/aktion.ts
+  - apps/web/src/server/dienstanbindung/route.ts
+  - scripts/vendor/sync-kern.mjs
+  - scripts/ops/tcms.sh
+  - scripts/ops/doctor.sh
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/einstellungen/page.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/feldnamen.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/ungespeichert.ts'
@@ -258,7 +279,7 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/__tests__/aktionen.test.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/buchungen-seiten.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/posting-components.test.tsx'
-  - apps/web/src/server/jobs/__tests__/worker-lebenszeichen.test.ts
+  - apps/web/src/server/health/__tests__/worker-lebenszeichen.test.ts
   - apps/web/src/__tests__/seiten-statuscodes.test.ts
   - apps/web/src/__tests__/seiten-kennungen.test.ts
   - apps/e2e/tests/28-statuscodes.spec.ts
@@ -271,7 +292,10 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/admin/settings/integrations/__tests__/presentation.test.ts'
   - apps/web/src/lib/__tests__/module-registry.test.ts
   - packages/fibu-client/src/__tests__/client.test.ts
-  - packages/fibu-client/src/__tests__/schutzschalter.test.ts
+  - packages/http-utils/src/__tests__/mandanten-schutzschalter.test.ts
+  - packages/http-utils/src/__tests__/dienst-aktiv.test.ts
+  - apps/web/src/__tests__/dienstrouten-einstieg.test.ts
+  - scripts/tests/check-fibu-contract-vendor.test.mjs
   - packages/fibu-client/src/__tests__/vertrag-dienst.test.ts
   - packages/fibu-client/src/__tests__/vertrag-pruefer.test.ts
   - packages/tax/src/__tests__/steuerregion.test.ts
@@ -393,8 +417,9 @@ melden das fehlende Feld ohne Inhalt.
 
 ## Umsetzung in TaxTronik
 
-`getFibuConfig()` in `@taxtronik/config` liest und prüft die Konfiguration, `istFibuAktiv` und
-`fibuAktivTx` in `server/fibu/dienst.ts` verbinden sie mit dem Modulschalter. `zustand.ts` bildet
+`getFibuConfig()` in `@taxtronik/config` liest und prüft die Konfiguration, `fibuAktivTx` in
+`server/fibu/dienst.ts` verbindet sie mit dem Modulschalter (`istDienstAktiv`, dieselbe Regel wie im
+Worker). `zustand.ts` bildet
 die Gründe des Vertrags auf feste Texte ab. Seit F6 zählt der Gesundheitscheck `checkFibu` bei
 bereitgestelltem Dienst zur Bereitschaft von `/api/health` (nach außen nur der Gesamtstatus);
 `/api/health/detail` zeigt `services.fibu` mit festen Texten. Ohne Dienst (`disabled`) gibt es
@@ -698,8 +723,8 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   ist die Wahl ausdrücklich zu treffen. Der DATEV-Buchungsstapel bleibt je Betrieb. FIBU-EXPORT-GOBD-001 im
   Dienst nennt „Betrieb und Zeitraum“ als Angaben; der Dienst nimmt die Anforderung ohne Betrieb an. Ob das
   fachlich gewollt ist, ist offen. Für das Dossier lässt sich ein abgelegter Prüfungsbestand wählen; die
-  Kennung kommt aus der Bindung der Konsole (FIBU-NACHWEIS-001), ob er passt, prüft fibu
-  (`jahresabschluss-seite.test.tsx`).
+  Kennung kommt aus der Bindung der Konsole (FIBU-NACHWEIS-001), ob er passt, prüft fibu. Zur Wahl stehen
+  die 100 jüngsten Bestände; gibt es ältere, sagt es das Formular (`jahresabschluss-seite.test.tsx`).
 - **Beginnmonat eines Betriebs (FP-G1-N01, 23. Dezember 2026).** Die Betreuung erklärt, dass sich der Beginn
   des Wirtschaftsjahres ändern lässt, solange zum Betrieb nichts erfasst ist, und dass angelegte
   Wirtschaftsjahre dann mitziehen; eine Ablehnung zeigt die Begründung des Dienstes. Beginnt ein
@@ -739,9 +764,9 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Lesezugriffs zählen mit. Bräche sie früher ab, als der Dienst fertig sein kann, wüsste die Person
   nicht, ob der Stapel festgeschrieben oder die Rechnung ausgestellt ist. Außerhalb von `/api/`
   beendet nginx eine Anfrage nach 60 Sekunden. Eine Server-Action wartet deshalb insgesamt höchstens
-  45 Sekunden auf solche Aufrufe (`server/fibu/aktion.ts`): Die Person sähe sonst „fehlgeschlagen“
+  45 Sekunden auf solche Aufrufe (`server/dienstanbindung/aktion.ts`): Die Person sähe sonst „fehlgeschlagen“
   statt „bitte prüfen, ob die Änderung übernommen wurde“. Eine Seite wartet insgesamt höchstens
-  50 Sekunden und zeigt dann „nicht erreichbar“ (`server/fibu/seite.ts`, 23. Dezember 2026). Bricht
+  50 Sekunden und zeigt dann „nicht erreichbar“ (`server/dienstanbindung/seite.ts`, 23. Dezember 2026). Bricht
   die Verbindung des Browsers ab, sagt die Buchungsoberfläche ebenfalls, dass die Bestätigung fehlt,
   und fordert keinen zweiten Versuch (`client.test.ts` in `packages/fibu-client`, `aktion.test.ts`,
   `seite.test.ts` und `route.test.ts`).
@@ -767,11 +792,11 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Zeitlimit, 502 oder 504 eines Proxys) und dazwischen niemandem. Ein Mandant zählt dabei einmal.
   Fehler, die fibu selbst meldet, sperren andere nie, auch nicht bei vielen Mandanten: Ein 500
   pausiert auch den Mandanten nicht, ein 503 (Zeitlimit der Datenbank, zu viele gleichzeitige
-  Vorgänge) nach fünf in Folge nur ihn (`schutzschalter.ts`).
+  Vorgänge) nach fünf in Folge nur ihn (`mandanten-schutzschalter.ts`, für beide Dienste).
 - **Listen im Portal (23. Dezember 2026, fibu `fd8688c`).** Belege, Fahrten, Kontofragen und der
   Belegstapel kommen seitenweise von fibu; Seite und Filter stehen in der Adresse, ungültige Angaben
   fallen weg. Kunden sucht und blättert die Oberfläche über eine Aktion, damit kein Name in der
-  Adresse steht. Solche Aktionen (`nurLesen` in `server/fibu/aktion.ts`) rufen nur lesende
+  Adresse steht. Solche Aktionen (`nurLesen` in `server/dienstanbindung/aktion.ts`) rufen nur lesende
   Endpunkte, laden die Seite nicht neu und melden einen Ausfall als „nicht erreichbar“, nicht als
   offenen Ausgang. Wie viele Einträge es gibt und welche Seite gilt, sagt fibu. Der Monatslauf läuft
   in Blöcken bis zu Ende; dafür gilt ein eigenes Limit je Kontakt. Die Gesamtprüfung der Startseite
@@ -832,6 +857,24 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Frist des Vertrags (120 Sekunden) gemeldet oder liegt gar kein Lebenszeichen vor, steht dort „Worker
   meldet sich nicht“ mit der letzten Meldung (23. Dezember 2026): Ein stehender Worker meldet keine
   Störung und erschien bis dahin als „Erreichbar“. Die Bereitschaft in `/api/health` ändert sich nicht.
+
+### Nachtrag 28. Dezember 2026: gemeinsamer Client und Vertragsstand (ADR 0017)
+
+Ungeprüfter Entwurf, von der Kanzlei noch zu bestätigen.
+
+- **Vertragsstand.** fibu nennt in `GET /v1/health` den Inhaltshash seines Vertrags. Weicht er von der
+  Kopie der Konsole ab, nennen Einstellungen → Integrationen, `/api/health/detail`, `doctor`
+  (`FIBU_VERTRAG`) und `fibu status` die ältere Seite und was zu aktualisieren ist. Ein Dienst ohne diese
+  Angabe ist älter. Solange die Antwort lesbar ist, bleibt es ein Hinweis; eine unlesbare Antwort gilt
+  weiter als Störung und wird nie teilweise übernommen (`client.test.ts`, `checks.test.ts`,
+  `presentation.test.ts`, `ops-fibu.test.sh`).
+- **Gemeinsamer Client und Ablauf.** Transport, Frist, Schutzschalter und Fehlerklassen sowie der Ablauf
+  von Seite, Aktion und Route stehen für fibu und Tax-CMS einmal. Akteur und Texte bleiben je Dienst
+  getrennt. Issuer, Audience, Header und Akteursarten nennt jeder Dienst selbst; einen Vorgabewert gibt es
+  nicht.
+- **Teilerfolg.** Hat fibu in einer mehrstufigen Aktion schon etwas angenommen und scheitert ein späterer
+  Schritt, lädt die Seite neu. Bisher zeigte sie den alten Stand, wie beim Tax-CMS schon geregelt
+  (`aktion.test.ts`).
 
 ### Nachtrag 26. Dezember 2026: Vertragsstand fibu 4dfb2b3
 

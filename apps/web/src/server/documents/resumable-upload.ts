@@ -255,9 +255,9 @@ export async function persistResumableDocumentUpload(
       }
       await options.validatePrepared?.(prepared);
       // P-13: Seitenzahl einer PDF-Ausweisquelle (GwG-Beleg) aus genau diesen
-      // Bytes, vor jeder Transaktion im begrenzten Worker-Thread; für alle
-      // anderen Dokumente `null` ohne Parsing. Ein Fehlschlag verhindert den
-      // Upload nicht (Nachtrag bzw. Zählung vor der Ausschnittsprüfung).
+      // Bytes, vor jeder Transaktion im Lesedienst; für alle anderen Dokumente
+      // `null` ohne Lesen. Ein Fehlschlag verhindert den Upload nicht (Nachtrag
+      // bzw. Zählung vor der Ausschnittsprüfung).
       pdfPageCount = await identityPdfPageCountForUpload({
         classification: options.documentData.classification,
         mimeType: options.documentData.mimeType,

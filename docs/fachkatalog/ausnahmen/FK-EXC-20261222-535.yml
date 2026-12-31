@@ -1,0 +1,16 @@
+id: FK-EXC-20261222-535
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/api/staff/admin/verfahrensdoku/route.ts
+  - apps/web/src/server/dsgvo/export-download.ts
+rule_ids:
+  - GOBD-VERFAHRENSDOKU-001
+  - DSGVO-CONTACT-EXPORT-001
+reason: >-
+  Der Dateiname des Exports nennt den Berliner statt des
+  UTC-Kalendertags. Inhalt, Zugriff und Protokollierung der Exporte
+  bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/api/staff/__tests__/export-dateinamen.test.ts
+  - apps/web/src/server/dsgvo/__tests__/export-download.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

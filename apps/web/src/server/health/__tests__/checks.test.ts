@@ -68,6 +68,7 @@ import {
   TcmsNichtVerfuegbar,
   TcmsProtokollFehler,
 } from '@taxtronik/tcms-client';
+import { mitLesedienst } from '@taxtronik/lesedienst/testing';
 import {
   FibuNichtAuthentifiziert,
   FibuNichtVerfuegbar,
@@ -75,6 +76,7 @@ import {
 } from '@taxtronik/fibu-client';
 import {
   checkFibu,
+  checkLesedienst,
   fibuDienstStand,
   checkN8nForTenant,
   checkObjectStore,
@@ -100,6 +102,19 @@ describe('readiness', () => {
     expect(mocks.s3Send).toHaveBeenCalledWith(expect.anything(), {
       abortSignal: expect.any(AbortSignal),
     });
+  });
+});
+
+describe('checkLesedienst', () => {
+  mitLesedienst();
+
+  it('meldet Bereitschaft und Ausfall des Dienstes', async () => {
+    await expect(checkLesedienst()).resolves.toMatchObject({ ok: true });
+    const dienst = process.env.LESEDIENST_URL;
+    process.env.LESEDIENST_URL = 'http://127.0.0.1:1';
+    const ausfall = await checkLesedienst();
+    process.env.LESEDIENST_URL = dienst;
+    expect(ausfall).toMatchObject({ ok: false, error: expect.any(String) });
   });
 });
 
@@ -305,7 +320,11 @@ describe('checkTcms', () => {
   });
 
   it('meldet ok mit Latenz, ohne Version oder Details', async () => {
-    health.mockResolvedValue({ daten: { version: '0.1.0', datenbank: 'ok' }, status: 200 });
+    health.mockResolvedValue({
+      daten: { version: '0.1.0', datenbank: 'ok' },
+      vertrag: 'GLEICH',
+      status: 200,
+    });
     const status = await checkTcms();
     expect(status).toEqual({ ok: true, latencyMs: expect.any(Number) });
     expect(health).toHaveBeenCalledWith({ zeitlimitMs: 3000 });
@@ -364,6 +383,7 @@ describe('checkFibu', () => {
   it('meldet ok mit Latenz, ohne Version oder Details', async () => {
     health.mockResolvedValue({
       daten: { version: '0.1.0', datenbank: 'ok', worker: WORKER },
+      vertrag: 'GLEICH',
       status: 200,
     });
     expect(await checkFibu()).toEqual({ ok: true, latencyMs: expect.any(Number) });
@@ -384,6 +404,7 @@ describe('checkFibu', () => {
         datenbank: 'ok',
         worker: { ...WORKER, stoerungen: [stoerung] },
       },
+      vertrag: 'GLEICH',
     });
     expect(await fibuDienstStand()).toEqual({
       status: { ok: true, latencyMs: expect.any(Number) },
@@ -397,7 +418,10 @@ describe('checkFibu', () => {
 
   it('P18: reicht einen stehenden Worker weiter, ohne die Bereitschaft zu ändern', async () => {
     const worker = { ...WORKER, status: 'UEBERFAELLIG', aktiv: 0 };
-    health.mockResolvedValue({ daten: { version: '0.1.0', datenbank: 'ok', worker } });
+    health.mockResolvedValue({
+      daten: { version: '0.1.0', datenbank: 'ok', worker },
+      vertrag: 'GLEICH',
+    });
     expect(await fibuDienstStand()).toMatchObject({
       status: { ok: true },
       worker: { status: 'UEBERFAELLIG', zuletzt: '2026-12-22T09:00:00.000Z' },
@@ -437,4 +461,46 @@ describe('checkFibu', () => {
     });
     expect(await checkFibu()).toEqual({ ok: false, error: 'fibu-Healthcheck fehlgeschlagen.' });
   });
+});
+
+// Konsole und Dienst werden getrennt ausgeliefert; der Hinweis nennt die ältere Seite.
+describe('Vertragsstand', () => {
+  const daten = {
+    datenbank: 'ok',
+    worker: { status: 'AKTIV', zuletzt: '2026-12-22T09:00:00.000Z' },
+  };
+  const dienste = [
+    ['TCMS', mocks.tcmsClient, TcmsProtokollFehler, checkTcms],
+    ['fibu', mocks.fibuClient, FibuProtokollFehler, checkFibu],
+  ] as const;
+  const texte = (dienst: string) =>
+    [
+      ['DIENST_AELTER', `${dienst} hat einen älteren Vertragsstand als die Konsole.`],
+      ['KONSOLE_AELTER', `Die Konsole hat einen älteren Vertragsstand als ${dienst}.`],
+    ] as const;
+
+  it.each(dienste)(
+    '%s: lesbare Antwort bleibt erreichbar, mit Hinweis',
+    async (name, client, _, pruefe) => {
+      for (const [vertrag, text] of texte(name)) {
+        client.mockReset().mockReturnValue({ health: async () => ({ daten, vertrag }) });
+        expect(await pruefe()).toEqual({
+          ok: true,
+          latencyMs: expect.any(Number),
+          hinweis: expect.stringContaining(text),
+        });
+      }
+    },
+  );
+
+  it.each(dienste)(
+    '%s: unlesbare Antwort nennt die ältere Seite als Ursache',
+    async (name, client, Fehler, pruefe) => {
+      for (const [grund, text] of texte(name)) {
+        const health = vi.fn().mockRejectedValue(new Fehler(grund, { pfade: ['daten.neu'] }));
+        client.mockReset().mockReturnValue({ health });
+        expect(await pruefe()).toEqual({ ok: false, error: expect.stringContaining(text) });
+      }
+    },
+  );
 });

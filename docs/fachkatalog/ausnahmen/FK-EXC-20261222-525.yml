@@ -1,0 +1,13 @@
+id: FK-EXC-20261222-525
+date: '2026-12-22'
+paths:
+  - packages/db/prisma/migrations/20261222121001_time_entry_single_running/migration.sql
+rule_ids:
+  - INV-TIME-ENTRY-CLAIM-001
+reason: >-
+  Technische Eindeutigkeit laufender Zeiteinträge. Abrechnung, Sätze
+  und Einmalzuordnung beendeter Einträge bleiben unverändert. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/time/__tests__/laufender-timer-db.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -2,7 +2,7 @@
 // Zentrales Fehler-Mapping für Server-Actions (Review-Befund F-03).
 //
 // Nur bewusst UI-taugliche Fehler reichen ihre Meldung durch: ActionError (und
-// Unterklassen), UnauthorizedError, ForbiddenError. Datenbank- und Storage-
+// Unterklassen), UnauthorizedError, ForbiddenError, LesedienstFehler. Datenbank- und Storage-
 // Fehler werden über Prisma-Code/SQLSTATE bzw. Fehlerklasse eingeordnet, nie
 // über den Meldungstext. Alles andere — Stacktraces, Treiber-, Pfad- oder
 // Prisma-Meldungen — landet nur im Server-Log; das UI sieht eine generische
@@ -10,6 +10,7 @@
 // Mapping verwenden können.
 // =============================================================================
 
+import { LesedienstFehler } from '@taxtronik/lesedienst/fehler';
 import { StoredObjectError, UploadRejectedError } from '@taxtronik/storage/errors';
 import { UPLOAD_REJECTIONS } from '@/lib/upload-error';
 import { log } from '@/server/logger';
@@ -85,6 +86,14 @@ function storedObjectMessage(e: StoredObjectError): string {
   return 'Dateiintegrität konnte nicht bestätigt werden.';
 }
 
+/** Eine unlesbare Datei ist erwartbar; ein ausgefallener Dienst gehört ins Betriebslog. */
+function logLesedienstFehler(e: LesedienstFehler): void {
+  const cause = e.cause instanceof Error ? e.cause.message : undefined;
+  const fields = { component: 'action-error', grund: e.grund, cause };
+  if (e.urteil) log.warn(fields, 'toActionError: Datei nicht gelesen');
+  else log.error(fields, 'toActionError: Lesedienst liest nicht');
+}
+
 /**
  * Fehler → `{ ok: false, error }` für Server-Actions.
  *
@@ -134,6 +143,10 @@ export function toActionError(e: unknown): ActionErrorResult {
       );
       return { ok: false, error: message };
     }
+  }
+  if (e instanceof LesedienstFehler) {
+    logLesedienstFehler(e);
+    return { ok: false, error: e.message };
   }
   // Audit Round 14, Finding 3: Unbekannte Errors NIE direkt ans UI durch-
   // reichen — könnten Stacktraces, native Driver-Fehler, Pfad-Fragmente oder

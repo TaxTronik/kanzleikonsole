@@ -1,0 +1,20 @@
+id: FK-EXC-20261005-043
+date: '2026-10-05'
+paths:
+  - .forgejo/workflows/ci.yml
+  - .forgejo/workflows/release.yml
+rule_ids:
+  - ASSURANCE-RELEASE-EVIDENCE-001
+  - AUDIT-RFC3161-ANCHOR-001
+  - AUDIT-VERIFY-ALERT-001
+reason: >-
+  Die von keiner Plattform gelesene .forgejo/dependabot.yml entfällt; ein
+  selbst gehostetes Renovate (renovate.json, Workflow renovate.yml) schlägt
+  npm-Updates frühestens nach 7 Tagen sowie neue Image-Digests und Action-SHAs
+  vor. In ci.yml und release.yml erhalten die SHA-gepinnten Actions nur ihren
+  Release-Tag als Kommentar; die Pins selbst, Release-Gates, Testnachweise,
+  RFC-3161-Anker und Prüfalarme bleiben unverändert. Keine fachliche Freigabe.
+tests:
+  - scripts/release/tests/check-release-gates.test.mjs
+  - scripts/tests/check-docker-bases-pinned.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

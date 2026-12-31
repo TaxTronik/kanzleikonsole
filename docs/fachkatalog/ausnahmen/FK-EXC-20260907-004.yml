@@ -1,0 +1,29 @@
+id: FK-EXC-20260907-004
+date: '2026-09-07'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/subsumtion-workspace.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/subsumtion-document.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/subsumtion-compose.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/subsumtion-review-controls.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/subsumtion-selection-panel.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/use-format-autosave.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/use-subsumtion-llm.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/workspace-types.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/compose-editor-structure.test.ts
+rule_ids:
+  - RISK-AI-SUGGESTION-001
+  - RISK-ARCHIVE-SNAPSHOT-001
+reason: >-
+  Die Editoransicht trennt Erfassung, Prüfung, Auswahl und technische
+  Speicherzustände. Importierter Text wird an das bestehende Rich-Text-
+  Dokument angehängt, ohne vorhandene Formatierungen oder zwischenzeitlich
+  eingegebene Titel zu überschreiben. Fehlgeschlagene Formatierungssaves
+  wiederholen den neuesten unveränderten Inhaltsstand. Fachanalyse,
+  Berechtigungen, fachliche Prüfmarkierung, Provenienz und Archivierung
+  bleiben unverändert; Inhaltsänderungen verhindern die Formatierungssave-
+  Wiederholung. Browsertests nutzen echte Komponenten mit synthetischen
+  Action-Grenzen, keine fachliche Freigabe.
+tests:
+  - apps/e2e/tests/20-subsumtion-editor-state.spec.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/compose-editor-structure.test.ts
+reviewer: Codex (technische Zustands- und Komponentenprüfung, keine fachliche Freigabe)

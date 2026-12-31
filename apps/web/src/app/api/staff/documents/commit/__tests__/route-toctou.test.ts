@@ -1,6 +1,7 @@
 // Fachkatalog: DOC-UPLOAD-JOURNAL-001
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NextRequest, NextResponse } from 'next/server';
+import { mitLesedienst } from '@taxtronik/lesedienst/testing';
 import { PDFDocument } from 'pdf-lib';
 
 const m = vi.hoisted(() => ({
@@ -147,6 +148,8 @@ beforeEach(() => {
 });
 
 describe('POST /api/staff/documents/commit - TOCTOU', () => {
+  mitLesedienst();
+
   it('behandelt auch nicht typisierte Vorprüfungsfehler ohne Details oder Store-Write', async () => {
     m.withTenantContext.mockRejectedValueOnce(null);
     const res = await POST(makeRequest());

@@ -1,0 +1,17 @@
+id: FK-EXC-20261222-512
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/filings-section.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/new/page.tsx
+rule_ids:
+  - TAX-CONTROL-STATUS-001
+reason: >-
+  Die Liste der Bescheidarten kommt aus domain-labels.ts statt aus
+  vier Kopien. Zulässige Arten, Reihenfolge und Bezeichnungen der
+  Formulare bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/lib/__tests__/domain-labels.test.ts
+  - apps/web/src/server/timeline/__tests__/timeline-bezeichnungen.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

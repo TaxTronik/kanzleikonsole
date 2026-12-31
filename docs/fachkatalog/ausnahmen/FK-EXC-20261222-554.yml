@@ -1,0 +1,13 @@
+id: FK-EXC-20261222-554
+date: '2026-12-22'
+paths:
+  - scripts/check-pnpm-supply-chain.sh
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+reason: >-
+  Nur die Prüfung der Vertrauensausnahmen für Pakete: Soll-Liste ohne
+  semver@6.3.1 und Abgleich mit dem Lockfile. Mandantentrennung und
+  RLS sind nicht berührt. Keine fachliche Freigabe.
+tests:
+  - scripts/tests/check-pnpm-supply-chain.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

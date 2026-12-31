@@ -239,11 +239,11 @@ oder `TAXTRONIK_BUILD_CACHE_PRUNE_UNTIL=336h`.
 Eine frische Produktiv-Installation enthält nach den Migrationen **keinerlei
 Daten** — der Dev-Seed (Demomandant, Beispieldaten) verweigert bei
 `NODE_ENV=production` bewusst den Dienst. Die Grundausstattung (Kanzlei-Tenant,
-Default-Dokumenttypen, ein Admin-Konto) legt das Provisionierungs-Skript an:
+Default-Dokumenttypen, ein Admin-Konto) legt `deploy` nach den Migrationen an.
+Im Terminal fragt es die Angaben ab, ohne Terminal kommen sie aus der Umgebung:
 
 ```bash
-TENANT_NAME="Kanzlei Beispiel" ADMIN_EMAIL="admin@kanzlei-beispiel.de" \
-  pnpm --filter @taxtronik/db provision
+TENANT_NAME="Kanzlei Beispiel" ADMIN_EMAIL="admin@kanzlei-beispiel.de" ./taxtronik deploy
 ```
 
 Optional: `TENANT_SLUG` (Login-Feld „Kanzlei", Default `default`) und

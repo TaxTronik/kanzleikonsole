@@ -1,0 +1,16 @@
+id: FK-EXC-20261222-590
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/identity-invalidation.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/identity-invalidation.test.ts
+rule_ids:
+  - GWG-IDENTIFICATION-EVIDENCE-001
+reason: >-
+  Der Baustein ist entfallen. Welche eigenen Änderungen an Ausweisen
+  die Seite schon kennt, führt jetzt own-identity-sets.ts nach dem
+  Zeitpunkt des Ladens und Speicherns; die Regel beschreibt das
+  Verhalten. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/own-identity-sets.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

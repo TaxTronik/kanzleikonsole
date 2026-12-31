@@ -23,7 +23,11 @@ implementation:
     Arbeitskorb, Cockpit, Kontakte & Rollen, Programm und Dokumentation,
     Risiken, Kontrollen, Kalender, Prüfung, Länder, Durchführungen mit
     Nachweisen, Feststellungen, Ereignisse, Mandanten-Portal, Katalog und
-    Audit; Mitteilungen stellt der Worker zu.
+    Audit; Mitteilungen stellt der Worker zu. Stand 28. Dezember 2026
+    (ADR 0017, ungeprüfter Entwurf) – Der Dienst nennt seinen Vertragsstand;
+    Verbindungsprüfung, doctor und tcms status sagen, welche Seite älter ist.
+    Alle Versuche eines Aufrufs teilen sich eine Frist, eine Seite wartet
+    insgesamt höchstens 50, eine Aktion 45 Sekunden.
 sources:
   - kind: product_documentation
     citation: Leitfaden Tax-CMS-Oberflächen
@@ -93,7 +97,24 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/laender/actions.ts
   - apps/web/src/server/tcms/abruf/auslieferung.ts
   - packages/tcms-client/src/client.ts
+  - packages/tcms-client/src/nachrichten.ts
+  - apps/web/src/server/tcms/anbindung.ts
+  - apps/web/src/server/tcms/dienst.ts
+  - apps/web/src/server/tcms/route.ts
+  - apps/worker/src/module-gate.ts
+  - apps/web/src/server/health/checks.ts
+  - packages/http-utils/src/dienst-client/index.ts
+  - packages/http-utils/src/dienst-client/fehler.ts
+  - packages/http-utils/src/dienst-client/antwort.ts
+  - packages/http-utils/src/dienst-client/ziel.ts
   - packages/http-utils/src/mandanten-schutzschalter.ts
+  - apps/web/src/server/dienstanbindung/dienst.ts
+  - apps/web/src/server/dienstanbindung/seite.ts
+  - apps/web/src/server/dienstanbindung/aktion.ts
+  - apps/web/src/server/dienstanbindung/route.ts
+  - scripts/vendor/sync-kern.mjs
+  - scripts/ops/tcms.sh
+  - scripts/ops/doctor.sh
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/ereignisse/actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/ereignisse/triage.tsx
   - apps/web/src/server/tcms/portal/anlagen.ts
@@ -123,6 +144,10 @@ test_refs:
   - packages/tcms-client/src/__tests__/vertrag.contract.test.ts
   - packages/tcms-client/src/__tests__/client.test.ts
   - packages/http-utils/src/__tests__/mandanten-schutzschalter.test.ts
+  - packages/http-utils/src/__tests__/dienst-aktiv.test.ts
+  - apps/web/src/__tests__/dienstrouten-einstieg.test.ts
+  - apps/web/src/server/health/__tests__/checks.test.ts
+  - scripts/tests/check-tcms-contract-vendor.test.mjs
   - apps/web/src/server/tcms/programm/__tests__/programm-live.test.tsx
   - apps/web/src/components/tcms/__tests__/formular.test.tsx
   - apps/web/src/server/tcms/__tests__/zustand.test.ts
@@ -290,6 +315,11 @@ nichts mehr („offener Breaker“), zuerst nur für den betroffenen Mandanten, 
 erst nach ausbleibenden Antworten bei fünf verschiedenen Mandanten in Folge. Fehler,
 die der Dienst zu einem Mandanten meldet, sperren andere nicht.
 
+Ein Aufruf wartet samt Wiederholungen höchstens zehn Sekunden, eine Seite insgesamt
+höchstens 50 und eine Aktion höchstens 45, damit die feste Meldung vor dem Zeitlimit
+von nginx (60 Sekunden) ankommt (28. Dezember 2026, wie bei fibu;
+`server/dienstanbindung`, ADR 0017).
+
 Rechte-
 Kennzeichen der Durchführung tragen denselben Grund (`verweigerung`), damit
 Vorprüfungen und Ablehnungen dieselbe Meldung zeigen. `components/tcms/feststellung.tsx` zeigt
@@ -417,7 +447,10 @@ Anzeige nach Schlüssel erschlossen.
 
 Dienst und Konsole brauchen denselben Vertragsstand. Fehlt der Konsole ein Feld
 oder kennt sie eines nicht, erscheint die Seite als „derzeit nicht erreichbar“;
-geraten wird nichts. Welche Aufrufe das zwischen zwei Ständen trifft, steht in
+geraten wird nichts. Der Dienst nennt seinen Stand in `GET /v1/health`;
+Einstellungen → Integrationen, `/api/health/detail`, `doctor` (`TCMS_VERTRAG`) und
+`tcms status` vergleichen ihn mit der Konsole und nennen die ältere Seite
+(28. Dezember 2026, ungeprüfter Entwurf, von der Kanzlei noch zu bestätigen). Welche Aufrufe das zwischen zwei Ständen trifft, steht in
 `docs/development/tcms-anbindung.md`, Abschnitt 1.
 
 ## Fachliche Prüffragen
@@ -433,7 +466,8 @@ geraten wird nichts. Welche Aufrufe das zwischen zwei Ständen trifft, steht in
 `page-streaming.test.tsx` belegen, dass Menüpunkte und Reiter ohne
 konfigurierten Dienst fehlen. `zustand.test.ts` belegt jede Abbildung einschließlich offener Ausgänge (auch 5xx) und
 fehlender Rohtexte in Meldung und Log sowie Antworten eines älteren
-Vertragsstands; `seite.test.ts` und `aktion.test.ts`
+Vertragsstands, `checks.test.ts` und `ops-tcms.test.sh` die Angabe der älteren
+Seite; `seite.test.ts` und `aktion.test.ts`
 die Anwendung in Seiten und Aktionen. Die Render-Tests der Seiten zeigen die
 maskierte Feststellung ohne Titel, Zustände statt Daten und die Übernahme der
 Rechte-Kennzeichen des Dienstes. Der Rendertest der Durchführungen prüft auch

@@ -75,7 +75,7 @@ import {
 import { storageJournal } from '@/server/documents/__tests__/storage-journal-fake';
 import { MAX_UPLOAD_BYTES_BY_KIND } from '@/lib/upload-limits.mjs';
 import { freezeFormSchema } from '@/server/forms/schema-snapshot';
-import { formAnswerProgress } from '@/server/workflows/dashboard-policy';
+import { formAnswerProgress } from '@/server/forms/answer-progress';
 
 // P-19: Jeder Schreibpfad, der Antworten ändert, speichert im selben Update den
 // Fortschritt dieser Antworten. Die Dokument-IDs der Fixtures sind keine UUIDs;

@@ -63,7 +63,7 @@ Prüfumgebung](../assurance/pruefumgebung.md) und die
 3. AVV-Liste aus `/staff/service-providers` entnehmen (Bildschirmausdruck; ein CSV-Export besteht dort noch nicht)
 4. Audit-Log-CSV-Export für den angefragten Zeitraum
 5. Hash-Chain-Verifikation als technischen Integritätsnachweis ausführen:
-   `pnpm verify:chain` (CLI) oder `/staff/admin/audit` (UI). Der Nachweis
+   `./taxtronik werkzeug verify-chain` (CLI) oder `/staff/admin/audit` (UI). Der Nachweis
    erkennt nachträgliche Inkonsistenzen innerhalb seines Prüfbereichs; seine
    Grenzen sind unter
    [Known Limits, Abschnitt 8](../assurance/known-limits.md)

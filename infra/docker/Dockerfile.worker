@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # =============================================================================
-# Worker-Dockerfile (BullMQ-Worker)
+# Worker-Dockerfile (BullMQ-Worker, Lesedienst, Migration)
 #
 # Build: docker build -f infra/docker/Dockerfile.worker -t taxtronik/worker:latest .
 #
@@ -109,6 +109,14 @@ COPY --from=builder /repo/apps/worker/dist/index.js /repo/apps/worker/dist/index
 # Konfigurationspruefung (B-05): ./taxtronik deploy|update fuehrt sie vor Backup
 # und Migration im Ziel-Image aus (node dist/env-check.js --profile web|worker).
 COPY --from=builder /repo/apps/worker/dist/env-check.js ./apps/worker/dist/
+# Lesedienst (docs/adr/0024): eigener Compose-Dienst ohne Zugaenge und Internet.
+COPY --from=builder /repo/apps/worker/dist/lesedienst.js /repo/apps/worker/dist/lesedienst.js.map \
+  /repo/apps/worker/dist/lesedienst-leser.js /repo/apps/worker/dist/lesedienst-leser.js.map \
+  ./apps/worker/dist/
+# Betriebswerkzeuge der Operator-CLI (ADR 0018): laufen nur im Einmal-Container
+# aus infra/compose/docker-compose.werkzeug.yml, nie im Worker selbst.
+COPY --from=builder /repo/apps/worker/dist/werkzeug/*.js ./apps/worker/dist/werkzeug/
+COPY --from=builder /repo/scripts/restore-selftest.sh ./scripts/
 # Migrate-Service: Prisma-Konfiguration, Schema, Migrationen und Skripte.
 COPY --from=builder /repo/packages/db/package.json /repo/packages/db/prisma.config.ts ./packages/db/
 COPY --from=builder /repo/packages/db/prisma ./packages/db/prisma
@@ -136,6 +144,10 @@ RUN set -eux; \
     sh -n /app/packages/db/scripts/migrate-deploy.sh && \
     test -r /app/node_modules/prisma/build/index.js && \
     test -r dist/index.js && test -r dist/env-check.js && test ! -e /app/node_modules/typescript; \
+    node dist/lesedienst-leser.js selbstprobe; \
+    for werkzeug in dist/werkzeug/*.js; do node --check "$werkzeug"; done; \
+    sh -n /app/scripts/restore-selftest.sh; \
+    for client in pg_dump pg_restore psql; do command -v "$client" >/dev/null; done; \
     rc=0; node dist/env-check.js --profile image-build-probe >/dev/null || rc=$?; \
     test "$rc" -eq 2
 

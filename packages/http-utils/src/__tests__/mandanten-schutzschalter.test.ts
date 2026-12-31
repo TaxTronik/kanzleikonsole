@@ -74,4 +74,26 @@ describe('MandantenSchutzschalter', () => {
     uhr.jetzt = 1_000;
     expect(await frage('h')).toBe('ok');
   });
+
+  it('lässt nach der Pause genau einen Versuch durch, auch während er noch läuft', async () => {
+    const { uhr, frage } = aufbau();
+    for (let i = 0; i < 3; i++) await frage('a', new OhneAntwort());
+    uhr.jetzt = 999;
+    expect(await frage('a')).toBe('gesperrt');
+    uhr.jetzt = 1_000;
+    const versuch = frage('a', new OhneAntwort());
+    expect(await frage('a')).toBe('gesperrt');
+    expect(await versuch).toBe('fehler');
+    expect(await frage('a')).toBe('gesperrt');
+  });
+
+  it('nach der gemeinsamen Pause sperrt ein einzelner Mandant nicht wieder alle', async () => {
+    const { uhr, frage } = aufbau();
+    for (const mandant of ['a', 'b', 'c']) await frage(mandant, new OhneAntwort());
+    expect(await frage('d')).toBe('gesperrt');
+    uhr.jetzt = 1_000;
+    for (let i = 0; i < 2; i++) expect(await frage('a', new OhneAntwort())).toBe('fehler');
+    expect(await frage('a')).toBe('gesperrt');
+    expect(await frage('d')).toBe('ok');
+  });
 });

@@ -26,6 +26,24 @@ node_host() {
   "$NODE_BIN" "${args[@]}"
 }
 
+# Statt des Werkzeug-Containers das Werkzeug aus dem Checkout: gleiche Argumente,
+# Umgebung aus `-e NAME=wert` und der Prozessumgebung.
+werkzeug_aus_dem_checkout() {
+  local umgebung=() quelle
+  while [[ "$1" != "--" ]]; do
+    [[ "$1" != -e || "$2" != *=* ]] || umgebung+=("$2")
+    shift
+  done
+  shift
+  case "$2" in
+    dist/werkzeug/sicherung.js) quelle=apps/web/scripts/sicherung.ts ;;
+    dist/werkzeug/s3-preflight.js) quelle=packages/storage/scripts/s3-preflight.ts ;;
+    *) test_fail "Werkzeug ohne Quelle im Test: $2" ;;
+  esac
+  shift 2
+  ( cd "$REPO_ROOT/${quelle%/scripts/*}" && env "${umgebung[@]}" pnpm exec tsx "scripts/${quelle##*/scripts/}" "$@" ) 2>&1
+}
+
 TESTS_RUN=0
 TESTS_SKIPPED=0
 
@@ -230,6 +248,9 @@ S3_SECRET_KEY=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 S3_SECRET_KEY_WEB=web-storage-secret-with-32-chars-x
 S3_SECRET_KEY_WORKER=worker-storage-secret-with-32-chars
 S3_SECRET_KEY_INIT=init-storage-secret-with-32-chars-x
+REDIS_PASSWORD=redis-betrieb-password-with-32-chars
+REDIS_PASSWORD_WEB=redis-web-password-with-32-chars-xx
+REDIS_PASSWORD_WORKER=redis-worker-password-with-32-chars
 N8N_DB_PASSWORD=n8n-db-password-24chars
 DATABASE_URL=postgresql://taxtronik:owner@localhost:5432/taxtronik?schema=public
 DATABASE_APP_URL=postgresql://taxtronik_app:app@localhost:5432/taxtronik?schema=public
@@ -252,6 +273,7 @@ run_doctor_with_env() {
     unset AUTH_SECRET SECRET_BOX_KEY N8N_HMAC_SECRET N8N_ENCRYPTION_KEY N8N_RUNNERS_AUTH_TOKEN POSTGRES_PASSWORD
     unset TAXTRONIK_APP_PASSWORD S3_ACCESS_KEY S3_SECRET_KEY N8N_DB_PASSWORD
     unset S3_SECRET_KEY_WEB S3_SECRET_KEY_WORKER S3_SECRET_KEY_INIT
+    unset REDIS_PASSWORD REDIS_PASSWORD_WEB REDIS_PASSWORD_WORKER
     unset TAXTRONIK_OWNER_PASSWORD TAXTRONIK_DRILL_PASSWORD
     unset DATABASE_URL DATABASE_APP_URL NODE_ENV TAXTRONIK_DEPLOY_CHANNEL TAXTRONIK_IMAGE_PREFIX TAXTRONIK_VERSION NEXTAUTH_URL
     unset NEXTAUTH_TRUST_HOST TRUST_PROXY_REQUIRED TRUST_PROXY_HOPS SIGNAL_DEPLOYMENT SIGNAL_DEPLOY_CHANNEL SIGNAL_IMAGE
@@ -271,6 +293,7 @@ run_doctor_with_env() {
     # Ebenso nicht von lokal laufenden TaxTronik-Containern (S-01-Live-Abgleich).
     [[ "${DOCTOR_TEST_LIVE_DB:-0}" == "1" ]] || _doctor_db_roles_live() { :; }
     _doctor_datennetz() { :; }
+    _doctor_lesedienst() { :; }
     # Und nicht von lokal vorhandenen Images (B-05-Schemazeilen, eigene Tests).
     [[ "${DOCTOR_TEST_SCHEMA:-0}" == "1" ]] || \
       _doctor_app_env_schema() { _dr_row "INFO" "SCHEMA" "im Test nicht geprueft"; }
@@ -498,6 +521,32 @@ test_doctor_provides_separate_s3_secrets() {
   pass "doctor provides separate S3 secrets for web, worker and init and rejects shared ones"
 }
 
+# Eine Installation vor den Redis-Zugaengen kennt keines der drei Passwoerter.
+test_doctor_provides_separate_redis_passwords() {
+  local env_file="$TMP_DIR/redis-passwords.env" out="$TMP_DIR/redis-passwords.out" key werte
+  write_prod_env "$env_file"
+  for key in REDIS_PASSWORD REDIS_PASSWORD_WEB REDIS_PASSWORD_WORKER; do
+    set_env_file_value "$env_file" "$key" ""
+  done
+  if run_doctor_with_env "$env_file" "$out"; then test_fail "doctor accepted missing Redis passwords"; fi
+  for key in REDIS_PASSWORD REDIS_PASSWORD_WEB REDIS_PASSWORD_WORKER; do
+    assert_contains "$out" "FEHLT    $key"
+  done
+  run_doctor_with_env "$env_file" "$out" --fix || { cat "$out" >&2; test_fail "doctor --fix did not provide the Redis passwords"; }
+  werte="$(grep '^REDIS_PASSWORD' "$env_file" | cut -d= -f2-)"
+  [[ "$(sort -u <<<"$werte" | grep -cE '^[A-Za-z0-9._-]{32,}$')" == 3 ]] || \
+    test_fail "doctor --fix did not create three different URL-safe Redis passwords"
+
+  set_env_file_value "$env_file" REDIS_PASSWORD_WEB "$(grep '^REDIS_PASSWORD=' "$env_file" | cut -d= -f2-)"
+  if run_doctor_with_env "$env_file" "$out"; then test_fail "doctor accepted a shared Redis password"; fi
+  assert_contains "$out" "REDIS_PASSWORD ist identisch mit REDIS_PASSWORD_WEB"
+  # Ein @ verschoebe in REDIS_URL den Host.
+  set_env_file_value "$env_file" REDIS_PASSWORD_WEB "abcdefghijklmnopqrstuvwxyz0123456789@fremd"
+  if run_doctor_with_env "$env_file" "$out"; then test_fail "doctor accepted a Redis password that breaks the URL"; fi
+  assert_contains "$out" "FEHLT    REDIS_PASSWORDS"
+  pass "doctor provides separate Redis passwords and rejects shared or unsafe ones"
+}
+
 # B4: N8N_HMAC_SECRET nur bei Bedarf Pflicht (wie das App-Schema).
 test_doctor_requires_n8n_hmac_secret_only_when_needed() {
   local env_file="$TMP_DIR/hmac-need.env" out="$TMP_DIR/hmac-need.out"
@@ -700,7 +749,6 @@ test_deploy_checks_app_env_schema_before_backup_and_migration() {
     assert_production_env() { :; }
     require_release_version() { :; }
     assert_no_database_restore_pending() { :; }
-    ensure_host_tool_deps() { :; }
     prepare_release_contract() { :; }
     start_infra() { printf 'start-infra\n' >>"$steps"; }
     wait_postgres_healthy() { :; }
@@ -752,38 +800,26 @@ test_env_read_errors_never_look_like_missing_values() {
   local env_file="$TMP_DIR/env-read-error.env" out="$TMP_DIR/env-read-error.out" rc value
   printf 'AUTH_SECRET=existing-secret-value-with-32-chars-x\nN8N_DB_PASSWORD=\n' >"$env_file"
   cp "$env_file" "$env_file.before"
-  failing_reads() {
-    ENVFILE="$env_file"
-    grep() {
-      if [[ "${!#}" == "$ENVFILE" ]]; then
-        printf 'grep: %s: Eingabe-/Ausgabefehler\n' "$ENVFILE" >&2
-        return 2
-      fi
-      command grep "$@"
-    }
-    # set_env liest die Datei mit cat (Wert nie in einer Kommandozeile).
-    cat() {
-      if [[ "${!#}" == "$ENVFILE" ]]; then
-        printf 'cat: %s: Eingabe-/Ausgabefehler\n' "$ENVFILE" >&2
-        return 1
-      fi
-      command cat "$@"
-    }
-  }
+  # root liest auch eine Datei mit Modus 000; dort scheitert das Lesen eines Verzeichnisses.
+  if [[ "$(id -u)" == 0 ]]; then rm "$env_file"; mkdir "$env_file"; else chmod 000 "$env_file"; fi
+  # Beide Faelle gelten auch, wenn die Pruefung auf eine regulaere Datei schon vorbei ist.
+  failing_reads() { ENVFILE="$env_file"; }
 
-  rc=0
-  value="$(failing_reads; get_env AUTH_SECRET 2>"$out")" || rc=$?
-  [[ "$rc" == "2" && -z "$value" ]] || test_fail "get_env masked a read error (rc=$rc, value='$value')"
-  assert_contains "$out" "konnte nicht gelesen werden (grep-Exit 2); Wert von AUTH_SECRET unbekannt"
-
+  if [[ "$(id -u)" != 0 ]]; then
+    rc=0
+    value="$(failing_reads; get_env AUTH_SECRET 2>"$out")" || rc=$?
+    [[ "$rc" == "2" && -z "$value" ]] || test_fail "get_env masked a read error (rc=$rc, value='$value')"
+    assert_contains "$out" "konnte nicht gelesen werden; Wert von AUTH_SECRET unbekannt"
+  fi
   if ( failing_reads; ensure_secret N8N_DB_PASSWORD 24 ) >"$out" 2>&1; then
     test_fail "ensure_secret generated a secret although .env was unreadable"
   fi
-  assert_contains "$out" "N8N_DB_PASSWORD ist in $env_file nicht lesbar; es wird kein neues Secret erzeugt."
+  assert_contains "$out" "N8N_DB_PASSWORD: $env_file nicht lesbar oder nicht schreibbar; es wird kein neues Secret erzeugt."
   if ( failing_reads; set_env AUTH_SECRET replaced-value ) >"$out" 2>&1; then
     test_fail "set_env wrote although .env was unreadable"
   fi
-  assert_contains "$out" "konnte nicht gelesen werden (cat-Exit 1); AUTH_SECRET wird nicht geschrieben."
+  assert_contains "$out" "$env_file konnte nicht geschrieben werden; AUTH_SECRET bleibt unveraendert."
+  if [[ -d "$env_file" ]]; then rmdir "$env_file"; cp "$env_file.before" "$env_file"; else chmod 0600 "$env_file"; fi
   cmp -s "$env_file" "$env_file.before" || test_fail "a read error changed .env"
 
   # Normalfall unveraendert: Wert, fehlender Schluessel (leer, rc 0), Anfuegen.
@@ -1255,19 +1291,16 @@ test_deploy_provisions_managed_n8n_in_acp() {
   (
     ROOT="$TMP_DIR"
     N8N_HOST=n8n.example.de
-    generate_prisma_client_for_host_tools() { printf 'prisma-generated\n'; }
-    pnpm() { printf 'pnpm %s\n' "$*"; }
+    werkzeug() { printf 'werkzeug %s\n' "$*"; }
     ensure_managed_n8n_connection
   ) >"$out"
-  assert_contains "$out" "prisma-generated"
-  assert_contains "$out" "pnpm --filter @taxtronik/db provision:n8n"
+  assert_contains "$out" "werkzeug -e N8N_HOST -e N8N_WEBHOOK_URL -e TENANT_SLUG -- node dist/werkzeug/provision-n8n.js"
 
   : >"$out"
   (
     ROOT="$TMP_DIR"
     N8N_HOST=""
-    generate_prisma_client_for_host_tools() { test_fail "Prisma generation ran without n8n"; }
-    pnpm() { test_fail "n8n provisioning ran without n8n"; }
+    werkzeug() { test_fail "n8n provisioning ran without n8n"; }
     ensure_managed_n8n_connection
   ) >"$out"
   [[ ! -s "$out" ]] || test_fail "disabled n8n provisioning produced unexpected output"
@@ -1516,21 +1549,22 @@ test_interrupted_one_click_deploy_still_rejects_foreign_containers() {
 }
 
 test_one_click_runtime_install_contract_is_pinned_and_official() {
-  local source="$OPS_SOURCES" package_manager
+  local source="$OPS_SOURCES"
   [[ "$HOST_NODE_VERSION" =~ ^24\.[0-9]+\.[0-9]+$ ]] || test_fail "managed Node version is not pinned to Node 24"
   # CI (node-version-file) und Host-Setup muessen dieselbe exakte Node-Version nutzen.
   [[ "$HOST_NODE_VERSION" == "$(tr -d '[:space:]' < "$REPO_ROOT/.nvmrc")" ]] || \
     test_fail "managed Node version drifted from .nvmrc"
   [[ "$HOST_NODE_LINUX_X64_SHA256" =~ ^[0-9a-f]{64}$ ]] || test_fail "Node x64 SHA-256 is not pinned"
   [[ "$HOST_NODE_LINUX_ARM64_SHA256" =~ ^[0-9a-f]{64}$ ]] || test_fail "Node arm64 SHA-256 is not pinned"
-  package_manager="$(sed -n 's/^[[:space:]]*"packageManager":[[:space:]]*"pnpm@\([^"]*\)".*/\1/p' \
-    "$REPO_ROOT/package.json" | tr -d '\r')"
-  [[ -n "$package_manager" && "$HOST_PNPM_VERSION" == "$package_manager" ]] || \
-    test_fail "pnpm host version drifted from packageManager"
   assert_contains "$source" 'https://download.docker.com/linux/${os_id}/gpg'
   assert_contains "$source" 'https://nodejs.org/download/release/v${HOST_NODE_VERSION}/node-v${HOST_NODE_VERSION}-linux-${platform}.tar.xz'
   assert_not_contains "$source" 'curl | sh'
-  pass "one-click installs only pinned Node/pnpm and the official Docker repository"
+  # ADR 0018: Die Operator-CLI braucht auf dem Host nur node, keine npm-Pakete.
+  if grep -nE '(^|[^[:alnum:]_])(pnpm|corepack|npx?|tsx|node_modules)([^[:alnum:]_:]|$)' "$REPO_ROOT"/scripts/ops-lib.sh \
+    "$REPO_ROOT"/scripts/ops/*.sh "$REPO_ROOT/taxtronik" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#'; then
+    test_fail "the operator CLI uses npm tooling on the host"
+  fi
+  pass "one-click installs only pinned Node and the official Docker repository; the operator CLI needs no npm tooling"
 }
 
 # S-04-Nacharbeit: Der 1-Klick-Installer (nur Debian/Ubuntu per apt) bringt
@@ -1568,7 +1602,6 @@ test_one_click_installs_openssh_client() {
     install_one_click_base_packages() { :; }
     install_one_click_docker() { :; }
     install_one_click_node() { :; }
-    install_one_click_pnpm() { :; }
     require_cmd() { printf 'require %s\n' "$1" >>"$calls"; }
     install_one_click_host_requirements
   ) >"$out" 2>&1 || { cat "$out" >&2; test_fail "one-click host requirements failed"; }
@@ -1584,7 +1617,6 @@ test_one_click_replaces_incomplete_docker_only_after_blank_host_gate() {
     assert_blank_host_for_traefik() { printf 'blank-check\n' >>"$steps"; }
     install_one_click_base_packages() { printf 'base-packages\n' >>"$steps"; }
     install_one_click_node() { printf 'node\n' >>"$steps"; }
-    install_one_click_pnpm() { printf 'pnpm\n' >>"$steps"; }
     require_root_for_one_click() { :; }
     require_cmd() { :; }
     configure_official_docker_apt_repository() { printf 'docker-repository\n' >>"$steps"; }
@@ -1603,6 +1635,43 @@ test_one_click_replaces_incomplete_docker_only_after_blank_host_gate() {
   assert_before "$steps" "replace-incomplete-docker" "start-docker"
   assert_contains "$steps" "apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
   pass "one-click replaces incomplete Docker only behind the blank-host confirmation gate"
+}
+
+# Node liest und schreibt die .env. Auf einem leeren Host fehlt es noch, wenn der
+# Assistent seine Antworten speichert oder eine mitgebrachte .env gelesen wird.
+test_first_install_gets_node_before_the_first_env_access() {
+  local dir="$TMP_DIR/ohne-node" steps="$TMP_DIR/ohne-node.steps" out="$TMP_DIR/ohne-node.out" fall soll
+  mkdir -p "$dir"
+  cp "$REPO_ROOT/.env.example" "$dir/.env.example"
+  # <Weg>|<mitgebrachte .env>|<Installations-State>|<Schritte>
+  while IFS='|' read -r weg mitgebracht state soll; do
+    fall="weg=$weg env=$mitgebracht state=$state"
+    rm -f "$dir/.env" "$dir/state"; : >"$steps"
+    [[ -z "$mitgebracht" ]] || printf 'DEPLOYMENT_METHOD=%s\n' "$mitgebracht" >"$dir/.env"
+    [[ -z "$state" ]] || : >"$dir/state"
+    (
+      ROOT="$dir" ENVFILE="$dir/.env" STATE="$dir/state"
+      node() { return 127; }
+      require_root_for_one_click() { :; }
+      one_click_partial_install_can_resume() { return 1; }
+      assert_blank_host_for_traefik() { printf 'leer ' >>"$steps"; }
+      install_one_click_base_packages() { printf 'pakete ' >>"$steps"; }
+      install_one_click_node() { printf 'node ' >>"$steps"; unset -f node; }
+      ensure_node_for_env "$weg"
+      [[ -n "$mitgebracht" ]] || env_neu_anlegen
+      get_env DEPLOYMENT_METHOD >>"$steps"
+    ) >"$out" 2>&1 || printf 'abgelehnt\n' >>"$steps"
+    [[ "$(<"$steps")" == "$soll" ]] || { cat "$out" >&2; test_fail "$fall: $(<"$steps")"; }
+  done <<'EOF'
+traefik|||leer pakete node standard
+|traefik||leer pakete node traefik
+|traefik|1|abgelehnt
+|standard||abgelehnt
+standard|||abgelehnt
+EOF
+  assert_contains "$out" "braucht Node.js >=24.11.0 <25"
+  [[ ! -e "$dir/.env" ]] || test_fail "a refused setup leaves a .env behind"
+  pass "a first install gets Node before the first .env access, other hosts are refused with the version"
 }
 
 test_traefik_dynamic_route_and_compose_contract_are_socketless() {
@@ -1663,10 +1732,10 @@ test_traefik_dynamic_route_and_compose_contract_are_socketless() {
   pass "managed Traefik uses pinned socketless file-provider contract"
 }
 
-# Netztrennung: Beim ersten Update wechselt ClamAV mit der Infrastruktur in ein
-# eigenes Netz, app und worker entstehen erst nach Build und Migration neu. Bis
-# dahin muss die laufende App den Scanner erreichen, sonst scheitern Uploads.
-test_start_infra_keeps_running_app_connected_to_clamav() {
+# Netztrennung: Beim ersten Update wechselt die Infrastruktur in eigene Netze, app,
+# worker und n8n entstehen erst nach Build und Migration neu. Bis dahin muessen
+# die laufenden Container Datenbank, Object-Store und Scanner erreichen.
+test_start_infra_keeps_running_writers_connected() {
   local calls="$TMP_DIR/dienste-netz.calls"
   : >"$calls"
   (
@@ -1677,11 +1746,15 @@ test_start_infra_keeps_running_app_connected_to_clamav() {
       case "$*" in
         *taxtronik-app) printf 'taxtronik ' ;;
         *taxtronik-worker) printf 'taxtronik taxtronik-dienste ' ;;
+        *taxtronik-n8n) printf 'taxtronik ' ;;
       esac
     }
     start_infra
   ) >/dev/null
   assert_before "$calls" "compose --infra up -d" "docker network connect taxtronik-dienste taxtronik-app"
+  assert_contains "$calls" "docker network connect taxtronik-daten taxtronik-app"
+  assert_contains "$calls" "docker network connect taxtronik-daten taxtronik-worker"
+  assert_contains "$calls" "docker network connect taxtronik-n8n taxtronik-n8n"
   assert_not_contains "$calls" "network connect taxtronik-dienste taxtronik-worker"
 
   # Erstinstallation: noch kein Container, nichts zu verbinden.
@@ -1701,14 +1774,33 @@ test_start_infra_keeps_running_app_connected_to_clamav() {
     start_infra
   ) >"$out" 2>&1 || test_fail "start_infra stopped on a failed network attach"
   assert_contains "$out" "Virenscan"
-  pass "running app keeps reaching ClamAV while the infrastructure moves to separate networks"
+  pass "running writers keep reaching database, object store and ClamAV while the infrastructure moves to separate networks"
+}
+
+# Die alte App kennt die neuen Redis-Passwoerter nicht: Redis wechselt erst
+# unmittelbar vor app und worker, auch beim Rollback in die Gegenrichtung.
+test_redis_changes_only_together_with_the_writers() {
+  local calls="$TMP_DIR/redis-wechsel.calls"
+  : >"$calls"
+  (
+    compose() {
+      printf 'compose %s\n' "$*" >>"$calls"
+      if [[ "$*" == "--infra config --services" ]]; then printf 'postgres\nredis\nseaweedfs\nclamav\n'; fi
+    }
+    docker() { return 1; }
+    start_infra
+  ) >/dev/null
+  assert_file_equals "$calls" "compose --infra config --services
+compose --infra up -d --no-recreate redis
+compose --infra up -d postgres seaweedfs clamav"
+  pass "start_infra leaves a running Redis untouched until the writers are replaced"
 }
 
 test_doctor_reports_foreign_containers_in_the_data_network() {
   local out="$TMP_DIR/datennetz.out"
   datennetz() (
     _DOCTOR_WARNS=0
-    docker() { printf '%s' "$DATENNETZ_MITGLIEDER"; }
+    docker() { if [[ "$*" == *'{{.Internal}}'* ]]; then printf '%s' "${INTERN:-true}"; else printf '%s' "$DATENNETZ_MITGLIEDER"; fi; }
     _doctor_datennetz
     printf 'warns=%s\n' "$_DOCTOR_WARNS"
   )
@@ -1727,6 +1819,9 @@ test_doctor_reports_foreign_containers_in_the_data_network() {
   assert_contains "$out" "./taxtronik compose --profile elster up -d eric-bridge"
   assert_not_contains "$out" "./taxtronik up -d"
   assert_not_contains "$out" "taxtronik-proxy"
+  INTERN=false DATENNETZ_MITGLIEDER="taxtronik-app " datennetz >"$out"
+  assert_contains "$out" "taxtronik-daten ist nicht internal"
+  assert_contains "$out" "warns=3"
   # Kein laufender Stack bzw. internes Konfigurations-Gate: keine Zeile.
   DATENNETZ_MITGLIEDER="" datennetz >"$out"
   assert_not_contains "$out" "DATENNETZ"
@@ -1740,7 +1835,7 @@ test_doctor_reports_foreign_containers_in_the_data_network() {
 test_deploy_and_update_report_foreign_containers_in_the_data_network() {
   local out="$TMP_DIR/datennetz-aktivierung.out" fn
   local -a steps=(load_env prepare_source_version_for_checkout preflight_common assert_production_env
-    require_release_version assert_no_database_restore_pending ensure_host_tool_deps prepare_release_contract
+    require_release_version assert_no_database_restore_pending prepare_release_contract
     start_infra wait_postgres_healthy sync_postgres_roles_from_env provide_images assert_app_env_schema
     provide_traefik_for_deploy provide_signal_for_deploy tcms_preflight_for_deploy provide_tcms_images
     provide_fibu_images backup_before_migrations run_migrations ensure_provisioned_interactive
@@ -1751,9 +1846,16 @@ test_deploy_and_update_report_foreign_containers_in_the_data_network() {
     local step
     for step in "${steps[@]}"; do eval "$step() { :; }"; done
     finalize_release_contract() { printf 'finalize\n'; }
-    docker() { printf '%s' "$DATENNETZ_MITGLIEDER"; }
-    "$1"
+    docker() {
+      case "$*" in
+        *'{{index .Labels'*) printf '%s' "$ALTES_NETZ" ;;
+        'network rm '*) printf 'docker %s\n' "$*" >>"$entfernt" ;;
+        *) printf '%s' "$DATENNETZ_MITGLIEDER" ;;
+      esac
+    }
+    "$1" 2>&1
   )
+  local ALTES_NETZ="" entfernt="$TMP_DIR/datennetz-entfernt.calls"
   for fn in _deploy_core continue_update_after_checkout; do
     DATENNETZ_MITGLIEDER="taxtronik-app npm-proxy taxtronik-redis " activate_with "$fn" >"$out" 2>&1 || \
       test_fail "$fn failed because of a foreign container"
@@ -1763,6 +1865,12 @@ test_deploy_and_update_report_foreign_containers_in_the_data_network() {
     assert_contains "$out" "./taxtronik compose --profile elster up -d eric-bridge"
     DATENNETZ_MITGLIEDER="taxtronik-app taxtronik-redis " activate_with "$fn" >"$out" 2>&1
     assert_not_contains "$out" "taxtronik-proxy"
+    ALTES_NETZ=default DATENNETZ_MITGLIEDER="npm-proxy " activate_with "$fn" >"$out" 2>&1
+    # Ein fremdes Netz gleichen Namens und ein noch belegtes bleiben.
+    assert_not_exists_or_empty "$entfernt"
+    ALTES_NETZ=default DATENNETZ_MITGLIEDER="" activate_with "$fn" >"$out" 2>&1
+    assert_file_equals "$entfernt" "docker network rm taxtronik"
+    rm -- "$entfernt"
   done
   pass "deploy and update report foreign containers next to object store and Redis"
 }
@@ -1778,46 +1886,56 @@ test_traefik_lifecycle_is_part_of_activation() {
     start_apps
     provide_traefik_for_deploy
   ) >/dev/null
-  assert_contains "$calls" "compose up -d --force-recreate --no-deps app worker n8n n8n-runner traefik"
+  assert_contains "$calls" "compose up -d --force-recreate --no-deps app worker n8n n8n-runner lesedienst traefik"
   assert_contains "$calls" "compose pull traefik"
   pass "managed Traefik is pulled and activated with the application"
 }
 
 # `up --no-deps` startet abhaengige Dienste nicht mit. Ohne den Runner haengen
-# Code-Nodes in n8n, nach einem Versionswechsel passt er nicht mehr zu n8n.
-test_start_apps_includes_the_n8n_runner_when_defined() {
+# Code-Nodes in n8n, nach einem Versionswechsel passt er nicht mehr zu n8n. Ohne
+# den Lesedienst blieben fremde Dateien ungelesen.
+test_start_apps_includes_the_n8n_runner_and_lesedienst_when_defined() {
   local calls="$TMP_DIR/n8n-runner-start.calls" old_app="$TMP_DIR/app-ohne-runner.yml"
   start_with_app_file() (
     APP="$1"
     deployment_method() { printf 'standard'; }
     assert_writer_start_authorized() { :; }
     run_backup_dir_init() { :; }
-    docker() { return 1; }
+    docker() { [[ "$1" != stop ]] || printf 'docker %s\n' "$*" >>"$calls"; return 1; }
     compose() { printf 'compose %s\n' "$*" >>"$calls"; return "${COMPOSE_RC:-0}"; }
     start_apps
   )
   : >"$calls"
   start_with_app_file "$APP" >/dev/null
-  assert_file_equals "$calls" "compose up -d --force-recreate --no-deps app worker n8n n8n-runner"
+  # Erst alle Images, dann der Worker, dann Redis: Ein Download waehrend des
+  # Stillstands oder ein Worker, der ohne Redis auf seine Frist wartet, verlaengert
+  # ihn um Minuten.
+  assert_file_equals "$calls" "compose pull --policy missing redis n8n n8n-runner
+docker stop taxtronik-worker
+compose --infra up -d --no-deps --wait redis
+compose up -d --force-recreate --no-deps app worker n8n n8n-runner lesedienst"
 
-  # Rollback auf einen Stand vor dem getrennten Runner: Compose lehnte einen
+  # Rollback auf einen Stand vor beiden Diensten: Compose lehnte einen
   # unbekannten Dienst ab, und keine Anwendung startete.
   printf 'services:\n  app:\n    image: a\n  n8n:\n    image: n8nio/n8n:2.33.7\n' >"$old_app"
   : >"$calls"
   start_with_app_file "$old_app" >/dev/null
-  assert_file_equals "$calls" "compose up -d --force-recreate --no-deps app worker n8n"
+  assert_file_equals "$calls" "compose pull --policy missing redis n8n
+docker stop taxtronik-worker
+compose --infra up -d --no-deps --wait redis
+compose up -d --force-recreate --no-deps app worker n8n"
 
   # Ein gescheiterter Start bleibt ein Fehler, auch wenn `set -e` im Aufruf ruht.
   local rc=0
   COMPOSE_RC=7 start_with_app_file "$APP" >/dev/null || rc=$?
   [[ "$rc" == 7 ]] || test_fail "start_apps hid the compose failure (rc=$rc)"
-  pass "application start includes the n8n task runner if the checkout defines it"
+  pass "application start includes the n8n task runner and the Lesedienst if the checkout defines them"
 }
 
-# Rueckweg ueber die Netztrennung: Der aeltere Stand stellt app und worker nur in
-# das Netz taxtronik, ClamAV bleibt in taxtronik-dienste. Ohne Verbindung meldet
-# /api/health `degraded`, und jeder Rollback braeche ab.
-test_start_apps_reconnects_writers_of_an_older_release_to_clamav() {
+# Rueckweg ueber die Netztrennung: Der aeltere Stand stellt app, worker und n8n nur
+# in das Netz taxtronik, die Infrastruktur bleibt in ihren Netzen. Ohne Verbindung
+# fehlt die Datenbank, und jeder Rollback braeche ab.
+test_start_apps_reconnects_writers_of_an_older_release() {
   local calls="$TMP_DIR/rollback-netz.calls"
   start_with_networks() (
     deployment_method() { printf 'standard'; }
@@ -1837,16 +1955,18 @@ test_start_apps_reconnects_writers_of_an_older_release_to_clamav() {
   DIENSTE_NETZ=1 APP_NETZE="taxtronik" start_with_networks >/dev/null
   assert_before "$calls" "compose up -d" "docker network connect taxtronik-dienste taxtronik-app"
   assert_contains "$calls" "docker network connect taxtronik-dienste taxtronik-worker"
+  assert_contains "$calls" "docker network connect taxtronik-daten taxtronik-app"
+  assert_contains "$calls" "docker network connect taxtronik-n8n taxtronik-n8n"
 
   : >"$calls"
-  DIENSTE_NETZ=1 APP_NETZE="taxtronik taxtronik-dienste" start_with_networks >/dev/null
+  DIENSTE_NETZ=1 APP_NETZE="taxtronik taxtronik-daten taxtronik-dienste taxtronik-n8n" start_with_networks >/dev/null
   assert_not_contains "$calls" "network connect"
   # Infrastruktur noch auf dem alten Stand: Das Netz gibt es nicht, ClamAV steht
   # im gemeinsamen Netz.
   : >"$calls"
   DIENSTE_NETZ=0 APP_NETZE="taxtronik" start_with_networks >/dev/null
   assert_not_contains "$calls" "network connect"
-  pass "application containers of an older release reach ClamAV after a rollback"
+  pass "application containers of an older release reach database and ClamAV after a rollback"
 }
 
 test_full_backup_decrypt_requires_both_database_archives() {
@@ -2653,8 +2773,8 @@ test_build_images_refuses_unsafe_legacy_buildx() {
 }
 
 # Nur abgelehnte Zugangsdaten und ein fehlender Bucket sind mit einem neu
-# geladenen SeaweedFS behebbar. Echter Preflight mit node und AWS-SDK gegen einen
-# lokalen S3-Stub, Aufruf aus einem fremden Verzeichnis (wie cron).
+# geladenen SeaweedFS behebbar. Echter Preflight (packages/storage) mit AWS-SDK
+# gegen einen lokalen S3-Stub, Aufruf aus einem fremden Verzeichnis (wie cron).
 test_s3_preflight_reloads_seaweedfs_only_for_credentials_or_buckets() {
   local dir="$TMP_DIR/s3-preflight" case_name port pid expected
   mkdir -p "$dir/fremd"
@@ -2682,7 +2802,7 @@ NODE
   for _ in $(seq 1 100); do [[ -s "$dir/port" ]] && break; sleep 0.1; done
   port="$(cat "$dir/port")"
 
-  for case_name in gueltig InvalidAccessKeyId SignatureDoesNotMatch ohne-bucket InternalError nicht-erreichbar haengt ohne-node; do
+  for case_name in gueltig InvalidAccessKeyId SignatureDoesNotMatch ohne-bucket InternalError nicht-erreichbar haengt ohne-container; do
     case "$case_name" in
       gueltig) expected="fertig" ;;
       InvalidAccessKeyId|SignatureDoesNotMatch|ohne-bucket) expected="reload" ;;
@@ -2694,10 +2814,9 @@ NODE
       export AWS_MAX_ATTEMPTS=1 S3_ENDPOINT="http://127.0.0.1:$port" S3_REGION=us-east-1
       export S3_ACCESS_KEY="$case_name" S3_SECRET_KEY=test S3_BUCKET_BACKUPS=backups
       [[ "$case_name" != nicht-erreichbar ]] || export S3_ENDPOINT=http://127.0.0.1:1
-      if [[ "$case_name" == ohne-node ]]; then
-        require_cmd() { [[ "$1" != node ]] || die "Command 'node' nicht gefunden."; }
-        node() { return 127; }
-      fi
+      werkzeug() { werkzeug_aus_dem_checkout "$@"; }
+      # Wie `docker compose run`, wenn der Container nicht startet.
+      if [[ "$case_name" == ohne-container ]]; then werkzeug() { echo "Container startet nicht" >&2; return 125; }; fi
       reload_seaweedfs_credentials_from_env() { printf 'reload\n' >>"$dir/$case_name.steps"; exit 0; }
       ensure_s3_ready_for_backup
       printf 'fertig\n' >>"$dir/$case_name.steps"
@@ -2713,12 +2832,156 @@ NODE
   assert_contains "$dir/nicht-erreichbar.out" "SeaweedFS bleibt unveraendert"
   assert_contains "$dir/haengt.out" "TimeoutError"
   assert_contains "$dir/haengt.out" "SeaweedFS bleibt unveraendert"
-  assert_contains "$dir/ohne-node.out" "Command 'node' nicht gefunden"
+  assert_contains "$dir/ohne-container.out" "Container startet nicht"
+  assert_contains "$dir/ohne-container.out" "SeaweedFS bleibt unveraendert"
   pass "S3 preflight reloads SeaweedFS only for rejected credentials or missing buckets"
 }
 
+# Attrappe fuer docker: Aufruf und Umgebung festhalten, `config --images` wie Compose.
+werkzeug_docker_attrappe() {
+  docker() {
+    printf 'docker %s\n' "$*" >>"$calls"
+    case "$*" in
+      # Je Dienst eine Zeile; beide Werkzeugdienste nutzen dasselbe Image.
+      *' config --images') printf 'worker:a\nworker:a\n' ;;
+      *' config --images werkzeug') printf '%s\n' "${TAXTRONIK_WERKZEUG_IMAGE:-$TAXTRONIK_IMAGE_PREFIX/worker:$TAXTRONIK_VERSION${TAXTRONIK_WORKER_DIGEST_SUFFIX:-}}" ;;
+      'image inspect '*) [[ "${IMAGE_FEHLT:-0}" != 1 ]] ;;
+      *' run --rm '*) printf 'ziel=%s\n' "${RESTORE_TARGET_URL:-}" >>"$calls"; [[ ! -v WERKZEUG_TUT ]] || eval "$WERKZEUG_TUT" ;;
+    esac
+  }
+}
+
+# ADR 0018: Das Image kommt im Release-Kanal nur per signiertem Digest, sonst aus
+# dem lokalen Build; ein festgehaltenes Image wird nie durch ein anderes ersetzt.
+test_werkzeug_runs_only_the_pinned_worker_image() {
+  local calls="$TMP_DIR/werkzeug-image.calls" out="$TMP_DIR/werkzeug-image.out" digest
+  digest="@sha256:$(printf 'a%.0s' {1..64})"
+  lauf() (
+    : >"$calls"
+    werkzeug_docker_attrappe
+    TAXTRONIK_DEPLOY_CHANNEL=release TAXTRONIK_IMAGE_PREFIX=registry.beispiel.de/taxtronik TAXTRONIK_VERSION=1.2.3
+    build_images() { printf 'build\n' >>"$calls"; }
+    eval "$1"
+    werkzeug -- node probe.js
+  ) >"$out" 2>&1
+  if lauf 'TAXTRONIK_WORKER_DIGEST_SUFFIX=""'; then test_fail "tool container started without a digest"; fi
+  assert_contains "$out" "TAXTRONIK_WORKER_DIGEST_SUFFIX fehlt"
+  assert_not_contains "$calls" "run --rm"
+
+  lauf "TAXTRONIK_WORKER_DIGEST_SUFFIX=$digest" || { cat "$out" >&2; test_fail "pinned image refused"; }
+  assert_not_contains "$calls" "docker pull"
+  assert_contains "$calls" "-p taxtronik-werkzeug --project-directory $ROOT"
+  assert_contains "$calls" "run --rm -T --no-deps werkzeug node probe.js"
+
+  lauf "TAXTRONIK_WORKER_DIGEST_SUFFIX=$digest IMAGE_FEHLT=1" || test_fail "missing image was not pulled"
+  assert_contains "$calls" "docker pull registry.beispiel.de/taxtronik/worker:1.2.3$digest"
+  assert_not_contains "$calls" "build"
+
+  lauf "TAXTRONIK_DEPLOY_CHANNEL=source TAXTRONIK_IMAGE_PREFIX=taxtronik IMAGE_FEHLT=1" || test_fail "local image was not built"
+  assert_contains "$calls" "build"
+  assert_not_contains "$calls" "docker pull"
+
+  if lauf "TAXTRONIK_DEPLOY_CHANNEL=source IMAGE_FEHLT=1 _TAXTRONIK_INTERNAL_WERKZEUG_IMAGE=taxtronik/worker:alt"; then
+    test_fail "a missing recorded image was replaced"
+  fi
+  assert_contains "$out" "fehlt lokal: taxtronik/worker:alt"
+  assert_not_contains "$calls" "build"
+  pass "the tool container runs only the pinned or locally built worker image"
+}
+
+# P3-2: Argumente eines Containers stehen lesbar in docker inspect.
+test_restore_keeps_the_target_password_out_of_arguments() {
+  local calls="$TMP_DIR/restore-ziel.calls" out="$TMP_DIR/restore-ziel.out" dump="$TMP_DIR/ziel.dump" ziel erwartet dienst
+  : >"$dump"
+  restore_nach() (
+    : >"$calls"
+    werkzeug_docker_attrappe
+    TAXTRONIK_DEPLOY_CHANNEL=source TAXTRONIK_IMAGE_PREFIX=taxtronik TAXTRONIK_VERSION=probe
+    RESTORE_FILE="$dump" RESTORE_LIST_ONLY=0
+    run_restore_cli --file "$dump" --target-url "$1" --yes
+  ) >"$out" 2>&1
+  while read -r ziel erwartet; do
+    restore_nach "$ziel" || { cat "$out" >&2; test_fail "restore target refused: $ziel"; }
+    assert_contains "$calls" "ziel=$erwartet"
+    assert_contains "$calls" "restore --file $dump --target-url env:RESTORE_TARGET_URL --yes"
+    assert_contains "$calls" "-v $dump:$dump:ro"
+    # Den Weg nach aussen bekommt nur ein Lauf mit fremdem Ziel.
+    case "$ziel" in *example.test*) dienst=werkzeug-ausgang ;; *) dienst=werkzeug ;; esac
+    assert_contains "$calls" " $dienst node dist/werkzeug/sicherung.js restore"
+    if grep '^docker ' "$calls" | grep -Fq 'geheim'; then test_fail "target password in the container arguments"; fi
+  done <<'ZIELE'
+postgresql://taxtronik:geheim@localhost:5432/pruefung?schema=public postgresql://taxtronik:geheim@postgres:5432/pruefung?schema=public
+postgres://taxtronik:geheim@127.0.0.1/pruefung postgres://taxtronik:geheim@postgres:5432/pruefung
+postgresql://taxtronik:geheim@[::1]:5432/pruefung postgresql://taxtronik:geheim@postgres:5432/pruefung
+postgresql://taxtronik:geheim@db.example.test:6432/pruefung postgresql://taxtronik:geheim@db.example.test:6432/pruefung
+ZIELE
+  if restore_nach "postgresql://taxtronik:geheim@localhost:6432/pruefung"; then
+    test_fail "restore accepted a loopback port the container cannot reach"
+  fi
+  assert_contains "$out" "erreicht localhost:6432 nicht"
+  assert_not_contains "$out" "geheim"
+  assert_not_contains "$calls" "run --rm"
+  pass "restore reaches the stack database from the container and hides the target password"
+}
+
+# Der Container sieht nur ein leeres Verzeichnis, nicht den Checkout mit .env.
+test_admin_credentials_leave_the_tool_container_through_an_empty_directory() {
+  local root="$TMP_DIR/zugang" calls="$TMP_DIR/zugang.calls" out="$TMP_DIR/zugang.out"
+  mkdir -p "$root"
+  : >"$calls"
+  reset_mit() (
+    ROOT="$root" WERKZEUG_TUT="$1"
+    load_env() { TAXTRONIK_DEPLOY_CHANNEL=source; TAXTRONIK_IMAGE_PREFIX=taxtronik; TAXTRONIK_VERSION=probe; }
+    werkzeug_docker_attrappe
+    cmd_reset_admin_password
+  ) >"$out" 2>&1
+  # shellcheck disable=SC2016 # Expansion erst in der Attrappe
+  reset_mit '[[ "$*" =~ ADMIN_CREDENTIALS_PATH=([^ ]+) ]]; (umask 077; echo neu >"${BASH_REMATCH[1]}")' || \
+    { cat "$out" >&2; test_fail "password reset failed"; }
+  assert_file_equals "$root/.admin-credentials.txt" neu
+  [[ "$(file_mode "$root/.admin-credentials.txt")" == 600 ]] || test_fail "credentials are readable for others"
+  assert_not_contains "$calls" "-v $root:$root"
+  : >"$calls"
+  if reset_mit true; then test_fail "reset overwrote existing credentials"; fi
+  assert_contains "$out" "Kein Passwort geaendert"
+  assert_not_exists_or_empty "$calls"
+  rm -- "$root/.admin-credentials.txt"
+  if reset_mit false; then test_fail "failed reset reported success"; fi
+  [[ ! -e "$root/.admin-credentials.txt" ]] || test_fail "failed reset left credentials"
+  [[ -z "$(ls -A "$root/.taxtronik")" ]] || test_fail "failed reset left its directory"
+  pass "admin credentials reach the checkout without exposing it to the container"
+}
+
+test_werkzeug_command_accepts_only_known_tools() {
+  local calls="$TMP_DIR/werkzeug-kommando.calls" out="$TMP_DIR/werkzeug-kommando.out"
+  werkzeug_kommando() (
+    : >"$calls"
+    werkzeug_docker_attrappe
+    dienstlauf_sperren() { printf 'gesperrt\n' >>"$calls"; }
+    load_env() { TAXTRONIK_DEPLOY_CHANNEL=source; TAXTRONIK_IMAGE_PREFIX=taxtronik; TAXTRONIK_VERSION=probe; }
+    preflight_common() { :; }; assert_production_env() { :; }
+    cmd_werkzeug "$@"
+  ) >"$out" 2>&1
+  for name in '' sicherung provision ../index; do
+    if werkzeug_kommando "$name"; then test_fail "tool '$name' accepted"; fi
+    assert_not_exists_or_empty "$calls"
+  done
+  werkzeug_kommando verify-chain || test_fail "verify-chain failed"
+  assert_contains "$calls" "tsa-roots:/etc/taxtronik/tsa-roots:ro werkzeug node dist/werkzeug/verify-chain.js"
+  assert_not_contains "$calls" "gesperrt"
+  # Eine eingespielte Datenbank statt der des Betriebs, ohne Passwort in den Argumenten.
+  werkzeug_kommando verify-chain --target-url postgresql://taxtronik:geheim@localhost/pruefung || test_fail "verify-chain refused a target"
+  assert_contains "$calls" "-e DATABASE_URL werkzeug node dist/werkzeug/verify-chain.js"
+  assert_contains "$calls" "ziel=postgresql://taxtronik:geheim@postgres:5432/pruefung"
+  assert_not_contains <(grep '^docker ' "$calls") "geheim"
+  werkzeug_kommando secret-box-rewrap --dry-run || test_fail "rewrap failed"
+  assert_contains "$calls" "-e AUTH_SECRET -e SECRET_BOX_KEY -e SECRET_BOX_KEYRING werkzeug node dist/werkzeug/secret-box-rewrap.js --dry-run"
+  assert_contains "$calls" "gesperrt"
+  pass "./taxtronik werkzeug runs only the published tools"
+}
+
 # Die eingetragene Cron-Zeile mit der Umgebung von cron: kurzer PATH, fremdes
-# Verzeichnis. node ist eine Attrappe, die PATH und Arbeitsverzeichnis festhaelt.
+# Verzeichnis. docker ist eine Attrappe, die PATH und Projektverzeichnis festhaelt.
 test_scheduled_backup_finds_host_tools_with_the_cron_environment() {
   local root="$TMP_DIR/cron-root" line
   mkdir -p "$root/scripts"
@@ -2727,18 +2990,18 @@ test_scheduled_backup_finds_host_tools_with_the_cron_environment() {
   cat >"$root/scripts/ops-lib.sh" <<EOF
 source "$REPO_ROOT/scripts/ops-lib.sh"
 ROOT="$root"
-cmd_tcms() { export S3_ENDPOINT=x S3_ACCESS_KEY=x S3_SECRET_KEY=x; cd /; s3_preflight; }
-node() { printf '%s\n%s\n' "\$PATH" "\$PWD" >"$root/node.log"; }
+cmd_tcms() { TAXTRONIK_DEPLOY_CHANNEL=source TAXTRONIK_VERSION=probe; cd /; s3_preflight; }
+docker() { printf '%s\n%s\n' "\$PATH" "\$*" >"$root/docker.log"; }
 EOF
   line="$(tcms_backup_cron_line "$root" "$root/zeitplan.log")"
-  env -i HOME="$TMP_DIR" PATH=/usr/bin:/bin /bin/sh -c "cd / && ${line#"$TCMS_BACKUP_SCHEDULE_TIME" }" || {
+  env -i HOME="$TMP_DIR" PATH=/usr/bin:/bin /bin/sh -c "cd / && ${line#"${DIENST[tcms.zeitplan]}" }" || {
     cat "$root/zeitplan.log" >&2
     test_fail "scheduled backup failed in the cron environment"
   }
-  [[ ":$(sed -n 1p "$root/node.log"):" == *:/usr/local/bin:* ]] || \
-    test_fail "cron run does not search /usr/local/bin: $(sed -n 1p "$root/node.log")"
-  [[ "$(sed -n 2p "$root/node.log")" == "$root" ]] || \
-    test_fail "S3 preflight does not run in the checkout: $(sed -n 2p "$root/node.log")"
+  [[ ":$(sed -n 1p "$root/docker.log"):" == *:/usr/local/bin:* ]] || \
+    test_fail "cron run does not search /usr/local/bin: $(sed -n 1p "$root/docker.log")"
+  [[ "$(sed -n 2p "$root/docker.log")" == *"--project-directory $root "*" run --rm "*" node dist/werkzeug/s3-preflight.js" ]] || \
+    test_fail "S3 preflight does not run for the checkout: $(sed -n 2p "$root/docker.log")"
   pass "scheduled backup finds the host tools with cron's short PATH"
 }
 
@@ -3053,12 +3316,12 @@ test_production_restore_checks_the_compose_contract_first() {
   pass "production restore checks the compose contract before it blocks writers"
 }
 
-# Die uebrigen Tests ersetzen run_restore. Hier laufen run_restore, pnpm und
-# restore.ts wirklich; nur Object Store und Prisma-Generator sind Attrappen.
+# Die uebrigen Tests ersetzen run_restore. Hier laufen run_restore und
+# restore.ts wirklich; nur Object Store und Container sind Attrappen.
 test_run_restore_reaches_the_restore_cli() {
   local out="$TMP_DIR/restore-real.out"
   if (
-    generate_prisma_client_for_host_tools() { :; }
+    werkzeug() { werkzeug_aus_dem_checkout "$@"; }
     s3_preflight() { :; }
     # Synthetische Pflichtwerte der ENV-Pruefung; der Object Store ist nicht erreichbar.
     export S3_ENDPOINT=http://127.0.0.1:1 S3_ACCESS_KEY=test S3_SECRET_KEY=test S3_FORCE_PATH_STYLE=true
@@ -3074,7 +3337,7 @@ test_run_restore_reaches_the_restore_cli() {
   fi
   assert_not_contains "$out" "Unbekannte Restore-Option"
   assert_contains "$out" "ECONNREFUSED"
-  pass "run_restore passes its arguments through pnpm to the restore CLI"
+  pass "run_restore passes its arguments to the restore CLI"
 }
 
 test_failed_production_restore_also_leaves_writers_stopped() {
@@ -3173,6 +3436,88 @@ test_smoke_health_rejects_degraded() {
   pass "health smoke rejects degraded dependencies"
 }
 
+# /api/health nennt den Lesedienst nicht (docs/adr/0024); die Aktivierung prueft ihn selbst.
+test_smoke_health_requires_a_healthy_lesedienst() {
+  local out="$TMP_DIR/smoke-lesedienst.out" old_app="$TMP_DIR/app-ohne-lesedienst.yml"
+  smoke_with() (
+    APP="$1"
+    curl() { printf '{"status":"ok"}\n'; }
+    sleep() { :; }
+    compose() { printf 'compose %s\n' "$*"; }
+    docker() { printf '%s' "$LESEDIENST_STATUS"; }
+    app_port() { printf '3000'; }
+    smoke_health
+  )
+  LESEDIENST_STATUS=healthy smoke_with "$APP" >"$out" 2>&1 || test_fail "smoke_health rejected a healthy Lesedienst"
+  if LESEDIENST_STATUS=unhealthy smoke_with "$APP" >"$out" 2>&1; then
+    test_fail "smoke_health accepted an unhealthy Lesedienst"
+  fi
+  assert_contains "$out" "Lesedienst nicht bereit (unhealthy)"
+  assert_contains "$out" "compose logs lesedienst"
+  # Ein Rollback-Ziel vor dem Dienst haengt nicht an ihm.
+  printf 'services:\n  app:\n    image: a\n' >"$old_app"
+  LESEDIENST_STATUS="" smoke_with "$old_app" >"$out" 2>&1 || test_fail "smoke_health requires a Lesedienst the checkout does not define"
+  pass "activation requires a healthy Lesedienst if the checkout defines it"
+}
+
+# Rotation, setup und disable eines Dienstes starten nur App und Worker neu. Ein
+# ausgefallener Lesedienst hielte sonst das alte Token in der Liste.
+test_service_restart_of_the_writers_ignores_the_lesedienst() {
+  local out="$TMP_DIR/smoke-writers.out"
+  writers_with() (
+    sleep() { :; }
+    compose() { :; }
+    docker() { printf 'unhealthy'; }
+    app_port() { printf '3000'; }
+    local app="$1"
+    curl() { printf '{"status":"%s"}\n' "$app"; }
+    dienst_restart_writers tcms
+  )
+  writers_with ok >"$out" 2>&1 || { cat "$out" >&2; test_fail "an unhealthy Lesedienst stopped the restart of app and worker"; }
+  if writers_with degraded >"$out" 2>&1; then test_fail "the restart accepted a degraded app"; fi
+  assert_contains "$out" "App nach dem Neustart nicht healthy"
+  pass "restarting app and worker for a service depends on the app only"
+}
+
+test_doctor_checks_isolation_of_the_running_lesedienst() {
+  local out="$TMP_DIR/doctor-lesedienst.out"
+  lesedienst_zeile() (
+    _DOCTOR_ERRS=0
+    docker() {
+      case "$*" in
+        *State.Running*) printf '%s' "${APP_LAEUFT:-true}" ;;
+        *State.Health*) printf '%s' "${ZUSTAND-healthy}" ;;
+        *Internal*) printf '%s' "${INTERN:-true}" ;;
+        *Networks*taxtronik-lesedienst) printf '%s ' ${EIGENE_NETZE:-taxtronik-lesedienst} ;;
+        *Networks*taxtronik-worker) printf '%s ' ${WORKER_NETZE:-taxtronik-daten taxtronik-lesedienst} ;;
+        *Networks*) printf 'taxtronik-daten taxtronik-lesedienst ' ;;
+      esac
+    }
+    _doctor_lesedienst
+    printf 'errs=%s\n' "$_DOCTOR_ERRS"
+  )
+  lesedienst_zeile >"$out"
+  assert_contains "$out" "OK       LESEDIENST"
+  assert_contains "$out" "errs=0"
+  ZUSTAND="" lesedienst_zeile >"$out"
+  assert_contains "$out" "FEHLT    LESEDIENST"
+  assert_contains "$out" "ungelesen"
+  INTERN=false lesedienst_zeile >"$out"
+  assert_contains "$out" "nicht internal"
+  assert_contains "$out" "errs=1"
+  EIGENE_NETZE="taxtronik-daten taxtronik-lesedienst" lesedienst_zeile >"$out"
+  assert_contains "$out" "haengt in taxtronik-daten taxtronik-lesedienst"
+  assert_contains "$out" "errs=1"
+  WORKER_NETZE="taxtronik-daten" lesedienst_zeile >"$out"
+  assert_contains "$out" "taxtronik-worker erreicht ihn nicht"
+  # Kein laufender Stack bzw. internes Konfigurations-Gate: keine Zeile.
+  APP_LAEUFT=false lesedienst_zeile >"$out"
+  assert_not_contains "$out" "LESEDIENST"
+  _TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1 ZUSTAND="" lesedienst_zeile >"$out"
+  assert_not_contains "$out" "LESEDIENST"
+  pass "doctor checks state and isolation of the running Lesedienst"
+}
+
 # Nimmt der Dienst Verbindungen nur an, beendet allein das Zeitlimit den Aufruf.
 test_smoke_health_gives_up_on_a_silent_service() {
   local out="$TMP_DIR/smoke-silent.out" endless="$TMP_DIR/smoke-silent.endless"
@@ -3194,17 +3539,26 @@ test_smoke_health_gives_up_on_a_silent_service() {
   pass "health smoke gives up on a service that never answers"
 }
 
-test_deploy_readiness_rejects_missing_hostports() {
-  local out="$TMP_DIR/readiness-no-ports.out"
-  if (
+test_deploy_readiness_needs_the_tool_container() {
+  local out="$TMP_DIR/readiness-werkzeug.out" calls="$TMP_DIR/readiness-werkzeug.calls"
+  bereitschaft() (
+    : >"$calls"
     database_has_gwg_invariants_for_checkout() { return 0; }
-    docker() { return 0; }
+    sleep() { printf 'warten\n' >>"$calls"; }
+    werkzeug_docker_attrappe
+    TAXTRONIK_DEPLOY_CHANNEL=source TAXTRONIK_IMAGE_PREFIX=taxtronik TAXTRONIK_VERSION=probe
+    eval "$1"
     deploy_readiness
-  ) >"$out" 2>&1; then
-    test_fail "deploy_readiness silently skipped missing host ports"
+  ) >"$out" 2>&1
+  if bereitschaft 'IMAGE_FEHLT=1; build_images() { return 1; }; _TAXTRONIK_INTERNAL_WERKZEUG_IMAGE=worker:alt'; then
+    test_fail "deploy readiness passed without the tool image"
   fi
-  assert_contains "$out" "Hostports nicht ermittelbar"
-  pass "deploy readiness fails closed when host ports are unavailable"
+  assert_not_contains "$calls" warten
+  if bereitschaft 'WERKZEUG_TUT=false'; then test_fail "deploy readiness ignored a failed check"; fi
+  [[ "$(grep -c warten "$calls")" == 3 ]] || test_fail "readiness did not retry for ClamAV"
+  bereitschaft : || { cat "$out" >&2; test_fail "deploy readiness failed for a ready stack"; }
+  assert_contains "$calls" "-e S3_SECRET_KEY_WEB -e S3_SECRET_KEY_WORKER werkzeug node dist/werkzeug/verify-deploy.js"
+  pass "deploy readiness runs in the tool container, retries for ClamAV and fails closed without its image"
 }
 
 test_deploy_readiness_rejects_gwg_schema_drift() {
@@ -3362,35 +3716,6 @@ test_backup_manifest_detects_tampering() {
   fi
   assert_contains "$out" "VERAENDERT: full-backup.tar.age"
   pass "signed backup manifest detects payload tampering"
-}
-
-test_host_tool_deps_refresh_stale_checkout() {
-  local root="$TMP_DIR/host-deps" steps="$TMP_DIR/host-deps.steps"
-  local synced="$TMP_DIR/host-deps.synced"
-  mkdir -p "$root"
-  : >"$steps"
-
-  (
-    ROOT="$root"
-    host_tool_deps_ready() { return 0; }
-    require_cmd() { :; }
-    pnpm() {
-      printf 'pnpm %s\n' "$*" >>"$steps"
-      if [[ "${1:-}" == "install" ]]; then
-        : >"$synced"
-        return 0
-      fi
-      [[ -f "$synced" ]]
-    }
-    ensure_host_tool_deps
-  ) >/dev/null 2>&1 || test_fail "stale host dependencies were not refreshed"
-
-  assert_contains "$steps" "pnpm install --frozen-lockfile --prod=false"
-  [[ "$(grep -Fc 'pnpm --filter @taxtronik/storage exec node -e process.exit(0)' "$steps")" == "2" ]] || {
-    cat "$steps" >&2
-    test_fail "expected freshness probes before and after pnpm install"
-  }
-  pass "host tools refresh stale injected workspace dependencies"
 }
 
 test_n8n_dump_publishes_only_a_complete_archive() {
@@ -3561,11 +3886,8 @@ test_run_backup_uses_resolved_host_path() {
     ROOT="$root"
     BACKUP_HOST_DIR="../../operator-backups"
     BACKUP_LOCAL_DIR="/app/backups"
-    require_cmd() { :; }
-    generate_prisma_client_for_host_tools() { :; }
-    pg_dump() { :; }
     ensure_s3_ready_for_backup() { :; }
-    pnpm() { printf '%s\n' "$BACKUP_LOCAL_DIR" >"$captured"; }
+    werkzeug() { [[ " $* " =~ \ -e\ BACKUP_LOCAL_DIR=([^\ ]+)\  ]] && printf '%s\n' "${BASH_REMATCH[1]}" >"$captured"; }
     run_backup
   ) >/dev/null
 
@@ -3614,11 +3936,8 @@ test_run_backup_respects_explicit_staging_path() {
   (
     ROOT="$root"
     BACKUP_LOCAL_DIR="/app/backups"
-    require_cmd() { :; }
-    generate_prisma_client_for_host_tools() { :; }
-    pg_dump() { :; }
     ensure_s3_ready_for_backup() { :; }
-    pnpm() { printf '%s\n' "$BACKUP_LOCAL_DIR" >"$captured"; }
+    werkzeug() { [[ " $* " =~ \ -e\ BACKUP_LOCAL_DIR=([^\ ]+)\  ]] && printf '%s\n' "${BASH_REMATCH[1]}" >"$captured"; }
     run_backup "$staging"
   ) >/dev/null
 
@@ -3636,17 +3955,17 @@ test_backup_keeps_local_dumps_when_the_object_store_is_down() {
     (
       ROOT="$root" BACKUP_HOST_DIR="../../dumps"
       load_env() { :; }; preflight_common() { :; }; assert_production_env() { :; }
-      require_cmd() { :; }; generate_prisma_client_for_host_tools() { :; }; pg_dump() { :; }
+      require_cmd() { :; }
       wait_postgres_healthy() { echo datenbank-bereit >>"$steps"; }
       wait_seaweedfs_healthy() { [[ "$fall" != ungesund ]] || die "SeaweedFS nicht healthy."; }
-      sync_postgres_roles_from_env() { :; }; attach_running_writers_to_service_network() { :; }
+      sync_postgres_roles_from_env() { :; }; attach_running_writers_to_networks() { :; }
       compose() {
         printf 'compose %s\n' "$*" >>"$steps"
         [[ "$fall" != start-scheitert || "$*" != "--infra up -d" ]]
       }
       s3_preflight() { [[ "$fall" == gesund ]]; }
       # Wie runner.ts: erst die lokale Datei, danach der Upload.
-      pnpm() { echo dump >"$BACKUP_LOCAL_DIR/taxtronik.dump"; echo hauptdump >>"$steps"; [[ "$fall" == gesund ]]; }
+      werkzeug() { echo dump >"$root/dumps/taxtronik.dump"; echo hauptdump >>"$steps"; [[ "$fall" == gesund ]]; }
       backup_tcms_with_upload() { echo tcms >>"$steps"; [[ "$fall" == gesund ]] || die "TCMS-Sicherung beendet."; }
       backup_fibu_with_upload() { echo fibu >>"$steps"; [[ "$fall" == gesund ]] || die "fibu-Sicherung beendet."; }
       cmd_backup
@@ -3756,8 +4075,12 @@ stub_update_runtime() {
   start_infra() { record_step start-infra; }
   wait_postgres_healthy() { record_step wait-postgres; }
   sync_postgres_roles_from_env() { record_step sync-roles; }
-  run_backup() { record_step backup-old-checkout; return "${OPS_BACKUP_STATUS:-0}"; }
-  ensure_host_tool_deps() { record_step ensure-host-deps; }
+  werkzeug_image() { printf 'worker:installiert'; }
+  run_backup() {
+    [[ "$_TAXTRONIK_INTERNAL_WERKZEUG_IMAGE" == worker:installiert ]] || \
+      test_fail "mandatory backup does not use the installed worker image"
+    record_step backup-old-checkout; return "${OPS_BACKUP_STATUS:-0}"
+  }
   prepare_release_contract() { record_step prepare-release-contract; }
   provide_images() { record_step provide-images; }
   assert_app_env_schema() {
@@ -3834,8 +4157,7 @@ test_update_backs_up_old_checkout_before_fetch() {
   assert_before "$sequence" "git fetch origin" "authorize-source-update $MOCK_SOURCE_COMMIT $MOCK_SOURCE_COMMIT"
   assert_before "$sequence" "authorize-source-update" "git merge --ff-only $MOCK_SOURCE_COMMIT"
   assert_before "$sequence" "backup-old-checkout" "git merge --ff-only $MOCK_SOURCE_COMMIT"
-  assert_before "$sequence" "git merge --ff-only $MOCK_SOURCE_COMMIT" "ensure-host-deps"
-  assert_before "$sequence" "ensure-host-deps" "provide-images"
+  assert_before "$sequence" "git merge --ff-only $MOCK_SOURCE_COMMIT" "provide-images"
   assert_contains "$sequence" "git-umask 0022 merge --ff-only $MOCK_SOURCE_COMMIT"
   assert_contains "$sequence" "git-umask 0077 fetch origin"
   assert_not_contains "$sequence" "merge --ff-only origin/main"
@@ -3963,7 +4285,7 @@ test_changed_update_reloads_operator_and_resumes_same_run() {
   assert_key_equals "$marker" checkout_source_commit cccccccccccccccccccccccccccccccccccccccc
   assert_key_equals "$marker" checkout_target_commit dddddddddddddddddddddddddddddddddddddddd
   assert_contains "$sequence" "reexec-updated-operator"
-  assert_not_contains "$sequence" "ensure-host-deps"
+  assert_not_contains "$sequence" "provide-images"
   # S-04: Der exakte Ziel-Commit wird vor dem Merge und damit vor dem Start
   # des neuen Operators autorisiert und genau dieser Commit gemergt.
   assert_before "$sequence" "authorize-source-update $MOCK_SOURCE_COMMIT $MOCK_TARGET_COMMIT" \
@@ -3978,7 +4300,7 @@ test_changed_update_reloads_operator_and_resumes_same_run() {
   [[ "$(grep -Fc 'git fetch origin' "$sequence")" == "1" ]] || \
     test_fail "operator handoff repeated the checkout update"
   assert_before "$sequence" "backup-old-checkout" "reexec-updated-operator"
-  assert_before "$sequence" "reexec-updated-operator" "ensure-host-deps"
+  assert_before "$sequence" "reexec-updated-operator" "provide-images"
   assert_contains "$second_out" "Sicheren Update-Handoff uebernommen"
   pass "changed checkout reloads the new operator and resumes one update invocation safely"
 }
@@ -4152,7 +4474,7 @@ test_source_update_rejects_unsigned_commit_before_merge() {
   assert_contains "$out" "Source-Update verweigert: Ziel-Commit $unsigned"
   assert_contains "$out" "Arbeitsbaum und Operator bleiben unveraendert"
   assert_not_contains "$sequence" "reexec-updated-operator"
-  assert_not_contains "$sequence" "ensure-host-deps"
+  assert_not_contains "$sequence" "provide-images"
   [[ ! -e "$S04_CHECKOUT/.update-handoff" ]] || test_fail "rejected update wrote an operator handoff"
 
   # Das fruehere Opt-out hebelt konfigurierte Signer nicht aus.
@@ -4372,7 +4694,6 @@ test_production_source_deploy_is_refused_before_side_effects() {
     assert_production_env() { :; }
     require_release_version() { :; }
     assert_no_database_restore_pending() { :; }
-    ensure_host_tool_deps() { :; }
     prepare_release_contract() { :; }
     start_infra() { printf 'start-infra\n' >>"$steps"; }
     wait_postgres_healthy() { :; }
@@ -4878,7 +5199,6 @@ run_mock_registry_rollback() (
   require_cmd() { :; }
   preflight_common() { :; }
   assert_production_env() { :; }
-  ensure_host_tool_deps() { :; }
   images_from_registry() { return 0; }
   resolve_release_contract() { test_fail "state-backed rollback unexpectedly resolved the remote manifest"; }
   fetch_verified_release_tag() { :; }
@@ -5587,6 +5907,32 @@ test_gwg_invariant_sql_error_is_not_reported_as_violation() {
   pass "GwG invariant SQL errors are reported as such and never count as success"
 }
 
+# v0.2.1 enthaelt die Dateien noch nicht. Ohne die Fassung des Ausgangsstands
+# braeche jeder Rollback dorthin nach dem Start der Container ab.
+test_rollback_checks_gwg_invariants_with_the_source_release() {
+  local repo="$TMP_DIR/gwg-rollback" calls="$TMP_DIR/gwg-rollback.calls" out="$TMP_DIR/gwg-rollback.out" quelle
+  mkdir -p "$repo/packages/db/invariants" "$repo/packages/db/prisma/migrations/20260801004400_legacy_gwg_guard_recovery"
+  cp -r "$GWG_INVARIANT_DIR" "$repo/packages/db/invariants/gwg"
+  git -C "$repo" init -q
+  git -C "$repo" add packages/db/invariants
+  git -C "$repo" -c user.name=Test -c user.email=test@example.test commit -qm neu
+  quelle="$(git -C "$repo" rev-parse HEAD)"
+  rm -r -- "$repo/packages/db/invariants"
+  pruefe() (
+    ROOT="$repo" GWG_CALLS="$calls" _TAXTRONIK_ROLLBACK_SOURCE_COMMIT="$1"
+    : >"$calls"
+    compose() { fake_gwg_invariant_psql "$@"; }
+    database_has_gwg_invariants_for_checkout
+  ) >"$out" 2>&1
+  pruefe "$quelle" || { cat "$out" >&2; test_fail "rollback target without invariant files was refused"; }
+  assert_file_equals "$calls" $'034-fail-closed-and-destruction.sql\n043-identity-subjects-and-document-sets.sql\n044-legacy-guard-recovery.sql'
+  if GWG_ANSWER_044=verletzt pruefe "$quelle"; then test_fail "violation was ignored for a rollback target"; fi
+  # Ausserhalb eines Rollbacks bleibt die fehlende Datei ein Fehler.
+  if pruefe ""; then test_fail "missing invariant files were accepted"; fi
+  assert_contains "$out" "Datei fehlt im Checkout"
+  pass "rollback to a release without invariant files checks with the source release"
+}
+
 gwg_binding_root() {
   local root="$TMP_DIR/gwg-binding-$1" migration
   shift
@@ -6107,9 +6453,9 @@ install_argv_spies() {
 test_set_env_keeps_values_out_of_process_arguments() {
   local env_file="$TMP_DIR/argv-safe.env" spies="$TMP_DIR/argv-spies" log="$TMP_DIR/argv-spies.log"
   local secret="wegwerf-Geheimnis|mit&Sonderzeichen/und\\Backslash-0123456789"
-  printf 'A=1\nTOKEN=alt\r\nB=2\n' >"$env_file"
+  printf 'A=1\nTOKEN=alt\nB=2\n' >"$env_file"
   : >"$log"
-  install_argv_spies "$spies" "$log" sed grep awk cat mv chmod mktemp tr head cut rm dd cmp
+  install_argv_spies "$spies" "$log" sed grep awk cat mv chmod mktemp tr head cut rm dd cmp stat flock node
   (
     PATH="$spies:$PATH"
     ENVFILE="$env_file"
@@ -6134,6 +6480,28 @@ mit_dateigrenze() {
   local grenze="$1"
   shift
   ( trap '' XFSZ; ulimit -f "$grenze"; "$@" )
+}
+
+# node_stoeren <fs-Funktion> <Fehler|Signal> [<Pfad>]: Wert fuer NODE_OPTIONS. Die
+# Funktion von node:fs scheitert mit dem Fehler oder erlebt davor das Signal;
+# mit <Pfad> nur fuer diese Datei.
+node_stoeren() {
+  local modul="$TMP_DIR/stoeren-$1-$2.mjs"
+  cat >"$modul" <<EOF
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const echt = fs.$1;
+fs.$1 = (...args) => {
+  if (!'${3:-}' || args[0] === '${3:-}') {
+    fs.writeFileSync('$modul.getroffen', '');
+    if ('$2'.startsWith('SIG')) process.kill(process.pid, '$2');
+    else throw Object.assign(new Error('$2: gestoert'), { code: '$2' });
+  }
+  return echt(...args);
+};
+syncBuiltinESMExports();
+EOF
+  printf -- '--import=file://%s' "$modul"
 }
 
 # FIBU-DIENST-001, Nachpruefung FP-L1-N02: Auf voller Platte ersetzte set_env die
@@ -6165,17 +6533,17 @@ test_set_env_never_loses_values_to_a_write_error() {
     done
   done
   # Kontingent und Netzlaufwerk melden den Fehler oft erst beim Wegschreiben.
-  if ( ENVFILE="$env_file"; dd() { return 1; }; set_env ERSTE "$wert" ) >"$out" 2>&1; then
+  if ( ENVFILE="$env_file"; NODE_OPTIONS="$(node_stoeren fsyncSync EDQUOT)" set_env ERSTE "$wert" ) >"$out" 2>&1; then
     test_fail "set_env ignored a failed fsync"
   fi
+  assert_contains "$out" "EDQUOT"
   cmp -s "$env_file" "$env_file.before" || test_fail "a failed fsync changed .env"
   # Ein unveraenderter Wert braucht keinen Platz; danach geht es normal weiter.
   ( ENVFILE="$env_file"; mit_dateigrenze 0 set_env LETZTE ja ) || test_fail "an unchanged value needs disk space"
   cmp -s "$env_file" "$env_file.before" || test_fail "an unchanged value changed .env"
   # Lesbare .env eines anderen Eigentuemers: chmod darauf scheitert, Ersetzen geht.
   chmod 0644 "$env_file"
-  # shellcheck disable=SC2317 # Attrappe, ruft datei_ersetzen auf
-  ( ENVFILE="$env_file"; chmod() { [[ "${!#}" != "$env_file" ]] && command chmod "$@"; }; set_env LETZTE ja ) >"$out" 2>&1 || \
+  ( ENVFILE="$env_file"; NODE_OPTIONS="$(node_stoeren chmodSync EPERM "$env_file")" set_env LETZTE ja ) >"$out" 2>&1 || \
     { cat "$out" >&2; test_fail "an unchanged value fails when .env belongs to another user"; }
   cmp -s "$env_file" "$env_file.before" || test_fail "replacing the .env of another user changed it"
   [[ "$(file_mode "$env_file")" == 600 ]] || test_fail "the .env of another user stays readable"
@@ -6222,14 +6590,13 @@ test_latin1_env_is_read_completely() {
       { load_env; printf '%s\n' "$L_EINS" "${L_ZWEI-fehlt}" "${L_DREI-fehlt}" "${L_VIER-fehlt}" "${L_FUENF-fehlt}" "${L_SECHS-fehlt}" "${L_SIEBEN-fehlt}" "${L_ACHT-fehlt}" "${L_NEUN-fehlt}"; } >"$out" 2>&1 ) 2>/dev/null || true
     cmp -s "$out" "$soll" || { od -c "$out" >&2; test_fail "$loc: load_env loses or changes values of a Latin-1 .env"; }
     ( export LC_ALL="$loc"; ENVFILE="$env_file"; { get_env L_EINS; get_env L_ZWEI; get_env L_SIEBEN; } >"$out" 2>&1 ) 2>/dev/null || true
-    cmp -s "$out" <(printf 'Stra\337\n2\nC:\\\334\\Ablage\r\n') || { od -c "$out" >&2; test_fail "$loc: get_env loses or changes a Latin-1 value"; }
+    cmp -s "$out" <(printf 'Stra\337\n2\nC:\\\334\\Ablage\n') || { od -c "$out" >&2; test_fail "$loc: get_env loses or changes a Latin-1 value"; }
     cp "$env_file" "$env_file.vorher"
     ( export LC_ALL="$loc"; ENVFILE="$env_file"; ensure_secret L_EINS 32 ) >/dev/null 2>&1
     cmp -s "$env_file" "$env_file.vorher" || test_fail "$loc: ensure_secret replaces an existing Latin-1 secret"
   done
   # Ein Lesefehler darf nicht wie eine leere .env weiterlaufen.
-  # shellcheck disable=SC2317 # Attrappe, ruft load_env auf
-  if ( ENVFILE="$env_file"; _env_paare() { printf 'L_ZWEI=2\n'; return 1; }; load_env ) >"$out" 2>&1; then test_fail "load_env ignores a read error"; fi
+  if ( ENVFILE="$env_file"; NODE_OPTIONS="$(node_stoeren readFileSync EIO "$env_file")" load_env ) >"$out" 2>&1; then test_fail "load_env ignores a read error"; fi
   assert_contains "$out" "$env_file konnte nicht gelesen werden."
   pass "load_env, get_env and ensure_secret read every value of a Latin-1 .env"
 }
@@ -6264,12 +6631,12 @@ test_new_env_is_complete_or_absent() {
     assert_contains "$out" "$root/.env wurde nicht angelegt"
     ! compgen -G "$root/.env.tmp.*" >/dev/null || test_fail "$weg leaves a partial copy behind"
   done
-  # Vorlage und erste Antworten passen noch, das Passwort nicht mehr.
+  # Die Vorlage passt noch, die Antworten mit dem langen Passwort nicht mehr.
   printf '# Vorlage\nSECRET_BOX_KEY=\nSMTP_PASSWORD=\n' >"$root/.env.example"
   rc=0
   mit_dateigrenze 4 plan_uebernehmen "$(printf 'p%.0s' {1..5000})" 2>&1 | cat >"$out" || rc=$?
   (( rc != 0 )) || test_fail "the setup reports success although an answer was not written"
-  assert_contains "$out" "SMTP_PASSWORD bleibt unveraendert"
+  assert_contains "$out" "konnte nicht geschrieben werden; der bisherige Inhalt bleibt unveraendert"
   assert_contains "$out" "$root/.env wurde nicht angelegt"
   [[ ! -e "$root/.env" ]] || test_fail "a failed setup leaves a .env that counts as configured"
   [[ ! -e "$root/install.pending" ]] || test_fail "a failed setup leaves its resume marker"
@@ -6382,38 +6749,31 @@ test_interrupted_writes_leave_no_copy_of_secrets() {
   cat >"$dir/lauf.sh" <<'EOF'
 set -euo pipefail
 . "$1/scripts/ops-lib.sh"
-dir="$2" signal="$3"; shift 3
+dir="$2"; shift 2
 ROOT="$dir" ENVFILE="$dir/.env"
-# Trifft den Prozess, der gerade schreibt, wie Strg-C oder ein beendeter Dienst,
-# und ein zweites Mal beim Aufraeumen: Ein geschlossenes Terminal sendet doppelt.
-datei_wegschreiben() {
-  ! grep -q geheim -- "$1" || { : >"$dir/getroffen"; kill -"$signal" "$BASHPID"; sleep 5; }
-}
-rm() {
-  [[ ! -e "$dir/getroffen" ]] || { : >"$dir/aufgeraeumt"; kill -"$signal" "$BASHPID"; }
-  command rm "$@"
-}
 antwort() { set_env SMTP_PASSWORD geheim; }
 "$@"
 : >"$dir/weiter"
 EOF
+  # Das Signal trifft den Prozess, der die .env schreibt, unmittelbar vor dem
+  # Umbenennen: Der Entwurf mit allen Geheimnissen liegt da schon auf der Platte.
   for signal in HUP INT TERM; do
     for weg in "set_env SMTP_PASSWORD geheim" "env_neu_anlegen antwort"; do
       printf 'SMTP_PASSWORD=\nSECRET_BOX_KEY=\n' >"$dir/.env.example"
-      rm -f "$dir/.env" "$dir/getroffen" "$dir/aufgeraeumt" "$dir/weiter"
+      rm -f "$dir/.env" "$dir/weiter" "$TMP_DIR"/stoeren-*
       [[ "$weg" != set_env* ]] || printf 'SMTP_PASSWORD=bisher\n' >"$dir/.env"
       rc=0
       # Unter nohup oder im Hintergrund erbte der Lauf ignorierte Signale.
       # shellcheck disable=SC2086 # Funktion und Argumente
-      env --default-signal=HUP,INT,TERM bash "$dir/lauf.sh" "$REPO_ROOT" "$dir" "$signal" $weg \
-        >/dev/null 2>&1 || rc=$?
-      [[ -e "$dir/getroffen" && -e "$dir/aufgeraeumt" ]] || \
-        test_fail "$weg: the $signal case never hit a write and its cleanup"
+      NODE_OPTIONS="$(node_stoeren renameSync "SIG$signal")" env --default-signal=HUP,INT,TERM \
+        bash "$dir/lauf.sh" "$REPO_ROOT" "$dir" $weg >/dev/null 2>&1 || rc=$?
+      compgen -G "$TMP_DIR/stoeren-*.getroffen" >/dev/null || test_fail "$weg: the $signal case never hit a write"
       (( rc != 0 )) || test_fail "$weg reports success after $signal"
       [[ ! -e "$dir/weiter" ]] || test_fail "$weg carries on after $signal"
       ! compgen -G "$dir/.env.tmp.*" >/dev/null || test_fail "$weg leaves a copy of the secrets after $signal"
       if [[ "$weg" == set_env* ]]; then
-        assert_key_equals "$dir/.env" SMTP_PASSWORD bisher
+        # Ganz oder gar nicht: Das Schreiben laeuft zu Ende, danach wirkt das Signal.
+        assert_file_equals "$dir/.env" "SMTP_PASSWORD=geheim"
       else
         [[ ! -e "$dir/.env" ]] || test_fail "$weg leaves a .env after $signal"
       fi
@@ -6518,6 +6878,7 @@ run_test test_doctor_rejects_unsafe_traefik_proxy_trust
 run_test test_doctor_warns_without_proxy_trust
 run_test test_doctor_requires_32_char_app_secrets_without_rotation
 run_test test_doctor_provides_separate_s3_secrets
+run_test test_doctor_provides_separate_redis_passwords
 run_test test_doctor_requires_n8n_hmac_secret_only_when_needed
 run_test test_doctor_requires_https_public_urls
 run_test test_one_sided_cookie_domains_only_warn
@@ -6541,12 +6902,14 @@ run_test test_interrupted_one_click_deploy_resumes_only_owned_containers
 run_test test_interrupted_one_click_deploy_still_rejects_foreign_containers
 run_test test_one_click_runtime_install_contract_is_pinned_and_official
 run_test test_one_click_replaces_incomplete_docker_only_after_blank_host_gate
+run_test test_first_install_gets_node_before_the_first_env_access
 run_test test_one_click_installs_openssh_client
 run_test test_traefik_dynamic_route_and_compose_contract_are_socketless
 run_test test_traefik_lifecycle_is_part_of_activation
-run_test test_start_apps_includes_the_n8n_runner_when_defined
-run_test test_start_apps_reconnects_writers_of_an_older_release_to_clamav
-run_test test_start_infra_keeps_running_app_connected_to_clamav
+run_test test_start_apps_includes_the_n8n_runner_and_lesedienst_when_defined
+run_test test_start_apps_reconnects_writers_of_an_older_release
+run_test test_start_infra_keeps_running_writers_connected
+run_test test_redis_changes_only_together_with_the_writers
 run_test test_doctor_reports_foreign_containers_in_the_data_network
 run_test test_deploy_and_update_report_foreign_containers_in_the_data_network
 run_test test_full_backup_decrypt_requires_both_database_archives
@@ -6589,6 +6952,10 @@ run_test test_build_images_enforces_hard_memory_and_swap_limit
 run_test test_build_images_refuses_insufficient_host_memory
 run_test test_build_images_refuses_unsafe_legacy_buildx
 run_test test_s3_preflight_reloads_seaweedfs_only_for_credentials_or_buckets
+run_test test_werkzeug_runs_only_the_pinned_worker_image
+run_test test_restore_keeps_the_target_password_out_of_arguments
+run_test test_admin_credentials_leave_the_tool_container_through_an_empty_directory
+run_test test_werkzeug_command_accepts_only_known_tools
 run_test test_scheduled_backup_finds_host_tools_with_the_cron_environment
 run_test test_compose_shortcuts_pass_env_values_like_deploy
 run_test test_restore_source_detection_uses_s3_for_bucket_sources
@@ -6606,15 +6973,17 @@ run_test test_production_restore_checks_the_compose_contract_first
 run_test test_run_restore_reaches_the_restore_cli
 run_test test_isolated_restore_does_not_stop_production_writers
 run_test test_smoke_health_rejects_degraded
+run_test test_smoke_health_requires_a_healthy_lesedienst
+run_test test_service_restart_of_the_writers_ignores_the_lesedienst
+run_test test_doctor_checks_isolation_of_the_running_lesedienst
 run_test test_smoke_health_gives_up_on_a_silent_service
-run_test test_deploy_readiness_rejects_missing_hostports
+run_test test_deploy_readiness_needs_the_tool_container
 run_test test_deploy_readiness_rejects_gwg_schema_drift
 run_test test_deploy_readiness_reports_gwg_sql_error_separately
 run_test test_run_migrations_blocks_incomplete_gwg_schema_before_writer_start
 run_test test_run_migrations_reports_gwg_sql_error_before_writer_start
 run_test test_pre_migration_backup_requires_a_proven_first_deploy
 run_test test_backup_manifest_detects_tampering
-run_test test_host_tool_deps_refresh_stale_checkout
 run_test test_run_backup_uses_resolved_host_path
 run_test test_backup_dir_init_prepares_the_worker_drill_directory
 run_test test_n8n_dump_publishes_only_a_complete_archive
@@ -6667,6 +7036,7 @@ run_test test_gwg_044_invariant_requires_immutable_evidence_versions
 run_test test_manual_gwg_identity_resolution_requires_schema_invariants
 run_test test_gwg_invariants_are_versioned_single_source
 run_test test_gwg_invariant_sql_error_is_not_reported_as_violation
+run_test test_rollback_checks_gwg_invariants_with_the_source_release
 run_test test_gwg_invariants_keep_migration_presence_conditions
 run_test test_gwg_034_retarget_requires_exact_forward_state
 run_test test_compose_writer_passthrough_is_blocked_by_recovery_markers

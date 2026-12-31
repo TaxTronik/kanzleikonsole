@@ -5,7 +5,7 @@
 // Zugriffsmodell wird aber mit „der Audit-Trail trägt die Nachvollziehbarkeit"
 // begründet; dann müssen auch Auth-Ereignisse manipulationsevident in der
 // Chain stehen (auth.login.success/.failure/.lockout, auth.totp.enroll,
-// auth.backup_code.consume — Labels in server/audit/labels.ts).
+// auth.backup_code.consume, auth.password_hash.renew — Labels in server/audit/labels.ts).
 //
 // Failure-Pfad: die fachliche Mutation (Fehlversuchszähler) läuft DI-rein in
 // lockout.ts (eigene Unit-Tests, kein Container-Import dort möglich) — der

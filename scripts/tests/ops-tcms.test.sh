@@ -300,14 +300,22 @@ EOF
 # ---------------------------------------------------------------------------
 # Release-Pins (Digest- und Signaturpflicht)
 # ---------------------------------------------------------------------------
+# Pins eines Commits: Version und je Rolle der Digest, eine Zeile je Wert.
+pins_lesen() {
+  local role
+  ROOT="$1" dienst_pins_lesen tcms "$2" || return 1
+  printf '%s\n' "${_PIN[version]}"
+  for role in ${DIENST[tcms.rollen]}; do printf '%s\n' "${_PIN[$role]}"; done
+}
+
 test_release_pins_are_read_strictly_from_a_commit() {
   local repo="$TMP_DIR/pins-read" commit out
   commit="$(pin_repo "$repo" "$(pins_text 1.4.0 "$DIGEST_API" "$DIGEST_MIGRATE")")"
-  out="$(ROOT="$repo" tcms_read_release_pins "$commit")"
+  out="$(pins_lesen "$repo" "$commit")"
   [[ "$out" == "$(printf '1.4.0\n%s\n%s' "$DIGEST_API" "$DIGEST_MIGRATE")" ]] || test_fail "pins not read: $out"
   # Der Arbeitsbaum zaehlt nicht, nur der Commit.
   pins_text 9.9.9 "$DIGEST_MIGRATE" "$DIGEST_API" >"$repo/infra/compose/tcms-release.env"
-  out="$(ROOT="$repo" tcms_read_release_pins "$commit")"
+  out="$(pins_lesen "$repo" "$commit")"
   [[ "$(head -n1 <<<"$out")" == "1.4.0" ]] || test_fail "pins were read from the working tree"
 
   local bad
@@ -320,12 +328,12 @@ test_release_pins_are_read_strictly_from_a_commit() {
     "$(pins_text 1.4.0 "$DIGEST_API" "$DIGEST_MIGRATE")"$'\nTCMS_EXTRA=1' \
     $'TCMS_RELEASE_VERSION=\nTCMS_RELEASE_API_DIGEST='; do
     rm -rf "$repo"; commit="$(pin_repo "$repo" "$bad")"
-    if ROOT="$repo" tcms_read_release_pins "$commit" >/dev/null 2>&1; then
+    if pins_lesen "$repo" "$commit" >/dev/null 2>&1; then
       test_fail "invalid pin file accepted: $bad"
     fi
   done
   rm -rf "$repo"; commit="$(pin_repo "$repo" "$(pins_text "" "" "")")"
-  out="$(ROOT="$repo" tcms_read_release_pins "$commit")"
+  out="$(pins_lesen "$repo" "$commit")"
   [[ "$out" == $'\n\n' || -z "${out//$'\n'/}" ]] || test_fail "empty pins not accepted"
   pass "TCMS release pins are read strictly from the commit, never from the working tree"
 }
@@ -673,7 +681,7 @@ test_setup_and_rotation_never_expose_secrets() {
     PATH="'"$spies"':$PATH"
     compose() { printf "compose %s\n" "$*" >>"'"$calls"'"; }
     docker() { printf "docker %s\n" "$*" >>"'"$calls"'"; }
-    smoke_health() { :; }
+    smoke_app() { :; }
     FAKE_NOW=1700000000
     tcms_now() { printf "%s" "$FAKE_NOW"; }
     tcms_sleep() { FAKE_NOW=$(( FAKE_NOW + $1 )); }
@@ -727,7 +735,7 @@ compose() {
   return 0
 }
 docker() { return 0; }
-smoke_health() { :; }
+smoke_app() { :; }
 tcms_now() { printf '%s' "$FAKE_NOW"; }
 tcms_sleep() {
   FAKE_NOW=$(( FAKE_NOW + $1 ))
@@ -1141,16 +1149,16 @@ test_rotation_refuses_inconsistent_or_unmanaged_configuration() {
 test_external_setup_requires_https_and_prints_only_the_public_key() {
   local env_file="$TMP_DIR/setup-external.env" out="$TMP_DIR/setup-external.out" private
   tcms_base_env "$env_file"
-  if tcms_isolated "$env_file" eval 'load_env; TCMS_URL=http://tcms-api:3200; TCMS_SERVICE_TOKEN=externTokenMitGenugZeichen0123456789ab; tcms_configure_external' </dev/null >"$out" 2>&1; then
+  if tcms_isolated "$env_file" eval 'load_env; TCMS_URL=http://tcms-api:3200; TCMS_SERVICE_TOKEN=externTokenMitGenugZeichen0123456789ab; dienst_configure_external tcms' </dev/null >"$out" 2>&1; then
     test_fail "external setup accepted the managed compose URL"
   fi
-  if tcms_isolated "$env_file" eval 'load_env; TCMS_URL=http://tcms.example.test; TCMS_SERVICE_TOKEN=externTokenMitGenugZeichen0123456789ab; tcms_configure_external' </dev/null >"$out" 2>&1; then
+  if tcms_isolated "$env_file" eval 'load_env; TCMS_URL=http://tcms.example.test; TCMS_SERVICE_TOKEN=externTokenMitGenugZeichen0123456789ab; dienst_configure_external tcms' </dev/null >"$out" 2>&1; then
     test_fail "external setup accepted plain HTTP"
   fi
-  if tcms_isolated "$env_file" eval 'load_env; TCMS_URL=https://tcms.example.test; TCMS_SERVICE_TOKEN=bitte-ersetzen-durch-ein-langes-token-xx; tcms_configure_external' </dev/null >"$out" 2>&1; then
+  if tcms_isolated "$env_file" eval 'load_env; TCMS_URL=https://tcms.example.test; TCMS_SERVICE_TOKEN=bitte-ersetzen-durch-ein-langes-token-xx; dienst_configure_external tcms' </dev/null >"$out" 2>&1; then
     test_fail "external setup accepted a placeholder token"
   fi
-  tcms_isolated "$env_file" eval 'load_env; TCMS_URL=https://tcms.example.test/; TCMS_SERVICE_TOKEN=externTokenMitGenugZeichen0123456789ab; tcms_configure_external' </dev/null >"$out" 2>&1 || {
+  tcms_isolated "$env_file" eval 'load_env; TCMS_URL=https://tcms.example.test/; TCMS_SERVICE_TOKEN=externTokenMitGenugZeichen0123456789ab; dienst_configure_external tcms' </dev/null >"$out" 2>&1 || {
     cat "$out" >&2; test_fail "valid external setup failed"
   }
   assert_key_equals "$env_file" TCMS_DEPLOYMENT external
@@ -1181,7 +1189,7 @@ test_external_keys_change_only_with_an_explicit_setup() {
   local env_file="$TMP_DIR/extern-schluessel.env" out="$TMP_DIR/extern-schluessel.out" fall privat kid oeffentlich vorher
   for fall in ohne-kid falsche-kid ohne-privat falscher-privat ohne-beide; do
     tcms_base_env "$env_file"
-    tcms_isolated "$env_file" eval 'load_env; TCMS_URL=https://tcms.example.test; TCMS_SERVICE_TOKEN=externTokenMitGenugZeichen0123456789ab; tcms_configure_external' </dev/null >"$out" 2>&1 || {
+    tcms_isolated "$env_file" eval 'load_env; TCMS_URL=https://tcms.example.test; TCMS_SERVICE_TOKEN=externTokenMitGenugZeichen0123456789ab; dienst_configure_external tcms' </dev/null >"$out" 2>&1 || {
       cat "$out" >&2; test_fail "$fall: external setup failed"
     }
     privat="$(env_value "$env_file" TCMS_ACTOR_PRIVATE_KEY)"; kid="$(env_value "$env_file" TCMS_ACTOR_KEY_ID)"
@@ -1280,7 +1288,7 @@ test_disable_restarts_writers_first_and_keeps_the_database_volume() {
   INSTALL_STATE="$TMP_DIR/disable.state" tcms_isolated "$env_file" eval '
     compose() { printf "compose %s TCMS_DEPLOYMENT=%s TCMS_URL=%s\n" "$*" "$TCMS_DEPLOYMENT" "${TCMS_URL:-}" >>"'"$calls"'"; }
     docker() { printf "docker %s\n" "$*" >>"'"$calls"'"; return 0; }
-    smoke_health() { :; }
+    smoke_app() { :; }
     load_env; cmd_tcms_disable
   ' >/dev/null 2>&1 || test_fail "disable failed"
   assert_key_equals "$env_file" TCMS_DEPLOYMENT disabled
@@ -1497,9 +1505,10 @@ test_external_health_check_sends_the_token_only_via_stdin() {
     printf 'TCMS_DEPLOYMENT=external\nTCMS_URL=https://tcms.example.test\n'
     printf 'TCMS_SERVICE_TOKEN=externTokenMitGenugZeichen0123456789ab\n'
   } >>"$env_file"
-  tcms_isolated "$env_file" eval 'load_env; tcms_configure_external' </dev/null >/dev/null
+  tcms_isolated "$env_file" eval 'load_env; dienst_configure_external tcms' </dev/null >/dev/null
   mkdir -p "$spies"
-  printf '#!/usr/bin/env bash\nprintf "curl %%s\\n" "$*" >>%q\ncat >>%q\nexit 0\n' "$log" "$stdin_log" >"$spies/curl"
+  printf '#!/usr/bin/env bash\nprintf "curl %%s\\n" "$*" >>%q\ncat >>%q\nprintf %%s %q\n' "$log" "$stdin_log" \
+    '{"ok":true,"daten":{"version":"1","datenbank":"ok","vertragsstand":"'"$(printf 'f%.0s' {1..64})"'"}}' >"$spies/curl"
   chmod +x "$spies/curl"
   run_tcms_doctor "$env_file" "$out" "PATH=\"$spies:\$PATH\""
   assert_contains "$out" "OK       TCMS_HEALTH"
@@ -1507,7 +1516,71 @@ test_external_health_check_sends_the_token_only_via_stdin() {
   assert_not_contains "$log" "externTokenMitGenugZeichen0123456789ab"
   assert_contains "$stdin_log" 'url = "https://tcms.example.test/v1/health"'
   assert_contains "$stdin_log" "Authorization: Bearer externTokenMitGenugZeichen0123456789ab"
-  pass "external health check sends the service token only through curl's stdin config"
+  # Dieselbe Antwort nennt den Vertragsstand, in doctor wie in status.
+  assert_contains "$out" "WARN     TCMS_VERTRAG           Konsole ist aelter als Tax-CMS (Dienst ffffffffffff"
+  tcms_isolated "$env_file" eval 'PATH="'"$spies"':$PATH"; cmd_tcms_status' >"$out" 2>&1 || { cat "$out" >&2; test_fail "status failed"; }
+  assert_contains "$out" "Vertragsstand    : Konsole ist aelter als Tax-CMS"
+  assert_not_contains "$out" "externTokenMitGenugZeichen0123456789ab"
+  printf '#!/usr/bin/env bash\nexit 22\n' >"$spies/curl"
+  tcms_isolated "$env_file" eval 'PATH="'"$spies"':$PATH"; cmd_tcms_status' >"$out" 2>&1 || { cat "$out" >&2; test_fail "status without service failed"; }
+  assert_contains "$out" "Vertragsstand    : nicht abfragbar; den Grund nennt ./taxtronik doctor"
+  # Eine Anmeldeseite vor der URL antwortet auch mit 200, ist aber kein alter Dienst.
+  printf '#!/usr/bin/env bash\nprintf "<html>Anmeldung</html>"\n' >"$spies/curl"
+  run_tcms_doctor "$env_file" "$out" "PATH=\"$spies:\$PATH\""
+  assert_contains "$out" "FEHLT    TCMS_HEALTH"
+  assert_not_contains "$out" "TCMS_VERTRAG"
+  pass "external health check sends the service token only through curl's stdin config and reports the contract state"
+}
+
+# Welche Seite aelter ist, entscheidet vertragsstand.json der Konsole.
+test_contract_state_names_the_older_side() {
+  local root="$TMP_DIR/vertrag-root" dienst name alt heute neu
+  alt="$(printf 'a%.0s' {1..64})"; heute="$(printf 'b%.0s' {1..64})"; neu="$(printf 'c%.0s' {1..64})"
+  vertrag() { ( ROOT="$root"; dienst_vertrag "$@" ); }
+  for dienst in tcms fibu; do
+    name="$dienst"; [[ "$dienst" == fibu ]] || name="Tax-CMS"
+    [[ "$(vertrag "$dienst" "$heute")" == "WARN Vertragsstand der Konsole nicht lesbar"* ]] || test_fail "missing file not reported"
+    mkdir -p "$root/packages/$dienst-contract"
+    printf '{\n  "stand": "%s",\n  "fruehere": [\n    "%s"\n  ]\n}\n' "$heute" "$alt" >"$root/packages/$dienst-contract/vertragsstand.json"
+    [[ "$(vertrag "$dienst" "$heute")" == "OK gleicher Stand wie die Konsole (bbbbbbbbbbbb)" ]] || test_fail "$dienst: same state not OK"
+    [[ "$(vertrag "$dienst" "$alt")" == "WARN $name ist aelter als die Konsole (Dienst aaaaaaaaaaaa, Konsole bbbbbbbbbbbb); $name aktualisieren" ]] || test_fail "$dienst: older service not named"
+    [[ "$(vertrag "$dienst" "")" == "WARN $name ist aelter als die Konsole (Dienst ohne Angabe,"* ]] || test_fail "$dienst: service without state not named"
+    [[ "$(vertrag "$dienst" "$neu")" == "WARN Konsole ist aelter als $name (Dienst cccccccccccc, Konsole bbbbbbbbbbbb); Konsole aktualisieren" ]] || test_fail "$dienst: older console not named"
+    # Die eingecheckte Datei ist lesbar.
+    [[ "$(dienst_vertrag "$dienst" "$neu")" == "WARN Konsole ist aelter"* ]] || test_fail "$dienst: checked-in file unreadable"
+  done
+  pass "contract state names the older side for Tax-CMS and fibu"
+}
+
+test_doctor_reads_the_contract_state_from_the_health_log() {
+  local env_file="$TMP_DIR/doctor-vertrag.env" out="$TMP_DIR/doctor-vertrag.out" stand
+  managed_env "$env_file"
+  stand="$(sed -n 's/^ *"stand": *"\([0-9a-f]*\)".*/\1/p' "$ROOT/packages/tcms-contract/vertragsstand.json")"
+  # Mehrere Ausgaben: Es zaehlt die letzte.
+  docker_stub() {
+    printf 'docker() {
+      case "$*" in
+        *"State.Health.Log"*taxtronik-tcms-api) printf "vertragsstand=%%064d\\n\\nvertragsstand=%s\\n\\n" 0 ;;
+        *".State.ExitCode"*) printf "exited 0\\n" ;;
+        *"network inspect"*) printf "true\\n" ;;
+        *"Health"*) printf "%s\\n" ;;
+      esac
+    }\n' "$1" "$2"
+  }
+  run_tcms_doctor "$env_file" "$out" "$(docker_stub "$stand" healthy)"
+  assert_contains "$out" "OK       TCMS_VERTRAG           gleicher Stand wie die Konsole (${stand:0:12})"
+  run_tcms_doctor "$env_file" "$out" "$(docker_stub "$(printf 'f%.0s' {1..64})" healthy)"
+  assert_contains "$out" "WARN     TCMS_VERTRAG           Konsole ist aelter als Tax-CMS"
+  run_tcms_doctor "$env_file" "$out" "$(docker_stub "" healthy)"
+  assert_contains "$out" "WARN     TCMS_VERTRAG           Konsole ist aelter als Tax-CMS (Dienst 000000000000"
+  # Ohne gesunden Dienst keine Aussage.
+  run_tcms_doctor "$env_file" "$out" "$(docker_stub "$stand" unhealthy)"
+  assert_not_contains "$out" "TCMS_VERTRAG"
+  tcms_isolated "$env_file" eval "$(docker_stub "$stand" healthy); cmd_tcms_status" >"$out" 2>&1 || { cat "$out" >&2; test_fail "status failed"; }
+  assert_contains "$out" "Vertragsstand    : gleicher Stand wie die Konsole"
+  tcms_isolated "$env_file" eval "$(docker_stub "$stand" unhealthy); cmd_tcms_status" >"$out" 2>&1 || { cat "$out" >&2; test_fail "status failed"; }
+  assert_contains "$out" "Vertragsstand    : nicht abfragbar"
+  pass "doctor and status read the contract state of the managed Tax-CMS from its health log"
 }
 
 test_initial_setup_asks_for_the_tax_cms() {
@@ -1651,7 +1724,7 @@ test_provide_tcms_images_pulls_only_signed_digests() {
 test_deploy_and_update_start_tcms_between_migrations_and_writers() {
   local steps="$TMP_DIR/deploy-order.steps" fn step
   local -a deploy_steps=(load_env prepare_source_version_for_checkout preflight_common assert_production_env
-    require_release_version assert_no_database_restore_pending ensure_host_tool_deps prepare_release_contract
+    require_release_version assert_no_database_restore_pending prepare_release_contract
     start_infra wait_postgres_healthy sync_postgres_roles_from_env provide_images assert_app_env_schema
     provide_traefik_for_deploy provide_signal_for_deploy tcms_preflight_for_deploy provide_tcms_images backup_before_migrations
     run_migrations ensure_provisioned_interactive ensure_managed_n8n_connection start_tcms_for_deploy
@@ -1774,7 +1847,7 @@ test_start_tcms_runs_migration_before_api_and_falls_back() {
   fi
   ( ENVFILE="$env_file"; TCMS_DEPLOYMENT=disabled; TCMS_CODE_SCHLUESSEL=""; tcms_preflight_for_deploy ) >"$out" 2>&1 || \
     test_fail "deploy preflight demanded a code key without managed TCMS"
-  # tcms setup auf einer laufenden Installation (tcms_activate) ebenso.
+  # tcms setup auf einer laufenden Installation (dienst_activate) ebenso.
   if (
     ENVFILE="$env_file"; TCMS_DEPLOYMENT=managed; TCMS_CODE_SCHLUESSEL=""
     compose() { printf 'compose %s\n' "$*" >>"$calls"; }
@@ -1810,7 +1883,6 @@ run_tcms_rollback() (
   require_cmd() { :; }
   preflight_common() { :; }
   assert_production_env() { :; }
-  ensure_host_tool_deps() { :; }
   images_from_registry() { return 0; }
   fetch_verified_release_tag() { printf 'fetch-tag %s\n' "$1" >>"$calls"; }
   require_clean_release_checkout() { :; }
@@ -2080,7 +2152,7 @@ test_runs_that_touch_services_exclude_each_other() {
     configure_initial_deployment_interactive() { :; }; refuse_source_channel_in_production() { :; }
     ensure_bootstrap_host_requirements() { :; }; preflight_common() { :; }; assert_production_env() { :; }
     require_cmd() { :; }; require_env() { :; }; tcms_assert_code_key_ready() { :; }; resolve_backup_host_dir() { printf '%s' "$TMP_DIR"; }
-    tcms_deployment_mode() { printf 'managed'; }; validate_tcms_restore_args() { TCMS_RESTORE_FILE=/ein/dump; }
+    tcms_deployment_mode() { printf 'managed'; }; dienst_validate_restore_args() { TCMS_RESTORE_FILE=/ein/dump; }
     TCMS_RESTORE_LOCK="$state.tcms"
     docker() { protokoll "docker $*"; }; compose() { protokoll "compose $*"; }; git() { protokoll "git $*"; }
     load_env() { protokoll "env $(flock -n "$state.halter" echo allein)"; }
@@ -2150,7 +2222,7 @@ test_a_waiting_tcms_restore_does_not_count_as_running() {
   (
     STATE="$state"; TCMS_RESTORE_LOCK="$state.tcms"
     load_env() { :; }; require_env() { :; }; tcms_assert_code_key_ready() { :; }; resolve_backup_host_dir() { printf '%s' "$TMP_DIR"; }
-    tcms_deployment_mode() { printf 'managed'; }; validate_tcms_restore_args() { TCMS_RESTORE_FILE=/ein/dump; }
+    tcms_deployment_mode() { printf 'managed'; }; dienst_validate_restore_args() { TCMS_RESTORE_FILE=/ein/dump; }
     # Die 3 s an der Sperre beginnen erst, wenn der Test den Neustart geprueft hat.
     flock() {
       if [[ "$*" == "-w 3 6" ]]; then
@@ -2301,7 +2373,7 @@ test_tcms_backup_upload_passes_s3_secrets_only_by_name() {
   assert_contains "$calls" "-e AWS_SECRET_ACCESS_KEY "
   assert_contains "$calls" "secret=gesetzt"
   assert_contains "$calls" "s3://backups/tcmsdump/"
-  assert_contains "$calls" "--network taxtronik"
+  assert_contains "$calls" "--network taxtronik-daten"
   assert_contains "$calls" "--include $(basename "$file") --include $(basename "$file").sha256"
   assert_not_contains "$calls" "wegwerf-s3-$s3_marker"
   # Ohne Pruefsummen-Beidatei wird nichts hochgeladen.
@@ -2399,7 +2471,7 @@ test_restart_after_full_backup_tries_every_service() {
       else assert_not_contains "$out" "fibu-api: "; fi
       if [[ "$kaputt" == *fibu-worker* ]]; then assert_contains "$out" "./taxtronik compose --profile fibu up -d --no-deps --force-recreate fibu-worker"
       else assert_not_contains "$out" "fibu-worker: "; fi
-      if [[ "$kaputt" == health ]]; then assert_contains "$out" "/api/health"; assert_contains "$out" "./taxtronik doctor"; fi
+      if [[ "$kaputt" == health ]]; then assert_contains "$out" "Konsole gestartet, aber nicht vollstaendig healthy"; assert_contains "$out" "./taxtronik doctor"; fi
       assert_not_contains "$out" "./taxtronik up -d"
     done
     kaputt=konsole; : >"$steps"
@@ -2681,17 +2753,20 @@ test_only_the_run_itself_cleans_up() {
 # Geheimnisse der .env), und nichts bleibt liegen.
 test_cleanup_script_reproduces_the_shell() {
   local lib="$REPO_ROOT/scripts/ops-lib.sh" skript="$TMP_DIR/notfall.sh" out="$TMP_DIR/notfall.out" rc=0
-  local tmp="$TMP_DIR/notfall-tmp" ablage="$TMP_DIR/notfall-ablage" wert
+  local tmp="$TMP_DIR/notfall-tmp" ablage="$TMP_DIR/notfall-ablage" env_file="$TMP_DIR/notfall.env" wert
+  : >"$env_file"
   export NOTFALL_GEHEIM="wegwerf-$BASHPID-$RANDOM"
   # shellcheck disable=SC2016 # laeuft in der eigenen bash
   bash -c 'source "$1"; MEHRZEILIG=$'"'"'erste\n"zweite" $x'"'"'; LISTE=("a b" "*"); TCMS_RESTORE_FILE=/ein/dump
-    notfall_skript eval' _ "$lib" >"$skript"
+    ENVFILE="$2"; set_env NUR_DATEI "$NOTFALL_GEHEIM"
+    notfall_skript eval' _ "$lib" "$env_file" >"$skript"
   # shellcheck disable=SC2016 # laeuft in der eigenen bash
   cmp <(bash -c 'source "$1"; declare -f' _ "$lib") <(bash "$skript" 'declare -f') || test_fail "functions differ in the fresh shell"
   # shellcheck disable=SC2016 # laeuft in der eigenen bash
   wert="$(bash "$skript" 'printf "%s|%s|%s|%s|%s|%s" "$MEHRZEILIG" "${LISTE[1]}" "$TCMS_RESTORE_FILE" "$ROOT" "$NOTFALL_GEHEIM" "$-"')"
   [[ "$wert" == $'erste\n"zweite" $x|*|/ein/dump|'"$ROOT|$NOTFALL_GEHEIM|"*e*u* ]] || test_fail "settings differ in the fresh shell: $wert"
   assert_not_contains "$skript" "$NOTFALL_GEHEIM"
+  [[ "$(bash "$skript" 'get_env NUR_DATEI')" == "$NOTFALL_GEHEIM" ]] || test_fail "the fresh shell does not read .env"
 
   mkdir -p "$tmp" "$ablage/full/20261223T000000Z/.staging"
   # shellcheck disable=SC2016 # laeuft in der eigenen bash
@@ -2726,7 +2801,7 @@ test_signals_clean_up_without_the_exit_trap() {
     rm -rf "$dir"; mkdir -p "$dir"; rc=0
     SIGNAL="$signal" tcms_isolated "$env_file" eval '
       docker() { printf klartext; trap - EXIT; kill -s "$SIGNAL" "$BASHPID"; }
-      publish_tcms_dump "$BACKUP_HOST_DIR" tcms-db-x.dump' >"$out" 2>&1 || rc=$?
+      tcms_publish_dump "$BACKUP_HOST_DIR" tcms-db-x.dump' >"$out" 2>&1 || rc=$?
     (( rc == 1 )) || { cat "$out" >&2; test_fail "$signal: dump exit code $rc"; }
     [[ -z "$(ls -A "$dir")" ]] || test_fail "$signal: plaintext dump left behind"
     [[ ! -s "$out" ]] || { cat "$out" >&2; test_fail "$signal: cleanup was noisy"; }
@@ -3078,7 +3153,7 @@ test_tcms_restore_provides_release_and_images_first() {
     ensure_compose_image_pinning() { printf 'pins\n' >>"$steps"; }
     provide_tcms_images() { printf 'images\n' >>"$steps"; }
     docker() { [[ "$FEHLT" != "$3" ]]; }
-    tcms_restore_release_bereitstellen
+    dienst_restore_release_bereitstellen tcms
   )
   rm -f "$TMP_DIR/restore-release.state"; : >"$steps"
   FEHLT="" bereitstellen release >"$out" 2>&1 || test_fail "release preparation failed"
@@ -3281,12 +3356,12 @@ test_tcms_backup_schedule_installs_idempotently_and_keeps_other_entries() {
   [[ "$(file_mode "$TMP_DIR/backups-host/tcms-zeitplan")" == "700" ]] || test_fail "schedule directory is not 0700"
   # Zweiter Lauf: unveraendert, kein zweiter Block.
   cp "$FAKE_CRONTAB" "$TMP_DIR/sched.vorher"
-  tcms_isolated "$env_file" eval 'load_env; tcms_backup_schedule_install; tcms_backup_schedule_installed' >"$out" 2>&1 || \
+  tcms_isolated "$env_file" eval 'load_env; tcms_backup_schedule_install; dienst_backup_schedule_installed tcms' >"$out" 2>&1 || \
     test_fail "second install or status failed"
   cmp -s "$FAKE_CRONTAB" "$TMP_DIR/sched.vorher" || test_fail "second install changed the crontab"
   # Ein veralteter Block (andere Zeile) wird ersetzt, nicht verdoppelt.
   sed -i 's/^30 1 \* \* \* /15 4 * * * /' "$FAKE_CRONTAB"
-  if tcms_isolated "$env_file" eval 'load_env; tcms_backup_schedule_installed' >/dev/null 2>&1; then
+  if tcms_isolated "$env_file" eval 'load_env; dienst_backup_schedule_installed tcms' >/dev/null 2>&1; then
     test_fail "changed block counted as installed"
   fi
   tcms_isolated "$env_file" eval 'load_env; tcms_backup_schedule_install' >"$out" 2>&1 || test_fail "reinstall failed"
@@ -3294,14 +3369,14 @@ test_tcms_backup_schedule_installs_idempotently_and_keeps_other_entries() {
   assert_not_contains "$FAKE_CRONTAB" "15 4 * * *"
   [[ "$(grep -c -- '# >>> taxtronik tcms-backup' "$FAKE_CRONTAB")" == "1" ]] || test_fail "block duplicated"
   # Entfernen: nur der Block, eigene Eintraege bleiben; zweites Entfernen ist ein No-op.
-  tcms_isolated "$env_file" eval 'load_env; tcms_backup_schedule_remove; tcms_backup_schedule_remove' >"$out" 2>&1 || \
+  tcms_isolated "$env_file" eval 'load_env; dienst_backup_schedule_remove tcms; dienst_backup_schedule_remove tcms' >"$out" 2>&1 || \
     test_fail "remove failed"
   assert_contains "$FAKE_CRONTAB" "0 3 * * * /usr/local/bin/eigener-job"
   assert_not_contains "$FAKE_CRONTAB" "taxtronik tcms-backup"
   assert_not_contains "$FAKE_CRONTAB" "--zeitplan"
   # Nur der Block in der crontab: Entfernen loescht die crontab.
   : >"$FAKE_CRONTAB"
-  tcms_isolated "$env_file" eval 'load_env; tcms_backup_schedule_install; tcms_backup_schedule_remove' >"$out" 2>&1
+  tcms_isolated "$env_file" eval 'load_env; tcms_backup_schedule_install; dienst_backup_schedule_remove tcms' >"$out" 2>&1
   [[ ! -s "$FAKE_CRONTAB" ]] || test_fail "remove left a block behind"
   # Nur managed; ohne crontab-Programm keine Aenderung.
   sed -i 's/^TCMS_DEPLOYMENT=managed$/TCMS_DEPLOYMENT=disabled/' "$env_file"
@@ -3331,13 +3406,13 @@ test_tcms_backup_schedule_preserves_crontab_on_read_or_marker_errors() {
   for action in install remove; do
     printf '0 3 * * * /local/other-job\n' >"$FAKE_CRONTAB"
     cp -- "$FAKE_CRONTAB" "$TMP_DIR/sched-read.before"
-    if CRONTAB_READ_FAILED=1 tcms_isolated "$env_file" eval "load_env; tcms_backup_schedule_$action" >"$out" 2>&1; then
+    if CRONTAB_READ_FAILED=1 tcms_isolated "$env_file" eval "load_env; dienst_backup_schedule_$action tcms" >"$out" 2>&1; then
       test_fail "$action accepted an unreadable crontab"
     fi
     cmp -s "$FAKE_CRONTAB" "$TMP_DIR/sched-read.before" || test_fail "$action changed unreadable crontab"
-    printf '%s\n0 4 * * * /local/second-job\n' "$TCMS_BACKUP_SCHEDULE_BEGIN" >>"$FAKE_CRONTAB"
+    printf '%s\n0 4 * * * /local/second-job\n' "$(dienst_crontab_anfang tcms)" >>"$FAKE_CRONTAB"
     cp -- "$FAKE_CRONTAB" "$TMP_DIR/sched-read.before"
-    if tcms_isolated "$env_file" eval "load_env; tcms_backup_schedule_$action" >"$out" 2>&1; then
+    if tcms_isolated "$env_file" eval "load_env; dienst_backup_schedule_$action tcms" >"$out" 2>&1; then
       test_fail "$action accepted an unclosed block"
     fi
     cmp -s "$FAKE_CRONTAB" "$TMP_DIR/sched-read.before" || test_fail "$action changed malformed crontab"
@@ -3368,11 +3443,14 @@ test_setup_deploy_and_disable_manage_the_backup_schedule() {
   KEIN_CRONTAB=1 tcms_isolated "$env_file" eval 'load_env; tcms_ensure_backup_schedule' >"$out" 2>&1 || \
     test_fail "missing crontab aborted ensure"
   # Deploy/Update: Zeitplan nach einem gesunden tcms-api; disable entfernt ihn.
-  body="$TMP_DIR/start-tcms-deploy.body"; declare -f start_tcms_for_deploy >"$body"
-  assert_before "$body" "tcms_restart_api" "tcms_ensure_backup_schedule"
-  assert_before "$body" "tcms_ensure_backup_schedule" "warn \"Neuer tcms-api wurde nicht healthy"
-  body="$TMP_DIR/cmd-tcms-setup.body"; declare -f cmd_tcms_setup >"$body"
-  assert_before "$body" "tcms_configure_managed" "tcms_ensure_backup_schedule"
+  body="$TMP_DIR/start-tcms-deploy.body"; declare -f dienst_start_for_deploy >"$body"
+  # shellcheck disable=SC2016 # woertlicher Funktionstext
+  assert_before "$body" '"${d}_dienste_starten"' '"${d}_ensure_backup_schedule"'
+  # shellcheck disable=SC2016 # woertlicher Funktionstext
+  assert_before "$body" '"${d}_ensure_backup_schedule"' 'warn "${DIENST[$d.neu_ungesund]}"'
+  body="$TMP_DIR/cmd-tcms-setup.body"; declare -f dienst_setup >"$body"
+  # shellcheck disable=SC2016 # woertlicher Funktionstext
+  assert_before "$body" '"${d}_configure_managed"' '"${d}_ensure_backup_schedule"'
   tcms_isolated "$env_file" eval 'load_env; tcms_ensure_backup_schedule' >"$out" 2>&1
   assert_contains "$FAKE_CRONTAB" "--zeitplan"
   tcms_isolated "$env_file" eval '
@@ -3551,7 +3629,7 @@ test_tcms_backup_stamp_is_written_atomically_or_not_at_all() {
         mv) mv() { return 1; } ;;
         printf) TCMS_BACKUP_STAMP="$dir/fehlt/stamp" ;;
       esac
-      tcms_backup_stamp_write "/irgendwo/tcms-db-neu.dump"
+      dienst_backup_stamp_write tcms "/irgendwo/tcms-db-neu.dump"
     )
   }
   ( umask 0022; stempel_schreiben ok ) || test_fail "stamp write failed"
@@ -3580,23 +3658,23 @@ mit_dateigrenze() {
 # liess sich mehr fortsetzen.
 test_tcms_state_files_survive_write_errors() {
   local dir="$TMP_DIR/zustand-schreibfehler" out="$TMP_DIR/zustand-schreibfehler.out" datei rc
+  local alt=1111111111111111 neu=2222222222222222 neuer=3333333333333333
   mkdir -p "$dir"
   schreiben() {
     TCMS_ROTATION_STATE="$dir/rotation" TCMS_CODE_KEY_ROTATION_STATE="$dir/code-key"
     TCMS_BACKUP_STAMP="$dir/stempel" TCMS_RESTORE_STATE="$dir/restore"
-    _TCMS_ROT_KIND=token _TCMS_ROT_PHASE=prepared _TCMS_ROT_OLD=tok:alt _TCMS_ROT_NEW=tok:neu
-    _TCMS_ROT_CREATED=1700000000 _TCMS_ROT_SWITCHED=""
-    _TCMS_CKR_PHASE=prepared _TCMS_CKR_OLD=ck:alt _TCMS_CKR_NEW=ck:neu
-    _TCMS_CKR_CREATED=1700000000 _TCMS_CKR_PUBLISHED=""
     case "$1" in
-      rotation) tcms_write_rotation_state ;;
-      code-key) tcms_write_code_key_rotation_state ;;
-      stempel) tcms_backup_stamp_write tcms-db-neu.dump ;;
+      rotation) dienst_rotation_schritt tcms beginnen token "tok:$alt" "tok:${2:-$neuer}" 1700000000 ;;
+      code-key) tcms_code_key_rotation_schritt beginnen "csk:$alt" "csk:${2:-$neuer}" 1700000000 ;;
+      stempel) dienst_backup_stamp_write tcms tcms-db-neu.dump ;;
       restore) tcms_restore_merker_schreiben 2026-12-23T00:00:00Z neu.dump alt.dump ;;
     esac
   }
   for datei in rotation code-key stempel restore; do
-    printf 'bisher=1\n' >"$dir/$datei"
+    case "$datei" in
+      rotation|code-key) schreiben "$datei" "$neu" ;;
+      *) printf 'bisher=1\n' >"$dir/$datei" ;;
+    esac
     cp "$dir/$datei" "$dir/$datei.before"
     rc=0
     mit_dateigrenze 0 schreiben "$datei" 2>&1 | cat >"$out" || rc=$?
@@ -3625,13 +3703,13 @@ test_a_full_tmpdir_never_makes_a_tcms_dump_look_empty() {
   docker() { printf '%s\n' "${verzeichnis[$fall]}"; }
   for grenze in 0 unlimited; do
     fall=daten
-    ! mit_dateigrenze "$grenze" tcms_dump_ist_leer "$dump" || test_fail "a dump with tables counts as empty (limit $grenze)"
+    ! mit_dateigrenze "$grenze" dienst_dump_ist_leer tcms "$dump" || test_fail "a dump with tables counts as empty (limit $grenze)"
     mit_dateigrenze "$grenze" tcms_dump_nennt_tabelle "${verzeichnis[daten]}" 'public TcmsProgramm' || \
       test_fail "an existing table is missing (limit $grenze)"
     ! mit_dateigrenze "$grenze" tcms_dump_nennt_tabelle "${verzeichnis[daten]}" 'public Tcms' || \
       test_fail "a part of a table name counts as table (limit $grenze)"
     fall=leer
-    mit_dateigrenze "$grenze" tcms_dump_ist_leer "$dump" || test_fail "an empty dump counts as data (limit $grenze)"
+    mit_dateigrenze "$grenze" dienst_dump_ist_leer tcms "$dump" || test_fail "an empty dump counts as data (limit $grenze)"
   done
   pass "a full TMPDIR never makes a TCMS dump look empty"
 }
@@ -3680,6 +3758,33 @@ test_doctor_checks_tcms_backup_schedule_and_age() {
   pass "doctor: TCMS backup schedule present and last backup not older than 26 h"
 }
 
+# cron kennt den PATH der Anmeldung nicht; ohne Node dort endet jeder geplante
+# Lauf vor dem Dump, weil Node die .env liest.
+test_schedule_warns_if_cron_finds_no_node() {
+  local env_file="$TMP_DIR/cron-node.env" out="$TMP_DIR/cron-node.out" hinweis="cron findet kein Node.js"
+  local node_in='node_version_supported() { [[ ":$PATH:" == *":/opt/muster/bin:"* ]]; }'
+  export FAKE_CRONTAB="$TMP_DIR/cron-node.crontab"
+  managed_env "$env_file"; rm -f "$FAKE_CRONTAB"
+  PATH="/opt/muster/bin:$PATH" tcms_isolated "$env_file" eval "load_env; $node_in; tcms_backup_schedule_install" >"$out" 2>&1 || \
+    test_fail "the hint aborted the installation"
+  assert_contains "$out" "$hinweis"
+  assert_contains "$FAKE_CRONTAB" "--zeitplan"
+  PATH="/opt/muster/bin:$PATH" run_tcms_doctor "$env_file" "$out" "$node_in; docker() { return 1; }"
+  assert_contains "$out" "WARN     TCMS_BACKUP_NODE       $hinweis"
+  # Eine PATH-Zeile vor dem Block oder Node in /usr/local/bin genuegt.
+  printf 'PATH=/opt/muster/bin\n' >>"$FAKE_CRONTAB"
+  run_tcms_doctor "$env_file" "$out" "$node_in; docker() { return 1; }"
+  assert_contains "$out" "WARN     TCMS_BACKUP_NODE"
+  sed -i '1i PATH="/usr/bin:/opt/muster/bin"' "$FAKE_CRONTAB"
+  run_tcms_doctor "$env_file" "$out" "$node_in; docker() { return 1; }"
+  assert_contains "$out" "OK       TCMS_BACKUP_ZEITPLAN"
+  assert_not_contains "$out" "TCMS_BACKUP_NODE"
+  sed -i 1d "$FAKE_CRONTAB"
+  run_tcms_doctor "$env_file" "$out" 'node_version_supported() { [[ "$PATH" == "/usr/local/bin:/usr/bin:/bin" ]]; }; docker() { return 1; }'
+  assert_not_contains "$out" "TCMS_BACKUP_NODE"
+  pass "the schedule and doctor say so if cron finds no Node.js"
+}
+
 run_test test_tcms_mode_defaults_to_disabled_and_rejects_unknown_values
 run_test test_compose_loads_tcms_file_only_when_managed
 run_test test_compose_writer_guard_sees_subcommand_after_global_options
@@ -3710,6 +3815,8 @@ run_test test_doctor_and_status_check_the_code_key_without_values
 run_test test_doctor_flags_app_in_the_tcms_backend_network
 run_test test_doctor_names_the_next_step_for_the_tcms_migration_container
 run_test test_external_health_check_sends_the_token_only_via_stdin
+run_test test_contract_state_names_the_older_side
+run_test test_doctor_reads_the_contract_state_from_the_health_log
 run_test test_initial_setup_asks_for_the_tax_cms
 run_test test_registry_release_stages_tcms_pins_from_the_signed_commit
 run_test test_provide_tcms_images_pulls_only_signed_digests
@@ -3751,6 +3858,7 @@ run_test test_open_restore_blocks_every_tcms_start_and_backup
 run_test test_only_the_cli_starts_the_tcms_migration
 run_test test_tcms_backup_schedule_installs_idempotently_and_keeps_other_entries
 run_test test_tcms_backup_schedule_preserves_crontab_on_read_or_marker_errors
+run_test test_schedule_warns_if_cron_finds_no_node
 run_test test_setup_deploy_and_disable_manage_the_backup_schedule
 run_test test_scheduled_tcms_backup_rotates_only_its_directory_and_stamps
 run_test test_unreachable_bucket_keeps_local_dumps_and_catches_up

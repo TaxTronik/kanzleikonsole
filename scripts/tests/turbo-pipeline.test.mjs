@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, matchesGlob, relative, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { ENTRY_POINTS } from '../../apps/worker/scripts/entry-points.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const require = createRequire(join(ROOT, 'package.json'));
@@ -137,4 +138,21 @@ test('externe TypeScript-Importe sind Eingaben von typecheck (und build)', (t) =
       }
     }
   }
+});
+
+// Der Worker bündelt Betriebswerkzeuge aus apps/web, ohne von dem Paket abzuhängen.
+// Ohne diese Eingaben lieferte turbo nach einer Änderung dort ein altes Bundle.
+test('gebündelte Werkzeuge aus apps/web sind Eingaben des Worker-Builds', () => {
+  const { inputs } = turbo.tasks['@taxtronik/worker#build'];
+  const roots = inputs.map((input) => input.replace('$TURBO_ROOT$/', ''));
+  const quellen = Object.values(ENTRY_POINTS).filter((quelle) => quelle.startsWith('../web/'));
+  assert.ok(quellen.length > 0);
+  for (const pfad of [...quellen, '../web/src/server/backup/restore.ts']) {
+    const datei = `apps/${pfad.slice('../'.length)}`;
+    assert.ok(
+      roots.some((glob) => matchesGlob(datei, glob)),
+      `${datei} ist keine Eingabe (turbo.json)`,
+    );
+  }
+  assert.ok(inputs.includes('$TURBO_DEFAULT$'));
 });

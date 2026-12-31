@@ -1,0 +1,24 @@
+id: FK-EXC-20261222-547
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/admin/gwg-retention/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
+  - apps/web/src/server/gwg/__tests__/reverification.test.ts
+  - apps/web/src/server/risk/__tests__/research-lifecycle.test.ts
+  - apps/web/src/server/risk/__tests__/research-verwerfen.test.ts
+rule_ids:
+  - ACCESS-NOTIFICATION-RECIPIENT-001
+reason: >-
+  Nur Testattrappen angepasst: Das Schließen von Hinweisen läuft für
+  Personen der Kanzlei über die Datenbankfunktion
+  app.resolve_staff_notifications statt über updateMany. Die geprüften
+  GwG- und Recherche-Abläufe sind fachlich unverändert. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/admin/gwg-retention/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
+  - apps/web/src/server/gwg/__tests__/reverification.test.ts
+  - apps/web/src/server/risk/__tests__/research-lifecycle.test.ts
+  - apps/web/src/server/risk/__tests__/research-verwerfen.test.ts
+  - packages/db/src/__tests__/notification-staff-write-path.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -1,0 +1,26 @@
+id: FK-EXC-20261222-545
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/editable-title.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/marking-panel.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/new-marking-panel.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/norm-ref-editor.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-composer.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-results-block.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-review.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-view.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/subsumtion-compose.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/subsumtion-workspace.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/use-subsumtion-llm.ts
+rule_ids:
+  - RISK-ARCHIVE-SNAPSHOT-001
+reason: >-
+  Aufrufe im Subsumtions- und Recherchebereich fangen
+  Verbindungsfehler ab und zeigen abgelehnte Aktionen an. Recherche-,
+  Übernahme- und Archivregeln laufen unverändert auf dem Server. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/__tests__/abgelehnte-aktionen.test.tsx
+  - apps/web/src/__tests__/verbindungsabbruch.test.tsx
+  - apps/web/src/__tests__/action-form-contract.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

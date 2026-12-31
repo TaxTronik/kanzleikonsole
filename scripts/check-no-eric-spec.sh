@@ -37,7 +37,7 @@ fi
 CONTENT_PATTERN='(Eric(Mt)?(Initialisiere|InstanzErzeugen|BearbeiteVorgang|Beende)|elster\.de/elsterxml|ElsterBasisSchema|EricGetHandleToCertificate)'
 CONTENT_HITS="$(grep -rEn "$CONTENT_PATTERN" \
   --exclude-dir=node_modules --exclude-dir=.next --exclude-dir=dist --exclude-dir=.turbo \
-  --include='*.ts' --include='*.tsx' --include='*.js' --include='*.mjs' \
+  --include='*.ts' --include='*.tsx' --include='*.js' --include='*.mjs' --include='*.mts' \
   --include='*.cjs' --include='*.json' --include='*.md' --include='*.sql' \
   --include='*.txt' --include='*.yml' --include='*.yaml' --include='*.prisma' \
   --include='*.xml' --include='*.sh' --include='*.h' --include='*.c' \

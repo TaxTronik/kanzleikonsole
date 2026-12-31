@@ -117,6 +117,9 @@ vi.mock('@/server/redis', () => ({
 function matches(where: Record<string, unknown>): boolean {
   return Object.entries(where).every(([key, value]) => {
     if (key === 'OR' || value === undefined) return true;
+    if (value && typeof value === 'object' && 'startsWith' in value) {
+      return String(h.account[key]).startsWith(String(value.startsWith));
+    }
     if (value && typeof value === 'object' && !(value instanceof Date)) return true;
     const current = h.account[key];
     if (value instanceof Date) return (current as Date | null)?.getTime() === value.getTime();
@@ -151,6 +154,7 @@ vi.mock('@/server/db/prisma-owner', () => ({
   },
 }));
 
+import { probeHash } from '@/__tests__/probe-hash';
 import { checkPasswordAction } from '@/app/staff/(auth)/login/actions';
 import {
   PasswordHashPoolSaturatedError,
@@ -168,7 +172,7 @@ function enrolledAccount(): Record<string, unknown> {
     email: 'staff@example.test',
     fullName: 'Staff Test',
     active: true,
-    passwordHash: 'hash:password',
+    passwordHash: probeHash('password'),
     authRevision: 3,
     totpSecretEnc: 'encrypted-secret',
     totpEnrolledAt: new Date('2026-09-01'),
@@ -207,7 +211,9 @@ beforeEach(() => {
   h.tickets.clear();
   h.ticketTtls = [];
   h.redisDown = false;
-  h.compare.mockImplementation(async (plain: string, hashed: string) => hashed === `hash:${plain}`);
+  h.compare.mockImplementation(
+    async (plain: string, hashed: string) => hashed === probeHash(plain),
+  );
   h.comparePasswordHashes.mockImplementation((plain: string, hashes: readonly string[]) =>
     Promise.allSettled(hashes.map((hashed) => h.compare(plain, hashed))),
   );
@@ -221,7 +227,7 @@ afterEach(() => {
   h.env['NODE_ENV'] = 'production';
 });
 
-describe('R-04: ein Passwort-bcrypt je Anmeldung, Schritt 2 über ein Einmal-Ticket', () => {
+describe('R-04: eine Passwortprüfung je Anmeldung, Schritt 2 über ein Einmal-Ticket', () => {
   it('meldet mit Passwort und TOTP an und vergleicht das Passwort genau einmal', async () => {
     const ticket = await passwordStep();
     expect(ticket).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -231,7 +237,7 @@ describe('R-04: ein Passwort-bcrypt je Anmeldung, Schritt 2 über ein Einmal-Tic
       staffId: STAFF_ID,
       permissions: ['INVOICE_SEND'],
     });
-    expect(h.compare).toHaveBeenCalledExactlyOnceWith('password', 'hash:password');
+    expect(h.compare).toHaveBeenCalledExactlyOnceWith('password', probeHash('password'));
     expect(h.ticketTtls).toEqual([STAFF_LOGIN_TICKET_TTL_SECONDS]);
     expect(STAFF_LOGIN_TICKET_TTL_SECONDS).toBe(300);
   });
@@ -255,7 +261,7 @@ describe('R-04: ein Passwort-bcrypt je Anmeldung, Schritt 2 über ein Einmal-Tic
 
   it.each([
     ['geänderter authRevision', () => (h.account['authRevision'] = 4)],
-    ['geändertem Passwort', () => (h.account['passwordHash'] = 'hash:neu')],
+    ['geändertem Passwort', () => (h.account['passwordHash'] = probeHash('neu'))],
     ['Deaktivierung', () => (h.account['active'] = false)],
     ['Kontosperre', () => (h.account['lockedUntil'] = new Date(NOW.getTime() + 60_000))],
     ['Hardware-only', () => (h.account['hardwareOnlyEnabledAt'] = NOW)],
@@ -291,7 +297,7 @@ describe('R-04: ein Passwort-bcrypt je Anmeldung, Schritt 2 über ein Einmal-Tic
     expect(h.tickets.size).toBe(1);
     const [key, entry] = [...h.tickets][0]!;
     expect(key).not.toContain(ticket);
-    expect(entry.value).not.toContain('hash:password');
+    expect(entry.value).not.toContain(probeHash('password'));
     expect(JSON.parse(entry.value)).toMatchObject({
       purpose: 'second-factor',
       staffId: STAFF_ID,
@@ -309,7 +315,7 @@ describe('R-04: ein Passwort-bcrypt je Anmeldung, Schritt 2 über ein Einmal-Tic
   });
 
   it('vergleicht einen falschen sechsstelligen Code nicht mit den Backup-Codes', async () => {
-    h.account['totpBackupCodes'] = Array.from({ length: 8 }, (_, i) => `hash:BACKUPCOD${i}`);
+    h.account['totpBackupCodes'] = Array.from({ length: 8 }, (_, i) => probeHash(`BACKUPCOD${i}`));
     await expect(authorize(await passwordStep(), '000000')).resolves.toBeNull();
     expect(h.compare).toHaveBeenCalledTimes(1);
     expect(h.comparePasswordHashes).not.toHaveBeenCalled();
@@ -324,7 +330,7 @@ describe('R-04: ein Passwort-bcrypt je Anmeldung, Schritt 2 über ein Einmal-Tic
 });
 
 describe('S-09: Backup-Codes im Passwort-Pool, immer gegen alle Hashes', () => {
-  const HASHES = Array.from({ length: 8 }, (_, i) => `hash:BACKUPCOD${i}`);
+  const HASHES = Array.from({ length: 8 }, (_, i) => probeHash(`BACKUPCOD${i}`));
 
   function failureAudits(): unknown[] {
     return h.evidence.mock.calls
@@ -384,8 +390,8 @@ describe('S-09: Backup-Codes im Passwort-Pool, immer gegen alle Hashes', () => {
 
   it('wertet wie zuvor der Reihe nach aus: ein Fehler vor dem Treffer wird geworfen', async () => {
     h.compare.mockImplementation(async (plain: string, hashed: string) => {
-      if (hashed === 'hash:BACKUPCOD2') throw new Error('Invalid salt version');
-      return hashed === `hash:${plain}`;
+      if (hashed === probeHash('BACKUPCOD2')) throw new Error('Invalid salt version');
+      return hashed === probeHash(plain);
     });
 
     await expect(authorize(await passwordStep(), 'BACKUPCOD1')).resolves.toMatchObject({
@@ -453,7 +459,7 @@ describe('TOTP: ein Schritt Toleranz in beide Richtungen, jeder Code nur einmal'
 });
 
 describe('R-04: lokaler DEV-Formularpfad nutzt denselben Service', () => {
-  it('meldet mit genau einem bcrypt an und stellt das Cookie aus der Session-Fabrik aus', async () => {
+  it('meldet mit genau einer Passwortprüfung an und stellt das Cookie aus der Session-Fabrik aus', async () => {
     // DEV_SKIP_TOTP wirkt nur außerhalb von Production (Modulkonstante).
     h.env['NODE_ENV'] = 'development';
     vi.stubEnv('DEV_SKIP_TOTP', 'true');

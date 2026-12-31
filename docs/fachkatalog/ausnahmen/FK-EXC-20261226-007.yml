@@ -1,0 +1,28 @@
+id: FK-EXC-20261226-007
+date: '2026-12-26'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-db.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions-db.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/folder-concurrency-db.test.ts
+  - apps/web/src/server/invoicing/__tests__/invoice-concurrency-db.test.ts
+  - packages/storage/src/__tests__/s3-timeouts.test.ts
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+  - DOC-OBJECT-LOCK-001
+  - DOC-PORTAL-SHARING-001
+  - DSGVO-CONSENT-SNAPSHOT-001
+  - INV-LIFECYCLE-FREEZE-001
+reason: >-
+  Nur Tests ändern sich. Vier Sperrtests fragen PostgreSQL über einen
+  gemeinsamen Helfer, ob ein Vorgang auf genau die haltende Sitzung
+  wartet, statt mit eigenen Schleifen. Der Test der Zeitlimits zum
+  Object Store setzt das kurze Limit erst nach der Antwort. Die
+  geprüften Regeln und das Produktverhalten sind unverändert. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-db.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions-db.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/folder-concurrency-db.test.ts
+  - apps/web/src/server/invoicing/__tests__/invoice-concurrency-db.test.ts
+  - packages/storage/src/__tests__/s3-timeouts.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

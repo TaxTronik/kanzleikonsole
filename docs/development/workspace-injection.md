@@ -37,8 +37,8 @@ Wirkung hat.
 ## Umstellung bestehender Checkouts
 
 Ein einmaliges `pnpm install` nach dem Update ersetzt die alten Kopien durch
-Symlinks. Das gilt auch für die Host-Werkzeuge der Betriebs-CLI: deren
-`pnpm install --frozen-lockfile` stellt das Layout ohne Rückfrage um.
+Symlinks. Der Betrieb braucht auf dem Host kein `node_modules` mehr
+([ADR 0018](../adr/0018-betriebswerkzeuge-im-container.md)).
 
 ## Produktions-Images
 
@@ -52,9 +52,10 @@ jede Quelle dieser COPY-Schritte im Repository existiert und nicht per
 - Web: Next.js transpiliert und bündelt die Workspace-Pakete
   (`transpilePackages`) in den Standalone-Server; das Image enthält keine
   Workspace-Quellen.
-- Worker: `apps/worker/scripts/build.mjs` bündelt `src/index.ts` samt
-  Workspace-Paketen per esbuild nach `dist/index.js` (Source Maps ohne
-  Quelltext); Drittpakete bleiben extern. `pnpm deploy --prod` befüllt das
+- Worker: `apps/worker/scripts/build.mjs` bündelt vier Einstiege samt
+  Workspace-Paketen per esbuild nach `dist/` (Source Maps ohne Quelltext): den Worker,
+  die Umgebungsprüfung (`env-check`), den Lesedienst und seinen Leserprozess.
+  Drittpakete bleiben extern. `pnpm deploy --prod` befüllt das
   Laufzeit-`node_modules` ohne devDependencies, `scripts/verify-runtime.mjs`
   prüft, dass jeder externe Import dort zur beim Bündeln gesehenen Version
   auflöst. Löst ein Workspace-Paket ein Drittpaket in einer anderen Version

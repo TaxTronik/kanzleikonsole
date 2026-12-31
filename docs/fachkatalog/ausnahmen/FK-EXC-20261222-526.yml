@@ -1,0 +1,19 @@
+id: FK-EXC-20261222-526
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/documents/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/documents/[id]/new-version-form.tsx
+  - apps/web/src/app/staff/(protected)/documents/[id]/__tests__/tier-badge.test.tsx
+  - apps/web/src/app/staff/(protected)/documents/[id]/__tests__/new-version-form.test.tsx
+  - apps/web/src/server/documents/managed-docs.ts
+rule_ids:
+  - DOC-VERSION-IMMUTABILITY-001
+  - DOC-PORTAL-SHARING-001
+reason: >-
+  Anzeige: Dateityp der neuesten Fassung, Vorschau-Auge nur bei
+  darstellbaren Dateien, deutsche Uploadmeldungen. Versionierung,
+  Schutz und Zugriff bleiben unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/documents/[id]/__tests__/tier-badge.test.tsx
+  - apps/web/src/app/staff/(protected)/documents/[id]/__tests__/new-version-form.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

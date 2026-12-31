@@ -56,6 +56,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/new-gwg-person-form.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/person-general-form.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/person-roles-panel.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/person-roles-state.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/legal-entity-details-form.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/page.tsx
   - packages/db/prisma/schema.prisma
@@ -77,7 +78,7 @@ code_refs:
   - packages/db/prisma/migrations/20261222136000_gwg_client_kind_change/migration.sql
   - packages/db/prisma/sql/functions/app.protect_verified_gwg_representative().sql
   - apps/web/src/app/gwg-onboarding/draft-sync.tsx
-  - apps/web/src/server/screening/gwg-gate.ts
+  - apps/web/src/server/gwg/screening-gate.ts
   - packages/db/prisma/migrations/20261228150000_gwg_waechter_verborgene_zeilen/migration.sql
   - packages/db/prisma/migrations/20261228150100_gwg_folgen_verborgene_zeilen/migration.sql
 test_refs:
@@ -90,6 +91,7 @@ test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/gwg-layout.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/ui-state.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/zwei-bearbeiter-db.test.tsx
   - apps/web/src/server/gwg/__tests__/services-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx
   - apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts
@@ -101,7 +103,7 @@ test_refs:
   - apps/web/src/components/mandate-expansion/__tests__/gwg-structure-panel.test.tsx
   - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx
   - apps/web/src/app/gwg-onboarding/__tests__/wizard-flow.test.tsx
-  - apps/web/src/server/screening/__tests__/gwg-gate.test.ts
+  - apps/web/src/server/gwg/__tests__/screening-gate.test.ts
   - packages/db/src/__tests__/gwg-identity-assignment.test.ts
 feature_refs:
   - FEATURES.md
@@ -328,7 +330,7 @@ jede ändernde Action in vier Wechselrichtungen mit der früheren Mandantenart a
 für die Übernahme einer Strukturversion belegen das `gwg-structure-panel.test.tsx` und
 `mandatsorganisation-db.test.tsx`;
 `wizard-flow.test.tsx` und `einladung-db.test.ts` führen die Selbstauskunft danach bis zum
-Absenden, `gwg-gate.test.ts` prüft den Sanktionsabgleich.
+Absenden, `screening-gate.test.ts` prüft den Sanktionsabgleich.
 
 `page-render.test.tsx`: Der gerenderte Seitentest prüft die Abschnittsreihenfolge und die gemeinsame Vertreter-/WB-Person mit ihrem explizit zugeordneten Ausweis.
 

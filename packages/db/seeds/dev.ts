@@ -21,7 +21,7 @@
 // =============================================================================
 
 import { PrismaClient } from '../src/prisma-client';
-import bcrypt from 'bcryptjs';
+import { hashPassword } from '@taxtronik/crypto/password-hash';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createPostgresAdapter, requireDatabaseUrl } from '../src/prisma-adapter';
@@ -79,7 +79,7 @@ async function main() {
   // Kein hartcodiertes Default mehr (U-3). Wir schreiben das frisch erzeugte
   // Passwort zusätzlich in `.admin-credentials.txt` (chmod 600, gitignored)
   // damit es nicht ausschließlich im Terminal-Output landet.
-  const passwordHash = await bcrypt.hash(adminPassword, 12);
+  const passwordHash = await hashPassword(adminPassword);
 
   const existingAdmin = await prisma.staffUser.findFirst({
     where: { tenantId: tenant.id, email: 'admin@taxtronik.local' },

@@ -1,0 +1,18 @@
+id: FK-EXC-20261222-583
+date: '2026-12-22'
+paths:
+  - apps/web/src/server/risk/queries.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/[analysisId]/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/vertrauliche-analyse-db.test.tsx
+rule_ids:
+  - RISK-CONFIDENTIAL-ANALYSIS-001
+  - ACCESS-CLIENT-MODE-001
+reason: >-
+  Feste Anzeigegrenzen für Subsumtionen, Quelldokumente, Aufträge und
+  Ergebnisse entfallen, das Workflow-Archiv blättert und bleibt dabei
+  aufgeklappt. Wer welche Analyse sieht, entscheiden dieselben
+  Bedingungen und Zeilenregeln wie zuvor. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/__tests__/cockpit-umfang-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/vertrauliche-analyse-db.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

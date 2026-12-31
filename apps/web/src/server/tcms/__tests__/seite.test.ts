@@ -22,6 +22,11 @@ const m = vi.hoisted(() => ({
   log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
 }));
 
+const rufe = async (...args: unknown[]) => {
+  m.reihenfolge.push('rufe');
+  return m.rufe(...args);
+};
+
 vi.mock('@/server/logger', () => ({ log: m.log }));
 vi.mock('next/navigation', () => ({
   notFound: () => {
@@ -70,7 +75,7 @@ vi.mock('@taxtronik/db/tenant-context', () => ({
 vi.mock('../dienst', async (original) => ({
   ...(await original<typeof import('../dienst')>()),
   tcmsKonfiguriert: () => m.konfiguriert,
-  tcmsClient: () => (m.konfiguriert ? { client: true } : null),
+  tcmsClient: () => (m.konfiguriert ? { rufe } : null),
   assertTcmsAktivTx: async (...args: unknown[]) => {
     m.reihenfolge.push('assertTcmsAktivTx');
     return m.assertAktiv(...args);
@@ -89,13 +94,6 @@ vi.mock('../akteur', async (original) => ({
   portalAkteurTx: async (...args: unknown[]) => {
     m.reihenfolge.push('portalAkteurTx');
     return m.portalAkteurTx(...args);
-  },
-}));
-vi.mock('@taxtronik/tcms-client', async (original) => ({
-  ...(await original<typeof import('@taxtronik/tcms-client')>()),
-  rufeEndpunkt: async (...args: unknown[]) => {
-    m.reihenfolge.push('rufeEndpunkt');
-    return m.rufe(...args);
   },
 }));
 
@@ -270,14 +268,13 @@ describe('tcmsLesen', () => {
     const seite = await mandantSeite();
     m.reihenfolge.length = 0;
     const ergebnis = await tcmsLesen(seite, ENDPUNKTE.risikoLesen, {
-      params: { risikoId: 'r-1', mandantId: FREMD } as never,
+      params: { risikoId: 'r-1' },
       query: { stand: '2026-10-01' } as never,
     });
     expect(ergebnis).toEqual({ ok: true, daten: { ok: 'daten' }, requestId: 'req-1' });
-    expect(m.reihenfolge).toEqual(['rufeEndpunkt']);
-    const [, endpunkt, eingabe] = m.rufe.mock.calls[0]!;
+    expect(m.reihenfolge).toEqual(['rufe']);
+    const [endpunkt, eingabe] = m.rufe.mock.calls[0]!;
     expect(endpunkt).toBe(ENDPUNKTE.risikoLesen);
-    // Ein mandantId-Parameter der Seite wird überschrieben, nie übernommen.
     expect(eingabe).toEqual({
       params: { risikoId: 'r-1', mandantId: MANDANT },
       query: { stand: '2026-10-01' },
@@ -285,10 +282,19 @@ describe('tcmsLesen', () => {
     });
   });
 
+  it('eine mandantId aus der Seite ist ein Programmierfehler, nie der Mandant des Aufrufs', async () => {
+    await expect(
+      tcmsLesen(await mandantSeite(), ENDPUNKTE.risikoLesen, {
+        params: { risikoId: 'r-1', mandantId: FREMD } as never,
+      }),
+    ).rejects.toThrow(/setzt der Helfer/);
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
   it('Portfolio: Body ist immer die bestätigte Mandantenliste der Seite', async () => {
     const seite = (await tcmsKanzleiSeite()) as TcmsKanzleiSeite;
     await tcmsLesen(seite, ENDPUNKTE.portfolioLesen);
-    expect(m.rufe.mock.calls[0]![2]).toEqual({ params: {}, body: LISTE, akteur: KANZLEI_AKTEUR });
+    expect(m.rufe.mock.calls[0]![1]).toEqual({ params: {}, body: LISTE, akteur: KANZLEI_AKTEUR });
   });
 
   it('weist falsche Kombinationen von Seite und Endpunkt als Programmierfehler ab', async () => {
@@ -299,7 +305,7 @@ describe('tcmsLesen', () => {
       /braucht eine Mandanten- oder Portalseite/,
     );
     await expect(tcmsLesen(mandant, ENDPUNKTE.portfolioLesen)).rejects.toThrow(
-      /braucht tcmsKanzleiSeite/,
+      /braucht eine Kanzleiseite/,
     );
     await expect(tcmsLesen(portal, ENDPUNKTE.kontextLesen)).rejects.toThrow(/kein Portal-Endpunkt/);
     // Stufe 4: Der Postausgang gehört allein dem Systemakteur (Zustell-Worker).
@@ -312,7 +318,7 @@ describe('tcmsLesen', () => {
     await expect(tcmsLesen(kanzlei, ENDPUNKTE.auditPruefen)).rejects.toThrow(/kein Lesepfad/);
     await expect(
       tcmsLesen(kanzlei, ENDPUNKTE.auditLesen, { params: { mandantId: MANDANT } as never }),
-    ).rejects.toThrow(/keinen Mandanten im Pfad/);
+    ).rejects.toThrow(/setzt der Helfer/);
     expect(m.rufe).not.toHaveBeenCalled();
   });
 

@@ -19,9 +19,9 @@
 //      Portalroute liegt deshalb unter `api/portal/taxone/[mandantId]/`,
 //   4. greift nicht selbst auf Client, Akteur, Dienst, Seiten-/Aktions-Helfer
 //      oder Sitzung zu (nur über den Einstieg).
-// Zusätzlich prüft der Test die Reihenfolge im Einstieg selbst: Sitzung
-// zuerst, Modulbereich `fibu`, Mandantenzugriff (canAccessClientTx) vor der
-// Akteursbestätigung. Die Semantik prüft server/fibu/__tests__/route.test.ts.
+// Den Einstieg selbst (Sitzung zuerst, Modulbereich, Mandantenzugriff vor der
+// Akteursbestätigung) prüft dienstrouten-einstieg.test.ts; die Semantik
+// server/fibu/__tests__/route.test.ts.
 // Die Download-Routen der Prüferansicht (/staff/pruefer, außerhalb von
 // app/api) prüft fibu-pruefer-page-authz.test.ts.
 //
@@ -37,7 +37,6 @@ import { describe, expect, it } from 'vitest';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..');
 const APP_DIR = join(SRC, 'app');
-const ROUTE_HELFER = join(SRC, 'server', 'fibu', 'route.ts');
 const ROUTE_MODUL = '@/server/fibu/route';
 const HERKUNFT_MODUL = '@/server/http/assert-same-origin';
 
@@ -175,17 +174,6 @@ function ausgefuehrt(body: ts.Node): ts.Node[] {
   };
   ts.forEachChild(body, visit);
   return nodes.sort((a, b) => a.getStart() - b.getStart());
-}
-
-/** Alle Aufrufe in Quelltext-Reihenfolge, auch in verschachtelten Funktionen (Einstieg). */
-function alleAufrufe(body: ts.Node): ts.CallExpression[] {
-  const aufrufe: ts.CallExpression[] = [];
-  const visit = (node: ts.Node) => {
-    if (ts.isCallExpression(node)) aufrufe.push(node);
-    ts.forEachChild(node, visit);
-  };
-  ts.forEachChild(body, visit);
-  return aufrufe.sort((a, b) => a.getStart() - b.getStart());
 }
 
 function aufrufName(node: ts.Node): string | null {
@@ -388,62 +376,9 @@ function routeVerstoesse(relPfad: string, text: string): string[] {
   ];
 }
 
-/** Reihenfolge im Einstieg server/fibu/route.ts. */
-function helferVerstoesse(text: string): string[] {
-  const source = parse('route.ts', text);
-  const export_ = exporte(source);
-  const verstoesse: string[] = [];
-  const pruefe = (
-    name: string,
-    sitzung: string,
-    vorAkteur: string | null,
-    akteur: string,
-  ): void => {
-    const fn = export_.get(name);
-    if (!fn || !fn.body) {
-      verstoesse.push(`${name} fehlt`);
-      return;
-    }
-    const aufrufe = alleAufrufe(fn.body);
-    const erster = aufrufe[0];
-    if (!erster || aufrufName(erster) !== sitzung || !ts.isAwaitExpression(erster.parent)) {
-      verstoesse.push(`${name}: erster Aufruf ist nicht await ${sitzung}()`);
-    }
-    const modul = aufrufe.find(
-      (c) =>
-        aufrufName(c) === 'isModuleAreaEnabled' &&
-        c.arguments[1] !== undefined &&
-        ts.isStringLiteral(c.arguments[1]) &&
-        c.arguments[1].text === 'fibu',
-    );
-    if (!modul) verstoesse.push(`${name}: prüft den Modulbereich fibu nicht`);
-    const akteurAufruf = aufrufe.find((c) => aufrufName(c) === akteur);
-    if (!akteurAufruf) {
-      verstoesse.push(`${name}: ruft ${akteur} nicht`);
-      return;
-    }
-    if (modul && modul.getStart() > akteurAufruf.getStart()) {
-      verstoesse.push(`${name}: Modulprüfung erst nach ${akteur}`);
-    }
-    if (vorAkteur) {
-      const zugriff = aufrufe.find((c) => aufrufName(c) === vorAkteur);
-      if (!zugriff || zugriff.getStart() > akteurAufruf.getStart()) {
-        verstoesse.push(`${name}: ${vorAkteur} nicht vor ${akteur}`);
-      }
-    }
-  };
-  pruefe('fibuMandantRoute', 'staffAuth', 'canAccessClientTx', 'kanzleiAkteurTx');
-  pruefe('fibuPortalRoute', 'portalAuth', null, 'portalAkteurTx');
-  return verstoesse;
-}
-
 const FIBU_ROUTEN = walk(APP_DIR).filter((file) => istFibuRoute(rel(file)));
 
 describe('Route Handler von fibu beginnen mit dem gemeinsamen Einstieg', () => {
-  it('Einstieg: Sitzung zuerst, Modul fibu, Zugriff vor der Akteursbestätigung', () => {
-    expect(helferVerstoesse(readFileSync(ROUTE_HELFER, 'utf8'))).toEqual([]);
-  });
-
   it('findet die Routen von taxone im Portal', () => {
     expect(FIBU_ROUTEN.map(rel)).toContain('api/portal/taxone/[mandantId]/eingang/route.ts');
   });
@@ -600,31 +535,6 @@ describe('Guard erkennt Verstöße (Selbsttest)', () => {
     );
     expect(routeVerstoesse(UPLOAD, importPortal + importHerkunft + post(anderesIf))).toEqual([
       `${UPLOAD}#POST: ruft vor fibuPortalRoute: zuGross(request)`,
-    ]);
-  });
-
-  it('findet eine falsche Reihenfolge im Einstieg', () => {
-    // Zeilenenden wie im Repository (Windows-Checkouts liefern CRLF).
-    const helfer = readFileSync(ROUTE_HELFER, 'utf8').replaceAll('\r\n', '\n');
-    const ohneZugriff = helfer.replace(
-      /if \(!\(await canAccessClientTx\(tx, session, mandantId\)\)\) return abbruch\('NICHT_GEFUNDEN'\);/,
-      '',
-    );
-    expect(ohneZugriff).not.toBe(helfer);
-    expect(helferVerstoesse(ohneZugriff)).toEqual([
-      'fibuMandantRoute: canAccessClientTx nicht vor kanzleiAkteurTx',
-    ]);
-    const modulAus = helfer.replaceAll("'fibu')) return abbruch", "'tcms')) return abbruch");
-    expect(helferVerstoesse(modulAus)).toEqual([
-      'fibuMandantRoute: prüft den Modulbereich fibu nicht',
-      'fibuPortalRoute: prüft den Modulbereich fibu nicht',
-    ]);
-    const sitzungSpaet = helfer.replace(
-      'const session = await staffAuth();',
-      'await readModules(null as never);\n  const session = await staffAuth();',
-    );
-    expect(helferVerstoesse(sitzungSpaet)).toEqual([
-      'fibuMandantRoute: erster Aufruf ist nicht await staffAuth()',
     ]);
   });
 });

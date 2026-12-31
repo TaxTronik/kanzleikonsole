@@ -14,9 +14,13 @@
 //
 // Wir importieren NUR Hauptpositionen (Spalte A gesetzt) — sie repräsentieren
 // die offizielle DATEV-BWA-Gliederung (Zeilen 1020, 1051, 1080, 1100, 1380 …).
+//
+// Die Datei selbst liest der Lesedienst (packages/lesedienst); hier werden nur
+// ihre Zeilen gedeutet. Zeilen ohne Inhalt in Spalte A liefert er nicht.
 // =============================================================================
 
-import { readXlsx, type XlsxValue } from '@/lib/xlsx/read-xlsx';
+import type { Tabellenzeile } from '@taxtronik/lesedienst';
+import type { XlsxValue } from '@taxtronik/lesedienst/xlsx';
 import type { ParsedBwa, ParsedBwaPeriod, ParsedBwaPosition } from './addison-parser';
 import { importbetraege } from './import-betrag';
 
@@ -101,10 +105,6 @@ function cellNumber(value: XlsxValue, lies: (text: string) => number | null): nu
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
-function cellAt(rows: XlsxValue[][], row: number, column: number): XlsxValue {
-  return rows[row]?.[column] ?? null;
-}
-
 function cellString(value: XlsxValue): string {
   if (value === null) return '';
   if (typeof value === 'string') return value.trim();
@@ -113,28 +113,25 @@ function cellString(value: XlsxValue): string {
   return String(value).trim();
 }
 
-export async function parseDatevBwaXlsx(buffer: Buffer | Uint8Array): Promise<ParsedBwa> {
-  const sheets = readXlsx(buffer);
-  const warnings: string[] = [];
+/** Die Tabelle beginnt in den ersten Zeilen; davor steht nur der Kanzlei-Header. */
+const MAX_HEADER_ZEILE = 10;
 
-  // Erstes Sheet (DATEV exportiert "BWA" als einziges Sheet)
-  const rows = sheets[0]?.rows;
-  if (!rows) return { periods: [], warnings: ['Keine Arbeitsblätter im XLSX gefunden.'] };
+/** `zeilen` wie von `leseTabelle`: erstes Blatt der Mappe, `null` ohne Blatt. */
+export function deuteDatevBwa(zeilen: readonly Tabellenzeile[] | null): ParsedBwa {
+  const warnings: string[] = [];
+  if (!zeilen) return { periods: [], warnings: ['Keine Arbeitsblätter im XLSX gefunden.'] };
 
   // Header-Zeile finden — wir suchen die erste Zeile, die in Spalte A "Zeile" enthält
-  let headerRowIdx = -1;
-  for (let r = 0; r < Math.min(rows.length, 10); r++) {
-    if (cellString(cellAt(rows, r, 0)).toLowerCase() === 'zeile') {
-      headerRowIdx = r;
-      break;
-    }
-  }
-  if (headerRowIdx === -1) {
+  const header = zeilen.findIndex(
+    ({ nr, zellen }) =>
+      nr < MAX_HEADER_ZEILE && cellString(zellen[0] ?? null).toLowerCase() === 'zeile',
+  );
+  if (header === -1) {
     return { periods: [], warnings: ['Header-Zeile (Spalte A = "Zeile") nicht gefunden.'] };
   }
 
   // Periodenspalten in Header identifizieren
-  const headerRow = rows[headerRowIdx]!;
+  const headerRow = zeilen[header]!.zellen;
   const colSpecs: DatevColumnSpec[] = [];
   for (let c = 3; c < headerRow.length; c++) {
     const meta = parseDatevColumnHeader(cellString(headerRow[c] ?? null));
@@ -155,9 +152,7 @@ export async function parseDatevBwaXlsx(buffer: Buffer | Uint8Array): Promise<Pa
   }));
 
   const betraege = importbetraege();
-  // Datenzeilen ab headerRowIdx + 1
-  for (let r = headerRowIdx + 1; r < rows.length; r++) {
-    const row = rows[r]!;
+  for (const { zellen: row } of zeilen.slice(header + 1)) {
     const zeileStr = cellString(row[0] ?? null);
     if (!zeileStr || !/^\d+$/.test(zeileStr)) continue; // nur Hauptpositionen
     const number = Number(zeileStr);

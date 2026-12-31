@@ -1501,9 +1501,9 @@ auch in server/bwa/datev-parser.ts:123 genutzt; einen Fehlerfall dort habe ich n
 **Behebung.** date1904 aus xl/workbook.xml lesen und 1462 Tage addieren, FORMAT_LITERAL um `_.` und
 `\*.` erweitern; beide Fälle in read-xlsx.test.ts aufnehmen.
 
-**Stellen.** [read-xlsx.ts:442](../../../apps/web/src/lib/xlsx/read-xlsx.ts) ·
-[read-xlsx.ts:218](../../../apps/web/src/lib/xlsx/read-xlsx.ts) ·
-[read-xlsx.ts:424](../../../apps/web/src/lib/xlsx/read-xlsx.ts)
+**Stellen.** [read-xlsx.ts:442](../../../packages/lesedienst/src/xlsx/read-xlsx.ts) ·
+[read-xlsx.ts:218](../../../packages/lesedienst/src/xlsx/read-xlsx.ts) ·
+[read-xlsx.ts:424](../../../packages/lesedienst/src/xlsx/read-xlsx.ts)
 
 ### N54
 

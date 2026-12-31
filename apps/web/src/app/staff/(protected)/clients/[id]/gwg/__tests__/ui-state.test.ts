@@ -60,7 +60,6 @@ import { GwgIdentitySubjectsProvider, useGwgIdentitySubjects } from '../identity
 import { LegalEntityDetailsForm } from '../legal-entity-details-form';
 import { PersonRolesPanel } from '../person-roles-panel';
 import { NewGwgPersonForm } from '../new-gwg-person-form';
-import { BeneficialOwnerForm } from '../beneficial-owner-form';
 import { PersonGeneralForm } from '../person-general-form';
 import { renderGwg as render } from './gwg-seite';
 
@@ -628,11 +627,13 @@ describe('lokaler GwG-Bearbeitungszustand', () => {
       },
     });
     render(
-      el(BeneficialOwnerForm, {
-        ownerId: 'owner-1',
+      el(PersonRolesPanel, {
         checkId: CHECK_ID,
         clientId: CLIENT_ID,
-        value: {
+        personName: 'Max Muster',
+        roleLabels: ['Wirtschaftlich berechtigt'],
+        owner: {
+          id: 'owner-1',
           fullName: 'Max Muster',
           birthDate: '1980-02-01',
           birthPlace: 'Alsfeld',
@@ -640,15 +641,22 @@ describe('lokaler GwG-Bearbeitungszustand', () => {
           nationality: 'DE',
           ownershipPct: '100',
           isPep: false,
+          revision: 'owner-rev-1',
         },
-        revision: 'owner-rev-1',
-        defaultOpen: true,
-        shareError: undefined,
-        removeError: undefined,
-        onSend: () => undefined,
-        onResult: () => undefined,
+        representativeId: null,
+        current: {
+          legalForm: 'GmbH',
+          registerNumber: null,
+          registerAuthority: null,
+          noRegisterEntry: false,
+          representatives: [],
+          ownershipStructureNotes: null,
+        },
+        currentRevision: 'rev-1',
+        disabled: false,
       }),
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Bearbeiten' }));
     expect(screen.getByText('Anteil: 100 %')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Anteil (%)'), { target: { value: '33.33' } });
     await act(async () => {

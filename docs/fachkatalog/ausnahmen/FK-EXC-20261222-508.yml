@@ -1,0 +1,26 @@
+id: FK-EXC-20261222-508
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/eingabegrenzen.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/editable-title.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/marking-panel.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/marking-text-field.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/new-marking-panel.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/norm-actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/norm-ref-editor.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-composer.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/subsumtion-compose.tsx
+rule_ids:
+  - RISK-ARCHIVE-SNAPSHOT-001
+  - RISK-AI-SUGGESTION-001
+reason: >-
+  Formulare und Server der Subsumtion lesen dieselben, unveränderten
+  Höchstlängen aus einer Quelle; Felder begrenzen die Eingabe,
+  Vorbelegungen werden gekürzt und Ablehnungen am Feld gezeigt.
+  Recherche-, Übernahme- und Archivregeln laufen unverändert. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/eingabegrenzen.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

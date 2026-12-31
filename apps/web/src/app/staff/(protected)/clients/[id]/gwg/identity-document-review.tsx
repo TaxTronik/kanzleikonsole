@@ -52,6 +52,7 @@ import type { OwnIdentitySet } from './own-identity-sets';
 import { useGwgActionForm } from './conflict-notice';
 import { ownToggle } from './details-toggle';
 import { DiscardedIdentityInput } from './discarded-identity-input';
+import { shownRecord } from './record-draft';
 import { useUncovered } from './uncover';
 import { GwgCheckFields } from './shown-check';
 
@@ -882,29 +883,34 @@ function shownIdentityReview(input: {
   state: IdentityReviewResult | null;
   subjects: IdentitySubjectOption[];
 }) {
-  const { stored, review, state, subjects } = input;
+  const { stored, state, subjects } = input;
+  const review = input.disabled ? openIdentityReview(stored) : input.review;
+  const { revision } = review.draft;
+  const shown = {
+    review,
+    fields: shownRecord(review.draft),
+    ...identityReviewSubjects(review, subjects),
+  };
   if (input.disabled) {
     return {
-      ...openIdentityReview(stored),
+      ...shown,
       feedback: null,
       invalidated: false,
       hasUnsavedChanges: false,
       savedHolds: false,
-      storedKey: identityReviewSubjects(openIdentityReview(stored), subjects).storedKey,
       selectedKey: '',
-      expectedRevision: stored.revision,
+      expectedRevision: revision,
     };
   }
   const invalidated = input.own?.reconfirm === true;
   const hasUnsavedChanges = identityReviewHasUnsavedChanges(review, subjects);
   return {
-    ...review,
-    ...identityReviewSubjects(review, subjects),
+    ...shown,
     feedback: state,
     invalidated,
     hasUnsavedChanges,
-    savedHolds: !invalidated && !hasUnsavedChanges && state?.revision === review.stored.revision,
-    expectedRevision: input.own?.revision ?? review.stored.revision,
+    savedHolds: !invalidated && !hasUnsavedChanges && state?.revision === revision,
+    expectedRevision: input.own?.revision ?? revision,
   };
 }
 
@@ -1060,7 +1066,8 @@ function IdentityReviewCard({
     } => entry.document !== null,
   );
   const shown = shownIdentityReview({ disabled, stored, review, own, state, subjects });
-  const { fields, feedback, rejection, invalidated, hasUnsavedChanges, savedHolds } = shown;
+  const { fields, feedback, invalidated, hasUnsavedChanges, savedHolds } = shown;
+  const { draft, confirmedRevision, rejection } = shown.review;
   // „Nicht zugeordnete Nachweise“ entsteht oft erst mit dem Umzug und ist dann zugeklappt.
   useUncovered(card, movedWithInput);
   useUncovered(card, rejection);
@@ -1084,18 +1091,18 @@ function IdentityReviewCard({
   const displayedNumber = fields.number;
   const displayedExpiryDate = fields.expiryDate;
   const expired = Boolean(displayedExpiryDate && displayedExpiryDate < berlinYmd(new Date()));
-  const { revision } = shown.stored;
+  const { revision } = draft;
   const confirmedHere =
     !invalidated &&
     shown.storedKey !== '' &&
-    (shown.confirmedRevision === revision ||
+    (confirmedRevision === revision ||
       (revision === group.revision && isStoredConfirmation(group)));
   const confirmed = grandfathered || (!expired && !hasUnsavedChanges && confirmedHere);
   // Ein bestätigter oder abgeschlossener Nachweis nennt die Person, wie sie geprüft wurde.
   const displayedOwnerName =
     disabled || confirmedHere
-      ? shown.stored.ownerName
-      : (personNamed(shown.storedKey)?.name ?? shown.stored.ownerName);
+      ? draft.stored.ownerName
+      : (personNamed(shown.storedKey)?.name ?? draft.stored.ownerName);
   const canConfirmDirectly = canConfirmIdentityReview({
     filesOutdated: outdatedIdentitySetFiles.has(documentSetId),
     hasUnsavedChanges,
@@ -1139,7 +1146,7 @@ function IdentityReviewCard({
         />
         <DiscardedIdentityInput
           documentSetId={documentSetId}
-          review={shown}
+          review={shown.review}
           selected={personNamed(selectedSubjectKey)}
         />
         {attachedDocuments.length > 0 ? (

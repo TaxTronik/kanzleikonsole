@@ -10,6 +10,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '@taxtronik/db/prisma-client';
+import { LesedienstFehler } from '@taxtronik/lesedienst/fehler';
 import { StoredObjectError, UploadRejectedError } from '@taxtronik/storage/errors';
 
 vi.mock('@/server/logger', () => ({
@@ -53,6 +54,21 @@ describe('toActionError — Fachfehler', () => {
 
   it('reicht Unterklassen von ActionError durch (z. B. deaktiviertes Modul)', () => {
     expect(toActionError(new ModuleDisabledError('bwa')).error).toBe('Modul bwa ist deaktiviert.');
+  });
+
+  it('sagt, warum der Lesedienst eine Datei nicht gelesen hat, und loggt Störungen als Fehler', () => {
+    expect(toActionError(new LesedienstFehler('unlesbar', 'XLSX ohne workbook.xml')).error).toBe(
+      'XLSX ohne workbook.xml',
+    );
+    expect(log.error).not.toHaveBeenCalled();
+    const cause = new Error('connect ECONNREFUSED 127.0.0.1:3400');
+    const { error } = toActionError(new LesedienstFehler('gestoert', undefined, { cause }));
+    expect(error).toMatch(/^Der Lesedienst ist gestört .* Die Datei wurde nicht gelesen\./);
+    expect(error).not.toContain('ECONNREFUSED');
+    expect(log.error).toHaveBeenCalledWith(
+      { component: 'action-error', grund: 'gestoert', cause: cause.message },
+      expect.any(String),
+    );
   });
 
   it('ersetzt ein schlichtes Error weiterhin generisch und loggt das Original', () => {

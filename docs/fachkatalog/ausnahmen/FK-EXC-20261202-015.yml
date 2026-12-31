@@ -1,0 +1,23 @@
+id: FK-EXC-20261202-015
+date: '2026-12-02'
+paths:
+  - .forgejo/workflows/security.yml
+  - scripts/release/check-release-gates.mjs
+  - scripts/release/tests/check-release-gates.test.mjs
+  - scripts/check-pnpm-supply-chain.sh
+rule_ids:
+  - ASSURANCE-RELEASE-EVIDENCE-001
+  - DOC-OBJECT-LOCK-001
+  - ACCESS-TENANT-RLS-001
+reason: >-
+  Der Dependency-Audit im Security-Workflow sperrt jetzt
+  Produktionsabhängigkeiten ab moderate und den gesamten Graphen ab high
+  statt nur Produktion ab high; der Vollbericht aller Schweregrade bleibt.
+  Die Release-Gate-Prüfung verlangt beide sperrenden Aufrufe, der
+  Supply-Chain-Guard weist Audit-Ausnahmen (auditConfig) ohne Soll-Liste
+  zurück. Die Regeln legen keine Audit-Schwelle fest; Object-Lock-Prüfung,
+  RLS-Bezüge und Dossier-Angaben bleiben unverändert. Keine fachliche
+  Freigabe.
+tests:
+  - scripts/release/tests/check-release-gates.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

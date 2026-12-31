@@ -8,7 +8,7 @@ const h = vi.hoisted(() => ({
   staffActionGuard: vi.fn(),
   withTenantContext: vi.fn(),
   assertClientAccessTx: vi.fn(),
-  parseDatevBwaImThread: vi.fn(),
+  leseTabelle: vi.fn(),
   evidenceRecord: vi.fn(),
   revalidatePath: vi.fn(),
 }));
@@ -20,19 +20,15 @@ vi.mock('@/server/bwa/addison-parser', () => ({
   parseAddisonBwaCsv: vi.fn(),
   parseAddisonBwaCompactCsv: vi.fn(),
 }));
-vi.mock('@/server/bwa/datev-thread', () => ({ parseDatevBwaImThread: h.parseDatevBwaImThread }));
-vi.mock('@/server/auth/rbac', async () => {
-  const { ActionError } = await vi.importActual<typeof import('@/server/actions/action-error')>(
-    '@/server/actions/action-error',
-  );
-  return {
-    assertClientAccessTx: h.assertClientAccessTx,
-    toActionError: (error: unknown) => ({
-      ok: false,
-      error: error instanceof ActionError ? error.message : 'Unerwarteter Fehler.',
-    }),
-  };
-});
+vi.mock('@taxtronik/lesedienst', async () => ({
+  ...(await import('@taxtronik/lesedienst/fehler')),
+  leseTabelle: h.leseTabelle,
+}));
+vi.mock('@/server/auth/rbac', async () => ({
+  assertClientAccessTx: h.assertClientAccessTx,
+  // F-03: echtes Fehler-Mapping statt Nachbau (toActionError, Fehlerklassen).
+  ...(await import('@/server/actions/to-action-error')),
+}));
 vi.mock('@/server/actions/staff-action', async () => {
   const { ActionError } = await vi.importActual<typeof import('@/server/actions/action-error')>(
     '@/server/actions/action-error',
@@ -54,6 +50,7 @@ vi.mock('@/server/actions/staff-action', async () => {
 });
 
 import { importDatevXlsxAction } from '../actions';
+import { LesedienstFehler } from '@taxtronik/lesedienst/fehler';
 import { MAX_UPLOAD_BYTES_BY_KIND } from '@/lib/upload-limits.mjs';
 
 const CLIENT_ID = '11111111-1111-4111-8111-111111111111';
@@ -93,18 +90,10 @@ describe('importDatevXlsxAction — binärer Upload an der Grenze (F-09)', () =>
     tx.client.findUnique.mockResolvedValue({ id: CLIENT_ID });
     tx.bwaPeriod.findFirst.mockResolvedValue(null);
     tx.bwaPeriod.create.mockResolvedValue({ id: 'period-1' });
-    h.parseDatevBwaImThread.mockResolvedValue({
-      periods: [
-        {
-          type: 'MONTH',
-          periodKey: '2025-01',
-          fromDate: new Date('2025-01-01'),
-          toDate: new Date('2025-01-31'),
-          positions: [],
-        },
-      ],
-      warnings: [],
-    });
+    h.leseTabelle.mockResolvedValue([
+      { nr: 1, zellen: ['Zeile', 'Konto', 'Bezeichnung', 'Jan/2025'] },
+      { nr: 2, zellen: ['1020', null, 'Umsatzerlöse', 100] },
+    ]);
   });
 
   it.each([
@@ -114,7 +103,7 @@ describe('importDatevXlsxAction — binärer Upload an der Grenze (F-09)', () =>
     await expect(importDatevXlsxAction({ clientId: CLIENT_ID }, xlsxUpload(size))).resolves.toEqual(
       { ok: true, imported: 1, skipped: 0, warnings: [] },
     );
-    const buffer = h.parseDatevBwaImThread.mock.calls[0]![0] as Buffer;
+    const buffer = h.leseTabelle.mock.calls[0]![0] as Buffer;
     expect(buffer.length).toBe(size);
     expect(tx.bwaPeriod.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ sourceRef: 'mandant_2025_Vorjahresvergleich.xlsx' }),
@@ -126,8 +115,29 @@ describe('importDatevXlsxAction — binärer Upload an der Grenze (F-09)', () =>
       importDatevXlsxAction({ clientId: CLIENT_ID }, xlsxUpload(LIMIT + 1)),
     ).resolves.toEqual({ ok: false, error: 'Datei zu groß (max. 20 MB).' });
     expect(h.withTenantContext).not.toHaveBeenCalled();
-    expect(h.parseDatevBwaImThread).not.toHaveBeenCalled();
+    expect(h.leseTabelle).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [
+      new LesedienstFehler('unlesbar', 'XLSX-Container nicht lesbar: invalid zip data'),
+      'XLSX konnte nicht gelesen werden: XLSX-Container nicht lesbar: invalid zip data',
+    ],
+    [
+      new LesedienstFehler('gestoert'),
+      'Der Lesedienst ist gestört oder nicht erreichbar. Die Datei wurde nicht gelesen. Bitte später erneut versuchen.',
+    ],
+  ])(
+    'sagt, warum die Datei nicht gelesen wurde, und speichert nichts: %s',
+    async (fehler, error) => {
+      h.leseTabelle.mockRejectedValue(fehler);
+      await expect(importDatevXlsxAction({ clientId: CLIENT_ID }, xlsxUpload(1))).resolves.toEqual({
+        ok: false,
+        error,
+      });
+      expect(tx.bwaPeriod.create).not.toHaveBeenCalled();
+    },
+  );
 
   it('prüft die Mandanten-ID, bevor Dateibytes gelesen werden', async () => {
     const upload = xlsxUpload(1);

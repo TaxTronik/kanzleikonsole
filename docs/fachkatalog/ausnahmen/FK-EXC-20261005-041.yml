@@ -1,0 +1,22 @@
+id: FK-EXC-20261005-041
+date: '2026-10-05'
+paths:
+  - .forgejo/workflows/ci.yml
+  - .forgejo/workflows/release.yml
+rule_ids:
+  - ASSURANCE-RELEASE-EVIDENCE-001
+  - AUDIT-RFC3161-ANCHOR-001
+  - AUDIT-VERIFY-ALERT-001
+reason: >-
+  Alle Workflows (ci.yml, release.yml u. a.) beziehen die Node-Version aus
+  .nvmrc (24.19.0, identisch mit der gepinnten Host-Laufzeit), statt je Schritt
+  node-version 24 zu setzen; CI-Jobs installieren ohne --ignore-scripts mit
+  genau den in allowBuilds freigegebenen Install-Skripten statt
+  handgepflegter pnpm-rebuild-Listen. Web- und Worker-Image teilen eine
+  digest-gepinnte Basis. Release-Gates, Signatur- und Manifestprüfung,
+  Testnachweise, RFC-3161-Anker und Prüfalarme bleiben unverändert. Keine
+  fachliche Freigabe.
+tests:
+  - scripts/tests/check-docker-bases-pinned.test.mjs
+  - scripts/release/tests/check-release-gates.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

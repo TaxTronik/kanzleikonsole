@@ -5,7 +5,7 @@
 // Datumsbehandlung ist die fehleranfaellige Stelle.
 // =============================================================================
 
-import type { XlsxValue } from './read-xlsx';
+import type { XlsxValue } from '@taxtronik/lesedienst/xlsx';
 
 // Excel-Datumszellen sind Wanduhrzeit ohne Zonenbezug; der Reader legt sie in
 // UTC ab. In lokaler Zone formatiert erschiene der 31.12. als "31.12., 01:00".

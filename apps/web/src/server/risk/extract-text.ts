@@ -1,12 +1,12 @@
 // =============================================================================
 // Dokument -> Klartext für den Subsumtions-Workspace.
 //
-// Extrahiert den Text aus PDF (unpdf) und Word-.docx (mammoth), damit der
+// Liefert den Text aus PDF und Word-.docx, damit der
 // Berater einen Sachverhalt nicht abtippen muss. Der extrahierte Text ist nur
 // ein EDITOR-SEED — analysiert (und gehasht) wird am Ende der vom Berater final
-// bearbeitete Text. Reine Transformation; kein DB-/Netzwerk-Zugriff.
+// bearbeitete Text.
 //
-// DOCX läuft über convertToHtml (Struktur bleibt erhalten: Absätze, Listen,
+// DOCX kommt als HTML (Struktur bleibt erhalten: Absätze, Listen,
 // Tabellen) → htmlToText. Bilder werden NICHT analysierbar — sie hinterlassen
 // einen sichtbaren `[Grafik]`-Platzhalter, damit der Berater weiß, dass dort
 // etwas war (statt stiller Lücke). `cleanup()` räumt Whitespace-Artefakte auf:
@@ -16,20 +16,13 @@
 // Für bereits hochgeladene Mandanten-Dokumente liefert
 // `fetchObjectBytes(bucket, storageKey)` (@taxtronik/storage) die Bytes.
 //
-// P-22: PDF (unpdf/pdf.js) und DOCX (mammoth) bis 25 MiB werden nicht mehr im
-// Event-Loop des Webprozesses geparst, sondern in einem begrenzten Worker-Thread
-// (Frist, V8-Heap, RSS-Wächter; @taxtronik/mail/bounded-worker). Beide Parser
-// sind deshalb `serverExternalPackages` (next.config.mjs), damit der Thread sie
-// als echte Node-Module laden kann (Auflösung im Thread, siehe
-// util/worker-parser.ts). Nur die Rohausgabe kommt zurück; die Aufbereitung
-// (htmlToText, cleanup) bleibt hier.
+// PDF und DOCX liest der Lesedienst (packages/lesedienst); hier wird nur seine
+// Ausgabe aufbereitet (htmlToText, cleanup).
 // =============================================================================
 
-import { runBoundedWorker, type BoundedWorkerLimits } from '@taxtronik/mail/bounded-worker';
+import { leseDocxHtml, LesedienstFehler, lesePdfText } from '@taxtronik/lesedienst';
 import { decodeEntities } from '@taxtronik/rss';
 import { dekodiereText } from '@/lib/text-dekodieren';
-import { log } from '@/server/logger';
-import { LOAD_PARSER_SOURCE, workerParserBases } from '@/server/util/worker-parser';
 
 export class UnsupportedDocumentTypeError extends Error {
   constructor(message: string) {
@@ -48,59 +41,13 @@ export class TextExtractionFailedError extends UnsupportedDocumentTypeError {
   }
 }
 
-export const TEXT_EXTRACTION_LIMITS: BoundedWorkerLimits = {
-  timeoutMs: 30_000,
-  rssBudgetBytes: 512 * 1024 * 1024,
-  maxOldGenerationSizeMb: 256,
-  maxYoungGenerationSizeMb: 32,
-  stackSizeMb: 4,
-};
-
-// Festes Programm; die Dokument-Bytes sind ausschließlich Daten (workerData).
-// Der Parser wird außerhalb des try geladen: Fehlt er, endet der Thread mit
-// einem Fehler (reason 'error') statt mit einer scheinbar unlesbaren Datei.
-const EXTRACTION_WORKER = `
-const { parentPort, workerData } = require('node:worker_threads');
-${LOAD_PARSER_SOURCE}
-const parser = loadParser(workerData.kind === 'pdf' ? 'unpdf' : 'mammoth');
-(async () => {
+/** Ohne Urteil über die Datei bleibt der Fehler des Lesediensts stehen: Ein neuer Versuch kann gelingen. */
+async function lies(datei: Buffer, lesen: (datei: Uint8Array) => Promise<string>): Promise<string> {
   try {
-    if (workerData.kind === 'pdf') {
-      const { extractText, getDocumentProxy } = parser;
-      const pdf = await getDocumentProxy(new Uint8Array(workerData.bytes));
-      const { text } = await extractText(pdf, { mergePages: true });
-      parentPort.postMessage({ ok: true, text: String(text) });
-    } else {
-      const mammoth = parser;
-      const { value } = await mammoth.convertToHtml(
-        { buffer: Buffer.from(workerData.bytes) },
-        { convertImage: mammoth.images.imgElement(() => Promise.resolve({ src: '' })) },
-      );
-      parentPort.postMessage({ ok: true, text: String(value) });
-    }
-  } catch {
-    parentPort.postMessage({ ok: false });
+    return await lesen(datei);
+  } catch (e) {
+    throw e instanceof LesedienstFehler && e.urteil ? new TextExtractionFailedError() : e;
   }
-})();
-`;
-
-async function extractInWorker(kind: 'pdf' | 'docx', bytes: Buffer): Promise<string> {
-  const result = await runBoundedWorker<{ ok: boolean; text?: string }>(
-    EXTRACTION_WORKER,
-    { kind, bytes, parserBases: workerParserBases() },
-    TEXT_EXTRACTION_LIMITS,
-  );
-  if (!result.ok && (result.reason === 'error' || result.reason === 'spawn')) {
-    // Kein Dokumentinhalt im Log: nur, dass Thread oder Parser nicht verfügbar war.
-    log.error(
-      { component: 'risk-extract-text', kind, reason: result.reason },
-      'Textextraktion: Worker-Thread ohne Ergebnis',
-    );
-  }
-  if (!result.ok || !result.value.ok || typeof result.value.text !== 'string') {
-    throw new TextExtractionFailedError();
-  }
-  return result.value.text;
 }
 
 const PDF_MIME = 'application/pdf';
@@ -172,14 +119,11 @@ export async function extractText(bytes: Buffer, mime: string): Promise<string> 
   const m = mime.split(';')[0]!.trim().toLowerCase();
 
   if (m === PDF_MIME) {
-    return cleanup(await extractInWorker('pdf', bytes));
+    return cleanup(await lies(bytes, lesePdfText));
   }
 
   if (m === DOCX_MIME) {
-    // convertToHtml statt extractRawText: behält Absätze/Listen/Tabellen und
-    // macht Bilder sichtbar (Platzhalter). Bilder ohne base64 inlinen (src leer)
-    // → htmlToText ersetzt sie durch [Grafik], kein MB-großer Data-URI im Text.
-    return cleanup(htmlToText(await extractInWorker('docx', bytes)));
+    return cleanup(htmlToText(await lies(bytes, leseDocxHtml)));
   }
 
   if (m === DOC_MIME) {

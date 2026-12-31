@@ -1,0 +1,74 @@
+id: FK-EXC-20261222-560
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/_data.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/cockpit.tsx
+  - apps/web/src/app/staff/(protected)/documents/__tests__/retag-race.test.ts
+  - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/list-data.test.ts
+  - apps/web/src/lib/staff-permissions.ts
+  - apps/web/src/lib/step-up-catalog.ts
+  - apps/web/src/server/actions/portal-action.ts
+  - apps/web/src/server/actions/staff-action.ts
+  - apps/web/src/server/auth/rbac.ts
+  - apps/web/src/server/documents/__tests__/retag-db.test.ts
+  - apps/web/src/server/documents/__tests__/retag-einzeln.ts
+  - apps/web/src/server/documents/retag.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/invite-draft-revision.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/invite-lifecycle.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/wizard-validation.test.ts
+  - apps/web/src/server/gwg-onboarding/wizard-validation.ts
+  - apps/web/src/server/gwg/__tests__/editable-check.test.ts
+  - apps/web/src/server/gwg/__tests__/reverification.test.ts
+  - apps/web/src/server/gwg/__tests__/review-snapshot.test.ts
+  - apps/web/src/server/gwg/__tests__/revisions.test.ts
+  - apps/web/src/server/gwg/check-mutation.ts
+  - apps/web/src/server/gwg/reverification.ts
+  - apps/web/src/server/health/checks.ts
+  - apps/web/src/server/poa/__tests__/poa-pdf-lesen.test.ts
+  - apps/web/src/server/privacy/notice.ts
+  - apps/web/src/server/privacy/service.ts
+  - apps/web/src/server/risk/anonymize.ts
+  - apps/web/src/server/settings/portal-features.ts
+  - apps/web/src/server/settings/smtp.ts
+  - apps/web/src/server/settings/tax-region.ts
+  - apps/web/src/server/tcms/akteur.ts
+  - apps/web/src/server/tcms/durchfuehrung/verweis.ts
+  - apps/web/src/server/update/manifest.ts
+  - apps/web/src/server/work/basket.ts
+  - apps/worker/src/tcms/dienst.ts
+  - packages/crypto/src/secret-slots.ts
+  - packages/crypto/src/session-revocation.ts
+  - packages/db/src/elster-uebermittlung.ts
+  - packages/db/src/portal-zugang.ts
+  - packages/db/src/tenant-context.ts
+  - packages/evidence/src/__tests__/anchor-schedule-db.test.ts
+  - packages/evidence/src/__tests__/service-anchor.test.ts
+  - packages/evidence/src/index.ts
+  - packages/evidence/src/ports/timestamp.ts
+  - packages/mail/src/index.ts
+  - packages/mail/src/request-opened.ts
+  - packages/mail/src/smtp-settings.ts
+  - packages/tax/src/__tests__/engine.test.ts
+  - packages/tax/src/stbvv/calculator.test.ts
+  - packages/tax/src/stbvv/calculator.ts
+rule_ids:
+  - GWG-SELF-ONBOARDING-001
+  - GWG-REVERIFICATION-VALIDITY-001
+  - TCMS-NACHWEIS-001
+  - DSGVO-CONSENT-SNAPSHOT-001
+  - AUDIT-RFC3161-ANCHOR-001
+  - ACCESS-TENANT-RLS-001
+  - STBVV-CALCULATION-001
+reason: >-
+  Nicht aufgerufene Exporte und ihre Tests entfernt oder die Tests an
+  die laufenden Einstiege verlegt. Entscheidungen, Sperren,
+  Berechnungen und Freigaben der laufenden Wege bleiben unverändert.
+  Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/gwg-onboarding/__tests__/invite-lifecycle.test.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
+  - apps/web/src/server/documents/__tests__/retag-db.test.ts
+  - packages/evidence/src/__tests__/anchor-schedule-db.test.ts
+  - packages/tax/src/stbvv/calculator.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

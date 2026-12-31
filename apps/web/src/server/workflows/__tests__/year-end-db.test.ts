@@ -51,9 +51,13 @@ import {
   rolloutCampaignAction,
 } from '@/app/staff/(protected)/year-end/actions';
 import { saveSubmissionDraftAction } from '@/app/portal/(protected)/forms/[id]/actions';
-import { answerProgressColumns, storedAnswerProgress } from '@/server/forms/answer-progress';
+import {
+  answerProgressColumns,
+  formAnswerProgress,
+  storedAnswerProgress,
+} from '@/server/forms/answer-progress';
 import { freezeFormSchema } from '@/server/forms/schema-snapshot';
-import { campaignSubmissionPhase, formAnswerProgress } from '../dashboard-policy';
+import { campaignSubmissionPhase } from '../dashboard-policy';
 import { ENTRIES_PER_PAGE, loadYearEndOverviewTx } from '../year-end-overview';
 import { anwendungAbgewiesen, dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 

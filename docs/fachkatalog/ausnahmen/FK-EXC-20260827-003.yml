@@ -1,0 +1,50 @@
+id: FK-EXC-20260827-003
+date: '2026-08-27'
+paths:
+  - apps/web/src/app/portal/(protected)/forms/[id]/filler.tsx
+  - apps/web/src/app/staff/(protected)/admin/dsgvo-retention/anonymize-button.tsx
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/admin/gwg-retention/delete-button.tsx
+  - apps/web/src/app/staff/(protected)/admin/privacy/consent-options-editor.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/decision-forms.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/invite-section.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/start-check-cycle-form.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/filings-section.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/marking-panel.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/norm-ref-editor.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-composer.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/subsumtion-workspace.tsx
+rule_ids:
+  - ACCESS-CLIENT-MODE-001
+  - DSGVO-CONSENT-SNAPSHOT-001
+  - DSGVO-MANDATE-ANONYMIZATION-001
+  - DSGVO-REQUEST-EVIDENCE-001
+  - FORM-PRESUBMIT-UPLOAD-001
+  - GWG-RETENTION-DESTRUCTION-001
+  - GWG-REVERIFICATION-VALIDITY-001
+  - GWG-RISK-REVIEW-001
+  - GWG-SELF-ONBOARDING-001
+  - POA-SIGNER-RETENTION-001
+  - RISK-AI-SUGGESTION-001
+  - RISK-ARCHIVE-SNAPSHOT-001
+  - RISK-CATALOG-FOUR-EYES-001
+  - RISK-EXTERNAL-ANONYMIZATION-001
+reason: >-
+  Die UI-Konsolidierung ersetzt native Browserdialoge und verstreute
+  Portal-Overlays durch die gemeinsame Modal-Infrastruktur und vereinheitlicht
+  Checkbox- sowie Layoutklassen. Bestätigungstexte, Form-Submitter,
+  Server-Actions, Eingaben, Rollen- und Statusprüfungen sowie gespeicherte
+  Ergebnisse bleiben unverändert; die Änderung betrifft ausschließlich
+  Bedienung, Fokusführung und Darstellung.
+tests:
+  - apps/web/src/components/ui/__tests__/modal-consolidation.test.ts
+  - apps/web/src/app/portal/(protected)/forms/[id]/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/admin/dsgvo-retention/__tests__/poa-signer-actions.test.ts
+  - apps/web/src/app/staff/(protected)/admin/gwg-retention/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/admin/privacy/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/decision-forms.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/guards-tx.test.ts
+  - apps/web/src/server/risk/__tests__/catalog-review.test.ts
+  - apps/web/src/server/risk/__tests__/research-payload.test.ts
+reviewer: Codex (automatisierter technischer UI-Abgleich ohne fachliche Freigabe)

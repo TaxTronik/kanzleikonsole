@@ -1,0 +1,20 @@
+id: FK-EXC-20261222-527
+date: '2026-12-22'
+paths:
+  - apps/web/src/server/risk/queries.ts
+  - apps/web/src/server/gwg/identity-source.ts
+  - apps/web/src/app/poa/sign/document/route.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/actions.ts
+  - apps/web/src/app/staff/(protected)/invoices/[id]/page.tsx
+rule_ids:
+  - DOC-VERSION-IMMUTABILITY-001
+  - GWG-IDENTIFICATION-EVIDENCE-001
+  - POA-SIGNING-SNAPSHOT-001
+  - RISK-ARCHIVE-SNAPSHOT-001
+reason: >-
+  Diese Leser verwenden den Dateityp der gebundenen Fassung statt des
+  Dokumenttyps. Auswahl, Hashprüfung, Bindung und Freigaben bleiben
+  unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/documents/__tests__/version-mime-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

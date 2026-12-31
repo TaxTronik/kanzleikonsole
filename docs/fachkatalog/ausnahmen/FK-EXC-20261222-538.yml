@@ -1,0 +1,14 @@
+id: FK-EXC-20261222-538
+date: '2026-12-22'
+paths:
+  - packages/db/prisma/migrations/20261222118000_n8n_route_test_url_verification/migration.sql
+rule_ids:
+  - AUDIT-HASH-CHAIN-001
+reason: >-
+  Technischer Prüfstatus von n8n-Routen: verwirft Ergebnisse, die von
+  einer Test-URL stammen können. Keine Mandanten-, Steuer- oder
+  Nachweisdaten betroffen. Keine fachliche Freigabe.
+tests:
+  - packages/db/src/__tests__/n8n-bestand-migration.test.ts
+  - apps/web/src/app/staff/(protected)/admin/settings/__tests__/n8n-routen-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -1,0 +1,16 @@
+id: FK-EXC-20261222-568
+date: '2026-12-22'
+paths:
+  - apps/web/src/server/client-assistance/definitions.ts
+  - apps/web/src/server/payroll/definition.ts
+rule_ids:
+  - CLIENT-ASSISTANCE-001
+  - PAYROLL-INTAKE-001
+reason: >-
+  Beträge und Zahlen in der Ausgabe in deutscher Schreibweise.
+  Gespeicherte Antworten, Prüfung und Freigabe bleiben gleich. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/server/client-assistance/__tests__/snapshot.test.ts
+  - apps/web/src/server/payroll/__tests__/pdf.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

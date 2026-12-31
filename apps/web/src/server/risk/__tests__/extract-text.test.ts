@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { Document, Packer, Paragraph } from 'docx';
+import { mitLesedienst } from '@taxtronik/lesedienst/testing';
 import {
   extractText,
   cleanup,
@@ -8,6 +9,8 @@ import {
   TextExtractionFailedError,
   UnsupportedDocumentTypeError,
 } from '../extract-text';
+
+mitLesedienst();
 
 /** Erzeugt ein minimales, echtes PDF — kein Fixture-Binary im Repo noetig. */
 async function makePdf(lines: string[]): Promise<Buffer> {
@@ -51,7 +54,7 @@ describe('extractText', () => {
     expect(out).toContain('Jahresabschluss 2025');
   });
 
-  it('liest Text aus einer DOCX-Datei (P-22: im begrenzten Worker-Thread)', async () => {
+  it('liest Text aus einer DOCX-Datei', async () => {
     const docx = await Packer.toBuffer(
       new Document({
         sections: [

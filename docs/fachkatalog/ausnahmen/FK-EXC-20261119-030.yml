@@ -1,0 +1,25 @@
+id: FK-EXC-20261119-030
+date: '2026-11-19'
+paths:
+  - apps/web/src/server/auth/staff-login.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/research-actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/operator-injection.test.ts
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+  - RISK-AI-SUGGESTION-001
+reason: >-
+  Laufzeitprüfung untypisierter Server-Action-Argumente (SAST-Befund
+  NoSQL-/Prisma-Operator-Injection): Der Staff-Passwortschritt reicht
+  Kanzlei-Slug und E-Mail nur noch als Strings an die Lookups am
+  Owner-Client weiter; Nicht-Strings finden weder Kanzlei noch Konto und
+  laufen über denselben einen Dummy-Vergleich mit derselben generischen
+  Ablehnung. llmStatusAction und deletePromptTemplateAction prüfen
+  clientId, analysisId und id als UUID, bevor Guard, findFirst bzw.
+  deleteMany sie sehen. Gültige Eingaben, Kontolookup, genau ein
+  bcrypt-Vergleich, Limits, Lockout, Audit, Zugriffsprüfung und
+  LLM-Statusabbildung bleiben unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/auth/__tests__/staff-login-enumeration.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/operator-injection.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

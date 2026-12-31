@@ -1,0 +1,22 @@
+id: FK-EXC-20261222-541
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/portal/(protected)/forms/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/admin/audit/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/[analysisId]/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/_guard.ts
+  - apps/web/src/app/staff/(protected)/documents/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/invoices/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/poa/[id]/page.tsx
+  - apps/web/src/app/api/staff/documents/[id]/new-version/commit/route.ts
+rule_ids:
+  - ACCESS-CLIENT-MODE-001
+reason: >-
+  Eine ungültige Kennung in der Adresse ergibt „nicht gefunden“ statt
+  eines Datenbankfehlers. Zugriffsprüfung und Fachlogik bleiben
+  unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/__tests__/seiten-kennungen.test.ts
+  - apps/web/src/app/api/staff/documents/[id]/new-version/commit/__tests__/route-poa-lock.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

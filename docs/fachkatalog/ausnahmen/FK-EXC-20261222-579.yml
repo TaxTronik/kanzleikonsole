@@ -1,0 +1,13 @@
+id: FK-EXC-20261222-579
+date: '2026-12-22'
+paths:
+  - apps/web/src/server/workflows/execute-step.ts
+rule_ids:
+  - WORKFLOW-LIFECYCLE-001
+reason: >-
+  Nur der Rückfalltext bei gescheiterter n8n-Übergabe ohne
+  Fehlerangabe. Freigabe und Wiederholung des Schritts bleiben gleich.
+  Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/workflows/__tests__/schritt-ausfuehrung-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

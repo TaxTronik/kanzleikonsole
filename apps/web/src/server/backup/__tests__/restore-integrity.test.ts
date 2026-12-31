@@ -126,8 +126,7 @@ function fetchedKeys(): string[] {
 }
 
 async function runRestore(...args: string[]): Promise<void> {
-  vi.spyOn(process, 'argv', 'get').mockReturnValue(['node', 'restore.ts', ...args, ...TARGET]);
-  await main();
+  await main([...args, ...TARGET]);
 }
 
 let output = '';
@@ -238,13 +237,7 @@ describe('restore --check-source: Quelle prüfen, bevor Dienste stoppen', () => 
     '--check-source',
   ];
   async function checkSource(...args: string[]): Promise<void> {
-    vi.spyOn(process, 'argv', 'get').mockReturnValue([
-      'node',
-      'restore.ts',
-      ...args,
-      ...PRODUCTION,
-    ]);
-    await main();
+    await main([...args, ...PRODUCTION]);
   }
 
   it('liest den Dump vollständig, ohne das Ziel zu berühren', async () => {
@@ -393,8 +386,7 @@ describe('restore --target-url auf die Produktivdatenbank', () => {
       '--confirm-overwrite',
       '--no-smoke-test',
     ];
-    vi.spyOn(process, 'argv', 'get').mockReturnValue(['node', 'restore.ts', ...args]);
-    await main();
+    await main(args);
   }
 
   afterEach(() => {
@@ -473,12 +465,11 @@ describe('restore --list', () => {
       bytes: Buffer.alloc(1_363_149),
     }));
     stage(objects);
-    vi.spyOn(process, 'argv', 'get').mockReturnValue(['node', 'restore.ts', '--list']);
     // Die Liste beendet den Prozess selbst.
     vi.spyOn(process, 'exit').mockImplementation((code) => {
       throw new Error(`exit ${code}`);
     });
-    await expect(main()).rejects.toThrow('exit 0');
+    await expect(main(['--list'])).rejects.toThrow('exit 0');
 
     const lines = output.trimEnd().split('\n');
     expect(lines[0]).toBe('Verfügbare Backups (53, neueste zuerst):');

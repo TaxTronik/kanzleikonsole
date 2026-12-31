@@ -1,0 +1,50 @@
+id: FK-EXC-20260827-001
+date: '2026-08-27'
+paths:
+  - apps/worker/src/jobs/audit-anchor.ts
+  - apps/worker/src/jobs/audit-rotate.ts
+  - apps/worker/src/jobs/audit-verify-check.ts
+  - apps/worker/src/jobs/dsgvo-retention.ts
+  - apps/worker/src/jobs/evidence-seal.ts
+  - apps/worker/src/jobs/gwg-expiry-check.ts
+  - apps/worker/src/jobs/invoice-overdue-check.ts
+  - apps/worker/src/jobs/magic-link-cleanup.ts
+  - apps/worker/src/jobs/n8n-retention.ts
+  - apps/worker/src/jobs/poa-expiry-check.ts
+  - apps/worker/src/jobs/reminders-daily.ts
+  - apps/worker/src/jobs/risk-analyse-llm.ts
+  - apps/worker/src/jobs/tax-deadline-materialize.ts
+rule_ids:
+  - ACCESS-NOTIFICATION-RECIPIENT-001
+  - AUDIT-ARCHIVE-001
+  - AUDIT-RFC3161-ANCHOR-001
+  - AUDIT-VERIFY-ALERT-001
+  - DSGVO-OPERATIONAL-RETENTION-001
+  - INV-DUE-OVERDUE-001
+  - POA-LIFECYCLE-001
+  - RISK-AI-SUGGESTION-001
+  - TAX-CONTROL-STATUS-001
+  - TAX-DEADLINE-AUTOREQUEST-001
+  - TAX-NOTICE-APPEAL-001
+reason: >-
+  Die Worker-Registrierungen ersetzen ausschließlich ihre bisherigen
+  identischen Queue-Namensliterale durch typisierte Konstanten aus der
+  gemeinsamen Queue-Metadatenquelle. Der Audit-Prüfworker delegiert zudem
+  sein unverändertes tenant_setting-Upsert mit demselben Transaktionsclient,
+  Schlüssel und Ergebniswert an den gemeinsamen Persistenzhelfer.
+  Prozessoren, Jobdaten, fachliche Auswahl, Statusentscheidungen,
+  Retry-Verhalten und Ergebnisse bleiben unverändert.
+tests:
+  - apps/worker/src/__tests__/queues.test.ts
+  - apps/worker/src/__tests__/scheduler.test.ts
+  - apps/worker/src/jobs/__tests__/audit-rotate.test.ts
+  - apps/worker/src/jobs/__tests__/audit-verify-check.test.ts
+  - apps/worker/src/jobs/__tests__/dsgvo-retention.test.ts
+  - apps/worker/src/jobs/__tests__/evidence-seal.test.ts
+  - apps/worker/src/jobs/__tests__/invoice-overdue-check.test.ts
+  - apps/worker/src/jobs/__tests__/n8n-retention.test.ts
+  - apps/worker/src/jobs/__tests__/poa-expiry-check.test.ts
+  - apps/worker/src/jobs/__tests__/reminders-daily.test.ts
+  - apps/worker/src/jobs/__tests__/risk-analyse-llm.test.ts
+  - apps/worker/src/jobs/__tests__/tax-deadline-materialize.test.ts
+reviewer: Codex (automatisierter technischer Refactoring-Abgleich)

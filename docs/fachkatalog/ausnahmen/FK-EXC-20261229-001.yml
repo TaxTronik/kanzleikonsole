@@ -1,0 +1,28 @@
+id: FK-EXC-20261229-001
+date: '2026-12-29'
+paths:
+  - .forgejo/workflows/ci.yml
+  - apps/web/src/app/staff/(protected)/admin/settings/integrations/page.tsx
+  - apps/web/src/server/backup/restore.ts
+  - packages/config/src/env-schema.ts
+  - scripts/ops/backup.sh
+  - scripts/ops/dienst.sh
+  - scripts/ops/doctor.sh
+  - scripts/ops/sessions.sh
+  - scripts/release/check-release-gates.mjs
+  - scripts/release/smoke-release-images.sh
+  - scripts/restore-selftest.sh
+rule_ids:
+  - BACKUP-DRILL-INTEGRITY-001
+  - FIBU-DIENST-001
+  - TCMS-DIENST-001
+reason: >-
+  Sicherung, Restore und Betriebsprüfungen laufen im Einmal-Container aus dem
+  Worker-Image (ADR 0018), und Redis verlangt je Dienst einen Zugang (ADR 0019).
+  Was gesichert, geprüft und abgelehnt wird, ist gleich geblieben. Keine fachliche
+  Freigabe.
+tests:
+  - scripts/tests/redis-zugaenge-compose.test.mjs
+  - scripts/tests/werkzeug-compose.test.mjs
+  - apps/web/src/server/backup/__tests__/restore-integrity.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

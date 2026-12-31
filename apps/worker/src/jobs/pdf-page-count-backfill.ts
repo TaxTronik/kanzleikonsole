@@ -4,7 +4,7 @@
 // Die Prüfung eines Ausweisausschnitts braucht bei PDFs die Seitenzahl der
 // gebundenen Version. Sie wird beim Upload gespeichert
 // (document_version.pdf_page_count); fehlt sie, zählt die Prüfung vor ihrer
-// gesperrten Transaktion (Download, Hashprüfung, Worker-Thread). Dieser Job
+// gesperrten Transaktion (Download, Hashprüfung, Lesedienst). Dieser Job
 // trägt den Wert für Versionen ohne Zählung nach: Altbestand vor Migration
 // 20261005140000, nachträglich als GwG-Beleg eingestufte Dokumente und beim
 // Upload nicht lesbare Dateien.
@@ -17,20 +17,19 @@
 // (gwg_id_document): Deren Versionen sperrt block_version_during_gwg_destruction
 // gegen jede Änderung; ihre Seitenzahl zählt die Prüfung weiter vorab.
 //
-// Je Kandidat: Bytes mit Längen- und SHA-256-Prüfung laden, im begrenzten
-// Worker-Thread zählen (dasselbe Programm und dieselben Grenzen wie beim
-// Upload, @taxtronik/mail/pdf-page-count), Ergebnis nur für dieselbe Version
+// Je Kandidat: Bytes mit Längen- und SHA-256-Prüfung laden, im Lesedienst
+// zählen (derselbe Auftrag wie beim Upload), Ergebnis nur für dieselbe Version
 // mit unverändertem Hash und unveränderter Objektversion speichern. Gezählte
 // und nicht lesbare Versionen (auch Hashabweichungen) erhalten
 // pdf_page_count_checked_at und kommen nicht wieder; ohne verwertbares Ergebnis
-// (Speicher- oder Thread-Fehler) bleibt die Version für den nächsten Lauf offen.
+// (Objektspeicher oder Lesedienst gestört) bleibt die Version für den nächsten Lauf offen.
 //
 // Idempotent und wiederaufnehmbar: Der Zustand liegt allein in den beiden
 // Spalten; ein abgebrochener Lauf setzt beim nächsten an den offenen Versionen
 // an. Je Tenant in Stapeln (Keyset nach Dokument-ID) unter der App-Rolle mit
 // RLS (withSystemContext); nur die Tenant-Liste liest der Owner. Ein Lauf endet
 // am Zeitbudget der Wartungsjobs (P-17) oder nach drei Speicher- bzw.
-// Thread-Fehlern in Folge und meldet den verbleibenden Rückstand. Der Abbruch
+// Lesedienstfehlern in Folge und meldet den verbleibenden Rückstand. Der Abbruch
 // nach der Fehlerserie und Datenbankfehler einzelner Tenants beenden den Job als
 // Fehler (TenantRun): BullMQ wiederholt ihn und die Ops-Ansicht zeigt ihn.
 // =============================================================================
@@ -39,7 +38,7 @@ import type { Worker } from 'bullmq';
 import { Prisma } from '@prisma/client';
 import { JOB_QUEUES } from '@taxtronik/config/job-queues';
 import { withSystemContext, type TxClient } from '@taxtronik/db';
-import { countPdfPagesInWorkerThread } from '@taxtronik/mail/pdf-page-count-node';
+import { LesedienstFehler, zaehlePdfSeiten } from '@taxtronik/lesedienst';
 import { fetchVerifiedObjectBytes, StoredObjectError } from '@taxtronik/storage';
 import { createWorker } from '../worker-factory';
 import { connection } from '../queues';
@@ -51,7 +50,7 @@ import { TenantRun } from '../tenant-run';
 export const PDF_PAGE_COUNT_BATCH_SIZE = 50;
 /** Größte Ausweisquelle, die die Ausschnittsprüfung annimmt (loadIdentitySourceTx). */
 export const IDENTITY_SOURCE_MAX_BYTES = 25 * 1024 * 1024;
-/** So viele Speicher- bzw. Thread-Fehler in Folge beenden den Lauf. */
+/** So viele Speicher- bzw. Lesedienstfehler in Folge beenden den Lauf. */
 export const MAX_CONSECUTIVE_FAILURES = 3;
 
 interface Candidate {
@@ -193,17 +192,17 @@ async function countCandidate(
   const bytes = await readCandidateBytes(tenantId, candidate);
   if (bytes === 'failed') return 'failed';
   if (bytes === 'integrity') return { outcome: 'integrity', pages: null };
-  const counted = await countPdfPagesInWorkerThread(bytes);
-  if (counted.status === 'unavailable') {
+  try {
+    return { outcome: 'counted', pages: await zaehlePdfSeiten(bytes) };
+  } catch (error) {
+    if (!(error instanceof LesedienstFehler)) throw error;
+    if (error.urteil) return { outcome: 'unreadable', pages: null };
     log.error(
-      { ...logFields(tenantId, candidate), reason: counted.reason },
-      'pdf-page-count-backfill: Worker-Thread ohne Ergebnis',
+      { ...logFields(tenantId, candidate), grund: error.grund },
+      'pdf-page-count-backfill: Lesedienst ohne Ergebnis',
     );
     return 'failed';
   }
-  return counted.status === 'counted'
-    ? { outcome: 'counted', pages: counted.pages }
-    : { outcome: 'unreadable', pages: null };
 }
 
 async function processCandidate(tenantId: string, candidate: Candidate): Promise<Outcome> {
@@ -226,13 +225,13 @@ export interface PdfPageCountBackfillResult {
   /** Bearbeitete Kandidaten. */
   examined: number;
   counted: number;
-  /** Von pdf-lib abgelehnt oder über Zeit-/Speichergrenze: als geprüft markiert. */
+  /** Vom Lesedienst als nicht lesbar beurteilt: als geprüft markiert. */
   unreadable: number;
   /** Objekt weicht von Länge/SHA-256 der Version ab: als geprüft markiert. */
   integrity: number;
   /** Version zwischenzeitlich geändert, gezählt oder gesperrt: nichts gespeichert. */
   skipped: number;
-  /** Speicher- oder Thread-Fehler: bleibt für den nächsten Lauf offen. */
+  /** Speicher- oder Lesedienstfehler: bleibt für den nächsten Lauf offen. */
   failed: number;
   /** Nach dem Lauf weiterhin offene Kandidaten (alle Tenants). */
   backlog: number;
@@ -346,7 +345,7 @@ export const pdfPageCountBackfillWorker: Worker<Record<string, never>> = createW
     run.throwIfFailed();
     if (result.aborted) {
       throw new Error(
-        `pdf-page-count-backfill: nach ${MAX_CONSECUTIVE_FAILURES} Speicher- oder Thread-Fehlern ` +
+        `pdf-page-count-backfill: nach ${MAX_CONSECUTIVE_FAILURES} Speicher- oder Lesedienstfehlern ` +
           `in Folge abgebrochen, ${result.backlog} offen`,
       );
     }

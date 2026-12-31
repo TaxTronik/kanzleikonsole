@@ -83,7 +83,8 @@ code_refs:
   - apps/web/src/app/staff/(protected)/calendar/actions.ts
   - apps/web/src/app/staff/(protected)/calendar/page.tsx
   - apps/web/src/app/staff/(protected)/absences/calendar/page.tsx
-  - apps/web/src/app/staff/(protected)/phone-notes/actions.ts
+  - apps/web/src/server/actions/datensatz-aktion.ts
+  - apps/web/src/server/phone-notes/bearbeiten.ts
   - apps/web/src/app/staff/(protected)/phone-notes/page.tsx
   - apps/web/src/app/staff/(protected)/time/actions.ts
   - apps/web/src/app/staff/(protected)/time/page.tsx
@@ -165,6 +166,7 @@ test_refs:
   - apps/web/src/server/dashboard/__tests__/document-count.test.ts
   - apps/web/src/server/db/__tests__/listenzaehler-db.test.tsx
   - apps/web/src/__tests__/mandantenzugriff-authz.test.ts
+  - apps/web/src/server/actions/__tests__/datensatz-aktion.test.ts
   - packages/db/src/__tests__/bedingungen.test.ts
   - apps/web/src/__tests__/regelgleichstand-db.test.ts
   - packages/db/src/__tests__/schutzklassen.test.ts
@@ -518,6 +520,12 @@ Mandanten der Sitzung begrenzt ist, prüft der Test nicht. Neue Seiten ohne Prü
 meldet er nicht. Prüfungen ohne `await` und verworfene Ja/Nein-Ergebnisse meldet er
 ebenfalls. Für Routen außerhalb von `api/staff` und `api/portal` nennt der Bestand auch
 Token-, Signatur- und Sitzungsprüfung samt den Abbrüchen des Handlers.
+
+Aktionen auf einem Datensatz (`server/actions/datensatz-aktion.ts`) prüfen den Mandanten im
+Baustein selbst, nach dem Laden und vor der Änderung. Der Typ verlangt die Angabe des
+Mandanten; ein Datensatz ohne Mandant braucht den ausdrücklichen Wert `OHNE_MANDANT`. Weil
+solche Aktionen im Bestand sonst als geprüft erschienen, nennt `mandantenzugriff.ausnahmen.ts`
+jede Stelle mit diesem Wert und ihren Grund.
 
 Route-Regressionen führen den DOCX- und PDF-Download mit chinesischen und
 kyrillischen Titelzeichen durch die echte `NextResponse`-/`Headers`-Erzeugung

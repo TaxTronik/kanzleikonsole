@@ -1,0 +1,16 @@
+id: FK-EXC-20261222-540
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/admin/privacy/actions.ts
+  - apps/web/src/app/staff/(protected)/admin/privacy/config-form.tsx
+  - apps/web/src/app/staff/(protected)/admin/privacy/page.tsx
+rule_ids:
+  - AUDIT-HASH-CHAIN-001
+reason: >-
+  Datenschutzangaben werden nur auf dem geladenen Stand gespeichert.
+  Inhalt, Einwilligungskatalog, Versionierung und Nachweise bleiben
+  gleich. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/admin/settings/__tests__/stammdaten-veraltet-db.test.tsx
+  - apps/web/src/app/staff/(protected)/admin/privacy/__tests__/actions.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

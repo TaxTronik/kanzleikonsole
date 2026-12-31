@@ -16,7 +16,7 @@ import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import { identityViewports } from '@/lib/gwg/identity-viewport';
 import { ActionError } from '@/server/actions/action-error';
 import { evidenceService } from '@/server/container';
-import { organizeGwgDocumentsTx } from '@/server/gwg-onboarding/document-folders';
+import { organizeGwgDocumentsTx } from './document-folders';
 import { withEditableGwgCheckTx, type GwgStaffActor } from './editable-check';
 import { lockCleanGwgEvidenceDocumentsTx } from './evidence-documents';
 import {

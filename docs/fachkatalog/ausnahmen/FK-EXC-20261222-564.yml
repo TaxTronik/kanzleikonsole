@@ -1,0 +1,14 @@
+id: FK-EXC-20261222-564
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/invoices/actions.ts
+rule_ids:
+  - INV-LIFECYCLE-FREEZE-001
+  - INV-STORNO-REFERENCE-001
+reason: >-
+  Nur der Wortlaut der Ablehnung: Statusbezeichnungen statt Codes.
+  Zulässige Wechsel und Sperren bleiben gleich. Keine fachliche
+  Freigabe.
+tests:
+  - apps/web/src/server/invoicing/__tests__/invoice-actions.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

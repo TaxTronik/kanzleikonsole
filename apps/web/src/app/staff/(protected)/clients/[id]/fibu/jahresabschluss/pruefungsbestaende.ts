@@ -22,14 +22,21 @@ export interface Pruefungsbestand {
   readonly abgelegtAm: string;
 }
 
+export interface Pruefungsbestaende {
+  /** Jüngste zuerst. */
+  readonly liste: readonly Pruefungsbestand[];
+  /** Es gibt ältere, die in `liste` fehlen. */
+  readonly gekuerzt: boolean;
+}
+
 /** Tägliche Schnellprüfungen legen je Änderung einen Bestand ab; ältere sind kaum gemeint. */
-export const MAX_BESTAENDE = 100;
+const MAX_BESTAENDE = 100;
 
 /** Die jüngsten abgelegten Prüfungsbestände des Mandanten. */
 export async function pruefungsbestaendeTx(
   tx: TxClient,
   bezug: { readonly tenantId: string; readonly mandantId: string },
-): Promise<Pruefungsbestand[]> {
+): Promise<Pruefungsbestaende> {
   const zeilen = await tx.fibuDocumentReference.findMany({
     where: {
       tenantId: bezug.tenantId,
@@ -41,9 +48,14 @@ export async function pruefungsbestaendeTx(
     },
     select: { fibuBezugId: true, createdAt: true },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    take: MAX_BESTAENDE,
+    take: MAX_BESTAENDE + 1,
   });
-  return zeilen.flatMap(({ fibuBezugId, createdAt }) =>
-    fibuBezugId === null ? [] : [{ id: fibuBezugId, abgelegtAm: createdAt.toISOString() }],
-  );
+  return {
+    liste: zeilen
+      .slice(0, MAX_BESTAENDE)
+      .flatMap(({ fibuBezugId, createdAt }) =>
+        fibuBezugId === null ? [] : [{ id: fibuBezugId, abgelegtAm: createdAt.toISOString() }],
+      ),
+    gekuerzt: zeilen.length > MAX_BESTAENDE,
+  };
 }

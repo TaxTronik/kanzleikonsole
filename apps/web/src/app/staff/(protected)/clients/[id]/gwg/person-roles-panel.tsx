@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { BadgeCheck, Pencil, X } from 'lucide-react';
 import { saveLegalEntityDetailsAction, type ActionResult } from './actions';
@@ -8,28 +8,38 @@ import type { IdentitySetChanges } from './_action-helpers';
 import { BeneficialOwnerForm } from './beneficial-owner-form';
 import { AddBeneficialOwnerRoleForm } from './add-beneficial-owner-role-form';
 import { useGwgIdentitySubjects, type EditableRepresentative } from './identity-subjects-context';
-import { pageMissesSave } from './own-identity-sets';
 import { useGwgEditState } from './edit-state-context';
 import { useConflictReport } from './conflict-notice';
 import { GwgCheckFields } from './shown-check';
 import type { DiscardedEntry } from './discarded-input';
 import { DiscardedInputNotice } from './discarded-input-notice';
+import {
+  adoptPersonRoles,
+  closePersonRoles,
+  hasOpenShare,
+  openPersonRoles,
+  personRolesPage,
+  ROLE_RULES,
+  sameShare,
+  saveOwnerRole,
+  saveRoles,
+  submittedRepresentatives,
+  type OwnerShare,
+  type OwnerValue,
+  type PersonRoles,
+  type PersonRolesState,
+} from './person-roles-state';
+import {
+  discardInput,
+  enterInput,
+  noteRejection,
+  ownSaveHolds,
+  shownRecord,
+  type RecordDraft,
+} from './record-draft';
+import { usePageState } from './use-page-state';
 import { useActionForm } from '@/components/action-form';
 import { callAction } from '@/lib/call-action';
-
-interface OwnerValue {
-  id: string;
-  fullName: string;
-  birthDate: string;
-  birthPlace: string;
-  residence: string;
-  nationality: string;
-  ownershipPct: string;
-  /** Anteil im Wortlaut der Selbstauskunft, wenn er keine Prozentangabe ist. */
-  shareNote?: string | null;
-  isPep: boolean;
-  revision: string;
-}
 
 interface Props {
   checkId: string;
@@ -48,126 +58,6 @@ interface Props {
   };
   currentRevision: string;
   disabled: boolean;
-}
-
-/** Eben gespeicherte Vertretungen; bis zum nächsten Stand der Seite gelten sie hier. */
-interface SavedRoles {
-  representativeId: string | null;
-  representatives: EditableRepresentative[];
-  /** Der Stand der Seite nennt sie inzwischen selbst. */
-  onPage: boolean;
-}
-
-/**
- * Bearbeitung und Rollenwahl samt Revision. Ein neuer Stand der Seite gilt sofort, die
- * offene Wahl bleibt: Das Formular sendet alle übrigen Angaben aus diesem Stand und
- * ändert nur die Rolle dieser einen Person. Hat die Person inzwischen andere Rollen,
- * ist die Wahl überholt, und der Bereich schließt sich. Er bleibt offen, solange darin
- * ein eingegebener Anteil noch nicht gespeichert ist. Eine vor dem eigenen Speichern
- * geladene Seite gilt nicht mehr. `current` ist je Seitenstand ein neues Objekt.
- * `newShare` ist der eingegebene Anteil einer noch nicht gespeicherten Doppelrolle,
- * `openShare` der noch nicht gespeicherte einer erfassten wirtschaftlichen Berechtigung.
- * Verschwindet sein Formular durch einen fremden Stand, nennt ihn `discarded`.
- */
-function useRoleState(
-  current: Props['current'],
-  currentRevision: string,
-  representativeId: string | null,
-  ownerId: string | null,
-  pageLoadedAt: number,
-) {
-  const [view, setView] = useState<{ editing: boolean; openShare: string | null }>({
-    editing: false,
-    openShare: null,
-  });
-  const setEditing = (editing: boolean) => setView((shown) => ({ ...shown, editing }));
-  const setOpenShare = useCallback(
-    (openShare: string | null) => setView((shown) => ({ ...shown, openShare })),
-    [],
-  );
-  const [saved, setSaved] = useState<SavedRoles | null>(null);
-  const [ownerAdded, setOwnerAdded] = useState(false);
-  const [isRepresentative, setIsRepresentative] = useState(Boolean(representativeId));
-  const [addOwnerRole, setAddOwnerRole] = useState(false);
-  const [newShare, setNewShare] = useState('');
-  const [discarded, setDiscarded] = useState({ share: '' });
-  const [savedRevision, setSavedRevision] = useState(currentRevision);
-  const [savedAt, setSavedAt] = useState<number | null>(null);
-  const [newRepresentativeId, setNewRepresentativeId] = useState(() => crypto.randomUUID());
-  const [adopted, setAdopted] = useState({ current, representativeId, ownerId });
-  const waitingForPage = saved !== null && !saved.onPage;
-  const newPage =
-    adopted.current !== current ||
-    adopted.representativeId !== representativeId ||
-    adopted.ownerId !== ownerId;
-  if (newPage) setAdopted({ current, representativeId, ownerId });
-  if (newPage && !pageMissesSave({ loadedAt: pageLoadedAt }, savedAt)) {
-    const known = waitingForPage ? saved.representativeId : adopted.representativeId;
-    const sameOwner = adopted.ownerId === ownerId;
-    setSavedRevision(currentRevision);
-    setOwnerAdded(false);
-    if (known !== representativeId || !sameOwner) {
-      setView((shown) => ({
-        ...shown,
-        editing: shown.editing && shown.openShare !== null && sameOwner,
-      }));
-      setSaved(null);
-      setIsRepresentative(Boolean(representativeId));
-      const lostShare = addOwnerRole ? newShare : !sameOwner && view.openShare;
-      if (lostShare) setDiscarded({ share: lostShare });
-      setAddOwnerRole(false);
-      setNewShare('');
-      setNewRepresentativeId(crypto.randomUUID());
-    } else if (saved) {
-      setSaved({ ...saved, onPage: true });
-    }
-  }
-  // Ein zweites Speichern vor dem neuen Stand der Seite baut auf dem ersten auf.
-  const stored = waitingForPage
-    ? saved
-    : { representativeId, representatives: current.representatives };
-  return {
-    ...view,
-    setEditing,
-    setOpenShare,
-    addOwnerRole,
-    setAddOwnerRole,
-    newShare,
-    setNewShare,
-    discarded,
-    dismissDiscarded: () => setDiscarded({ share: '' }),
-    ownerAdded,
-    isRepresentative,
-    setIsRepresentative,
-    savedRevision,
-    newRepresentativeId,
-    stored,
-    rolesSaved: saved !== null,
-    applySaved(
-      representatives: EditableRepresentative[],
-      result: { revision?: string; savedAt?: number },
-    ) {
-      const own = representatives.find((entry) => entry.linkedBeneficialOwnerId === ownerId);
-      setSaved({ representativeId: own?.id ?? null, representatives, onPage: false });
-      if (result.revision) setSavedRevision(result.revision);
-      setSavedAt(result.savedAt ?? null);
-      setNewRepresentativeId(crypto.randomUUID());
-      setView((shown) => ({ ...shown, editing: shown.openShare !== null }));
-    },
-    applyOwnerAdded(time: number | undefined) {
-      setOwnerAdded(true);
-      setSavedAt(time ?? null);
-      setAddOwnerRole(false);
-      setNewShare('');
-      setEditing(false);
-    },
-    discard() {
-      setIsRepresentative(Boolean(stored.representativeId));
-      setAddOwnerRole(false);
-      setNewShare('');
-      setEditing(false);
-    },
-  };
 }
 
 /**
@@ -193,23 +83,45 @@ export function PersonRolesPanel({
   const router = useRouter();
   const { replaceRepresentatives, identitySetsChanged, pageLoadedAt } = useGwgIdentitySubjects();
   const { markDraft, markRiskInvalidated } = useGwgEditState();
-  const roles = useRoleState(
-    current,
-    currentRevision,
-    representativeId,
-    owner?.id ?? null,
-    pageLoadedAt,
+  const page = useMemo(
+    () =>
+      personRolesPage(
+        {
+          revision: currentRevision,
+          loadedAt: pageLoadedAt,
+          representatives: current.representatives,
+        },
+        representativeId,
+        owner,
+      ),
+    [current, currentRevision, owner, pageLoadedAt, representativeId],
   );
-  const { editing, stored, isRepresentative, newRepresentativeId } = roles;
+  const [state, setState] = usePageState(page, openPersonRoles, adoptPersonRoles);
+  const { editing, share } = state;
+  const roles = shownRecord(state.roles);
+  const setShare = (change: (draft: RecordDraft<OwnerShare>) => RecordDraft<OwnerShare>) =>
+    setState((shown) => ({ ...shown, share: change(shown.share) }));
+  const chooseRoles = (choice: { isRepresentative?: boolean; isOwner?: boolean }) =>
+    setState((shown) => ({
+      ...shown,
+      roles: enterInput(shown.roles, choice),
+      // Ohne die Rolle gibt es auch ihren Anteil nicht.
+      share: choice.isOwner === false ? discardInput(shown.share) : shown.share,
+    }));
   const [rejection, setRejection] = useState<Rejection | null>(null);
   // Alle Formulare des Bereichs melden hierher; er zeigt die Abweisung auch geschlossen.
   const panel = useRef<HTMLDetailsElement>(null);
   const reportConflict = useConflictReport({ active: !disabled, element: panel });
   const showResult = (form: Rejection['form'], result: ActionResult) => {
     if (!result.ok) setRejection(result.error ? { form, message: result.error } : null);
-    else roles.dismissDiscarded();
-    // Wer die Berechtigung selbst entfernt, verwirft damit auch ihren offenen Anteil.
-    if (result.ok && form === 'remove') roles.setOpenShare(null);
+    else {
+      setState((shown) => ({ ...shown, lostShare: null }));
+      // Wer die Berechtigung selbst entfernt, verwirft damit auch ihren offenen Anteil.
+      if (form === 'remove') setShare(discardInput);
+    }
+    // Eine abgewiesene Rollenwahl sagt nichts über den Anteil: Er ist selbst einmal abzuweisen.
+    const ofShare = form === 'share' || form === 'remove';
+    if (ofShare && result.errorCode === 'CONFLICT') setShare(noteRejection);
     reportConflict(result);
   };
   // Vor dem Senden und nicht in der Action: Dort bliebe der alte Grund bis zum neuen Stand
@@ -221,26 +133,11 @@ export function PersonRolesPanel({
   // Nur die letzte Abweisung gilt; sie steht an ihrem Formular.
   const rejectionOf = (form: Rejection['form']) =>
     rejection?.form === form ? rejection.message : undefined;
-  const submittedRepresentatives = useMemo(() => {
-    const kept = stored.representatives.map((entry) => ({ ...entry, isNew: false }));
-    if (stored.representativeId) {
-      return kept
-        .filter((entry) => isRepresentative || entry.id !== stored.representativeId)
-        .map((entry, position) => ({ ...entry, position }));
-    }
-    if (!isRepresentative || !owner) return kept;
-    return [
-      ...kept,
-      {
-        id: newRepresentativeId,
-        fullName: owner.fullName,
-        position: kept.length,
-        linkedBeneficialOwnerId: owner.id,
-        isNew: true,
-      },
-    ];
-  }, [isRepresentative, newRepresentativeId, owner, stored]);
-  const { state, pending, formProps } = useActionForm<
+  const {
+    state: saveState,
+    pending,
+    formProps,
+  } = useActionForm<
     ActionResult &
       IdentitySetChanges & {
         reviewReset?: boolean;
@@ -252,12 +149,13 @@ export function PersonRolesPanel({
     async (previous, data) => {
       const result = await callAction(() => saveLegalEntityDetailsAction(previous, data));
       showResult('roles', result);
-      if (!result.ok || !result.representatives) return result;
-      replaceRepresentatives(result.representatives, result.savedAt);
+      const { representatives } = result;
+      if (!result.ok || !representatives) return result;
+      replaceRepresentatives(representatives, result.savedAt);
       identitySetsChanged(result);
       if (result.reviewReset) markDraft();
       if (result.riskInvalidated) markRiskInvalidated();
-      roles.applySaved(result.representatives, result);
+      setState((shown) => saveRoles(shown, representatives, result));
       router.refresh();
       return result;
     },
@@ -278,9 +176,9 @@ export function PersonRolesPanel({
       <div className="details-body space-y-4">
         {!disabled && (
           <DiscardedInputNotice
-            occasion={roles.discarded}
-            entries={discardedShare(roles.discarded.share, owner)}
-            onDismiss={roles.dismissDiscarded}
+            occasion={state.lostShare}
+            entries={lostShareEntries(state)}
+            onDismiss={() => setState((shown) => ({ ...shown, lostShare: null }))}
           />
         )}
         {/* Eine abgeschlossene Prüfung zeigt nur Gespeichertes. */}
@@ -302,7 +200,7 @@ export function PersonRolesPanel({
                 className="btn-secondary text-xs"
                 onClick={() => {
                   clearRejection();
-                  roles.setEditing(true);
+                  setState((shown) => ({ ...shown, editing: true }));
                 }}
               >
                 <Pencil className="h-3.5 w-3.5" /> Bearbeiten
@@ -321,7 +219,7 @@ export function PersonRolesPanel({
                 className="modal-close"
                 onClick={() => {
                   clearRejection();
-                  roles.discard();
+                  setState(closePersonRoles);
                 }}
                 aria-label="Rollenbearbeitung schließen"
               >
@@ -331,44 +229,43 @@ export function PersonRolesPanel({
 
             <form {...formProps} className="space-y-3">
               <GwgCheckFields checkId={checkId} clientId={clientId} />
-              <input type="hidden" name="expectedRevision" value={roles.savedRevision} />
+              <input type="hidden" name="expectedRevision" value={state.roles.revision} />
               <UnchangedDetails current={current} />
               <input
                 type="hidden"
                 name="representativesJson"
-                value={JSON.stringify(submittedRepresentatives)}
+                value={JSON.stringify(submittedRepresentatives(state, owner))}
               />
 
               <PersonRoleChoices
                 owner={owner}
-                ownerAdded={roles.ownerAdded}
-                addOwnerRole={roles.addOwnerRole}
-                setAddOwnerRole={roles.setAddOwnerRole}
+                stored={state.roles.stored}
+                shown={roles}
+                onChoose={chooseRoles}
                 pending={pending}
-                isRepresentative={isRepresentative}
-                setIsRepresentative={roles.setIsRepresentative}
-                representativeId={stored.representativeId}
                 error={rejectionOf('roles')}
               />
-              {state?.ok &&
-                roles.rolesSaved &&
-                roles.openShare !== null &&
-                isRepresentative === Boolean(stored.representativeId) && (
+              {saveState?.ok &&
+                ownSaveHolds(state.roles, ROLE_RULES) &&
+                hasOpenShare(state) &&
+                roles.isRepresentative === state.roles.stored.isRepresentative && (
                   <p className="alert-info-sm" role="status">
                     Rollen gespeichert. Der eingegebene Anteil ist noch nicht gespeichert.
                   </p>
                 )}
             </form>
 
-            {!owner && representativeId && roles.addOwnerRole && (
+            {!owner && representativeId && state.roles.input.isOwner && (
               <AddBeneficialOwnerRoleForm
                 checkId={checkId}
                 clientId={clientId}
                 representativeId={representativeId}
                 personName={personName}
-                share={roles.newShare}
-                onShareChange={roles.setNewShare}
-                onSaved={roles.applyOwnerAdded}
+                share={shownRecord(share).ownershipPct}
+                onShareChange={(ownershipPct) =>
+                  setShare((draft) => enterInput(draft, { ownershipPct }))
+                }
+                onSaved={(savedAt) => setState((shown) => saveOwnerRole(shown, savedAt))}
                 error={rejectionOf('add')}
                 onSend={clearRejection}
                 onResult={(result) => showResult('add', result)}
@@ -381,11 +278,9 @@ export function PersonRolesPanel({
                   ownerId={owner.id}
                   checkId={checkId}
                   clientId={clientId}
-                  value={owner}
+                  draft={share}
+                  setDraft={setShare}
                   shareNote={owner.shareNote}
-                  revision={owner.revision}
-                  defaultOpen
-                  onOpenShareChange={roles.setOpenShare}
                   shareError={rejectionOf('share')}
                   removeError={rejectionOf('remove')}
                   onSend={clearRejection}
@@ -400,10 +295,11 @@ export function PersonRolesPanel({
   );
 }
 
-/** Eingegebener Anteil einer Doppelrolle, die inzwischen jemand anderes geändert hat. */
-function discardedShare(share: string, owner: OwnerValue | null): DiscardedEntry[] {
-  const isStored = Boolean(owner?.ownershipPct) && Number(owner?.ownershipPct) === Number(share);
-  return share && !isStored ? [{ label: 'Anteil (%)', value: share }] : [];
+/** Eingegebener Anteil einer Berechtigung, die inzwischen jemand anderes geändert hat. */
+function lostShareEntries({ lostShare, share }: PersonRolesState): DiscardedEntry[] {
+  return lostShare && !sameShare(lostShare.ownershipPct, share.stored.ownershipPct)
+    ? [{ label: 'Anteil (%)', value: lostShare.ownershipPct }]
+    : [];
 }
 
 function RoleSummary({
@@ -454,34 +350,28 @@ function UnchangedDetails({ current }: { current: Props['current'] }) {
 
 function PersonRoleChoices({
   owner,
-  ownerAdded,
-  addOwnerRole,
-  setAddOwnerRole,
+  stored,
+  shown,
+  onChoose,
   pending,
-  isRepresentative,
-  setIsRepresentative,
-  representativeId,
   error,
 }: {
   owner: OwnerValue | null;
-  /** Eben gespeichert; der Stand der Seite kennt die Rolle noch nicht. */
-  ownerAdded: boolean;
-  addOwnerRole: boolean;
-  setAddOwnerRole: (value: boolean) => void;
+  /** Gespeicherte Rollen; eine eben ergänzte kennt der Stand der Seite noch nicht. */
+  stored: PersonRoles;
+  shown: PersonRoles;
+  onChoose: (choice: { isRepresentative?: boolean; isOwner?: boolean }) => void;
   pending: boolean;
-  isRepresentative: boolean;
-  setIsRepresentative: (value: boolean) => void;
-  representativeId: string | null;
   error: string | undefined;
 }) {
-  const isOwner = Boolean(owner) || ownerAdded;
+  const { isOwner, representativeId } = stored;
   return (
     <>
       <label className="flex items-center gap-2 text-sm text-secondary">
         <input
           type="checkbox"
-          checked={isOwner || addOwnerRole}
-          onChange={(event) => setAddOwnerRole(event.target.checked)}
+          checked={shown.isOwner}
+          onChange={(event) => onChoose({ isOwner: event.target.checked })}
           disabled={isOwner || pending}
           readOnly={isOwner}
         />
@@ -490,8 +380,8 @@ function PersonRoleChoices({
       <label className="flex items-center gap-2 text-sm text-secondary">
         <input
           type="checkbox"
-          checked={isRepresentative}
-          onChange={(event) => setIsRepresentative(event.target.checked)}
+          checked={shown.isRepresentative}
+          onChange={(event) => onChoose({ isRepresentative: event.target.checked })}
           disabled={pending || (!owner && Boolean(representativeId))}
         />
         Gesetzliche Vertretung

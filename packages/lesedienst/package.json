@@ -1,0 +1,40 @@
+{
+  "name": "@taxtronik/lesedienst",
+  "version": "0.0.0",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./fehler": "./src/fehler.ts",
+    "./xlsx": "./src/xlsx/read-xlsx.ts",
+    "./dienst": "./src/dienst/dienst.ts",
+    "./leser": "./src/dienst/leser.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../../.env src/dienst/start.ts",
+    "start": "tsx --env-file-if-exists=../../.env src/dienst/start.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@taxtronik/config": "workspace:*",
+    "fflate": "^0.8.3",
+    "mailparser": "3.15.1",
+    "mammoth": "^1.13.0",
+    "pdf-lib": "1.17.1",
+    "pino": "^10.4.0",
+    "unpdf": "^1.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "vite": "^8.0.14",
+    "vitest": "4.1.12"
+  }
+}

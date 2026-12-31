@@ -71,7 +71,7 @@ import {
   type KonsoleDokument,
 } from '../belege/dokumente';
 import { AbweisungenTable, type Abweisung } from './abweisungen';
-import { pruefungsbestaendeTx, type Pruefungsbestand } from './pruefungsbestaende';
+import { pruefungsbestaendeTx, type Pruefungsbestaende } from './pruefungsbestaende';
 import { euerJahrVorgabe, exportZeitraumVorgabe, neuesWirtschaftsjahrVorgabe } from './vorgaben';
 
 type Uebersicht = z.output<typeof UebersichtAntwortSchema>;
@@ -280,7 +280,7 @@ function YearEnd({
   clientId: string;
   stamm: Uebersicht;
   abschluss: Jahresabschluss;
-  bestaende: readonly Pruefungsbestand[];
+  bestaende: Pruefungsbestaende | undefined;
   exporte: Exporte;
   abweisungen: readonly Abweisung[];
   ablage: Map<string, KonsoleDokument>;
@@ -422,7 +422,7 @@ export default async function FibuYearEndPage({
       exports.flatMap((job) => (job.dokument ? [job.dokument] : [])),
     ),
     // Nur für das Formular; anfordern darf, wer festschreibt.
-    bestaende: rechte.post ? await pruefungsbestaendeTx(tx, bezug) : [],
+    bestaende: rechte.post ? await pruefungsbestaendeTx(tx, bezug) : undefined,
   }));
 
   return (

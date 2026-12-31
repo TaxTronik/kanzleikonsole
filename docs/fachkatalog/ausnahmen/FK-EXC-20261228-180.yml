@@ -1,0 +1,21 @@
+id: FK-EXC-20261228-180
+date: '2026-12-28'
+paths:
+  - packages/db/prisma/sql/policies/elster_privacy_acknowledgement.elster_privacy_acknowledgement_self.sql
+  - packages/db/prisma/sql/policies/elster_uebermittlung.elster_uebermittlung_access.sql
+  - packages/db/prisma/sql/policies/elster_uebermittlung_ereignis.elster_uebermittlung_ereignis_access.sql
+  - packages/db/prisma/sql/policies/gwg_onboarding_draft.gwg_onboarding_draft_isolation.sql
+rule_ids:
+  - ELSTER-PRIVACY-NOTICE-001
+  - FIBU-ELSTER-USTVA-001
+  - GWG-SELF-ONBOARDING-001
+reason: >-
+  Die Policies bestimmen Kanzlei, Akteur und Umfang der Mandanten einmal je
+  Anweisung statt je Zeile (ACCESS-CLIENT-MODE-001, ACCESS-TENANT-RLS-001).
+  Wer welche Zeile liest, anlegt, ändert oder löscht, ist gleich geblieben;
+  der Vergleich aller Tabellen mit dem Stand davor zeigte keine Abweichung.
+  Keine fachliche Freigabe.
+tests:
+  - packages/db/src/__tests__/policies-je-anweisung.test.ts
+  - packages/db/src/__tests__/schutzklassen.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

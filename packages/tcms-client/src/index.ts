@@ -6,22 +6,15 @@
 // (apps/web/src/server/tcms) aus der serverseitig geprüften Sitzung.
 // =============================================================================
 
+export { NUR_SYSTEMAKTEUR } from '@taxtronik/http-utils/dienst-client';
 export {
-  TcmsClient,
-  TcmsHealthSchema,
-  NUR_SYSTEMAKTEUR,
   PERSONEN_AKTEURE,
-  STANDARD_MAX_ANTWORT_BYTES,
-  type FetchImpl,
+  TcmsClient,
   type TcmsAkteurAngaben,
-  type TcmsAufruf,
   type TcmsClientOptionen,
-  type TcmsEndpunkt,
-  type TcmsHealth,
-  type TcmsMethode,
+  type TcmsEingabe,
+  type TcmsErgebnis,
 } from './client';
-export type { TcmsErgebnis } from './antwort';
-export { rufeEndpunkt, type TcmsBody, type TcmsEndpunktEingabe } from './endpunkt';
 export {
   holeOffeneNachrichten,
   meldeNachrichtUnzustellbar,
@@ -31,19 +24,5 @@ export {
   type NachrichtUnzustellbarGrund,
   type OffeneNachricht,
 } from './nachrichten';
-export {
-  TcmsFehler,
-  TcmsKonflikt,
-  TcmsNichtAuthentifiziert,
-  TcmsNichtBerechtigt,
-  TcmsNichtGefunden,
-  TcmsNichtVerfuegbar,
-  TcmsProtokollFehler,
-  TcmsUngueltig,
-  type TcmsAusfallGrund,
-  type TcmsFehlerDetails,
-  type TcmsProtokollGrund,
-} from './fehler';
-export { baueZiel, kodiereQueryKomponente, type TcmsQuery, type Ziel } from './ziel';
-export { istTcmsAktiv } from './gate';
+export * from './fehler';
 export { MELDUNG_UNGESENDET_AUFBEWAHRUNG_MS, MELDUNG_WIEDERHOLUNG_FENSTER_MS } from './meldung';

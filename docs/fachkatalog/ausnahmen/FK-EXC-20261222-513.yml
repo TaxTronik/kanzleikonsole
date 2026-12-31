@@ -1,0 +1,24 @@
+id: FK-EXC-20261222-513
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/portal/(auth)/login/actions.ts
+  - apps/web/src/app/portal/(protected)/layout.tsx
+  - apps/web/src/app/staff/(auth)/login/actions.ts
+  - apps/web/src/app/staff/(auth)/login/page.tsx
+  - apps/web/src/app/staff/(auth)/login/password/route.ts
+  - apps/web/src/app/staff/(protected)/layout.tsx
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+  - TCMS-DIENST-001
+  - TENANT-DISPLAY-NAME-001
+reason: >-
+  Die Anmeldung behält die aufgerufene Seite samt Query als
+  Rücksprungziel. Mandantentrennung, Instanzname und Menüpunkte der
+  Layouts bleiben gleich; zulässig sind weiterhin nur Ziele der
+  eigenen Oberfläche. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/__tests__/proxy-session-cookie.test.ts
+  - apps/web/src/__tests__/redirect-location.test.ts
+  - apps/web/src/app/__tests__/protected-layouts.test.tsx
+  - apps/web/src/app/api/staff/force-logout/route.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

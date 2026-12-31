@@ -14,10 +14,7 @@ import { changedGwgFields, postalCodeError } from '@/server/clients/master-data'
 import { lockClientRowTx } from '@/server/clients/row-lock';
 import { CLIENT_TEXT_LIMITS as LIMITS } from '@/lib/text-limits';
 import { lockGwgCheckLifecycleTx, requireGwgReverificationTx } from '@/server/gwg/reverification';
-import {
-  cancelOpenGwgInvitesTx,
-  GWG_INVITE_MANDATE_ENDED,
-} from '@/server/gwg-onboarding/invite-lifecycle';
+import { cancelOpenGwgInvitesTx, GWG_INVITE_MANDATE_ENDED } from '@/server/gwg/open-invites';
 import { audit } from '@/server/actions/audit';
 import { assertFormRevision, formRevision } from '@/server/actions/form-revision';
 import type { ActionResult as BaseActionResult } from '@/server/actions/types';

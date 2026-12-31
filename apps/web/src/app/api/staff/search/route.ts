@@ -31,7 +31,7 @@ const QuerySchema = z.object({
   q: z.string().min(1).max(200),
 });
 
-/** Treffer je Kategorie. */
+/** Treffer je Kategorie; gesucht wird einer mehr, damit die Antwort weitere nennt. */
 const SEARCH_LIMIT = 5;
 
 export interface SearchResult {
@@ -70,7 +70,7 @@ export async function GET(req: NextRequest) {
   const ctx = { tenantId, actorId: staffId, actorType: 'STAFF' as const };
   const modules = await readModules(ctx);
 
-  const results = await withTenantContext(ctx, async (tx) => {
+  const { results, limited } = await withTenantContext(ctx, async (tx) => {
     // Zugriffsmodell (vertraulich-Flag / RESTRICTED): EINMAL pro Request die
     // Sichtbarkeitsregel lesen und als Relationsfilter an alle client-
     // gebundenen Treffer-Queries hängen. Admin/Partner: keine Zusatz-Bedingung.
@@ -83,7 +83,7 @@ export async function GET(req: NextRequest) {
     // (app.staff_search_candidates); geladen wird nur unter RLS mit Zugriffs-
     // und demselben Suchfilter (server/search/staff-candidates.ts).
     const [clients, requests, documents, invoices, kbArticles] = await Promise.all([
-      visibleSearchHitsTx(tx, 'client', q, SEARCH_LIMIT, (ids, take) =>
+      visibleSearchHitsTx(tx, 'client', q, SEARCH_LIMIT + 1, (ids, take) =>
         tx.client.findMany({
           where: {
             id: { in: ids },
@@ -105,7 +105,7 @@ export async function GET(req: NextRequest) {
           orderBy: [{ name: 'asc' }, { id: 'asc' }],
         }),
       ),
-      visibleSearchHitsTx(tx, 'request', q, SEARCH_LIMIT, (ids, take) =>
+      visibleSearchHitsTx(tx, 'request', q, SEARCH_LIMIT + 1, (ids, take) =>
         tx.request.findMany({
           where: {
             id: { in: ids },
@@ -117,7 +117,7 @@ export async function GET(req: NextRequest) {
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         }),
       ),
-      visibleSearchHitsTx(tx, 'document', q, SEARCH_LIMIT, (ids, take) =>
+      visibleSearchHitsTx(tx, 'document', q, SEARCH_LIMIT + 1, (ids, take) =>
         tx.document.findMany({
           where: {
             id: { in: ids },
@@ -139,7 +139,7 @@ export async function GET(req: NextRequest) {
       // Das API ist selbst eine Datenoberflaeche und darf ein im Layout
       // deaktiviertes Rechnungsmodul nicht durch Nummer/Betreff leaken.
       modules.invoiceMode !== 'OFF'
-        ? visibleSearchHitsTx(tx, 'invoice', q, SEARCH_LIMIT, (ids, take) =>
+        ? visibleSearchHitsTx(tx, 'invoice', q, SEARCH_LIMIT + 1, (ids, take) =>
             tx.invoice.findMany({
               where: {
                 id: { in: ids },
@@ -170,13 +170,14 @@ export async function GET(req: NextRequest) {
                  OR a.title ILIKE ${ilike}
               ORDER BY ts_rank(a.search_vec, plainto_tsquery('german', ${q})) DESC NULLS LAST,
                        a.updated_at DESC
-              LIMIT 5
+              LIMIT ${SEARCH_LIMIT + 1}
             `
         : Promise.resolve([]),
     ]);
 
     const out: SearchResult[] = [];
-    for (const c of clients) {
+    const gezeigt = <T>(treffer: readonly T[]) => treffer.slice(0, SEARCH_LIMIT);
+    for (const c of gezeigt(clients)) {
       const idParts = [
         c.datevNo ? `DATEV ${c.datevNo}` : null,
         c.addisonNo ? `Addison ${c.addisonNo}` : null,
@@ -189,7 +190,7 @@ export async function GET(req: NextRequest) {
         href: `/staff/clients/${c.id}`,
       });
     }
-    for (const r of requests) {
+    for (const r of gezeigt(requests)) {
       out.push({
         type: 'request',
         id: r.id,
@@ -198,7 +199,7 @@ export async function GET(req: NextRequest) {
         href: `/staff/requests/${r.id}`,
       });
     }
-    for (const i of invoices) {
+    for (const i of gezeigt(invoices)) {
       out.push({
         type: 'invoice',
         id: i.id,
@@ -207,7 +208,7 @@ export async function GET(req: NextRequest) {
         href: `/staff/invoices/${i.id}`,
       });
     }
-    for (const d of documents) {
+    for (const d of gezeigt(documents)) {
       out.push({
         type: 'document',
         id: d.id,
@@ -218,7 +219,7 @@ export async function GET(req: NextRequest) {
         href: `/staff/documents/${d.id}`,
       });
     }
-    for (const a of kbArticles) {
+    for (const a of gezeigt(kbArticles)) {
       out.push({
         type: 'kb_article',
         id: a.id,
@@ -229,8 +230,11 @@ export async function GET(req: NextRequest) {
         href: `/staff/knowledge/${a.id}`,
       });
     }
-    return out;
+    const limited = [clients, requests, invoices, documents, kbArticles].some(
+      (treffer) => treffer.length > SEARCH_LIMIT,
+    );
+    return { results: out, limited };
   });
 
-  return NextResponse.json({ count: results.length, results });
+  return NextResponse.json({ count: results.length, results, limited });
 }

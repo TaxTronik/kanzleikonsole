@@ -18,6 +18,11 @@ const m = vi.hoisted(() => ({
   tx: { marker: 'tx' },
 }));
 
+const rufe = async (...args: unknown[]) => {
+  m.reihenfolge.push('rufe');
+  return m.rufe(...args);
+};
+
 vi.mock('@/server/logger', () => ({ log: m.log }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
@@ -65,7 +70,7 @@ vi.mock('@taxtronik/db/tenant-context', () => ({
 }));
 vi.mock('../dienst', async (original) => ({
   ...(await original<typeof import('../dienst')>()),
-  tcmsClient: () => ({ client: true }),
+  tcmsClient: () => ({ rufe }),
   assertTcmsAktivTx: async () => {
     m.reihenfolge.push('assertTcmsAktivTx');
   },
@@ -79,13 +84,6 @@ vi.mock('../akteur', async (original) => ({
   portalAkteurTx: async (...args: unknown[]) => {
     m.reihenfolge.push('portalAkteurTx');
     return m.portalAkteurTx(...args);
-  },
-}));
-vi.mock('@taxtronik/tcms-client', async (original) => ({
-  ...(await original<typeof import('@taxtronik/tcms-client')>()),
-  rufeEndpunkt: async (...args: unknown[]) => {
-    m.reihenfolge.push('rufeEndpunkt');
-    return m.rufe(...args);
   },
 }));
 
@@ -162,13 +160,13 @@ describe('tcmsKanzleiAktion', () => {
       'kanzleiAkteurTx',
       'vorbereiten',
       'tx:ende',
-      'rufeEndpunkt',
+      'rufe',
       `revalidate:/staff/clients/${MANDANT}/tcms,layout`,
       'revalidate:/staff/tcms,layout',
     ]);
     expect(m.kanzleiAkteurTx).toHaveBeenCalledWith(m.tx, STAFF_SESSION, { mandantId: MANDANT });
-    expect(m.rufe.mock.calls[0]![1]).toBe(ENDPUNKTE.mandantAnkerSetzen);
-    expect(m.rufe.mock.calls[0]![2]).toEqual({
+    expect(m.rufe.mock.calls[0]![0]).toBe(ENDPUNKTE.mandantAnkerSetzen);
+    expect(m.rufe.mock.calls[0]![1]).toEqual({
       params: { mandantId: MANDANT },
       body: ANKER,
       akteur: AKTEUR,
@@ -184,13 +182,14 @@ describe('tcmsKanzleiAktion', () => {
         });
       },
     });
-    expect(m.rufe.mock.calls[0]![2]).toEqual({
+    expect(m.rufe.mock.calls[0]![1]).toEqual({
       params: { risikoId: 'r1', mandantId: MANDANT },
       akteur: AKTEUR,
     });
   });
 
   it('nurAdmin setzt requireAdmin am Gate; ohne Mandant nur kanzleiweite Endpunkte', async () => {
+    m.kanzleiAkteurTx.mockResolvedValue({ ...AKTEUR, cli: undefined });
     await tcmsKanzleiAktion({
       mandantId: null,
       nurAdmin: true,
@@ -208,6 +207,7 @@ describe('tcmsKanzleiAktion', () => {
       },
     });
     expect(falsch.ok).toBe(false);
+    m.kanzleiAkteurTx.mockResolvedValue(AKTEUR);
     const auchFalsch = await tcmsKanzleiAktion({
       mandantId: MANDANT,
       aufruf: async (dienst) => {
@@ -386,10 +386,10 @@ describe('tcmsPortalAktion', () => {
       'assertTcmsAktivTx',
       'portalAkteurTx',
       'tx:ende',
-      'rufeEndpunkt',
+      'rufe',
       'revalidate:/portal/tcms,layout',
     ]);
-    expect(m.rufe.mock.calls[0]![2]).toEqual({
+    expect(m.rufe.mock.calls[0]![1]).toEqual({
       params: { durchfuehrungId: 'd1', mandantId: MANDANT },
       body: { bisher: 'a'.repeat(64) },
       akteur: PORTAL_AKTEUR,

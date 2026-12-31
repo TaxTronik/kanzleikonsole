@@ -9,7 +9,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./resilience": "./src/resilience.ts",
-    "./mandanten-schutzschalter": "./src/mandanten-schutzschalter.ts"
+    "./mandanten-schutzschalter": "./src/mandanten-schutzschalter.ts",
+    "./dienst-client": "./src/dienst-client/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

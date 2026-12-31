@@ -1,15 +1,20 @@
 import { createHash } from 'node:crypto';
 import { ImapFlow, type FetchMessageObject, type ImapFlowError } from 'imapflow';
-import { simpleParser, type Attachment, type ParsedMail } from 'mailparser';
 import { ConfidentialClientApplication } from '@azure/msal-node';
 import { withSystemContext } from '@taxtronik/db';
 import { databaseErrorInfo } from '@taxtronik/db/database-error';
 import { readBooleanTenantModules } from '@taxtronik/db/tenant-modules';
+import {
+  leseNachricht,
+  LesedienstFehler,
+  MAX_ANHAENGE,
+  type GeleseneNachricht,
+} from '@taxtronik/lesedienst';
 import { encryptSecret, decryptSecret, SECRET_SLOTS, secretSlotContext } from '@taxtronik/crypto';
 import { scanBytes, putObjectBytes, getBucketForTier, MAX_UPLOAD_BYTES } from '@taxtronik/storage';
 import { classifyInboundAttachment } from './attachments';
 import { cleanLine } from './foreign-text';
-import { extractMailText, MAIL_PARSER_OPTIONS } from './inbound-text';
+import { inboundText } from './inbound-text';
 export { classifyInboundAttachment } from './attachments';
 import type { InboundAttachment, InboundMailbox, InboundMessage } from '@prisma/client';
 
@@ -32,6 +37,8 @@ const UNDELIVERED_RETRY_MS = 24 * 60 * 60_000;
 const SUBJECT_MAX = 500;
 const ADDRESSES_MAX = 1000;
 const FILENAME_MAX = 200;
+
+type Anhang = NonNullable<GeleseneNachricht['anhaenge']>[number];
 
 /**
  * MAIL-INBOX-001: Fehler am Inhalt einer Nachricht, der bei jedem Lauf gleich
@@ -318,21 +325,15 @@ async function blockInboundMessage(
 async function persistParsedMessage(
   tenantId: string,
   messageId: string,
-  source: Buffer,
-  parsed: ParsedMail,
+  parsed: GeleseneNachricht,
 ): Promise<void> {
-  const body = await extractMailText(source, parsed);
+  const body = inboundText(parsed);
   await withSystemContext(tenantId, (tx) =>
     tx.inboundMessage.update({
       where: { id: messageId },
       data: {
-        sender: cleanLine(parsed.from?.text ?? '', ADDRESSES_MAX),
-        recipients: cleanLine(
-          Array.isArray(parsed.to)
-            ? parsed.to.map((recipient) => recipient.text).join(', ')
-            : (parsed.to?.text ?? ''),
-          ADDRESSES_MAX,
-        ),
+        sender: cleanLine(parsed.absender, ADDRESSES_MAX),
+        recipients: cleanLine(parsed.empfaenger, ADDRESSES_MAX),
         bodyText: body.text,
         bodyTruncated: body.truncated,
       },
@@ -344,7 +345,7 @@ async function upsertInboundAttachment(
   tenantId: string,
   messageId: string,
   part: number,
-  attachment: Attachment,
+  attachment: Anhang,
   mimeType: string,
   sha256: string,
 ): Promise<InboundAttachment> {
@@ -354,10 +355,10 @@ async function upsertInboundAttachment(
       create: {
         messageId,
         part,
-        filename: cleanLine(attachment.filename ?? '', FILENAME_MAX) || 'Anhang',
+        filename: cleanLine(attachment.name, FILENAME_MAX) || 'Anhang',
         mimeType,
         sha256,
-        sizeBytes: attachment.content.length,
+        sizeBytes: attachment.inhalt.length,
       },
       update: {},
     }),
@@ -406,11 +407,11 @@ async function processInboundAttachment(
   mailboxId: string,
   messageId: string,
   part: number,
-  attachment: Attachment,
+  attachment: Anhang,
 ): Promise<boolean> {
   if (!(await stillEnabled(tenantId, mailboxId))) return false;
-  const sha256 = createHash('sha256').update(attachment.content).digest('hex');
-  const kind = await classifyInboundAttachment(attachment.content);
+  const sha256 = createHash('sha256').update(attachment.inhalt).digest('hex');
+  const kind = await classifyInboundAttachment(attachment.inhalt);
   const row = await upsertInboundAttachment(
     tenantId,
     messageId,
@@ -419,7 +420,7 @@ async function processInboundAttachment(
     kind.mime,
     sha256,
   );
-  if (row.sha256 !== sha256 || row.sizeBytes !== attachment.content.length) {
+  if (row.sha256 !== sha256 || row.sizeBytes !== attachment.inhalt.length) {
     // Der Empfangsnachweis ist unveränderlich; ein bereits geprüfter Anhang bleibt es auch.
     const reason = 'Anhangdaten haben sich bei gleicher Nachrichtenkennung geändert.';
     await updateInboundAttachment(tenantId, row.id, { status: 'BLOCKED', error: reason });
@@ -427,7 +428,7 @@ async function processInboundAttachment(
   }
   if (['CLEAN', 'IMPORTING', 'IMPORTED', 'BLOCKED'].includes(row.status)) return true;
 
-  const scan = kind.blocked ? 'ERROR' : await scanBytes(attachment.content);
+  const scan = kind.blocked ? 'ERROR' : await scanBytes(attachment.inhalt);
   if (kind.blocked || scan === 'INFECTED') {
     await updateInboundAttachment(tenantId, row.id, {
       status: 'BLOCKED',
@@ -452,7 +453,7 @@ async function processInboundAttachment(
     status: 'PENDING',
   });
   if (!prepared) return true;
-  await putObjectBytes(getBucketForTier('NONE'), key, attachment.content, {
+  await putObjectBytes(getBucketForTier('NONE'), key, attachment.inhalt, {
     contentType: kind.mime,
   });
   return releaseInboundAttachment(tenantId, mailboxId, row.id);
@@ -462,7 +463,7 @@ async function processInboundAttachments(
   tenantId: string,
   mailboxId: string,
   messageId: string,
-  attachments: Attachment[],
+  attachments: Anhang[],
 ): Promise<boolean> {
   for (let part = 0; part < attachments.length; part++) {
     const released = await processInboundAttachment(
@@ -477,11 +478,13 @@ async function processInboundAttachments(
   return true;
 }
 
-async function parseMessage(source: Buffer): Promise<ParsedMail> {
+async function parseMessage(source: Buffer): Promise<GeleseneNachricht> {
   try {
-    return await simpleParser(source, MAIL_PARSER_OPTIONS);
-  } catch {
-    // Die Nachricht liegt vollständig vor: Ein Parserfehler wiederholt sich bei jedem Lauf.
+    return await leseNachricht(source);
+  } catch (error) {
+    // Die Nachricht liegt vollständig vor: Ein Urteil des Lesers wiederholt sich bei
+    // jedem Lauf. Ist nur der Lesedienst gestört, bleibt sie ungelesen und wiederholbar.
+    if (!(error instanceof LesedienstFehler) || !error.urteil) throw error;
     throw new PermanentContentError(
       'Nachricht ist nicht lesbar aufgebaut. Bitte im Mailprogramm öffnen.',
     );
@@ -516,20 +519,20 @@ async function processInboundMessage(
   const parsed = await parseMessage(source);
   // MAIL-INBOX-001: A permanent content limit must not hold the mailbox cursor
   // forever. Keep the receipt blocked and continue with subsequent messages.
-  if (parsed.attachments.length > 50) {
+  if (!parsed.anhaenge) {
     await blockInboundMessage(
       tenantId,
       message.id,
-      'Nachricht überschreitet das Limit von 50 Anhängen.',
+      `Nachricht überschreitet das Limit von ${MAX_ANHAENGE} Anhängen.`,
     );
     return 'ADVANCE';
   }
-  await persistParsedMessage(tenantId, message.id, source, parsed);
+  await persistParsedMessage(tenantId, message.id, parsed);
   const released = await processInboundAttachments(
     tenantId,
     account.id,
     message.id,
-    parsed.attachments,
+    parsed.anhaenge,
   );
   if (!released) return 'STOP';
   await withSystemContext(tenantId, (tx) =>
@@ -540,7 +543,7 @@ async function processInboundMessage(
 
 /**
  * MAIL-INBOX-001: Dauerhafte Inhaltsfehler sperren nur die betroffene
- * Nachricht, der Cursor läuft weiter. Transport-, Scanner- und Speicherfehler
+ * Nachricht, der Cursor läuft weiter. Transport-, Scanner-, Lesedienst- und Speicherfehler
  * bleiben wiederholbar und halten ihn an.
  */
 async function importInboundMessage(
@@ -606,6 +609,11 @@ function mailboxErrorState(
   lastError: string;
   enabled?: false;
 } {
+  if (error instanceof LesedienstFehler)
+    return {
+      lastError:
+        'Abruf angehalten: Der Lesedienst liest gerade keine Dateien. Nachrichten bleiben ungelesen, der nächste Abruf versucht es erneut.',
+    };
   const text = error instanceof Error ? error.message : '';
   const rejected = loginRejected(error);
   // Jede weitere Anmeldung mit abgelehnten Zugangsdaten kann das Konto sperren.

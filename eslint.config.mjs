@@ -61,6 +61,7 @@ export const ENV_PROFILE_ENTRIES = [
   { file: 'apps/worker/src/index.ts', profile: 'worker' },
   { file: 'packages/db/scripts/rewrap-secret-box.ts', profile: 'cli-secret-box' },
   { file: 'packages/storage/scripts/deploy-readiness.ts', profile: 'cli-storage' },
+  { file: 'apps/web/scripts/sicherung.ts', profile: 'cli-sicherung' },
 ];
 
 // Worker-ENV (Review-Befund K-09): `env` aus @taxtronik/config trägt den Typ des
@@ -117,17 +118,48 @@ const STAFF_PORTAL_MESSAGE =
 /** @type {{ files: string[]; modules: string[] }[]} */
 export const STAFF_PORTAL_ALLOWLIST = [];
 
-const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), 'apps/web/src/app');
+const WEB_SRC = resolve(dirname(fileURLToPath(import.meta.url)), 'apps/web/src');
 
 /** Dateipfad als Glob ohne Sonderzeichen: (protected) und [id] wörtlich. */
 const literalGlob = (file) => file.replace(/[()[\]{}*?!+@]/g, '\\$&');
 
-/** Ziel eines Imports relativ zu apps/web/src/app, `null` außerhalb davon. */
-function appZiel(filename, specifier) {
-  if (specifier.startsWith('@/app/')) return specifier.slice('@/app/'.length);
-  if (!specifier.startsWith('.')) return null;
-  const ziel = relative(APP_DIR, resolve(dirname(filename), specifier));
+/** Ziel eines Imports relativ zu apps/web/src/<ordner>, `null` außerhalb davon. */
+function importZiel(ordner, filename, specifier) {
+  if (!/^(?:@\/|\.)/.test(specifier)) return null;
+  const datei = specifier.startsWith('@/')
+    ? resolve(WEB_SRC, specifier.slice('@/'.length))
+    : resolve(dirname(filename), specifier);
+  const ziel = relative(resolve(WEB_SRC, ordner), datei);
   return ziel.startsWith('..') || isAbsolute(ziel) ? null : ziel.split(sep).join('/');
+}
+
+/** Text eines Importziels, auch in Backticks; `null`, wenn es erst zur Laufzeit feststeht. */
+function festesZiel(source) {
+  if (source.type === 'TemplateLiteral' && source.expressions.length === 0) {
+    return source.quasis[0].value.cooked;
+  }
+  return source.type === 'Literal' && typeof source.value === 'string' ? source.value : null;
+}
+
+/**
+ * Ruft `pruefe(source, ziel)` für jeden Import aus apps/web/src/<ordner> auf und
+ * `unklar(source)`, wenn das Ziel eines dynamischen Imports kein fester Text ist.
+ */
+function besucheImporte(context, ordner, pruefe, unklar) {
+  const besuche = (source) => {
+    if (!source) return;
+    const text = festesZiel(source);
+    if (text === null) return unklar?.(source);
+    const ziel = importZiel(ordner, context.filename, text);
+    if (ziel !== null) pruefe(source, ziel);
+  };
+  return {
+    ImportDeclaration: (node) => besuche(node.source),
+    ExportNamedDeclaration: (node) => besuche(node.source),
+    ExportAllDeclaration: (node) => besuche(node.source),
+    ImportExpression: (node) => besuche(node.source),
+    TSImportType: (node) => besuche(node.source),
+  };
 }
 
 const surfacePlugin = {
@@ -140,19 +172,133 @@ const surfacePlugin = {
       },
       create(context) {
         const erlaubt = new Set(context.options[0] ?? []);
-        const pruefe = (source) => {
-          if (source?.type !== 'Literal' || typeof source.value !== 'string') return;
-          const ziel = appZiel(context.filename, source.value);
-          if ((ziel === 'portal' || ziel?.startsWith('portal/')) && !erlaubt.has(ziel)) {
+        return besucheImporte(context, 'app', (source, ziel) => {
+          if ((ziel === 'portal' || ziel.startsWith('portal/')) && !erlaubt.has(ziel)) {
             context.report({ node: source, messageId: 'portal' });
           }
-        };
-        return {
-          ImportDeclaration: (node) => pruefe(node.source),
-          ExportNamedDeclaration: (node) => pruefe(node.source),
-          ExportAllDeclaration: (node) => pruefe(node.source),
-          ImportExpression: (node) => pruefe(node.source),
-        };
+        });
+      },
+    },
+  },
+};
+
+/**
+ * Schichten der Module in apps/web/src/server, von unten nach oben (W1). Ein
+ * Modul importiert nur aus tieferen Schichten, auch Typen; Module derselben
+ * Schicht kennen einander nicht. So entstehen keine Kreise. Neue Module stehen
+ * in der tiefsten Schicht, die ihre Importe erlauben.
+ *
+ * `.` sind die Dateien direkt in server/. Ein Eintrag mit Schrägstrich ist ein
+ * Teilbereich: Dateien, die fachlich zu ihrem Modul gehören, aber als Grundlage
+ * tiefer oder als Einstieg höher liegen. Er gilt auch für `<eintrag>-*`. Wird er
+ * entbehrlich, wird er gelöscht (apps/web/src/__tests__/server-schichten.test.ts).
+ */
+export const SERVER_SCHICHTEN = [
+  // Technik. Die Teilbereiche hier sind Regeln ohne eigene Importe aus server/.
+  [
+    '.',
+    'actions/database-error',
+    'actions/types',
+    'fibu/sperre',
+    'http',
+    'risk/delegate-notes',
+    'settings/access-policy',
+    'tcms/durchfuehrung/sperre',
+  ],
+  ['actions/action-error', 'actions/audit', 'audit-access', 'crypto', 'jobs', 'rate-limit', 'util'],
+  ['actions/to-action-error', 'db', 'export', 'mail', 'notifications', 'privacy', 'storage'],
+  // Anmeldung, Rechte, Einstellungen und das Gate der Server-Actions.
+  ['auth', 'backup', 'demo', 'license'],
+  ['audit', 'risk/rights', 'settings'],
+  ['actions', 'dashboard', 'setup'],
+  // Fachmodule.
+  [
+    'appointments',
+    'binders',
+    'bwa',
+    'compliance',
+    'dienstanbindung',
+    'elster',
+    'fristen',
+    'gwg',
+    'ical',
+    'knowledge',
+    'mailbox',
+    'n8n',
+    'onboarding',
+    'portal',
+    'reminders',
+    'requests',
+    'rss',
+    'search',
+    'tax-deadlines',
+    'tax-master-data',
+    'tax-news',
+    'update',
+    'work',
+  ],
+  ['absences', 'clients', 'documents', 'dsgvo', 'n8n-settings', 'phone-notes', 'screening'],
+  ['client-assistance', 'forms', 'gwg-onboarding', 'inbox', 'invoicing', 'payroll', 'poa', 'tcms'],
+  ['fibu', 'stbvv', 'workflows'],
+  ['health'],
+  ['risk'],
+  ['staff', 'timeline'],
+  // Einstiege: rufen Fachmodule auf und werden nur von außerhalb benutzt.
+  [
+    'auth/step-up-actions',
+    'mail/resend',
+    'mandate-expansion',
+    'n8n/operations',
+    'notifications/actions',
+  ],
+];
+
+/** Eintrag der Schichtentabelle zu einem Pfad relativ zu server/. */
+function serverModul(pfad, schichten) {
+  const eintraege = schichten.flat();
+  const datei = pfad.replace(/\.[cm]?[jt]sx?$/, '');
+  const teil = eintraege.find(
+    (name) => name.includes('/') && (datei === name || datei.startsWith(`${name}-`)),
+  );
+  if (teil) return teil;
+  // Ohne Schrägstrich: Einstieg eines Moduls (`@/server/risk`) oder Wurzeldatei.
+  return datei.includes('/') || eintraege.includes(datei) ? datei.split('/')[0] : '.';
+}
+
+/** Verstoß eines Imports gegen die Schichten, `null` wenn er erlaubt ist. */
+export function schichtverstoss(von, nach, schichten = SERVER_SCHICHTEN) {
+  const [a, b] = [von, nach].map((pfad) => serverModul(pfad, schichten));
+  if (a === b) return null;
+  const [ebeneA, ebeneB] = [a, b].map((modul) => schichten.findIndex((s) => s.includes(modul)));
+  if (ebeneA < 0 || ebeneB < 0) return { messageId: 'fehlt', data: { modul: ebeneA < 0 ? a : b } };
+  return ebeneB < ebeneA ? null : { messageId: 'aufwaerts', data: { von: a, nach: b } };
+}
+
+const schichtenPlugin = {
+  rules: {
+    'nur-abwaerts': {
+      meta: {
+        type: 'problem',
+        schema: [],
+        messages: {
+          aufwaerts:
+            'server/{{von}} darf server/{{nach}} nicht importieren: erlaubt sind nur tiefere Schichten (SERVER_SCHICHTEN, eslint.config.mjs). Gemeinsames in das tiefere Modul legen oder vom Aufrufer übergeben lassen (W1).',
+          fehlt: 'server/{{modul}} steht in keiner Schicht (SERVER_SCHICHTEN, eslint.config.mjs).',
+          unklar:
+            'Ziel des Imports als festen Text schreiben, sonst lässt sich die Schicht nicht prüfen (W1).',
+        },
+      },
+      create(context) {
+        const datei = relative(resolve(WEB_SRC, 'server'), context.filename).split(sep).join('/');
+        return besucheImporte(
+          context,
+          'server',
+          (node, ziel) => {
+            const verstoss = schichtverstoss(datei, ziel);
+            if (verstoss) context.report({ node, ...verstoss });
+          },
+          (node) => context.report({ node, messageId: 'unklar' }),
+        );
       },
     },
   },
@@ -257,7 +403,7 @@ export default [
     rules: { 'calendar/no-utc-today-in-form': 'error' },
   },
   {
-    files: ['**/*.{ts,tsx}'],
+    files: ['**/*.{ts,tsx,mts}'],
     plugins: { taxtronik: complexityPlugin },
     rules: {
       // Guardrail für künftige Beiträge: `any` wird als Fehler gewertet.
@@ -289,6 +435,12 @@ export default [
     files: files.map(literalGlob),
     rules: appLayerRules(modules),
   })),
+  {
+    files: ['apps/web/src/server/**/*.{ts,tsx}'],
+    ignores: ['**/__tests__/**', '**/*.test.{ts,tsx}'],
+    plugins: { schichten: schichtenPlugin },
+    rules: { 'schichten/nur-abwaerts': 'error' },
+  },
   ...ENV_PROFILE_ENTRIES.map(({ file, profile }) => ({
     files: [file],
     rules: {

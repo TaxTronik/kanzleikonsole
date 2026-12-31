@@ -1,0 +1,15 @@
+id: FK-EXC-20261222-591
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/gwg-seite.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/shown-check.test.tsx
+rule_ids:
+  - GWG-REPRESENTATIVE-AUTHORITY-001
+reason: >-
+  Testaufbau: Rahmen mit der gezeigten Mandantenart für Formulartests,
+  Prüfung der gemeinsamen Pflichtfelder und längere Wartezeit der
+  DOM-Tests. Fachliches Verhalten entsteht hier nicht. Keine fachliche
+  Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/shown-check.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

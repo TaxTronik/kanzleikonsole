@@ -2,14 +2,17 @@
 // Compose-Dateien, die ohne Prüfung unbemerkt verloren gehen.
 //
 // Maschinell gelten hier:
-// - Im Netz `default` (taxtronik) mit SeaweedFS und Redis hängen nur eigene
-//   Dienste. Ein Dienst ohne `networks` landet dort von selbst; deshalb prüft
-//   der statische Teil jede Compose-Datei gegen eine feste Liste.
+// - Im Netz `daten` (taxtronik-daten) mit SeaweedFS und Redis hängen nur eigene
+//   Dienste; der statische Teil prüft jede Compose-Datei gegen eine feste Liste.
+// - Jeder Dienst nennt seine Netze. `default` war bis v0.2.1 das gemeinsame Netz;
+//   mit einem Dienst darin hielte Compose beim Update laufende Container an.
 // - n8n, ClamAV, Risk-Layer, eric-bridge und Traefik teilen kein Netz mit
-//   SeaweedFS oder Redis.
+//   SeaweedFS oder Redis; ebenso der Lesedienst, der fremde Dateien auswertet.
+// - Einen Weg ins Internet haben nur die Dienste, die ihn brauchen (ADR 0019);
+//   jeder steht dafür in einem eigenen Netz.
 // - SeaweedFS: Master, Filer, Volume-Server und Metriken lauschen nur auf
-//   127.0.0.1 im Container, im Netz ist nur das S3-Gateway erreichbar. Auf dem
-//   Host ist nur der S3-Port veröffentlicht, an Loopback.
+//   127.0.0.1 im Container, im Netz ist nur das S3-Gateway erreichbar.
+// - Host-Ports der Infrastruktur gibt es nur im Dev-Stack, an Loopback.
 // - n8n: SSRF-Schutz eingeschaltet; freigegeben sind App, eigene Domain und der
 //   konfigurierte Mailserver.
 // - Postgres: JIT aus (die RLS-Policies machen kurze Abfragen teuer genug, dass
@@ -37,15 +40,18 @@ const ENTRYPOINT = join(ROOT, 'infra/scripts/seaweedfs-entrypoint.sh');
 // Eigene Dienste, die SeaweedFS und Redis im Netz sehen dürfen.
 const DATENNETZ = [
   'app',
-  'backup-dir-init',
   'migrate',
   'postgres',
   'redis',
   'seaweedfs',
   'seaweedfs-init',
+  'werkzeug',
+  'werkzeug-ausgang',
   'worker',
 ];
-const FREMD = ['clamav', 'eric-bridge', 'n8n', 'n8n-runner', 'risk-layer', 'traefik'];
+// Nur als Einmal-Container (werkzeug-compose.test.mjs), nicht Teil des Stacks.
+const WERKZEUG = ['werkzeug', 'werkzeug-ausgang'];
+const FREMD = ['clamav', 'eric-bridge', 'lesedienst', 'n8n', 'n8n-runner', 'risk-layer', 'traefik'];
 
 // `!override`/`!reset` aus docker-compose.ci.yml: für diese Prüfung zählt der Inhalt.
 const SCHEMA = yaml.DEFAULT_SCHEMA.extend(
@@ -69,7 +75,7 @@ const members = (services, network) =>
 // Statisch: Rohdateien
 // ---------------------------------------------------------------------------
 
-test('nur eigene Dienste hängen (ausdrücklich oder stillschweigend) im Datennetz', () => {
+test('jeder Dienst nennt seine Netze, im Datennetz hängen nur eigene', () => {
   const basis = load(BASE).services;
   const appServices = load(APP).services;
   for (const file of readdirSync(COMPOSE_DIR).filter((f) => /^docker-compose.*\.yml$/.test(f))) {
@@ -77,17 +83,28 @@ test('nur eigene Dienste hängen (ausdrücklich oder stillschweigend) im Datenne
       // Overrides ohne networks-Block übernehmen die Netze der Grunddefinition.
       const grund = basis[name] ?? appServices[name];
       const wirksam = service.networks === undefined && grund ? grund : service;
-      if (!networksOf(wirksam).includes('default')) continue;
-      assert.ok(
-        DATENNETZ.includes(name),
-        `${file}: ${name} hängt im Netz von SeaweedFS und Redis; networks: setzen`,
-      );
+      assert.ok(!networksOf(wirksam).includes('default'), `${file}: ${name} nennt keine Netze`);
+      if (!networksOf(wirksam).includes('daten')) continue;
+      assert.ok(DATENNETZ.includes(name), `${file}: ${name} hängt im Netz von SeaweedFS und Redis`);
+    }
+  }
+});
+
+// Ohne Grenze legt ein Dienst, der Prozesse ohne Ende startet, den ganzen Host lahm.
+test('jeder Dienst hat eine Prozessgrenze', () => {
+  // Postgres startet je Verbindung einen Prozess, der Lesedienst höchstens zwei Leser.
+  const abweichend = { postgres: 512, lesedienst: 128 };
+  const grund = { ...load(APP).services, ...load(BASE).services };
+  for (const file of readdirSync(COMPOSE_DIR).filter((f) => /^docker-compose.*\.yml$/.test(f))) {
+    for (const [name, service] of Object.entries(load(join(COMPOSE_DIR, file)).services ?? {})) {
+      const grenze = service.pids_limit ?? grund[name]?.pids_limit;
+      assert.equal(grenze, abweichend[name] ?? 256, `${file}: ${name}`);
     }
   }
 });
 
 test('SeaweedFS: nur das S3-Gateway lauscht im Netz, Rest auf Loopback', () => {
-  const { command, ports } = load(BASE).services.seaweedfs;
+  const { command } = load(BASE).services.seaweedfs;
   for (const flag of ['-ip=127.0.0.1', '-ip.bind=127.0.0.1', '-s3.ip.bind=0.0.0.0']) {
     assert.ok(command.includes(flag), `${flag} fehlt`);
   }
@@ -95,8 +112,8 @@ test('SeaweedFS: nur das S3-Gateway lauscht im Netz, Rest auf Loopback', () => {
   for (const flag of ['-s3.port.iceberg=0', '-s3.port.lance=0']) {
     assert.ok(command.includes(flag), `${flag} fehlt`);
   }
-  assert.equal(ports.length, 1, 'nur der S3-Port auf dem Host');
-  assert.match(ports[0], /^127\.0\.0\.1:\$\{SEAWEED_S3_PORT:-8333\}:8333$/);
+  const { ports } = load(DEV).services.seaweedfs;
+  assert.deepEqual(ports, ['127.0.0.1:${SEAWEED_S3_PORT:-8333}:8333'], 'nur der S3-Port');
 });
 
 test('SeaweedFS-Einstieg setzt flüchtige Schlüssel für Volume-Server und Filer', () => {
@@ -160,11 +177,26 @@ const BASE_ENV = {
   S3_SECRET_KEY_WEB: 'wegwerfsk-web',
   S3_SECRET_KEY_WORKER: 'wegwerfsk-worker',
   S3_SECRET_KEY_INIT: 'wegwerfsk-init',
+  REDIS_PASSWORD: 'wegwerf-redis-betrieb',
+  REDIS_PASSWORD_WEB: 'wegwerf-redis-web',
+  REDIS_PASSWORD_WORKER: 'wegwerf-redis-worker',
   N8N_ENCRYPTION_KEY: 'wegwerf-n8n-key',
   N8N_RUNNERS_AUTH_TOKEN: 'wegwerf-n8n-runner-token',
   N8N_DB_PASSWORD: 'wegwerf-n8n-db',
   TRAEFIK_ACME_EMAIL: 'admin@example.test',
   TRAEFIK_DYNAMIC_CONFIG_PATH: '/tmp/traefik-dynamic.yml',
+};
+
+const ALLE_PROFILE = ['risk-layer', 'elster', 'tcms', 'fibu'];
+const OVERLAY_ENV = {
+  TCMS_VERSION: '1.0.0',
+  TCMS_DB_SUPERUSER_PASSWORD: 'wegwerf-tcms-su',
+  TCMS_DB_OWNER_PASSWORD: 'wegwerf-tcms-owner',
+  TCMS_DB_APP_PASSWORD: 'wegwerf-tcms-app',
+  TCMS_SERVICE_TOKENS: 'wegwerf-tcms-token',
+  TCMS_ACTOR_PUBLIC_KEYS: 'wegwerf-tcms-key',
+  TCMS_CODE_SCHLUESSEL: 'wegwerf-tcms-code',
+  FIBU_VERSION: '1.2.3',
 };
 
 function composeModel(files, extra = {}, profiles = []) {
@@ -198,7 +230,10 @@ const loopbackPorts = (service) =>
 test('Produktion mit allen Profilen: Netze und Mitglieder', dynamic, () => {
   const model = composeModel([BASE, APP, TRAEFIK], {}, ['risk-layer', 'elster']);
   const { services, networks } = model;
-  assert.deepEqual(members(services, 'default'), DATENNETZ);
+  assert.deepEqual(
+    members(services, 'daten'),
+    DATENNETZ.filter((name) => !WERKZEUG.includes(name)),
+  );
   assert.deepEqual(members(services, 'n8n'), ['app', 'n8n', 'postgres', 'worker']);
   assert.deepEqual(members(services, 'dienste'), [
     'app',
@@ -208,9 +243,9 @@ test('Produktion mit allen Profilen: Netze und Mitglieder', dynamic, () => {
     'worker',
   ]);
   assert.deepEqual(members(services, 'proxy'), ['app', 'n8n', 'traefik']);
-  // Feste Namen: Sicherung, Restore und fibu-Bucket-Init hängen Hilfscontainer
-  // mit `--network taxtronik` an den Object-Store.
-  assert.equal(networks.default.name, 'taxtronik');
+  // Feste Namen: Sicherung, Restore, fibu-Bucket-Init und der Werkzeug-Container
+  // hängen sich von außen an diese Netze.
+  assert.equal(networks.daten.name, 'taxtronik-daten');
   assert.equal(networks.n8n.name, 'taxtronik-n8n');
   assert.equal(networks.dienste.name, 'taxtronik-dienste');
   assert.equal(networks.proxy.name, 'taxtronik-proxy');
@@ -233,20 +268,57 @@ test('Basis allein und voller Aufruf ordnen die Infrastruktur gleich zu', dynami
   }
 });
 
-test('Host-Ports: S3, Postgres und ClamAV nur an Loopback, Redis nur im Dev-Stack', dynamic, () => {
-  const prod = composeModel([BASE, APP]).services;
-  assert.deepEqual(loopbackPorts(prod.seaweedfs), ['127.0.0.1:8333:8333']);
-  assert.deepEqual(loopbackPorts(prod.postgres), ['127.0.0.1:5432:5432']);
-  assert.deepEqual(loopbackPorts(prod.clamav), ['127.0.0.1:3310:3310']);
-  assert.deepEqual(loopbackPorts(prod.redis), []);
-  const dev = composeModel([BASE, DEV]).services;
-  assert.deepEqual(loopbackPorts(dev.seaweedfs), ['127.0.0.1:8333:8333']);
-  assert.deepEqual(loopbackPorts(dev.redis), ['127.0.0.1:6380:6379']);
+test('Weg ins Internet: nur wer ihn braucht, jeder in einem eigenen Netz', dynamic, () => {
+  const overlays = ['tcms', 'fibu'].map((n) => join(COMPOSE_DIR, `docker-compose.${n}.yml`));
+  for (const files of [
+    [BASE, APP, TRAEFIK],
+    [BASE, APP, TRAEFIK, ...overlays],
+  ]) {
+    const { services, networks } = composeModel(files, OVERLAY_ENV, ALLE_PROFILE);
+    const offen = Object.entries(networks)
+      .filter(([, netz]) => netz.internal !== true)
+      .map(([name]) => name);
+    const nachAussen = Object.fromEntries(offen.map((netz) => [netz, members(services, netz)]));
+    assert.deepEqual(nachAussen, {
+      proxy: ['app', 'n8n', 'traefik'],
+      'worker-ausgang': ['worker'],
+      'clamav-ausgang': ['clamav'],
+      'eric-ausgang': ['eric-bridge'],
+      ...(files.length > 3 ? { 'fibu-egress': ['fibu-worker'] } : {}),
+    });
+    // Ein Host-Port gilt nur, wenn der Dienst auch in einem offenen Netz steht.
+    for (const [name, service] of Object.entries(services)) {
+      if ((service.ports ?? []).length === 0) continue;
+      assert.ok(
+        networksOf(service).some((netz) => offen.includes(netz)),
+        `${name} veröffentlicht Ports, steht aber nur in internen Netzen`,
+      );
+    }
+  }
 });
+
+test(
+  'Host-Ports der Infrastruktur: keine in Produktion, im Dev-Stack nur Loopback',
+  dynamic,
+  () => {
+    const infra = ['postgres', 'redis', 'seaweedfs', 'clamav'];
+    const prod = composeModel([BASE, APP]).services;
+    for (const name of infra) assert.deepEqual(loopbackPorts(prod[name]), [], name);
+    const dev = composeModel([BASE, DEV]);
+    assert.deepEqual(
+      infra.flatMap((name) => loopbackPorts(dev.services[name])),
+      ['127.0.0.1:5432:5432', '127.0.0.1:6380:6379', '127.0.0.1:8333:8333', '127.0.0.1:3310:3310'],
+    );
+    // In einem internen Netz blieben die Ports ohne Wirkung.
+    for (const netz of ['daten', 'n8n', 'dienste']) {
+      assert.notEqual(dev.networks[netz].internal, true, netz);
+    }
+  },
+);
 
 test('Entwicklung: n8n und Mailhog ohne Zugriff auf SeaweedFS und Redis', dynamic, () => {
   const { services } = composeModel([BASE, DEV]);
-  assert.deepEqual(members(services, 'default'), [
+  assert.deepEqual(members(services, 'daten'), [
     'postgres',
     'redis',
     'seaweedfs',

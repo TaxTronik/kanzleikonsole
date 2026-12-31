@@ -114,7 +114,7 @@ export async function saveRiskAnswersAction(input: {
     };
   }
 
-  return withStaff((tx, staff) => saveRiskAnswersTx(tx, parsed.data, staff));
+  return withSavedAt(withStaff((tx, staff) => saveRiskAnswersTx(tx, parsed.data, staff)));
 }
 
 const LegalEntityDetailsSchema = z

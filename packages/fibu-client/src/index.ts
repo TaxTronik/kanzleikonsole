@@ -8,31 +8,18 @@
 // =============================================================================
 
 export {
-  FibuClient,
   NUR_SYSTEMAKTEUR,
   OBERGRENZE_ANTWORT_BYTES,
-  PERSONEN_AKTEURE,
-  STANDARD_MAX_ANTWORT_BYTES,
   STANDARD_ZEITLIMIT_MS,
-  type FetchImpl,
+  type DienstQuery as FibuQuery,
+} from '@taxtronik/http-utils/dienst-client';
+export {
+  FibuClient,
+  PERSONEN_AKTEURE,
   type FibuAkteurAngaben,
   type FibuClientOptionen,
   type FibuEingabe,
-  type FibuHealth,
-  type FibuVerbindung,
+  type FibuErgebnis,
 } from './client';
-export type { DateiKopf, FibuDatei, FibuErgebnis } from './antwort';
-export {
-  FibuFehler,
-  FibuKonflikt,
-  FibuNichtAuthentifiziert,
-  FibuNichtBerechtigt,
-  FibuNichtGefunden,
-  FibuNichtVerfuegbar,
-  FibuProtokollFehler,
-  FibuUngueltig,
-  type FibuAusfallGrund,
-  type FibuFehlerDetails,
-  type FibuProtokollGrund,
-} from './fehler';
-export { baueZiel, kodiereQueryKomponente, type FibuQuery } from './ziel';
+export type { DateiKopf, FibuDatei } from './datei';
+export * from './fehler';

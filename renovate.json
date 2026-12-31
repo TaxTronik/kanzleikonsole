@@ -106,7 +106,7 @@
       "dependencyDashboardApproval": true
     },
     {
-      "description": "Node- und pnpm-Laufzeitpins nur nach Freigabe: .nvmrc muss HOST_NODE_VERSION samt SHA-256 in scripts/ops-lib.sh entsprechen, packageManager HOST_PNPM_VERSION und scripts/check-pnpm-supply-chain.sh.",
+      "description": "Node- und pnpm-Laufzeitpins nur nach Freigabe: .nvmrc muss HOST_NODE_VERSION samt SHA-256 in scripts/ops-lib.sh entsprechen, packageManager dem Guard scripts/check-pnpm-supply-chain.sh.",
       "matchManagers": ["nvm"],
       "dependencyDashboardApproval": true
     },

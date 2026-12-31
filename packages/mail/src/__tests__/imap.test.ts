@@ -36,7 +36,11 @@ vi.mock('@taxtronik/storage', () => ({
   detectMimeFromMagicBytes: (b: Buffer) =>
     b.subarray(0, 4).toString() === '%PDF' ? 'application/pdf' : null,
 }));
-vi.mock('mailparser', () => ({ simpleParser: m.parse }));
+vi.mock('@taxtronik/lesedienst', async () => ({
+  ...(await import('@taxtronik/lesedienst/fehler')),
+  MAX_ANHAENGE: 50,
+  leseNachricht: m.parse,
+}));
 vi.mock('@azure/msal-node', () => ({ ConfidentialClientApplication: class {} }));
 vi.mock('../attachments', () => ({
   classifyInboundAttachment: async (bytes: Buffer) => ({
@@ -66,7 +70,16 @@ vi.mock('imapflow', () => ({
     }
   },
 }));
+import { LesedienstFehler } from '@taxtronik/lesedienst/fehler';
 import { classifyInboundAttachment, pollMailbox, IMAP_SCOPES } from '../imap';
+/** Gelesene Nachricht mit den Anhängen als [Name, Inhalt]. */
+const nachricht = (...anhaenge: [string, string][]) => ({
+  absender: 'Fake <boss@example.test>',
+  empfaenger: 'client-alias@example.test',
+  text: 'Text only',
+  vollstaendig: true,
+  anhaenge: anhaenge.map(([name, inhalt]) => ({ name, inhalt: Buffer.from(inhalt) })),
+});
 let account: FakeRow;
 let message: FakeRow | undefined;
 let attachment: FakeRow | undefined;
@@ -155,12 +168,7 @@ beforeEach(() => {
   m.search.mockImplementation(async () => m.uids);
   m.scan.mockResolvedValue('CLEAN');
   m.put.mockResolvedValue(undefined);
-  m.parse.mockResolvedValue({
-    text: 'Text only',
-    from: { text: 'Fake <boss@example.test>' },
-    to: { text: 'client-alias@example.test' },
-    attachments: [{ filename: 'receipt.pdf', content: Buffer.from('%PDF-1.7\nsynthetic') }],
-  });
+  m.parse.mockResolvedValue(nachricht(['receipt.pdf', '%PDF-1.7\nsynthetic']));
   m.tx = makeTx();
 });
 afterEach(() => vi.useRealTimers());
@@ -239,14 +247,10 @@ describe('read-only receipt import', () => {
   });
   it('MAIL-INBOX-001 blocks an excessive attachment count and still imports the next UID', async () => {
     m.uids = [1, 2];
-    m.parse.mockResolvedValueOnce({
-      attachments: Array.from({ length: 51 }, () => ({
-        filename: 'tiny.txt',
-        content: Buffer.from('tiny'),
-      })),
-    });
+    m.parse.mockResolvedValueOnce({ ...nachricht(), anhaenge: null });
     await pollMailbox('tenant', 'mailbox');
     expect(messages.get(1)?.status).toBe('BLOCKED');
+    expect(messages.get(1)?.bodyText).toContain('50 Anhängen');
     expect(messages.get(2)?.status).toBe('COMPLETE');
     expect(account.lastUid).toBe(2);
     expect(m.put).toHaveBeenCalledTimes(1);
@@ -330,7 +334,7 @@ describe('read-only receipt import', () => {
   // gleich auf: Sie wird gesperrt, statt das ganze Postfach anzuhalten.
   it('MAIL-INBOX-001 blocks corrupt MIME without releasing an attachment and imports the next UID', async () => {
     m.uids = [1, 2];
-    m.parse.mockRejectedValueOnce(new Error('broken MIME'));
+    m.parse.mockRejectedValueOnce(new LesedienstFehler('unlesbar'));
     await pollMailbox('tenant', 'mailbox');
     expect(messages.get(1)?.status).toBe('BLOCKED');
     expect(messages.get(1)?.bodyText).toContain('nicht lesbar');
@@ -339,12 +343,24 @@ describe('read-only receipt import', () => {
     expect(account.lastUid).toBe(2);
     expect(account.lastError).toBeNull();
   });
+  it('MAIL-INBOX-001 holds the cursor and names the cause while the Lesedienst is down', async () => {
+    m.uids = [1, 2];
+    m.parse.mockRejectedValueOnce(new LesedienstFehler('gestoert'));
+    await pollMailbox('tenant', 'mailbox');
+    expect(message!.status).toBe('PENDING');
+    expect([...messages.keys()]).toEqual([1]);
+    expect(m.put).not.toHaveBeenCalled();
+    expect(account.lastUid).toBe(0);
+    expect(account.lastError).toContain('Lesedienst');
+    expect(account.enabled).toBe(true);
+    await pollMailbox('tenant', 'mailbox');
+    expect(messages.get(1)?.status).toBe('COMPLETE');
+    expect(account.lastUid).toBe(2);
+    expect(account.lastError).toBeNull();
+  });
   it('MAIL-INBOX-001 processes headers in UID order whatever order the server answers in', async () => {
     m.uids = [3, 1, 2];
     m.scan.mockResolvedValueOnce('CLEAN').mockResolvedValueOnce('ERROR');
-    m.parse.mockImplementation(async () => ({
-      attachments: [{ filename: 'receipt.pdf', content: Buffer.from('%PDF-1.7\nsynthetic') }],
-    }));
     m.tx.inboundAttachment.upsert = async ({ create }: { create: FakeRow }) =>
       (attachment = { id: 'attachment-' + create.messageId, status: 'PENDING', ...create });
     await pollMailbox('tenant', 'mailbox');
@@ -366,9 +382,7 @@ describe('read-only receipt import', () => {
   it('rejects changed attachment bytes for an existing immutable receipt', async () => {
     m.scan.mockResolvedValueOnce('ERROR');
     await pollMailbox('tenant', 'mailbox');
-    m.parse.mockResolvedValueOnce({
-      attachments: [{ filename: 'receipt.pdf', content: Buffer.from('%PDF-other bytes') }],
-    });
+    m.parse.mockResolvedValueOnce(nachricht(['receipt.pdf', '%PDF-other bytes']));
     await pollMailbox('tenant', 'mailbox');
     expect(m.put).not.toHaveBeenCalled();
     expect(attachment!.status).toBe('BLOCKED');

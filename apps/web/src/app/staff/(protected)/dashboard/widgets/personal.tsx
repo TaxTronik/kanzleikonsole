@@ -183,12 +183,21 @@ export async function PersonalNotes({ tx, staffId }: RenderCtx): Promise<ReactNo
 // --- MyDay (persönliche Aufgaben und Termine) --------------------------------
 
 export async function MyDay({ tx, staffId, clientAccess, modules }: RenderCtx): Promise<ReactNode> {
-  const items = await loadMyDayEntries(tx, staffId, clientAccess, new Date(), {
-    workflows: modules.workflows,
-    reminders: modules.reminders,
-    appointments: modules.appointments,
-    phoneNotes: modules.phoneNotes,
-  });
+  const { items, more } = widgetRows(
+    await loadMyDayEntries(
+      tx,
+      staffId,
+      clientAccess,
+      new Date(),
+      {
+        workflows: modules.workflows,
+        reminders: modules.reminders,
+        appointments: modules.appointments,
+        phoneNotes: modules.phoneNotes,
+      },
+      WIDGET_ROWS + 1,
+    ),
+  );
   const today = berlinTodayUtcMidnight();
 
   function leading(entry: MyDayEntry): ReactNode {
@@ -256,9 +265,12 @@ export async function MyDay({ tx, staffId, clientAccess, modules }: RenderCtx): 
       isEmpty={items.length === 0}
       emptyText="Keine offenen Aufgaben oder anstehenden Termine für Sie."
       footer={
-        <Link href="/staff/work" className="font-medium text-brand-700 hover:underline">
-          Vollständigen Arbeitskorb öffnen
-        </Link>
+        <div className="space-y-1">
+          {more && <p>Weitere Einträge im Arbeitskorb.</p>}
+          <Link href="/staff/work" className="font-medium text-brand-700 hover:underline">
+            Vollständigen Arbeitskorb öffnen
+          </Link>
+        </div>
       }
     >
       {items.map((item) => (
@@ -284,7 +296,7 @@ export async function MyDay({ tx, staffId, clientAccess, modules }: RenderCtx): 
 // --- MyWorkflows -------------------------------------------------------------
 
 export async function MyWorkflows({ tx, staffId, clientAccess }: RenderCtx): Promise<ReactNode> {
-  const instances = await tx.workflowInstance.findMany({
+  const rows = await tx.workflowInstance.findMany({
     where: {
       status: 'ACTIVE',
       ...clientAccessFilter(clientAccess),
@@ -294,11 +306,12 @@ export async function MyWorkflows({ tx, staffId, clientAccess }: RenderCtx): Pro
       ],
     },
     orderBy: { startedAt: 'desc' },
-    take: 15,
+    take: WIDGET_ROWS + 1,
     include: {
       client: { select: { id: true, name: true } },
     },
   });
+  const { items: instances, more } = widgetRows(rows);
 
   const instanceId = { in: idsOf(instances) };
   const [itemTotals, itemsDone] = await Promise.all([
@@ -324,9 +337,12 @@ export async function MyWorkflows({ tx, staffId, clientAccess }: RenderCtx): Pro
       emptyText="Keine offenen Workflows."
       footer={
         instances.length > 0 ? (
-          <Link href="/staff/workflows" className="text-brand-700 hover:underline">
-            Alle Workflows ansehen →
-          </Link>
+          <div className="space-y-1">
+            {more && <p>Weitere Workflows in der Übersicht.</p>}
+            <Link href="/staff/workflows" className="text-brand-700 hover:underline">
+              Alle Workflows ansehen →
+            </Link>
+          </div>
         ) : undefined
       }
     >

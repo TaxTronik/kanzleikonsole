@@ -266,6 +266,23 @@ describe('FP-V4-N02: Prüfungsbestand für das Dossier', () => {
     expect(h.exportieren.mock.calls[1]?.[1]).not.toHaveProperty('snapshotId');
   });
 
+  it.each([
+    [100, false],
+    [101, true],
+  ])('bei %i Beständen stehen 100 zur Wahl; Hinweis auf ältere: %s', async (vorhanden, mehr) => {
+    await zeige({
+      bestaende: Array.from({ length: vorhanden }, (_, i) => ({
+        fibuBezugId: `bestand-${i}`,
+        createdAt: new Date('2026-12-31T23:30:00.000Z'),
+      })),
+    });
+    waehle('Export', 'AUDIT_DOSSIER');
+    expect(auswahl('Prüfungsbestand')).toHaveLength(1 + 100);
+    expect(screen.queryByText(/stehen die 100 jüngsten Bestände; es gibt ältere/) !== null).toBe(
+      mehr,
+    );
+  });
+
   it('schreibt eine andere Ursache nicht dem gewählten Bestand zu', async () => {
     h.exportieren.mockResolvedValue({
       ok: false,

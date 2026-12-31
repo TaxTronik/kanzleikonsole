@@ -139,6 +139,10 @@ export const germanFieldError: z.core.$ZodErrorMap = (issue) => {
   }
 };
 
+/** Gesamtmeldung für Dialoge, die nur sie zeigen: die erste Feldmeldung. */
+export const ersteMeldung = (issues: ValidationIssues): string =>
+  issues[0]?.message ?? DEFAULT_VALIDATION_ERROR;
+
 /**
  * Zod-Issues → Validierungsfehler mit Feldzuordnung (Pfad `a.b`, ohne Pfad
  * `_form`). Für Actions, die ihr Schema bewusst selbst aus FormData befüllen.

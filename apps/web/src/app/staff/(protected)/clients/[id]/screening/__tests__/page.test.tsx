@@ -24,7 +24,7 @@ vi.mock('@/server/auth/client-page-access', () => ({
 }));
 vi.mock('@/server/auth/rbac', () => ({ assertClientAccessTx: vi.fn() }));
 vi.mock('@/server/settings/module-page', () => ({ requireModulePage: async () => ({}) }));
-vi.mock('@/server/screening/gwg-gate', () => ({ latestScreeningContextTx: async () => null }));
+vi.mock('@/server/gwg/screening-gate', () => ({ latestScreeningContextTx: async () => null }));
 vi.mock('../actions', () => ({
   recordPepResearchAction: vi.fn(),
   reviewScreeningAction: vi.fn(),

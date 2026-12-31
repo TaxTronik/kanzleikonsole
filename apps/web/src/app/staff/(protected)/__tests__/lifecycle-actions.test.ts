@@ -19,12 +19,14 @@ const h = vi.hoisted(() => {
     filterStaffAccessClientTx: vi.fn(),
     assertClientInTenant: vi.fn(),
     assertStaffInTenant: vi.fn(),
+    assertModuleEnabledTx: vi.fn(),
     revalidatePath: vi.fn(),
   };
 });
 
 vi.mock('next/cache', () => ({ revalidatePath: h.revalidatePath }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: h.withTenantContext }));
+vi.mock('@taxtronik/db/tenant-context', () => ({ withTenantContext: h.withTenantContext }));
 vi.mock('@taxtronik/db/notification', () => ({
   resolveNotificationsTx: h.resolveNotificationsTx,
 }));
@@ -33,6 +35,10 @@ vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: vi.fn() }));
 vi.mock('@/server/notifications/service', () => ({ notify: h.notify, notifyMany: h.notifyMany }));
 vi.mock('@/server/mail/dispatch', () => ({
   sendTemplateMail: h.sendTemplateMail,
+}));
+vi.mock('@/server/settings/modules', async (original) => ({
+  ...(await original<typeof import('@/server/settings/modules')>()),
+  assertModuleEnabledTx: h.assertModuleEnabledTx,
 }));
 vi.mock('@/server/util/fire-and-forget', () => ({ fireAndForget: h.fireAndForget }));
 vi.mock('@/server/db/assert-tenant', () => ({
@@ -125,7 +131,7 @@ describe('fachliche Lifecycle-Guards', () => {
   it('entscheidet einen bereits entschiedenen Urlaubsantrag nicht erneut', async () => {
     const tx = {
       vacationRequest: {
-        findUnique: vi.fn().mockResolvedValue({
+        findFirst: vi.fn().mockResolvedValue({
           id: UUID,
           tenantId: 'tenant-1',
           staffId: OLD_STAFF,
@@ -149,7 +155,7 @@ describe('fachliche Lifecycle-Guards', () => {
   it('meldet eine abweichende Entscheidung über einen nicht mehr offenen Antrag', async () => {
     const tx = {
       vacationRequest: {
-        findUnique: vi.fn().mockResolvedValue({
+        findFirst: vi.fn().mockResolvedValue({
           id: UUID,
           tenantId: 'tenant-1',
           staffId: OLD_STAFF,
@@ -173,7 +179,7 @@ describe('fachliche Lifecycle-Guards', () => {
   it('meldet das 4-Augen-Prinzip, statt den eigenen Antrag still zu ignorieren', async () => {
     const tx = {
       vacationRequest: {
-        findUnique: vi.fn().mockResolvedValue({
+        findFirst: vi.fn().mockResolvedValue({
           id: UUID,
           tenantId: 'tenant-1',
           staffId: 'staff-1',
@@ -206,7 +212,7 @@ describe('fachliche Lifecycle-Guards', () => {
       fieldErrors: { requestId: [expect.any(String)] },
     });
     await expect(cancelVacationAction(null, formData)).resolves.toMatchObject({ ok: false });
-    expect(h.withStaff).not.toHaveBeenCalled();
+    expect(h.withTenantContext).not.toHaveBeenCalled();
   });
 
   it('erlaubt die ausdrückliche Rücknahme eines genehmigten Urlaubs', async () => {
@@ -380,6 +386,8 @@ describe('fachliche Lifecycle-Guards', () => {
 
     expect(result.ok).toBe(true);
     expect(secondResult.ok).toBe(true);
+    // Das Gate prüft das Modul der Telefonnotizen, die Aktion auch das der Wiedervorlagen.
+    expect(h.assertModuleEnabledTx).toHaveBeenCalledWith(tx, 'tenant-1', 'reminders');
     expect(tx.clientReminder.create).toHaveBeenCalledTimes(2);
     expect(tx.clientReminder.create).toHaveBeenNthCalledWith(1, {
       data: expect.objectContaining({

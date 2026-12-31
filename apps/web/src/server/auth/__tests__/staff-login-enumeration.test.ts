@@ -1,7 +1,7 @@
 // Fachkatalog: ACCESS-TENANT-RLS-001
 // S-09: Staff-Konten dürfen weder über die Meldung noch über die Antwortzeit
 // ermittelbar sein. Echte Passwort-Action, lokaler Formularpfad, Rate-Limiter
-// und Lockout; ersetzt sind Persistenz, Redis und der bcrypt-Vergleich
+// und Lockout; ersetzt sind Persistenz, Redis und der Hashvergleich
 // (gezählt, mit dem übergebenen Hash). Seit R-04 prüfen nur noch diese beiden
 // Einstiege ein Passwort; Credentials-Provider und Enrollment lösen Tickets ein.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,6 +33,8 @@ const h = vi.hoisted(() => ({
   counters: new Map<string, { count: number; until: number }>(),
   // Werte, die Kanzlei- und Kontolookup am Owner-Client tatsächlich erreichen.
   lookups: [] as unknown[],
+  // Irgendein Konto der Instanz trägt noch einen bcrypt-Hash.
+  bcryptInUse: false,
 }));
 
 vi.mock('next/headers', () => ({
@@ -120,9 +122,18 @@ vi.mock('@/server/db/prisma-owner', () => ({
       },
     },
     staffUser: {
-      findFirst: async ({ where }: { where: { tenantId: string; email: string } }) => {
-        h.lookups.push(where.email);
-        return where.tenantId === h.account.tenantId && where.email === h.account.email
+      findFirst: async ({ where }: { where: Record<string, unknown> }) => {
+        if (typeof where['passwordHash'] === 'object') {
+          // Für jeden Versuch dieselbe Frage; sie nennt weder Kanzlei noch Konto.
+          expect(where).toEqual({
+            active: true,
+            hardwareOnlyEnabledAt: null,
+            passwordHash: { startsWith: '$2' },
+          });
+          return h.bcryptInUse ? { id: 'konto-mit-altem-hash' } : null;
+        }
+        h.lookups.push(where['email']);
+        return where['tenantId'] === h.account.tenantId && where['email'] === h.account.email
           ? structuredClone(h.account)
           : null;
       },
@@ -132,17 +143,19 @@ vi.mock('@/server/db/prisma-owner', () => ({
   },
 }));
 
+import { ARGON2ID_PARAMETERS, decodeArgon2id } from '@taxtronik/crypto/password-hash';
+import { probeHash } from '@/__tests__/probe-hash';
 import { checkPasswordAction } from '@/app/staff/(auth)/login/actions';
 import { POST as passwordFormRoute } from '@/app/staff/(auth)/login/password/route';
 import { staffPasswordAccountRateLimitKey } from '@/server/rate-limit';
-import { DUMMY_PASSWORD_HASH, STAFF_PASSWORD_HASH_COST } from '../staff-password';
+import { DUMMY_BCRYPT_HASH, DUMMY_PASSWORD_HASH } from '../staff-password';
 import {
   PasswordHashPoolSaturatedError,
   PasswordHashPoolUnavailableError,
 } from '../password-hash-pool';
 
 const NOW = new Date('2026-10-05T09:00:00Z');
-const ACCOUNT_HASH = 'hash:richtiges-passwort';
+const ACCOUNT_HASH = probeHash('richtiges-passwort');
 
 function account(overrides: Partial<Account> = {}): Account {
   return {
@@ -266,18 +279,21 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.counters.clear();
   h.lookups.length = 0;
-  h.compare.mockImplementation(async (plain: string, hashed: string) => hashed === `hash:${plain}`);
+  h.bcryptInUse = false;
+  h.compare.mockImplementation(
+    async (plain: string, hashed: string) => hashed === probeHash(plain),
+  );
   h.evidence.mockResolvedValue(undefined);
 });
 afterEach(() => vi.useRealTimers());
 
 describe('S-09: Staff-Konten sind weder über Meldung noch Antwortzeit ermittelbar', () => {
-  it('vergleicht gegen einen echten bcrypt-Hash mit den Produktionskosten', async () => {
+  it('Dummy-Hashes haben die Kosten der echten: aktuelle argon2id-Parameter, bcrypt 12', async () => {
     vi.useRealTimers(); // bcryptjs rechnet asynchron in setImmediate-Schritten
+    expect(decodeArgon2id(DUMMY_PASSWORD_HASH)!.settings).toMatchObject(ARGON2ID_PARAMETERS);
     const bcrypt = await vi.importActual<typeof import('bcryptjs')>('bcryptjs');
-    expect(STAFF_PASSWORD_HASH_COST).toBe(12);
-    expect(bcrypt.getRounds(DUMMY_PASSWORD_HASH)).toBe(STAFF_PASSWORD_HASH_COST);
-    await expect(bcrypt.compare('richtiges-passwort', DUMMY_PASSWORD_HASH)).resolves.toBe(false);
+    expect(bcrypt.getRounds(DUMMY_BCRYPT_HASH)).toBe(12);
+    await expect(bcrypt.compare('richtiges-passwort', DUMMY_BCRYPT_HASH)).resolves.toBe(false);
   }, 30_000);
 
   describe.each(Object.keys(ENTRY_POINTS) as Array<keyof typeof ENTRY_POINTS>)('%s', (entry) => {
@@ -307,6 +323,30 @@ describe('S-09: Staff-Konten sind weder über Meldung noch Antwortzeit ermittelb
       expect(h.compare).toHaveBeenCalledTimes(Object.keys(CASES).length);
     });
   });
+
+  // Solange irgendein Konto noch einen bcrypt-Hash trägt, kostet jeder Versuch
+  // einen argon2id- und einen bcrypt-Vergleich. Mit nur einem Vergleich verriete
+  // die Antwortzeit, dass es das Konto mit dem alten Hash gibt.
+  const altesKonto: Attempt = {
+    ...CASES['falsches Passwort']!,
+    account: account({ passwordHash: '$2b$12$hash-des-kontos' }),
+  };
+  it.each([...Object.entries(CASES), ['falsches Passwort, alter Hash', altesKonto] as const])(
+    'Mischbestand, %s: je ein Vergleich argon2id und bcrypt',
+    async (name, attempt) => {
+      prepare(attempt);
+      h.bcryptInUse = true;
+
+      await expect(ENTRY_POINTS.checkPasswordAction(attempt)).resolves.toEqual(
+        EXPECTED_REJECTION.checkPasswordAction,
+      );
+
+      expect(h.compare.mock.calls).toEqual([
+        [attempt.password, name === 'falsches Passwort' ? ACCOUNT_HASH : DUMMY_PASSWORD_HASH],
+        [attempt.password, attempt === altesKonto ? '$2b$12$hash-des-kontos' : DUMMY_BCRYPT_HASH],
+      ]);
+    },
+  );
 
   it.each([
     ['ausgelastet', () => new PasswordHashPoolSaturatedError()],

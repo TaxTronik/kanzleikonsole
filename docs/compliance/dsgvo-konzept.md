@@ -538,6 +538,8 @@ gepflegt.
 
 - Hash-verketteter Audit-Log mit RFC-3161-Stempel
 - ClamAV-Synchron-Scan auf jeden Upload
+- Auswertung fremder Dateien in einem eigenen Dienst ohne Zugangsdaten und Internet
+  ([ADR 0024](../adr/0024-lesedienst-fuer-fremde-dateien.md))
 - DB-Trigger blocken UPDATE/DELETE auf `audit_log` und `audit_seal`
 - SeaweedFS-Object-Lock: COMPLIANCE für GoBD-Klassen, GOVERNANCE für
   GwG-Belege (siehe § 2.1)

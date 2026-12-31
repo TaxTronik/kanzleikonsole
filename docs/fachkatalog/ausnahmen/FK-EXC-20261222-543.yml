@@ -1,0 +1,13 @@
+id: FK-EXC-20261222-543
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/filings-section.tsx
+rule_ids:
+  - TAX-CONTROL-STATUS-001
+reason: >-
+  Nur die Vorbelegung des Zeitraums nutzt am Jahreswechsel den
+  Berliner Kalendertag; Fristen und Status bleiben unverändert. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/filings-section.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -4,18 +4,21 @@
 //
 //   Schritt 1  authenticateStaffPassword (checkPasswordAction, darüber auch der
 //              lokale Formularpfad): Konto-Lookup, Sperr-/Moduswahl, Limits,
-//              genau ein bcrypt-Vergleich (S-09), Fehlversuchs-Audit.
+//              für jedes Konto derselbe Passwortvergleich (S-09),
+//              Fehlversuchs-Audit, Erneuerung eines alten Passwort-Hashes.
 //              Danach stellt issueStaffLoginTicketFor ein Einmal-Ticket aus.
 //   Schritt 2  completeStaffLogin (Auth.js-authorize, lokaler DEV-Pfad) bzw.
 //              redeemStaffLoginTicket (Erst-Enrollment): verbraucht das an
 //              staffId, authRevision und Passwort-Hash gebundene Ticket,
 //              prüft TOTP/Backup-Code (bzw. DEV_SKIP_TOTP) und schreibt Erfolg
 //              und Audit. Das Passwort wird dort nicht erneut geprüft — eine
-//              Anmeldung kostet einen Passwort-bcrypt statt zwei.
+//              Anmeldung kostet eine Passwortprüfung statt zwei.
 // =============================================================================
 
 import type { StaffUser } from '@prisma/client';
 import { env } from '@taxtronik/config';
+import { isOutdatedPasswordHash } from '@taxtronik/crypto/password-hash';
+import { startsWithLiteral } from '@taxtronik/db/like-pattern';
 import { evidenceService } from '@/server/container';
 import { prismaOwner } from '@/server/db/prisma-owner';
 import { log } from '@/server/logger';
@@ -33,7 +36,13 @@ import { decryptTotpSecret, verifyTotpCode } from './totp';
 import { consumeTotpCode } from './totp-replay';
 import type { StaffAuthMethod } from './staff-auth-state';
 import type { StaffSessionUser } from './staff-session';
-import { passwordLoginAccount, verifyStaffPassword } from './staff-password';
+import {
+  BCRYPT_HASH_PREFIX,
+  compareStaffPassword,
+  hashStaffPassword,
+  passwordLoginAccount,
+  verifyStaffPassword,
+} from './staff-password';
 import {
   comparePasswordHashes,
   PasswordHashPoolSaturatedError,
@@ -73,8 +82,11 @@ export const DEV_SKIP_TOTP =
 // Backup-Codes bestehen aus genau zehn Zeichen des Enrollment-Alphabets
 // (Großbuchstaben/Ziffern). Andere Eingaben — insbesondere ein falscher
 // sechsstelliger TOTP — können keinen Code treffen und kosten deshalb keine
-// bis zu acht bcrypt-Vergleiche.
+// bis zu acht Hashvergleiche.
 const BACKUP_CODE_INPUT = /^[0-9A-Z]{10}$/;
+
+/** So viel eines Passworts wertet bcrypt aus. */
+const BCRYPT_MAX_BYTES = 72;
 
 type StaffAccount = StaffUser & {
   roles: { role: string }[];
@@ -85,9 +97,84 @@ export type StaffPasswordStepResult =
   { ok: true; account: StaffUser; tenantId: string } | { ok: false };
 
 /**
+ * Kann sich noch irgendein Konto der Instanz mit einem bcrypt-Hash anmelden? Die
+ * Antwort gilt für jeden Versuch gleich, auch für unbekannte Konten; sie hängt
+ * deshalb weder an Kanzlei noch an E-Mail.
+ */
+async function bcryptInUse(): Promise<boolean> {
+  const account = await prismaOwner.staffUser.findFirst({
+    where: {
+      active: true,
+      hardwareOnlyEnabledAt: null,
+      passwordHash: startsWithLiteral(BCRYPT_HASH_PREFIX),
+    },
+    select: { id: true },
+  });
+  return account !== null;
+}
+
+/**
+ * Ersetzt den Hash eines soeben bestätigten Passworts durch einen mit aktuellem
+ * Verfahren. Das Passwort bleibt gleich, `authRevision` und Sitzungen auch.
+ * Geschrieben wird nur über den geprüften Hash; das Ergebnis trägt den Hash, an
+ * den das Anmeldeticket gebunden wird. Scheitert die Erneuerung, geht die
+ * Anmeldung mit dem alten Hash weiter und die nächste versucht es erneut.
+ */
+async function renewPasswordHash(
+  account: StaffUser,
+  password: string,
+  ip: string | null,
+): Promise<StaffUser> {
+  if (!isOutdatedPasswordHash(account.passwordHash)) return account;
+  // bcrypt hat nur die ersten 72 Byte geprüft. Ein Tippfehler dahinter würde sonst
+  // zum neuen Passwort und das richtige nicht mehr angenommen.
+  if (
+    account.passwordHash.startsWith(BCRYPT_HASH_PREFIX) &&
+    Buffer.byteLength(password) > BCRYPT_MAX_BYTES
+  ) {
+    return account;
+  }
+  try {
+    const passwordHash = await hashStaffPassword(password);
+    const renewed = await prismaOwner.$transaction(async (tx) => {
+      const { count } = await tx.staffUser.updateMany({
+        where: { id: account.id, passwordHash: account.passwordHash },
+        data: { passwordHash },
+      });
+      if (count !== 1) return false;
+      await evidenceService.record(tx, {
+        tenantId: account.tenantId,
+        actorType: 'STAFF',
+        actorId: account.id,
+        action: 'auth.password_hash.renew',
+        resourceType: 'staff_user',
+        resourceId: account.id,
+        after: { email: account.email },
+        ip: auditIp(ip),
+      });
+      return true;
+    });
+    if (renewed) return { ...account, passwordHash };
+    // Eine gleichzeitige Anmeldung war schneller. Ihr Hash gilt nur, wenn er zu
+    // diesem Passwort gehört; sonst wurde es inzwischen geändert, und das Ticket
+    // für den alten Stand scheitert.
+    const current = await prismaOwner.staffUser.findFirst({ where: { id: account.id } });
+    return current && (await compareStaffPassword(password, current.passwordHash))
+      ? { ...account, passwordHash: current.passwordHash }
+      : account;
+  } catch (error) {
+    log.warn(
+      { staffId: account.id, err: error instanceof Error ? error.message : String(error) },
+      'staff-auth: alter Passwort-Hash nicht erneuert',
+    );
+    return account;
+  }
+}
+
+/**
  * Schritt 1. S-09/M2: unbekannte Kanzlei, unbekanntes, deaktiviertes,
  * gesperrtes oder Hardware-only-Konto und falsches Passwort sind nach außen
- * gleich (ein Ergebnis, genau ein bcrypt-Vergleich). S-03: Ist das
+ * gleich (ein Ergebnis, derselbe Rechenaufwand). S-03: Ist das
  * Passwortkontingent eines existierenden Kontos erschöpft, wird sein Passwort
  * nicht mehr geprüft; der Vergleich läuft dann wie bei einem unbekannten Konto
  * gegen den Dummy-Hash. Sonst verriete die schnelle Antwort das Konto.
@@ -124,7 +211,7 @@ export async function authenticateStaffPassword(input: {
 
   let passwordOk: boolean;
   try {
-    passwordOk = await verifyStaffPassword(password, account);
+    passwordOk = await verifyStaffPassword(password, account, await bcryptInUse());
   } catch (error) {
     // Pool ausgelastet oder gestört: dieselbe generische Ablehnung für jedes
     // Konto, aber kein Fehlversuch (das Passwort wurde nicht geprüft). Unter
@@ -164,7 +251,11 @@ export async function authenticateStaffPassword(input: {
     });
     return { ok: false };
   }
-  return { ok: true, account, tenantId: tenant.id };
+  return {
+    ok: true,
+    account: await renewPasswordHash(account, password, input.ip),
+    tenantId: tenant.id,
+  };
 }
 
 /** Einmal-Ticket für den zweiten Schritt; null, wenn Redis es nicht speichern kann. */
@@ -256,7 +347,7 @@ function recordSecondFactorFailure(
 
 /**
  * V-1: Backup-Code-Recovery. Wenn TOTP nicht matched, prüfen wir gegen die
- * hashedTotpBackupCodes (8 one-time-use codes aus dem Enrollment, Kosten 12).
+ * hashedTotpBackupCodes (8 one-time-use codes aus dem Enrollment).
  * S-09: Die Vergleiche laufen im Worker-Thread-Pool der Passwortprüfung statt
  * im Haupt-Thread, und zwar immer gegen alle Hashes — ohne Abbruch beim
  * ersten Treffer, damit Arbeit und Antwortzeit nicht verraten, welcher Code

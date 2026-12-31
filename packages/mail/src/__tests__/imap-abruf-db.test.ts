@@ -1,7 +1,7 @@
 // =============================================================================
 // Fachkatalog: MAIL-INBOX-001, ACCESS-TENANT-RLS-001
 //
-// Postfachabruf Ende zu Ende: echter imapflow-/mailparser-Code gegen einen
+// Postfachabruf Ende zu Ende: echter imapflow-Code und Lesedienst gegen einen
 // lokalen TLS-IMAP-Server (imap-attrappe.ts), Speicherung in PostgreSQL über
 // die App-Rolle. Attrappen sind nur Virenscanner, Objektspeicher und die
 // Microsoft-Anmeldung.
@@ -72,6 +72,7 @@ vi.mock('@azure/msal-node', () => ({
 }));
 
 import { prismaOwner as owner } from '@taxtronik/db';
+import { mitLesedienst } from '@taxtronik/lesedienst/testing';
 import { mitAdminVerbindung } from '@taxtronik/db/testing/admin-verbindung';
 import { encryptSecret, SECRET_SLOTS, secretSlotContext } from '@taxtronik/crypto';
 import { pollMailbox } from '../imap';
@@ -120,6 +121,7 @@ function mail(
 }
 
 dbSuite('Postfachabruf gegen IMAP-Attrappe und PostgreSQL (MAIL-INBOX-001)', () => {
+  mitLesedienst();
   let server: ImapAttrappe;
   let tenantId: string;
 
@@ -348,7 +350,8 @@ dbSuite('Postfachabruf gegen IMAP-Attrappe und PostgreSQL (MAIL-INBOX-001)', () 
       expect(server.kopfzeilen).toBe(100);
       expect(kopfabrufe()).toEqual(Array.from({ length: 10 }, () => 10));
       expect(server.befehle.filter((befehl) => befehl.startsWith('UID SEARCH'))).toHaveLength(1);
-    });
+      // Der Lesedienst startet je Mail einen Prozess, hier aus der Quelle übersetzt.
+    }, 120_000);
 
     it('beendet den Lauf bei erschöpftem Zeitbudget nach einem Stapel und setzt fort', async () => {
       server.mails = rueckstand(25);

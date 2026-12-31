@@ -1,0 +1,26 @@
+id: FK-EXC-20260830-008
+date: '2026-08-30'
+paths:
+  - apps/web/src/app/staff/(protected)/documents/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/invoices/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/invoices/new/form.tsx
+  - apps/web/src/app/staff/(protected)/invoices/new/page.tsx
+  - apps/web/src/app/staff/(protected)/poa/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/poa/new/page.tsx
+rule_ids:
+  - DOC-VERSION-IMMUTABILITY-001
+  - INV-NUMBER-ALLOCATION-001
+  - INV-LIFECYCLE-FREEZE-001
+  - POA-LIFECYCLE-001
+reason: >-
+  Reine A11Y-Korrekturen geben symbolischen Zurück-Links zugängliche Namen
+  und kennzeichnen die nur angezeigte automatische Rechnungsnummer nicht
+  länger fälschlich als Formular-Label. Dokumentversionen,
+  Rechnungsnummernvergabe, Festschreibung, Vollmachtsstatus, Actions,
+  Eingabewerte und gespeicherte Ergebnisse bleiben unverändert.
+tests:
+  - apps/e2e/tests/12-accessibility.spec.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/retag-race.test.ts
+  - apps/web/src/server/invoicing/__tests__/number.test.ts
+  - apps/web/src/app/staff/(protected)/poa/__tests__/actions.test.ts
+reviewer: Codex (automatisierter technischer UI-Abgleich ohne fachliche Freigabe)

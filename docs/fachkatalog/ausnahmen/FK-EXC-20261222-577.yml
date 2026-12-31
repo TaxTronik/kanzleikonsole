@@ -1,0 +1,15 @@
+id: FK-EXC-20261222-577
+date: '2026-12-22'
+paths:
+  - apps/worker/src/jobs/reminders-daily.ts
+rule_ids:
+  - TAX-NOTICE-APPEAL-001
+  - REMINDER-TICKET-001
+reason: >-
+  Datum im Hinweis in deutscher Schreibweise; frühere Hinweise mit
+  ISO-Datum werden weiter erkannt. Stufen, Empfänger und Fristen
+  bleiben gleich. Keine fachliche Freigabe.
+tests:
+  - apps/worker/src/jobs/__tests__/reminders-daily.test.ts
+  - apps/worker/src/jobs/__tests__/reminders-daily-app-role-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -26,7 +26,14 @@ vi.mock('@/server/rate-limit', () => ({
 }));
 vi.mock('@/server/documents/resumable-upload', () => ({
   persistResumableDocumentUpload: mocks.persist,
-  ResumableDocumentUploadError: class extends Error {},
+  ResumableDocumentUploadError: class extends Error {
+    constructor(
+      readonly phase: string,
+      override readonly cause: unknown,
+    ) {
+      super(phase);
+    }
+  },
 }));
 vi.mock('../service', () => ({
   assistanceAccess: async () => ({
@@ -46,6 +53,9 @@ import {
   assistanceVersionTx,
 } from '../outputs';
 import { buildAssistanceSnapshot, assistanceSnapshotHash } from '../snapshot';
+import { mitLesedienst } from '@taxtronik/lesedienst/testing';
+import { PDFDocument } from 'pdf-lib';
+import { ResumableDocumentUploadError } from '@/server/documents/resumable-upload';
 import type { TxClient } from '@taxtronik/db';
 const id = '11111111-1111-4111-8111-111111111111';
 const snapshot = buildAssistanceSnapshot(
@@ -160,5 +170,82 @@ describe('CLIENT-ASSISTANCE-001 / DOC-UPLOAD-JOURNAL-001 exact stored output', (
         sha256: createHash('sha256').update('yes').digest(),
       }),
     ).rejects.toThrow('Integritätsprüfung');
+  });
+});
+
+describe('CLIENT-ASSISTANCE-001 combined view of an uploaded receipt', () => {
+  mitLesedienst();
+
+  /** Ruft die kombinierte Ansicht ab und liefert die Bytes, die abgelegt würden. */
+  async function kombiniert(original: Buffer, mimeType: string): Promise<Buffer> {
+    const sha256 = createHash('sha256').update(original).digest();
+    const bewirtung = {
+      ...snapshot,
+      kind: 'BEWIRTUNG',
+      sourceVersionId: id,
+      sourceHash: sha256.toString('hex'),
+    };
+    const snapshotHash = assistanceSnapshotHash(bewirtung);
+    mocks.tx = {
+      clientAssistanceRevision: {
+        findFirst: async () => ({ id: 'revision', snapshot: bewirtung, snapshotHash }),
+      },
+      clientAssistanceOutput: { findFirst: async () => ({ id: 'output', snapshotHash }) },
+      documentVersion: {
+        findFirst: async () => ({
+          storageBucket: 'bucket',
+          storageKey: 'key',
+          storageVersionId: 'version',
+          sizeBytes: BigInt(original.length),
+          sha256,
+          mimeType,
+          document: { mimeType },
+        }),
+      },
+    };
+    mocks.send.mockResolvedValue({
+      ContentLength: original.length,
+      Body: Readable.from([original]),
+    });
+    let abgelegt: Buffer | undefined;
+    mocks.persist.mockImplementation(async (options: { readBytes(): Promise<Buffer> }) => {
+      abgelegt = await options.readBytes().catch((cause: unknown) => {
+        throw new ResumableDocumentUploadError('prepare', cause);
+      });
+    });
+    await archiveAssistance('staff', {
+      id,
+      clientId: id,
+      kind: 'BEWIRTUNG',
+      revision: 1,
+      format: 'merged',
+    });
+    return abgelegt!;
+  }
+
+  async function beleg(): Promise<Buffer> {
+    const pdf = await PDFDocument.create();
+    pdf.addPage([200, 300]);
+    return Buffer.from(await pdf.save());
+  }
+
+  it('puts the original pages first and appends the supplement', async () => {
+    const pdf = await PDFDocument.load(await kombiniert(await beleg(), 'application/pdf'));
+    expect(pdf.getPageCount()).toBeGreaterThan(1);
+    expect(pdf.getPage(0).getSize()).toEqual({ width: 200, height: 300 });
+  });
+
+  it('names the reason and stores nothing when the receipt was not read', async () => {
+    await expect(kombiniert(Buffer.from('%PDF kaputt'), 'application/pdf')).rejects.toThrow(
+      'Die Datei ist nicht lesbar',
+    );
+    await expect(kombiniert(Buffer.from('<svg/>'), 'image/svg+xml')).rejects.toThrow(
+      'unterstützt PDF, JPEG und PNG',
+    );
+    const dienst = process.env.LESEDIENST_URL;
+    process.env.LESEDIENST_URL = 'http://127.0.0.1:1';
+    await expect(kombiniert(await beleg(), 'application/pdf'))
+      .rejects.toThrow('Der Lesedienst ist gestört oder nicht erreichbar')
+      .finally(() => (process.env.LESEDIENST_URL = dienst));
   });
 });

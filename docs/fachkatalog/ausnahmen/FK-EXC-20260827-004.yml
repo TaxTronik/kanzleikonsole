@@ -1,0 +1,16 @@
+id: FK-EXC-20260827-004
+date: '2026-08-27'
+paths:
+  - packages/db/prisma/migrations/20260827090000_remove_state_machine_builder/migration.sql
+  - packages/db/prisma/schema.prisma
+rule_ids:
+  - ACCESS-TENANT-RLS-001
+reason: >-
+  Die Migration entfernt ausschließlich die drei tenantisolierten Tabellen
+  des eigenständigen State-Builders, der nie an einen Fachvorgang oder eine
+  fachliche Ressource angebunden war. Abhängige Tabellen werden zuerst
+  entfernt; historische Audit-Bezeichnungen bleiben für bereits vorhandene
+  Nachweise lesbar. Eine fachliche Statusentscheidung wird nicht verändert.
+tests:
+  - packages/db/src/__tests__/state-machine-removal-migration.test.ts
+reviewer: Codex (automatisierter technischer Abgleich ohne fachliche Freigabe)

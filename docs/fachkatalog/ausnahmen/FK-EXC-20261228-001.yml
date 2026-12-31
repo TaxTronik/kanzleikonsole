@@ -1,0 +1,18 @@
+id: FK-EXC-20261228-001
+date: '2026-12-28'
+paths:
+  - .forgejo/workflows/ci.yml
+  - scripts/release/check-release-gates.mjs
+rule_ids:
+  - ASSURANCE-RELEASE-EVIDENCE-001
+reason: >-
+  Neuer Pflichtjob tcms-vertrag: Er baut den TCMS-Dienst aus dem Commit des
+  vendorten Vertrags und führt den vorhandenen Vertragstest des Clients
+  dagegen aus, aufgebaut wie fibu-vertrag. Das Release-Gate verlangt ihn.
+  shellcheck prüft zusätzlich die Skripte unter scripts/tcms. Übrige Jobs,
+  Zeitgrenzen und Nachweise sind unverändert. Keine fachliche Freigabe.
+tests:
+  - packages/tcms-client/src/__tests__/vertrag.contract.test.ts
+  - scripts/tests/ci-laeufe.test.mjs
+  - scripts/release/tests/check-release-gates.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

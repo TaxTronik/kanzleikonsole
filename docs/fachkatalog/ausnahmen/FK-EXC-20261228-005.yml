@@ -1,0 +1,14 @@
+id: FK-EXC-20261228-005
+date: '2026-12-28'
+paths:
+  - scripts/fibu/vertragstest.sh
+rule_ids:
+  - FIBU-DIENST-001
+reason: >-
+  Nur der Standardport des Vertragstests ist geändert. Er lag in dem Bereich,
+  aus dem Linux ausgehenden Verbindungen Ports gibt, und war dadurch
+  gelegentlich belegt. Vertrag, Prüfung und Produkt sind unverändert. Keine
+  fachliche Freigabe.
+tests:
+  - scripts/tests/ci-laeufe.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

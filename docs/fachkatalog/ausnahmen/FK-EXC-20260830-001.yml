@@ -1,0 +1,26 @@
+id: FK-EXC-20260830-001
+date: '2026-08-30'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/owner-actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/person-general-form.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/person-general-conflict.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/person-general-conflict.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/ui-state.test.ts
+rule_ids:
+  - GWG-BENEFICIAL-OWNERS-001
+  - GWG-IDENTIFICATION-EVIDENCE-001
+  - GWG-REPRESENTATIVE-AUTHORITY-001
+reason: >-
+  Die bestehende CAS-Sperre für parallel geänderte allgemeine
+  Personenangaben bleibt unverändert fail-closed. Der Konfliktpfad liefert
+  dem Staff-Formular zusätzlich den aktuellen Lesestand und seine Revision;
+  das UI aktualisiert die Serveransicht automatisch, übernimmt neue Werte
+  ausschließlich für lokal unberührte Felder und bewahrt bewusste Eingaben
+  für eine erneute Prüfung und Speicherung. Rollen-, Identitäts-,
+  Verifikations-, Audit- und Persistenzentscheidungen ändern sich nicht.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/person-general-conflict.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/ui-state.test.ts
+reviewer: Codex (automatisierter technischer UI-Abgleich ohne fachliche Freigabe)

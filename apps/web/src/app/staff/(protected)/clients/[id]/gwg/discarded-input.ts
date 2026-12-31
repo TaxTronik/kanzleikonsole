@@ -7,17 +7,6 @@
 // wieder gespeichert wird.
 // =============================================================================
 
-/** Bisher ersetzte Eingaben und die des neuen Stands; je Feld gilt die letzte. */
-export function discardedInput<T extends object, Known extends Partial<T>>(
-  known: Known,
-  { open, stored, next }: { open: T; stored: T; next: T },
-): Known {
-  const lost = (Object.keys(open) as (keyof T)[]).filter(
-    (field) => open[field] !== stored[field] && open[field] !== next[field],
-  );
-  return { ...known, ...Object.fromEntries(lost.map((field) => [field, open[field]])) };
-}
-
 export interface DiscardedEntry {
   label: string;
   value: string;

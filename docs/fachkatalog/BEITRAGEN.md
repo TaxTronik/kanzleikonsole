@@ -44,11 +44,12 @@ Attestation etablieren. Bis dahin bleibt auch ein technisch gültiger
 `approved`-Eintrag nur eine nicht authentifizierte Dokumentationsbehauptung.
 
 Bei einer rein technischen, nachweislich verhaltensneutralen Änderung an einem
-überwachten Fachpfad wird statt einer Regeländerung ein neuer strukturierter
-Datensatz im YAML-Kopf von [AENDERUNGEN.md](AENDERUNGEN.md) ergänzt. Pfade,
+überwachten Fachpfad wird statt einer Regeländerung eine neue Datei unter
+`ausnahmen/` angelegt, Format siehe [AENDERUNGEN.md](AENDERUNGEN.md). Pfade,
 Regel-IDs, Begründung, Tests und prüfende Person sind Pflicht; bestehende
 Ausnahmen sind unveränderlich. Diese Ausnahme darf keine fachliche Entscheidung
-oder bekannte Abweichung verstecken.
+oder bekannte Abweichung verstecken. Reine Teständerungen ohne Bezug zu einem
+Regelnachweis brauchen keine Ausnahme.
 
 ## Checkliste für Berufsträger
 
@@ -85,11 +86,9 @@ sich nur überschneiden, wenn die Abgrenzung im Text ausdrücklich erklärt ist.
 ## KI-gestützte Entwicklung
 
 KI-Werkzeuge lesen zuerst `SCOPE.md`, um Abdeckung und ausdrückliche
-Ausschlüsse zu verstehen. Für die Suche dient `fachkatalog.json`; der
-deterministische Volltext-Export `fachkatalog-voll.json` enthält zusätzlich
-den Markdown-Regeltext. Vor einer Änderung ist trotzdem jede betroffene
-Regeldatei als maßgebliche Quelle vollständig zu lesen und mit Anforderung,
-Code, Test und Dokumentation zu vergleichen. Bei Widersprüchen muss die
+Ausschlüsse zu verstehen. Für die Suche dient `fachkatalog.json`. Vor einer
+Änderung ist jede betroffene Regeldatei als maßgebliche Quelle vollständig zu
+lesen und mit Anforderung, Code, Test und Dokumentation zu vergleichen. Bei Widersprüchen muss die
 Abweichung gemeldet werden. Eine KI darf weder Quelleninhalte ergänzen, die sie
 nicht geprüft hat, noch fachliche Freigaben erteilen oder Reviewidentitäten
 eintragen.

@@ -1,0 +1,20 @@
+id: FK-EXC-20261226-005
+date: '2026-12-26'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx
+rule_ids:
+  - GWG-BENEFICIAL-OWNERS-001
+  - GWG-IDENTIFICATION-EVIDENCE-001
+  - GWG-REPRESENTATIVE-AUTHORITY-001
+  - GWG-RISK-REVIEW-001
+reason: >-
+  Nur zwei Tests ändern sich. Sie warten bis zu 10 s statt 1 s auf das
+  Ende der Server-Aktion und ihre Wirkung (Neuladen, Meldung,
+  gespeicherter Wert). Ein Fall wartet auf das Neuladen der Seite statt
+  auf eine Bedingung, die schon vorher erfüllt war. Geprüfte Sollwerte,
+  GwG-Formulare und Regeln sind unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

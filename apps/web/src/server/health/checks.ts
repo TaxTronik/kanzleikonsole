@@ -20,9 +20,11 @@ import {
   type TsaSource,
 } from '@taxtronik/evidence';
 import { RiskLayerClient } from '@taxtronik/risk-layer';
-import { TcmsNichtAuthentifiziert, TcmsNichtVerfuegbar } from '@taxtronik/tcms-client';
-import { FibuNichtAuthentifiziert, FibuNichtVerfuegbar } from '@taxtronik/fibu-client';
+import { TCMS_FEHLER } from '@taxtronik/tcms-client';
+import { FIBU_FEHLER } from '@taxtronik/fibu-client';
+import type { Fehlerklassen, Vertragsabgleich } from '@taxtronik/http-utils/dienst-client';
 import type { WorkerLebenszeichen } from '@taxtronik/fibu-contract';
+import { pruefeLesedienst } from '@taxtronik/lesedienst';
 import { randomBytes } from 'node:crypto';
 import { safeFetchN8n } from '@/server/http/ssrf-guard';
 import { networkFailure } from '@/server/http/network-error';
@@ -34,6 +36,8 @@ export interface ServiceStatus {
   ok: boolean;
   latencyMs?: number;
   error?: string;
+  /** Erreichbar, aber der Betreiber sollte handeln (abweichender Vertragsstand). */
+  hinweis?: string;
 }
 
 export interface N8nTenantStatus extends ServiceStatus {
@@ -83,6 +87,17 @@ export async function checkClamAV(): Promise<ServiceStatus> {
   const start = Date.now();
   try {
     await pingClamAv(env.CLAMAV_HOST, env.CLAMAV_PORT, 3_000);
+    return { ok: true, latencyMs: Date.now() - start };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+/** Eigener Prozess für fremde Dateien (docs/adr/0024). */
+export async function checkLesedienst(): Promise<ServiceStatus> {
+  const start = Date.now();
+  try {
+    await pruefeLesedienst(3_000);
     return { ok: true, latencyMs: Date.now() - start };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -257,6 +272,38 @@ function formatSignalEngineError(e: unknown): string {
   return e.message;
 }
 
+/** Welche Seite nachzuziehen ist, wenn Konsole und Dienst verschiedene Verträge haben. */
+const VERTRAG_TEXTE: Record<Exclude<Vertragsabgleich, 'GLEICH'>, (dienst: string) => string> = {
+  DIENST_AELTER: (dienst) =>
+    `${dienst} hat einen älteren Vertragsstand als die Konsole. Bitte ${dienst} aktualisieren.`,
+  KONSOLE_AELTER: (dienst) =>
+    `Die Konsole hat einen älteren Vertragsstand als ${dienst}. Bitte die Konsole aktualisieren.`,
+};
+
+/** Gelesene Antwort: erreichbar, bei abweichendem Vertragsstand mit Hinweis. */
+function erreichbar(dienst: string, start: number, vertrag: Vertragsabgleich): ServiceStatus {
+  const hinweis = vertrag === 'GLEICH' ? {} : { hinweis: VERTRAG_TEXTE[vertrag](dienst) };
+  return { ok: true, latencyMs: Date.now() - start, ...hinweis };
+}
+
+/** Feste Texte: weder URL, Version noch Antwortinhalte oder Ausnahmetexte. */
+function dienstHealthFehler(dienst: string, klassen: Fehlerklassen, e: unknown): string {
+  if (e instanceof klassen.NichtAuthentifiziert)
+    return `${dienst} hat das Dienst-Token abgewiesen.`;
+  if (e instanceof klassen.NichtVerfuegbar) {
+    return e.grund === 'ZEITLIMIT'
+      ? `${dienst} hat nicht rechtzeitig geantwortet.`
+      : `${dienst} nicht erreichbar.`;
+  }
+  if (e instanceof klassen.ProtokollFehler) {
+    // Unlesbar, weil die Verträge verschieden sind: Der Hinweis nennt die ältere Seite.
+    if (e.grund === 'DIENST_AELTER' || e.grund === 'KONSOLE_AELTER') {
+      return VERTRAG_TEXTE[e.grund](dienst);
+    }
+  }
+  return `${dienst}-Healthcheck fehlgeschlagen.`;
+}
+
 /**
  * Tax-CMS (TCMS Stufe 2): `GET /v1/health` mit Dienst-Token, ohne Akteur, mit
  * kurzem Zeitlimit und ohne Wiederholung. `null` bei TCMS_DEPLOYMENT=disabled.
@@ -269,22 +316,12 @@ export async function checkTcms(): Promise<ServiceStatus | null> {
   try {
     const client = tcmsClient();
     if (!client) return null;
-    const { daten } = await client.health({ zeitlimitMs: 3000 });
+    const { daten, vertrag } = await client.health({ zeitlimitMs: 3000 });
     if (daten.datenbank !== 'ok') return { ok: false, error: 'TCMS meldet einen Datenbankfehler.' };
-    return { ok: true, latencyMs: Date.now() - start };
+    return erreichbar('TCMS', start, vertrag);
   } catch (e) {
-    return { ok: false, error: tcmsHealthFehler(e) };
+    return { ok: false, error: dienstHealthFehler('TCMS', TCMS_FEHLER, e) };
   }
-}
-
-function tcmsHealthFehler(e: unknown): string {
-  if (e instanceof TcmsNichtAuthentifiziert) return 'TCMS hat das Dienst-Token abgewiesen.';
-  if (e instanceof TcmsNichtVerfuegbar) {
-    return e.grund === 'ZEITLIMIT'
-      ? 'TCMS hat nicht rechtzeitig geantwortet.'
-      : 'TCMS nicht erreichbar.';
-  }
-  return 'TCMS-Healthcheck fehlgeschlagen.';
 }
 
 /**
@@ -322,27 +359,17 @@ export async function fibuDienstStand(): Promise<FibuDienstStand | null> {
   try {
     const client = fibuClient();
     if (!client) return null;
-    const { daten } = await client.health({ zeitlimitMs: 3000 });
+    const { daten, vertrag } = await client.health({ zeitlimitMs: 3000 });
     if (daten.datenbank !== 'ok') return fehler('fibu meldet einen Datenbankfehler.');
     const { status, zuletzt, stoerungen = [] } = daten.worker;
     return {
-      status: { ok: true, latencyMs: Date.now() - start },
+      status: erreichbar('fibu', start, vertrag),
       worker: { status, zuletzt },
       stoerungen,
     };
   } catch (e) {
-    return fehler(fibuHealthFehler(e));
+    return fehler(dienstHealthFehler('fibu', FIBU_FEHLER, e));
   }
-}
-
-function fibuHealthFehler(e: unknown): string {
-  if (e instanceof FibuNichtAuthentifiziert) return 'fibu hat das Dienst-Token abgewiesen.';
-  if (e instanceof FibuNichtVerfuegbar) {
-    return e.grund === 'ZEITLIMIT'
-      ? 'fibu hat nicht rechtzeitig geantwortet.'
-      : 'fibu nicht erreichbar.';
-  }
-  return 'fibu-Healthcheck fehlgeschlagen.';
 }
 
 function isLoopbackUrl(rawUrl: string): boolean {

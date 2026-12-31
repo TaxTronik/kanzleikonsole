@@ -19,6 +19,11 @@ vi.mock('@/server/actions/staff-action', () => ({
   ActionError: class extends Error {},
   withStaffModule: () => gatedOperation,
   staffActionGuard: gatedOperation,
+  // Wie der echte Ablauf: ohne gültige Eingabe keine Transaktion.
+  staffAction: async ({ parse }: { parse: () => { ok: boolean } }) => {
+    const eingabe = parse();
+    return eingabe.ok ? gatedOperation() : eingabe;
+  },
 }));
 vi.mock('@/server/auth/rbac', () => ({}));
 vi.mock('@/server/container', () => ({}));

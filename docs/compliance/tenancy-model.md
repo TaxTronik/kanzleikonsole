@@ -77,7 +77,7 @@ aber kein Superuser. Die Rolle darf nur Daten lesen und schreiben; DDL,
 TRUNCATE, `COPY … PROGRAM`, Rollenverwaltung und das Abschalten von Triggern
 sind ihr verwehrt, die Hash-Chain-Tabellen sind für sie append-only. Den
 Superuser `taxtronik` nutzen nur der `migrate`-Container und die
-Host-Werkzeuge der Operator-CLI (Backup vor Migrationen, Restore). Braucht ein
+Einmal-Container der Operator-CLI (Backup vor Migrationen, Restore). Braucht ein
 neuer Owner-Pfad mehr als DML, gehört das Recht als gezielter Grant oder als
 SECURITY-DEFINER-Funktion in eine Migration; der Rechtetest
 `packages/db/src/__tests__/owner-role-privileges.test.ts` hält die Grenzen

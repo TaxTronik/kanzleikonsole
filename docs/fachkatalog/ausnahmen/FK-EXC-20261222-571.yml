@@ -1,0 +1,13 @@
+id: FK-EXC-20261222-571
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/mandate-expansion/vdb/page.tsx
+rule_ids:
+  - VDB-PREPARATION-001
+reason: >-
+  Status der Vollmacht mit Bezeichnung statt Code. Vorbereitung,
+  Nachweise und zulässige Schritte bleiben gleich. Keine fachliche
+  Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/calendar-dates.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

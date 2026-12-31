@@ -8,7 +8,7 @@
 // Fachkatalog: FIBU-DIENST-001
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-type Status = { ok: boolean; latencyMs?: number; error?: string } | null;
+type Status = { ok: boolean; latencyMs?: number; error?: string; hinweis?: string } | null;
 
 const h = vi.hoisted(() => ({
   maintenance: vi.fn(),
@@ -56,6 +56,12 @@ describe('GET /api/health', () => {
     let res = await get();
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ status: 'ok' });
+
+    // Ein lesbarer Dienst mit anderem Vertragsstand ist bereit; der Hinweis steht nur im Detail.
+    h.fibu.mockResolvedValue({ ok: true, latencyMs: 2, hinweis: 'fibu hat …' });
+    res = await get();
+    expect(res.status).toBe(200);
+    expect(Object.keys((await res.json()) as object).sort()).toEqual(['status', 'timestamp']);
 
     h.fibu.mockResolvedValue({ ok: false, error: 'fibu nicht erreichbar.' });
     res = await get();

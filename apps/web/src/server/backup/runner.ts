@@ -6,7 +6,8 @@
 // Lauf für die Admin-UI-Statusanzeige.
 //
 // Aufruf:
-//   - Manuell: pnpm backup:run
+//   - Manuell: ./taxtronik backup, in der Entwicklung pnpm backup:run
+//     (Einstieg apps/web/scripts/sicherung.ts)
 //   - Cron: täglich via System-Cron oder n8n-Workflow gegen API-Endpoint
 //
 // Abhängigkeiten: pg_dump muss im PATH sein (oder PG_DUMP_PATH gesetzt).
@@ -16,8 +17,6 @@
 // `backups` mit kurzer Retention konfigurierbar.
 // =============================================================================
 
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { S3Client, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
 import { S3_BACKUP_TIMEOUTS } from '@taxtronik/storage/s3-timeouts';
@@ -163,10 +162,10 @@ export function backupOutputFile(argv: string[], envPath?: string): string | und
   return path;
 }
 
-// CLI-Eintritt
-async function main() {
+// CLI-Eintritt (apps/web/scripts/sicherung.ts)
+export async function main(argv: string[]): Promise<void> {
   // --out-file / BACKUP_OUT_FILE: reiner lokaler Dump-Export (kein S3/Record).
-  const outFile = backupOutputFile(process.argv.slice(2), process.env['BACKUP_OUT_FILE']);
+  const outFile = backupOutputFile(argv, process.env['BACKUP_OUT_FILE']);
   if (outFile) {
     console.log(`[backup] Dump-Export nach ${outFile} (lokal, kein S3/Record)…`);
     const r = await dumpToFile(outFile);
@@ -189,11 +188,4 @@ async function main() {
   console.log(
     `[backup] OK — ${r.sizeBytes} Bytes, sha256=${r.sha256?.slice(0, 16)}…, key=${r.key}, lokal=${r.localPath}`,
   );
-}
-
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  main().catch((e) => {
-    console.error(`[backup] Fehler: ${(e as Error).message}`);
-    process.exit(1);
-  });
 }

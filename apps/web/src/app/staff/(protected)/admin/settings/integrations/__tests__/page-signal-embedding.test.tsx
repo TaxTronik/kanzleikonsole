@@ -8,7 +8,7 @@ import { renderServer } from '@/__tests__/render-helpers';
 const h = vi.hoisted(() => ({
   modules: { signalEngine: true } as Record<string, boolean>,
   signalEngine: { ok: true } as { ok: boolean } | null,
-  tcms: null as { ok: boolean; latencyMs?: number; error?: string } | null,
+  tcms: null as { ok: boolean; latencyMs?: number; error?: string; hinweis?: string } | null,
   fibu: null as {
     status: { ok: boolean; latencyMs?: number; error?: string };
     worker: { status: string; zuletzt: string | null } | null;
@@ -56,6 +56,7 @@ vi.mock('@/server/health/checks', () => ({
   checkRedis: vi.fn(async () => ({ ok: true })),
   checkObjectStore: vi.fn(async () => ({ ok: true })),
   checkClamAV: vi.fn(async () => ({ ok: true })),
+  checkLesedienst: vi.fn(async () => ({ ok: true })),
   checkN8nForTenant: vi.fn(async () => ({ ok: false, url: null, source: 'none' })),
   checkTsaForTenant: vi.fn(async () => ({ ok: true, url: null, source: 'none' })),
   checkSignalEngine: vi.fn(async () => h.signalEngine),
@@ -128,6 +129,15 @@ describe('Integrationsseite: Tax-CMS', () => {
     await renderPage();
     expect(zeile()).toContain('Fehler');
     expect(zeile()).toContain('TCMS hat das Dienst-Token abgewiesen.');
+  });
+
+  it('anderer Vertragsstand: Hinweis mit der älteren Seite statt „Erreichbar“', async () => {
+    const hinweis = 'Die Konsole hat einen älteren Vertragsstand als TCMS.';
+    h.tcms = { ok: true, latencyMs: 7, hinweis };
+    await renderPage();
+    expect(zeile()).toContain('Vertragsstand abweichend');
+    expect(zeile()).toContain(hinweis);
+    expect(zeile()).not.toContain('Erreichbar(');
   });
 });
 

@@ -1,0 +1,12 @@
+id: FK-EXC-20261222-584
+date: '2026-12-22'
+paths:
+  - packages/db/prisma/migrations/20261222108000_inbound_message_body_truncated/migration.sql
+rule_ids:
+  - MAIL-INBOX-001
+reason: >-
+  Nur Reihenfolge und Laufzeit der Bestandsprüfung. Gekennzeichnet
+  werden dieselben Nachrichten. Keine fachliche Freigabe.
+tests:
+  - packages/mail/src/__tests__/imap-abruf-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

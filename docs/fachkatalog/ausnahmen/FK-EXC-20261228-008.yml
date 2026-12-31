@@ -1,0 +1,15 @@
+id: FK-EXC-20261228-008
+date: '2026-12-28'
+paths:
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/_data.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/cockpit-blocks.tsx'
+rule_ids:
+  - REMINDER-TICKET-001
+reason: >-
+  Nur die Karte „Workflows“ der Mandantenakte ist geändert. Sie zeigt weiter
+  sechs aktive Workflows und sagt jetzt, wenn es weitere gibt. Beide Regeln
+  beschreiben andere Karten derselben Dateien; Wiedervorlagen, Telefonzettel
+  und Zugriff sind unverändert. Keine fachliche Freigabe.
+tests:
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/__tests__/workflows-cockpit-block.test.tsx'
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

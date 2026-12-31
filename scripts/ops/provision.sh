@@ -2,7 +2,7 @@
 # =============================================================================
 # Host-Provisionierung und Erstinstallation — Teil der Operator-CLI (./taxtronik).
 #
-# 1-Klick-Installation (Basispakete, Docker, Node, pnpm), Leerhost-Gate,
+# 1-Klick-Installation (Basispakete, Docker, Node), Leerhost-Gate,
 # Install-Pending-Marker, Initialsetup (./taxtronik config) sowie Tenant-/
 # Admin- und n8n-Provisionierung.
 #
@@ -127,9 +127,7 @@ install_one_click_docker() {
 managed_node_install_path() { printf '/opt/taxtronik/runtime/node-v%s' "$HOST_NODE_VERSION"; }
 
 install_one_click_node() {
-  if node_version_supported && command -v corepack >/dev/null 2>&1; then
-    return 0
-  fi
+  if node_version_supported; then return 0; fi
   local arch="" platform="" checksum="" archive="" staging="" destination=""
   arch="$(uname -m)"
   case "$arch" in
@@ -169,30 +167,14 @@ install_one_click_node() {
   else
     mv -- "$staging" "$destination"
   fi
-  local executable link
-  for executable in node npm npx corepack; do
-    link="/usr/local/bin/$executable"
-    [[ ! -e "$link" || -L "$link" ]] || \
-      die "$link ist eine fremd verwaltete Datei; automatische Ueberschreibung wird verweigert."
-    ln -sfn -- "$destination/bin/$executable" "$link"
-  done
+  # Nur node: Die Operator-CLI prueft damit Manifeste und .env, ohne npm-Pakete.
+  local link="/usr/local/bin/node"
+  [[ ! -e "$link" || -L "$link" ]] || \
+    die "$link ist eine fremd verwaltete Datei; automatische Ueberschreibung wird verweigert."
+  ln -sfn -- "$destination/bin/node" "$link"
   export PATH="/usr/local/bin:$PATH"
   hash -r
   node_version_supported || die "Node.js v$HOST_NODE_VERSION ist nach Installation nicht aktiv."
-}
-
-install_one_click_pnpm() {
-  export PATH="/usr/local/bin:$PATH"
-  require_cmd corepack
-  if command -v pnpm >/dev/null 2>&1 && [[ "$(pnpm --version 2>/dev/null)" == "$HOST_PNPM_VERSION" ]]; then
-    return 0
-  fi
-  info "Corepack/pnpm $HOST_PNPM_VERSION aktivieren"
-  corepack install --global "pnpm@$HOST_PNPM_VERSION"
-  corepack enable pnpm --install-directory /usr/local/bin
-  hash -r
-  [[ "$(pnpm --version)" == "$HOST_PNPM_VERSION" ]] || \
-    die "pnpm $HOST_PNPM_VERSION ist nach Corepack-Aktivierung nicht verfuegbar."
 }
 
 install_one_click_host_requirements() {
@@ -200,7 +182,6 @@ install_one_click_host_requirements() {
   install_one_click_base_packages
   install_one_click_docker
   install_one_click_node
-  install_one_click_pnpm
   require_cmd git; require_cmd curl; require_cmd ssh-keygen
 }
 
@@ -230,7 +211,7 @@ one_click_has_only_owned_containers() {
     name="${name#/}"
     case "$name" in
       taxtronik-postgres|taxtronik-redis|taxtronik-seaweedfs|taxtronik-seaweedfs-init|taxtronik-clamav|\
-      taxtronik-app|taxtronik-backup-dir-init|taxtronik-worker|taxtronik-migrate|taxtronik-n8n|\
+      taxtronik-app|taxtronik-backup-dir-init|taxtronik-worker|taxtronik-lesedienst|taxtronik-migrate|taxtronik-n8n|taxtronik-n8n-runner|\
       taxtronik-risk-layer|taxtronik-eric-bridge|taxtronik-traefik) ;;
       *) return 1 ;;
     esac
@@ -277,7 +258,7 @@ ensure_bootstrap_host_requirements() {
   method="$(deployment_method)" || die "DEPLOYMENT_METHOD muss standard oder traefik sein."
   if [[ "$method" == "traefik" ]]; then
     if [[ -f "$STATE" ]]; then
-      require_cmd docker; require_cmd node; require_cmd git; require_cmd curl; require_cmd pnpm
+      require_cmd docker; require_cmd node; require_cmd git; require_cmd curl
       node_version_supported || die "Bestehender 1-Klick-Host braucht Node.js >=24.11.0 <25."
       docker info >/dev/null 2>&1 || die "Docker-Daemon ist nicht erreichbar."
       docker compose version >/dev/null 2>&1 || die "Docker Compose v2 fehlt."
@@ -292,7 +273,7 @@ ensure_bootstrap_host_requirements() {
     assert_blank_host_for_traefik
     install_one_click_host_requirements
   else
-    require_cmd docker; require_cmd node; require_cmd git; require_cmd curl; require_cmd pnpm
+    require_cmd docker; require_cmd node; require_cmd git; require_cmd curl
     node_version_supported || \
       die "Standard-Setup braucht Node.js >=24.11.0 <25; Host-Pakete bleiben in diesem Modus Betreiberaufgabe."
     docker info >/dev/null 2>&1 || die "Docker-Daemon ist nicht erreichbar."
@@ -331,8 +312,24 @@ confirm_initial_setup_plan() {
   [[ "$input" == "$phrase" ]]
 }
 
+# Node liest und schreibt die .env (betrieb.mts) und muss deshalb vor allem
+# anderen da sein. $1: Deployment-Weg des Assistenten. Ohne ihn steht der Weg in
+# der .env, die ohne Node noch nicht lesbar ist; dort zaehlt nur diese eine Zeile.
+ensure_node_for_env() {
+  local weg="${1:-}"
+  if node_version_supported; then return 0; fi
+  if [[ -z "$weg" ]] && grep -Eqs '^DEPLOYMENT_METHOD="?traefik"?[[:space:]]*$' "$ENVFILE"; then weg=traefik; fi
+  [[ "$weg" == "traefik" && ! -f "$STATE" ]] || \
+    die "./taxtronik braucht Node.js >=24.11.0 <25; Host-Pakete bleiben ausserhalb der 1-Klick-Erstinstallation Betreiberaufgabe."
+  require_root_for_one_click
+  one_click_partial_install_can_resume || assert_blank_host_for_traefik
+  install_one_click_base_packages
+  install_one_click_node
+}
+
 apply_initial_setup_plan() {
   [[ ! -e "$ENVFILE" ]] || die "Initialplan darf eine vorhandene .env nicht ueberschreiben."
+  ensure_node_for_env "${_SETUP_METHOD:-}"
   env_neu_anlegen write_initial_setup_plan
   mark_initial_install_pending
 
@@ -342,69 +339,88 @@ apply_initial_setup_plan() {
 
 # Laeuft in der Subshell von env_neu_anlegen; ENVFILE ist deren Zwischendatei.
 write_initial_setup_plan() {
-  set_env DEPLOYMENT_METHOD "$_SETUP_METHOD"
-  set_env TAXTRONIK_DEPLOY_CHANNEL "$_SETUP_DEPLOY_CHANNEL"
-  set_env TAXTRONIK_IMAGE_PREFIX "$_SETUP_IMAGE_PREFIX"
-  set_env TAXTRONIK_VERSION "$_SETUP_RELEASE_VERSION"
+  local -a werte
+  werte=(
+    DEPLOYMENT_METHOD "$_SETUP_METHOD"
+    TAXTRONIK_DEPLOY_CHANNEL "$_SETUP_DEPLOY_CHANNEL"
+    TAXTRONIK_IMAGE_PREFIX "$_SETUP_IMAGE_PREFIX"
+    TAXTRONIK_VERSION "$_SETUP_RELEASE_VERSION"
+  )
   if [[ "$_SETUP_DEPLOY_CHANNEL" == "release" ]]; then
-    set_env UPDATE_MANIFEST_URL "$TAXTRONIK_UPDATE_MANIFEST_URL_DEFAULT"
-    set_env UPDATE_PUBLIC_KEY "$TAXTRONIK_UPDATE_PUBLIC_KEY_DEFAULT"
+    werte+=(
+      UPDATE_MANIFEST_URL "$TAXTRONIK_UPDATE_MANIFEST_URL_DEFAULT"
+      UPDATE_PUBLIC_KEY "$TAXTRONIK_UPDATE_PUBLIC_KEY_DEFAULT"
+    )
   fi
-  set_env NEXTAUTH_URL "https://${_SETUP_STAFF_HOST}"
-  set_env PORTAL_PUBLIC_URL "https://${_SETUP_PORTAL_HOST}"
-  set_env N8N_HOST "$_SETUP_N8N_HOST"
-  set_env N8N_WEBHOOK_URL "https://${_SETUP_N8N_HOST}/"
-  set_env N8N_PROXY_HOPS 1
-  set_env STAFF_COOKIE_DOMAIN "$_SETUP_STAFF_HOST"
-  set_env PORTAL_COOKIE_DOMAIN "$_SETUP_PORTAL_HOST"
-  set_env NEXTAUTH_TRUST_HOST true
+  werte+=(
+    NEXTAUTH_URL "https://${_SETUP_STAFF_HOST}"
+    PORTAL_PUBLIC_URL "https://${_SETUP_PORTAL_HOST}"
+    N8N_HOST "$_SETUP_N8N_HOST"
+    N8N_WEBHOOK_URL "https://${_SETUP_N8N_HOST}/"
+    N8N_PROXY_HOPS 1
+    STAFF_COOKIE_DOMAIN "$_SETUP_STAFF_HOST"
+    PORTAL_COOKIE_DOMAIN "$_SETUP_PORTAL_HOST"
+    NEXTAUTH_TRUST_HOST true
+  )
   if [[ "$_SETUP_METHOD" == "traefik" ]]; then
     # Das verwaltete Traefik setzt X-Forwarded-For selbst (ein Hop).
-    set_env TRUST_PROXY_REQUIRED true
-    set_env TRUST_PROXY_HOPS 1
-    set_env TRAEFIK_ACME_EMAIL "$_SETUP_ACME_EMAIL"
+    werte+=(
+      TRUST_PROXY_REQUIRED true
+      TRUST_PROXY_HOPS 1
+      TRAEFIK_ACME_EMAIL "$_SETUP_ACME_EMAIL"
+    )
   else
     # Antwort aus configure_setup_client_ip_trust; ohne Zusage bleibt der
     # sichere Default ohne Client-IP.
-    set_env TRUST_PROXY_REQUIRED "${_SETUP_TRUST_PROXY_REQUIRED:-false}"
-    set_env TRUST_PROXY_HOPS "${_SETUP_TRUST_PROXY_HOPS:-1}"
-    set_env TRAEFIK_ACME_EMAIL ""
+    werte+=(
+      TRUST_PROXY_REQUIRED "${_SETUP_TRUST_PROXY_REQUIRED:-false}"
+      TRUST_PROXY_HOPS "${_SETUP_TRUST_PROXY_HOPS:-1}"
+      TRAEFIK_ACME_EMAIL ""
+    )
   fi
-  set_env SMTP_HOST "$_SETUP_SMTP_HOST"
-  set_env SMTP_PORT "$_SETUP_SMTP_PORT"
-  set_env SMTP_FROM "$_SETUP_SMTP_FROM"
-  set_env SMTP_USER "$_SETUP_SMTP_USER"
-  set_env SMTP_PASSWORD "$_SETUP_SMTP_PASSWORD"
-  set_env SIGNAL_DEPLOYMENT "$_SETUP_SIGNAL_MODE"
-  set_env SIGNAL_DEPLOY_CHANNEL "$_SETUP_SIGNAL_CHANNEL"
-  set_env SIGNAL_IMAGE "$_SETUP_SIGNAL_IMAGE"
-  set_env SIGNAL_GIT_URL "$_SETUP_SIGNAL_GIT_URL"
-  set_env SIGNAL_GIT_REF "$_SETUP_SIGNAL_GIT_REF"
-  set_env SIGNAL_GIT_DIR "$_SETUP_SIGNAL_GIT_DIR"
-  set_env RISK_LAYER_URL "$_SETUP_SIGNAL_URL"
-  set_env RISK_LAYER_TOKEN "$_SETUP_SIGNAL_TOKEN"
-  set_env RISK_LAYER_OPERATOR_TOKEN "$_SETUP_SIGNAL_OPERATOR_TOKEN"
+  werte+=(
+    SMTP_HOST "$_SETUP_SMTP_HOST"
+    SMTP_PORT "$_SETUP_SMTP_PORT"
+    SMTP_FROM "$_SETUP_SMTP_FROM"
+    SMTP_USER "$_SETUP_SMTP_USER"
+    SMTP_PASSWORD "$_SETUP_SMTP_PASSWORD"
+    SIGNAL_DEPLOYMENT "$_SETUP_SIGNAL_MODE"
+    SIGNAL_DEPLOY_CHANNEL "$_SETUP_SIGNAL_CHANNEL"
+    SIGNAL_IMAGE "$_SETUP_SIGNAL_IMAGE"
+    SIGNAL_GIT_URL "$_SETUP_SIGNAL_GIT_URL"
+    SIGNAL_GIT_REF "$_SETUP_SIGNAL_GIT_REF"
+    SIGNAL_GIT_DIR "$_SETUP_SIGNAL_GIT_DIR"
+    RISK_LAYER_URL "$_SETUP_SIGNAL_URL"
+    RISK_LAYER_TOKEN "$_SETUP_SIGNAL_TOKEN"
+    RISK_LAYER_OPERATOR_TOKEN "$_SETUP_SIGNAL_OPERATOR_TOKEN"
+  )
   if [[ "$_SETUP_SIGNAL_MODE" == "managed" ]]; then
-    set_env SIGNAL_LLM_DIR "$ROOT/.taxtronik/signal-llm"
-    set_env RISK_LAYER_LLM_BACKEND cpu
-    set_env RISK_LAYER_LLM_TIMEOUT "$SIGNAL_MANAGED_LLM_TIMEOUT_DEFAULT"
+    werte+=(
+      SIGNAL_LLM_DIR "$ROOT/.taxtronik/signal-llm"
+      RISK_LAYER_LLM_BACKEND cpu
+      RISK_LAYER_LLM_TIMEOUT "$SIGNAL_MANAGED_LLM_TIMEOUT_DEFAULT"
+    )
   else
-    set_env SIGNAL_LLM_DIR ""
-    set_env RISK_LAYER_LLM_BACKEND auto
-    set_env RISK_LAYER_LLM_TIMEOUT ""
+    werte+=(
+      SIGNAL_LLM_DIR ""
+      RISK_LAYER_LLM_BACKEND auto
+      RISK_LAYER_LLM_TIMEOUT ""
+    )
   fi
-  set_env TENANT_NAME "$_SETUP_TENANT_NAME"
-  set_env ADMIN_EMAIL "$_SETUP_ADMIN_EMAIL"
-  # Ohne Antwort (aeltere Aufrufer) bleibt das Tax-CMS deaktiviert.
-  set_env TCMS_DEPLOYMENT "${_SETUP_TCMS_MODE:-disabled}"
+  werte+=(
+    TENANT_NAME "$_SETUP_TENANT_NAME"
+    ADMIN_EMAIL "$_SETUP_ADMIN_EMAIL"
+    # Ohne Antwort (aeltere Aufrufer) bleibt das Tax-CMS deaktiviert.
+    TCMS_DEPLOYMENT "${_SETUP_TCMS_MODE:-disabled}"
+  )
+  set_env "${werte[@]}"
   if [[ "${_SETUP_TCMS_MODE:-disabled}" == "external" ]]; then
-    set_env TCMS_URL "$_SETUP_TCMS_URL"
-    set_env TCMS_SERVICE_TOKEN "$_SETUP_TCMS_TOKEN"
+    set_env TCMS_URL "$_SETUP_TCMS_URL" TCMS_SERVICE_TOKEN "$_SETUP_TCMS_TOKEN"
     # Ausdrueckliche Einrichtung wie `tcms setup external`; deploy selbst legt
     # nie ein Paar an. Zuletzt, damit der oeffentliche Teil erst erscheint, wenn
     # alles andere geschrieben ist.
     tcms_external_keypair_anlegen
-    tcms_print_public_key_entry
+    dienst_print_public_key_entry tcms
   fi
 }
 
@@ -522,7 +538,11 @@ configure_initial_deployment_interactive() {
   printf '     NUR fuer eine komplett leere Linux-/Docker-Maschine.\n'
   read -rp 'Auswahl [1]: ' choice || true
   case "${choice:-1}" in
-    1|standard) _SETUP_METHOD="standard" ;;
+    1|standard)
+      _SETUP_METHOD="standard"
+      # Vor allen weiteren Fragen: Ohne Node liesse sich keine Antwort speichern.
+      ensure_node_for_env standard
+      ;;
     2|traefik)
       _SETUP_METHOD="traefik"
       printf '\nACHTUNG: Der 1-Klick-Pfad beansprucht exklusiv Ports 80/443 und startet\n'
@@ -757,8 +777,8 @@ configure_initial_deployment_interactive() {
     phrase="KONFIGURATION UEBERNEHMEN"
   else
     printf 'WARNUNG     : Nur fuer komplett leere Maschine; Ports 80/443 werden exklusiv.\n'
-    printf 'Host-Setup  : Fehlende Basispakete, Docker/Compose, Node %s und pnpm %s werden installiert.\n' \
-      "$HOST_NODE_VERSION" "$HOST_PNPM_VERSION"
+    printf 'Host-Setup  : Fehlende Basispakete, Docker/Compose und Node %s werden installiert.\n' \
+      "$HOST_NODE_VERSION"
     phrase="LEERE MASCHINE INSTALLIEREN"
   fi
   printf '=========================================================\n'
@@ -780,12 +800,11 @@ ensure_provisioned_interactive() {
   prompt "Kanzlei-Name (TENANT_NAME)" TENANT_NAME "Kanzlei"
   prompt "Admin-E-Mail (ADMIN_EMAIL)" ADMIN_EMAIL "admin@$(hostname 2>/dev/null || echo localhost)"
   if [[ -z "${TENANT_NAME:-}" || -z "${ADMIN_EMAIL:-}" ]]; then
-    warn "Provisionierung uebersprungen (TENANT_NAME/ADMIN_EMAIL leer). Spaeter: TENANT_NAME=.. ADMIN_EMAIL=.. pnpm --filter @taxtronik/db provision"
+    warn "Provisionierung uebersprungen (TENANT_NAME/ADMIN_EMAIL leer). Spaeter: TENANT_NAME=.. ADMIN_EMAIL=.. ./taxtronik deploy"
     return 0
   fi
-  generate_prisma_client_for_host_tools
-  ( cd "$ROOT" && TENANT_NAME="$TENANT_NAME" ADMIN_EMAIL="$ADMIN_EMAIL" ADMIN_CREDENTIALS_PATH="$ROOT/.admin-credentials.txt" \
-      pnpm --filter @taxtronik/db provision ) \
+  ( export TENANT_NAME ADMIN_EMAIL
+    werkzeug_mit_zugangsdatei node dist/werkzeug/provision.js ) \
     || warn "Provisionierung fehlgeschlagen — siehe Ausgabe."
 }
 
@@ -795,19 +814,16 @@ ensure_provisioned_interactive() {
 # migrierte Betreiber-Konfiguration unangetastet.
 ensure_managed_n8n_connection() {
   [[ -n "${N8N_HOST:-}" ]] || return 0
-  generate_prisma_client_for_host_tools
-  ( cd "$ROOT" && pnpm --filter @taxtronik/db provision:n8n ) \
+  werkzeug -e N8N_HOST -e N8N_WEBHOOK_URL -e TENANT_SLUG -- node dist/werkzeug/provision-n8n.js \
     || die "Verwaltete n8n-Verbindung konnte nicht im ACP provisioniert werden."
 }
 
 cmd_reset_admin_password() {
-  require_cmd pnpm
-  require_cmd node
   load_env
-  require_env DATABASE_URL
-
-  generate_prisma_client_for_host_tools
-  ( cd "$ROOT" && ADMIN_EMAIL="${ADMIN_EMAIL:-}" TENANT_SLUG="${TENANT_SLUG:-}" ADMIN_CREDENTIALS_PATH="$ROOT/.admin-credentials.txt" \
-      pnpm --filter @taxtronik/db reset-admin-password )
-  info "Admin-Passwort neu gesetzt. Credentials: $ROOT/.admin-credentials.txt"
+  # Eine vorhandene Datei gehoert zu einem anderen Zugang; nie ueberschreiben.
+  [[ ! -e "$ROOT/.admin-credentials.txt" ]] || \
+    die "$ROOT/.admin-credentials.txt besteht noch; erst sichern und entfernen. Kein Passwort geaendert."
+  ( export ADMIN_EMAIL TENANT_SLUG
+    werkzeug_mit_zugangsdatei node dist/werkzeug/reset-admin-password.js ) || die "Admin-Passwort nicht neu gesetzt (Meldung oben)."
+  info "Admin-Passwort neu gesetzt."
 }

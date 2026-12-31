@@ -34,6 +34,7 @@ import 'server-only';
 
 import { FibuKonflikt } from '@taxtronik/fibu-client';
 import { TaxoneDatenSchema } from '@taxtronik/fibu-contract';
+import type { z } from 'zod';
 import type { ActionFailure, ActionParseResult } from '@/server/actions/action-runner';
 import { parseActionInput } from '@/server/actions/form-data';
 import { FIBU_KONFLIKT_TEXTE, protokolliereFibuFehler } from '../zustand';
@@ -95,10 +96,13 @@ export function jsonWert(input: unknown): unknown {
   }
 }
 
+/** Body eines taxone-Endpunkts: JSON-Objekt, dessen Inhalt der Kern in fibu prüft. */
+export type TaxoneDaten = z.output<typeof TaxoneDatenSchema>;
+
 /**
  * Eingabe des Kerns für einen Endpunkt mit `TaxoneDatenSchema`: nur die Form
  * (Objekt, Tiefe, Größe) wie der Vertrag; den Inhalt prüft der Kern in fibu.
  */
-export function taxoneEingabe(input: unknown): ActionParseResult<Record<string, unknown>> {
+export function taxoneEingabe(input: unknown): ActionParseResult<TaxoneDaten> {
   return parseActionInput(TaxoneDatenSchema, jsonWert(input ?? {}));
 }

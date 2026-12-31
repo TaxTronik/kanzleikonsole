@@ -21,7 +21,51 @@
 // =============================================================================
 
 import type { Prisma } from '@prisma/client';
-import { formAnswerProgress } from '@/server/workflows/dashboard-policy';
+import { readFormSchema } from './schema-snapshot';
+import { validateFormAnswers } from './validate-answers';
+
+// Fachkatalog: YEAR-END-CAMPAIGN-001. Progress describes entered values, never professional completeness.
+export function formAnswerProgress(snapshot: unknown, rawAnswers: unknown) {
+  if (!snapshot || !rawAnswers || typeof rawAnswers !== 'object' || Array.isArray(rawAnswers))
+    return null;
+  try {
+    const fields = readFormSchema(snapshot, {
+      name: '',
+      description: null,
+      introMd: null,
+      fields: [],
+    }).fields.filter((f) => f.type !== 'INFO_TEXT');
+    const answers = rawAnswers as Record<string, unknown>;
+    let filled = 0,
+      requiredFilled = 0;
+    for (const field of fields) {
+      const value = answers[field.key];
+      if (
+        value === undefined ||
+        value === null ||
+        (typeof value === 'string' && value.trim() === '') ||
+        (Array.isArray(value) && value.length === 0)
+      )
+        continue;
+      try {
+        validateFormAnswers([field], { [field.key]: value }, { requireRequired: true });
+        filled++;
+        if (field.required) requiredFilled++;
+      } catch {
+        /* Invalid values do not count towards progress. */
+      }
+    }
+    return {
+      filled,
+      total: fields.length,
+      requiredFilled,
+      requiredTotal: fields.filter((f) => f.required).length,
+      percent: fields.length ? Math.round((filled / fields.length) * 100) : null,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export type AnswerProgress = NonNullable<ReturnType<typeof formAnswerProgress>>;
 

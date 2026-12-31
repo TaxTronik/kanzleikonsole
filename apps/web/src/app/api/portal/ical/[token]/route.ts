@@ -85,7 +85,6 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ tok
           },
           select: { id: true, kind: true, period: true, dueDate: true },
           orderBy: { dueDate: 'asc' },
-          take: 500,
         })
       : [];
     return {
@@ -115,7 +114,6 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ tok
             },
             select: { id: true, title: true, startsAt: true, endsAt: true, location: true },
             orderBy: { startsAt: 'asc' },
-            take: 500,
           }),
       )
     : [];

@@ -1,0 +1,19 @@
+id: FK-EXC-20260830-003
+date: '2026-08-30'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/[analysisId]/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/_guard.ts
+rule_ids:
+  - RISK-AI-SUGGESTION-001
+  - RISK-ARCHIVE-SNAPSHOT-001
+reason: >-
+  Die Subsumtionsseite reicht ausschließlich eine tenantweite
+  Bedienvorgabe für die optionale schwebende Formatierleiste durch und
+  vergrößert die bereits vorhandene Editorfläche; die feste Leiste wird
+  auch im Review sichtbar. Analyse- und Archivierungsaktionen, Markierungen,
+  Vorschlagscharakter, Inhaltsguards und der Schreibschutz archivierter
+  Stände bleiben unverändert.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/compose-editor-structure.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/guards-tx.test.ts
+reviewer: Codex (automatisierter technischer UI-Abgleich ohne fachliche Freigabe)

@@ -10,7 +10,8 @@ Fehler und erhält die Konfiguration. Ein erfolgreicher Reset bleibt eine
 ausdrücklich angeforderte Löschung der lokalen Daten und Konfiguration.
 
 `setup.ps1`, `scripts/win/Start-TaxTronik.ps1` und `scripts/win/Start-SignalDev.ps1`
-lesen und schreiben die `.env` wie `scripts/setup.sh` über `scripts/env-tool.mjs`:
+lesen und schreiben die `.env` wie `scripts/setup.sh` und `./taxtronik` über
+`scripts/ops/betrieb.mts` (Node führt die Datei ohne Übersetzung aus):
 Werte werden wörtlich als UTF-8 ohne BOM geschrieben und nie über die
 Kommandozeile übergeben, Secrets sind base64url. Eine fehlende `.env` entsteht aus
 `.env.example` ganz oder gar nicht und gleich mit `SECRET_BOX_KEY`; auf voller
@@ -21,7 +22,7 @@ Bekannte Dev-/CI-Defaults erkennt die Hilfe anhand derselben Liste wie das Prod-
 `Start-TaxTronik.ps1` ersetzt sie für `AUTH_SECRET`, `N8N_HMAC_SECRET`,
 `N8N_ENCRYPTION_KEY` und `N8N_RUNNERS_AUTH_TOKEN`; für Datenbank-, S3- und n8n-DB-Zugänge, die bereits in
 Volumes stehen, und in den übrigen Skripten gibt es nur eine Warnung. Die
-Logik prüft `pnpm test:ops` (`scripts/tests/env-tool.test.mjs`); die
+Logik prüft `pnpm test:ops` (`scripts/tests/betrieb.test.mjs`); die
 PowerShell-Hüllen decken nur die manuellen Tests unten ab.
 
 Der Launcher `scripts/win/Start-TaxTronik.ps1` lädt die Docker-Aufrufe aus

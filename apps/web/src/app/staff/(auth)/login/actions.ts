@@ -131,8 +131,8 @@ export async function checkPasswordAction(
     };
   }
 
-  // R-04/S-09: Konto-Lookup, Sperr-/Moduswahl, Kontolimit, genau ein
-  // bcrypt-Vergleich (auch für unbekannte oder unzulässige Konten) und
+  // R-04/S-09: Konto-Lookup, Sperr-/Moduswahl, Kontolimit, Passwortvergleich
+  // (derselbe Aufwand auch für unbekannte oder unzulässige Konten) und
   // Fehlversuchs-Audit stecken im Staff-Login-Service; nach außen sind alle
   // Ablehnungen gleich.
   const authenticated = await authenticateStaffPassword({ email, password, tenantSlug, ip });
@@ -140,7 +140,7 @@ export async function checkPasswordAction(
     return { ok: false, error: GENERIC_LOGIN_ERROR };
   }
 
-  // ACCESS-TENANT-RLS-001: bcrypt may overlap a reset, enrollment or mode
+  // ACCESS-TENANT-RLS-001: the password check may overlap a reset, enrollment or mode
   // change. Bind every setup read/write and the login ticket to the password
   // and revision proved above; never adopt a newer authentication state for
   // the old password.
@@ -289,7 +289,7 @@ export interface ConfirmEnrollmentResult {
   error?: string;
   /**
    * V-1: Frisch generierte Backup-Codes — werden EINMAL bei der TOTP-
-   * Bestätigung zurückgegeben. Der Server speichert nur bcrypt-Hashes
+   * Bestätigung zurückgegeben. Der Server speichert nur argon2id-Hashes
    * und kann sie danach nie wieder anzeigen. Der User MUSS sie
    * herunterladen/ausdrucken; ohne Backup-Codes und ohne Authenticator-
    * Device ist der Account dauerhaft ausgesperrt (Admin muss neu

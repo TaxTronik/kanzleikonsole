@@ -2,7 +2,9 @@
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
+    // Node fuehrt scripts/ops/betrieb.mts ohne Uebersetzung aus.
+    "erasableSyntaxOnly": true,
     "incremental": false
   },
-  "include": ["**/*.ts"]
+  "include": ["**/*.ts", "**/*.mts"]
 }

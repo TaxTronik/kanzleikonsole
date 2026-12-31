@@ -1,6 +1,7 @@
 import type { TxClient } from '@taxtronik/db';
 import { ActionError } from '@/server/actions/action-error';
 import { evidenceService } from '@/server/container';
+import { cancelOpenGwgInvitesTx } from '@/server/gwg/open-invites';
 import { isGwgProfessionallyReviewed } from '@/server/gwg/professional-review';
 import {
   copyGwgSnapshotTx,
@@ -8,7 +9,6 @@ import {
   lockGwgCheckLifecycleTx,
   startFreshGwgReviewTx,
 } from '@/server/gwg/reverification';
-import { cancelOpenGwgInvitesTx } from './invite-lifecycle';
 
 /** GWG-SELF-ONBOARDING-001 / GWG-ACTIVATION-GATE-001: switch collection channel, never approve. */
 export async function startManualGwgCaptureTx(

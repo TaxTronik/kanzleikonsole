@@ -29,13 +29,15 @@ import { createPrivateKey, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { ENDPUNKTE, type AkteurArt } from '@taxtronik/fibu-contract';
 import { describe, expect, it } from 'vitest';
-import { FibuClient, NUR_SYSTEMAKTEUR, type FibuAkteurAngaben } from '../client';
+import vertragsstand from '@taxtronik/fibu-contract/vertragsstand';
+import { NUR_SYSTEMAKTEUR } from '@taxtronik/http-utils/dienst-client';
+import { FibuClient, PERSONEN_AKTEURE, type FibuAkteurAngaben } from '../client';
 import { FibuFehler, FibuNichtBerechtigt, FibuNichtGefunden, FibuUngueltig } from '../fehler';
 
 const URL = process.env['FIBU_VERTRAG_URL'] ?? '';
 const describeDienst = URL ? describe : describe.skip;
 
-function client(token?: string, akteurArten?: readonly AkteurArt[]): FibuClient {
+function client(token?: string, akteurArten: readonly AkteurArt[] = PERSONEN_AKTEURE): FibuClient {
   return new FibuClient({
     config: {
       url: URL,
@@ -45,7 +47,7 @@ function client(token?: string, akteurArten?: readonly AkteurArt[]): FibuClient 
         readFileSync(process.env['FIBU_VERTRAG_SCHLUESSEL_DATEI']!, 'utf8'),
       ),
     },
-    ...(akteurArten ? { akteurArten } : {}),
+    akteurArten,
     wiederholung: { retries: 0, baseDelayMs: 0 },
   });
 }
@@ -71,8 +73,9 @@ describeDienst('Vertrag gegen den echten fibu-Dienst', () => {
   const sys = (token?: string) => client(token, NUR_SYSTEMAKTEUR);
 
   it('Health mit Dienst-Token: Datenbank ok, Version gesetzt', async () => {
-    const { daten } = await client().health();
-    expect(daten.datenbank).toBe('ok');
+    const { daten, vertrag } = await client().health();
+    expect(daten).toMatchObject({ datenbank: 'ok', vertragsstand: vertragsstand.stand });
+    expect(vertrag).toBe('GLEICH');
     expect(daten.version.length).toBeGreaterThan(0);
   });
 
@@ -113,7 +116,12 @@ describeDienst('Vertrag gegen den echten fibu-Dienst', () => {
     const fehler = await sys()
       .rufe(ENDPUNKTE.mandantStammdatenSetzen, {
         params: { mandantId },
-        body: { name: 'Beispiel GmbH', steuerregion: 'DE-BY', ustStatus: 'REGELBESTEUERUNG' },
+        body: {
+          name: 'Beispiel GmbH',
+          steuerregion: 'DE-BY',
+          // @ts-expect-error kennt der Vertrag nicht
+          ustStatus: 'REGELBESTEUERUNG',
+        },
         akteur: system,
       })
       .then(

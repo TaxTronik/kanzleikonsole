@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useReducer } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ContactRound, Pencil, X } from 'lucide-react';
 import {
@@ -16,11 +16,22 @@ import {
 import { useGwgIdentitySubjects } from './identity-subjects-context';
 import { useGwgEditState } from './edit-state-context';
 import {
-  gwgPersonGeneralStateReducer,
-  initialGwgPersonGeneralState,
+  PERSON_GENERAL_RULES,
   pepStatusLabel,
   personGeneralNotice,
 } from './person-general-conflict';
+import {
+  adoptPage,
+  adoptVersion,
+  applySave,
+  discardInput,
+  dismissConflict,
+  enterInput,
+  noteRejection,
+  openDraft,
+  shownRecord,
+} from './record-draft';
+import { usePageState, usePageVersion } from './use-page-state';
 import { useGwgActionForm } from './conflict-notice';
 import { GwgCheckFields } from './shown-check';
 import { selectableSubjectKey, type IdentitySubjectOption } from '@/server/gwg/identity-subject';
@@ -158,26 +169,43 @@ export function PersonGeneralForm({
     personSuggestions,
     clearPersonSuggestions,
     subjectOptions,
-    pageLoadedAt,
   } = useGwgIdentitySubjects();
   const suggestionKey = personSuggestionKey(ownerId, representativeId, clientId, subjectOptions);
   const suggestions = personSuggestions[suggestionKey];
   const { markDraft, markRiskInvalidated } = useGwgEditState();
-  const [local, dispatchLocal] = useReducer(
-    gwgPersonGeneralStateReducer,
-    initialGwgPersonGeneralState(value, revision),
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = usePageState(
+    usePageVersion(value, revision),
+    openDraft,
+    (current, page) => adoptPage(current, page, PERSON_GENERAL_RULES),
   );
-  const { editing, displayValue, draftValue } = local;
-  const conflictNotice = personGeneralNotice(local);
+  const { stored } = draft;
+  const shown = shownRecord(draft);
+  const conflictNotice = personGeneralNotice(draft);
+  const patch = (input: Partial<SavedGwgPersonGeneral>) =>
+    setDraft((current) => enterInput(current, input));
+  /** Beginnt und endet mit dem gespeicherten Stand. */
+  const showEditing = (open: boolean) => {
+    setDraft(discardInput);
+    setEditing(open);
+  };
   const { state, pending, formProps } = useGwgActionForm<GwgPersonGeneralActionResult>(
     updateGwgPersonGeneralAction,
     {
       afterSuccess: 'keep',
       active: !disabled,
+      onResult: (result) => {
+        const { latest, revision } = result ?? {};
+        if (!result?.conflict || !latest || !revision) return;
+        setDraft((current) =>
+          adoptVersion(noteRejection(current), { value: latest, revision }, PERSON_GENERAL_RULES),
+        );
+      },
       onSuccess: (result) => {
         const { saved, revision, savedAt } = result;
         if (!saved) return;
-        dispatchLocal({ type: 'save-succeeded', saved, revision, savedAt });
+        setDraft((current) => applySave(current, { value: saved, revision, savedAt }));
+        setEditing(false);
         updatePerson({ ownerId, representativeId, ...saved }, savedAt);
         identitySetsChanged(result);
         if (result.reviewReset) markDraft();
@@ -188,18 +216,6 @@ export function PersonGeneralForm({
   );
   const fieldId = (field: string) => `person-general-${ownerId ?? representativeId}-${field}`;
 
-  useEffect(() => {
-    if (!state?.conflict || !state.latest || !state.revision) return;
-    dispatchLocal({ type: 'conflict', latest: state.latest, revision: state.revision });
-  }, [state]);
-
-  // Ein neuer Serverstand gilt sofort, sodass keine veraltete Revision abgesendet wird;
-  // offene Eingaben überschreibt er nicht. Ein vor dem eigenen Speichern geladener Stand
-  // gilt nicht mehr.
-  useEffect(() => {
-    dispatchLocal({ type: 'server-state', value, revision, loadedAt: pageLoadedAt });
-  }, [pageLoadedAt, revision, value]);
-
   return (
     <details className="details-box">
       <summary>
@@ -207,16 +223,16 @@ export function PersonGeneralForm({
         <span className="min-w-0 flex-1 text-sm font-semibold text-primary">
           Allgemeine Angaben
         </span>
-        {displayValue.isPep === true && <span className="badge badge-red">PEP</span>}
+        {stored.isPep === true && <span className="badge badge-red">PEP</span>}
       </summary>
       <div className="details-body space-y-4">
         {!disabled && (
           <PersonSuggestions
             suggestions={suggestions}
             pending={pending}
-            onApply={(patch) => {
-              if (!editing) dispatchLocal({ type: 'start-editing' });
-              dispatchLocal({ type: 'patch-draft', patch });
+            onApply={(suggested) => {
+              if (!editing) showEditing(true);
+              patch(suggested);
               clearPersonSuggestions(suggestionKey);
             }}
             onDiscard={() => clearPersonSuggestions(suggestionKey)}
@@ -225,12 +241,12 @@ export function PersonGeneralForm({
         {/* Eine abgeschlossene Prüfung zeigt nur Gespeichertes. */}
         {disabled || !editing ? (
           <>
-            <GeneralSummary value={displayValue} />
+            <GeneralSummary value={stored} />
             {!disabled && (
               <button
                 type="button"
                 className="btn-secondary text-xs"
-                onClick={() => dispatchLocal({ type: 'start-editing' })}
+                onClick={() => showEditing(true)}
               >
                 <Pencil className="h-3.5 w-3.5" /> Bearbeiten
               </button>
@@ -241,7 +257,7 @@ export function PersonGeneralForm({
             <input type="hidden" name="ownerId" value={ownerId ?? ''} />
             <input type="hidden" name="representativeId" value={representativeId ?? ''} />
             <GwgCheckFields checkId={checkId} clientId={clientId} />
-            <input type="hidden" name="expectedRevision" value={local.revision} />
+            <input type="hidden" name="expectedRevision" value={draft.revision} />
             <div className="flex items-start justify-between gap-3">
               <p className="text-xs text-muted">
                 Änderungen gelten für die Person in allen zugeordneten Rollen.
@@ -249,7 +265,7 @@ export function PersonGeneralForm({
               <button
                 type="button"
                 className="modal-close"
-                onClick={() => dispatchLocal({ type: 'cancel-editing' })}
+                onClick={() => showEditing(false)}
                 disabled={pending}
                 aria-label="Bearbeitung der allgemeinen Angaben schließen"
               >
@@ -265,13 +281,8 @@ export function PersonGeneralForm({
                   id={fieldId('full-name')}
                   name="fullName"
                   className="input"
-                  value={draftValue.fullName}
-                  onChange={(event) =>
-                    dispatchLocal({
-                      type: 'patch-draft',
-                      patch: { fullName: event.target.value },
-                    })
-                  }
+                  value={shown.fullName}
+                  onChange={(event) => patch({ fullName: event.target.value })}
                   maxLength={200}
                   required
                   disabled={pending}
@@ -286,13 +297,8 @@ export function PersonGeneralForm({
                   name="birthDate"
                   type="date"
                   className="input"
-                  value={draftValue.birthDate}
-                  onChange={(event) =>
-                    dispatchLocal({
-                      type: 'patch-draft',
-                      patch: { birthDate: event.target.value },
-                    })
-                  }
+                  value={shown.birthDate}
+                  onChange={(event) => patch({ birthDate: event.target.value })}
                   required
                   disabled={pending}
                 />
@@ -305,13 +311,8 @@ export function PersonGeneralForm({
                   id={fieldId('birth-place')}
                   name="birthPlace"
                   className="input"
-                  value={draftValue.birthPlace}
-                  onChange={(event) =>
-                    dispatchLocal({
-                      type: 'patch-draft',
-                      patch: { birthPlace: event.target.value },
-                    })
-                  }
+                  value={shown.birthPlace}
+                  onChange={(event) => patch({ birthPlace: event.target.value })}
                   maxLength={200}
                   required
                   disabled={pending}
@@ -325,13 +326,8 @@ export function PersonGeneralForm({
                   id={fieldId('nationality')}
                   name="nationality"
                   className="input"
-                  value={draftValue.nationality}
-                  onChange={(event) =>
-                    dispatchLocal({
-                      type: 'patch-draft',
-                      patch: { nationality: event.target.value },
-                    })
-                  }
+                  value={shown.nationality}
+                  onChange={(event) => patch({ nationality: event.target.value })}
                   maxLength={100}
                   required
                   disabled={pending}
@@ -345,13 +341,8 @@ export function PersonGeneralForm({
                   id={fieldId('residence')}
                   name="residence"
                   className="input"
-                  value={draftValue.residence}
-                  onChange={(event) =>
-                    dispatchLocal({
-                      type: 'patch-draft',
-                      patch: { residence: event.target.value },
-                    })
-                  }
+                  value={shown.residence}
+                  onChange={(event) => patch({ residence: event.target.value })}
                   maxLength={500}
                   required
                   disabled={pending}
@@ -365,13 +356,8 @@ export function PersonGeneralForm({
                   id={fieldId('pep')}
                   name="isPep"
                   className="input"
-                  value={draftValue.isPep === null ? '' : draftValue.isPep ? 'true' : 'false'}
-                  onChange={(event) =>
-                    dispatchLocal({
-                      type: 'patch-draft',
-                      patch: { isPep: event.target.value === 'true' },
-                    })
-                  }
+                  value={shown.isPep === null ? '' : shown.isPep ? 'true' : 'false'}
+                  onChange={(event) => patch({ isPep: event.target.value === 'true' })}
                   required
                   disabled={pending}
                 >
@@ -389,7 +375,7 @@ export function PersonGeneralForm({
                 <button
                   type="button"
                   className="shrink-0 rounded p-0.5 text-current opacity-70 transition hover:opacity-100"
-                  onClick={() => dispatchLocal({ type: 'dismiss-conflict' })}
+                  onClick={() => setDraft((current) => dismissConflict(current))}
                   aria-label="Hinweis zum automatischen Abgleich schließen"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />

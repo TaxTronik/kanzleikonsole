@@ -15,7 +15,8 @@ import {
   ENTRIES_PER_PAGE,
   loadYearEndOverviewTx,
 } from '../year-end-overview';
-import { campaignSubmissionPhase, formAnswerProgress } from '../dashboard-policy';
+import { formAnswerProgress } from '@/server/forms/answer-progress';
+import { campaignSubmissionPhase } from '../dashboard-policy';
 import { freezeFormSchema } from '@/server/forms/schema-snapshot';
 
 type Condition = Record<string, unknown>;

@@ -1,64 +1,22 @@
 'use server';
 
 import { z } from 'zod';
-import { isStaffAdmin } from '@/server/auth/rbac';
-import type { TxClient } from '@taxtronik/db';
-import { withTenantContext } from '@taxtronik/db';
-import { resolveNotificationsTx } from '@taxtronik/db/notification';
-import { emitN8nEvent } from '@/server/n8n/emit';
-import { notify, notifyMany } from '@/server/notifications/service';
-import {
-  staffAction,
-  parseFormData,
-  withStaff,
-  ActionError,
-  type ActionResult as BaseActionResult,
-} from '@/server/actions/staff-action';
-import { formDefault, formOptional } from '@/server/actions/form-data';
-import { audit } from '@/server/actions/audit';
-import { berlinTodayUtcMidnight, fmtIsoDate } from '@/lib/fmt';
 import { VACATION_DECISION_NOTE_LIMIT } from '@/lib/text-limits';
+import {
+  beantrageUrlaubTx,
+  beendeAbwesenheitTx,
+  EIGENE_ABWESENHEIT,
+  entscheideUrlaubTx,
+  loescheAbwesenheitTx,
+  meldeAbwesenheitTx,
+  URLAUBSANTRAG,
+  zieheUrlaubZurueckTx,
+} from '@/server/absences/bearbeiten';
+import { datensatzAktion, neuanlageAktion, OHNE_MANDANT } from '@/server/actions/datensatz-aktion';
+import { formDefault, formOptional, parseFormData } from '@/server/actions/form-data';
+import type { ActionResult as BaseActionResult } from '@/server/actions/types';
 
 export type ActionResult = BaseActionResult;
-
-// iter87: Entscheidungsträger = ADMIN/PARTNER (implizit) + Inhaber des
-// Einzelrechts ABSENCE_DECIDE — ohne die meldende Person selbst. Gezielte
-// Adressierung statt Broadcast: andere Mitarbeiter sehen die Meldung nicht.
-async function absenceDeciderIds(
-  tx: TxClient,
-  tenantId: string,
-  excludeStaffId: string,
-): Promise<string[]> {
-  const deciders = await tx.staffUser.findMany({
-    where: {
-      // Expliziter tenantId-Filter zusätzlich zur RLS (Defense in Depth, wie
-      // die übrigen Tenant-gebundenen Queries) — schützt bei RLS-Drift.
-      tenantId,
-      active: true,
-      id: { not: excludeStaffId },
-      OR: [
-        { roles: { some: { role: { in: ['ADMIN', 'PARTNER'] } } } },
-        { permissions: { some: { permission: 'ABSENCE_DECIDE' } } },
-      ],
-    },
-    select: { id: true },
-  });
-  return deciders.map((d) => d.id);
-}
-
-// Montag bis Freitag je Kalendertag, Feiertage zählen mit. Beide Grenzen sind
-// UTC-Mitternachten: In Ortszeit gezählt läge der Zähler nach der
-// Herbstumstellung eine Stunde hinter dem Enddatum, der letzte Tag fehlte.
-function countWorkdays(start: Date, end: Date): number {
-  let n = 0;
-  const cur = new Date(start);
-  while (cur <= end) {
-    const day = cur.getUTCDay();
-    if (day !== 0 && day !== 6) n++;
-    cur.setUTCDate(cur.getUTCDate() + 1);
-  }
-  return n;
-}
 
 const VacationRequestSchema = z.object({
   startDate: z.string().date(),
@@ -70,189 +28,51 @@ export async function createVacationRequestAction(
   _prev: ActionResult | null,
   formData: FormData,
 ): Promise<ActionResult> {
-  return staffAction({
-    run: async (g) => {
-      const { tenantId, staffId, ctx } = g;
-
-      const parsed = parseFormData(VacationRequestSchema, formData);
-      if (!parsed.ok) return parsed;
-
-      const startDate = new Date(parsed.data.startDate);
-      const endDate = new Date(parsed.data.endDate);
-      if (endDate < startDate) return { ok: false, error: 'Enddatum muss nach Startdatum liegen.' };
-
-      const workdays = countWorkdays(startDate, endDate);
-
-      const id = await withTenantContext(ctx, async (tx) => {
-        const req = await tx.vacationRequest.create({
-          data: {
-            tenantId,
-            staffId,
-            startDate,
-            endDate,
-            workdays,
-            reason: parsed.data.reason || null,
-          },
-        });
-        await audit(tx, g, {
-          action: 'vacation.request',
-          resourceType: 'vacation_request',
-          resourceId: req.id,
-          after: { startDate: parsed.data.startDate, endDate: parsed.data.endDate, workdays },
-        });
-        // iter87: Entscheidungsträger informieren (gezielt, kein Broadcast).
-        await notifyMany(tx, await absenceDeciderIds(tx, tenantId, staffId), {
-          tenantId,
-          kind: 'VACATION_REQUESTED',
-          title: `Urlaubsantrag: ${g.session.user.fullName}`,
-          body: `${fmtIsoDate(parsed.data.startDate)} – ${fmtIsoDate(parsed.data.endDate)} (${workdays} Werktag${workdays === 1 ? '' : 'e'})`,
-          href: '/staff/absences',
-          resourceType: 'vacation_request',
-          resourceId: req.id,
-        });
-        return req.id;
-      });
-
-      // R-5: dediziertes Event. Vorher als staff.locked → n8n-Workflows mit
-      // „Account-gesperrt"-Reflex (Slack-Alert etc.) wären hier fälschlich
-      // ausgelöst.
-      await emitN8nEvent(
-        'staff.vacation_requested',
-        {
-          tenantId,
-          requestId: id,
-          staffId,
-          workdays,
-        },
-        { tenantId },
-      );
-    },
-    revalidate: '/staff/absences',
+  return neuanlageAktion(URLAUBSANTRAG, {
+    parse: () => parseFormData(VacationRequestSchema, formData),
+    mandant: () => OHNE_MANDANT,
+    anlegen: beantrageUrlaubTx,
   });
 }
 
-const DecideSchema = z.object({
-  requestId: z.string().uuid(),
-  approve: formOptional(z.enum(['1', 'true']).optional()),
-  // Begründung einer Ablehnung, freiwillig.
-  note: formDefault('', z.string().trim().max(VACATION_DECISION_NOTE_LIMIT)),
-});
+const DecideSchema = z
+  .object({
+    requestId: z.string().uuid(),
+    approve: formOptional(z.enum(['1', 'true']).optional()),
+    // Begründung einer Ablehnung, freiwillig.
+    note: formDefault('', z.string().trim().max(VACATION_DECISION_NOTE_LIMIT)),
+  })
+  .transform(({ requestId, approve, note }) => ({ id: requestId, approve: !!approve, note }));
 
+/**
+ * iter87: Entscheiden braucht ABSENCE_DECIDE (ADMIN/PARTNER implizit), delegierbar
+ * an einzelne Mitarbeiter, z. B. Personalverantwortliche.
+ */
 export async function decideVacationAction(
   _previous: ActionResult | null,
   formData: FormData,
 ): Promise<ActionResult> {
-  // iter87: Entscheiden braucht ABSENCE_DECIDE (ADMIN/PARTNER implizit —
-  // entspricht dem bisherigen requireAdmin; zusätzlich delegierbar an
-  // einzelne Mitarbeiter, z. B. Personalverantwortliche).
-  const parsed = parseFormData(DecideSchema, formData, { absentAsNull: true });
-  if (!parsed.ok) return parsed;
-
-  const status = parsed.data.approve ? 'APPROVED' : 'REJECTED';
-
-  return withStaff(
-    async (tx, { tenantId, staffId, ctx }) => {
-      const before = await tx.vacationRequest.findUnique({ where: { id: parsed.data.requestId } });
-      if (!before) throw new ActionError('Urlaubsantrag nicht gefunden.');
-      // 4-Augen-Prinzip (N7): ein ADMIN/PARTNER darf seinen eigenen
-      // Urlaubsantrag nicht selbst entscheiden — auch in kleinen Kanzleien
-      // muss die Genehmigung von einer anderen Person kommen.
-      if (before.staffId === staffId) {
-        throw new ActionError('Den eigenen Urlaubsantrag muss eine andere Person entscheiden.');
-      }
-      // Eine Entscheidung ist genau einmal aus PENDING heraus zulässig. Die
-      // separate Rücknahme-Action bleibt davon unberührt und darf einen Antrag
-      // auch nach einer Genehmigung auf Wunsch des Mitarbeiters stornieren.
-      // Dieselbe Entscheidung erneut (Doppelklick, veraltete Seite) bleibt ein No-op.
-      if (before.status === status) return;
-      if (before.status !== 'PENDING') {
-        throw new ActionError('Der Urlaubsantrag ist nicht mehr offen.');
-      }
-      const decision = await tx.vacationRequest.updateMany({
-        where: { id: parsed.data.requestId, status: 'PENDING' },
-        data: {
-          status,
-          decidedBy: staffId,
-          decidedAt: new Date(),
-          decisionNote: parsed.data.note || null,
-        },
-      });
-      if (decision.count === 0) return;
-      await audit(tx, ctx, {
-        action: status === 'APPROVED' ? 'vacation.approve' : 'vacation.reject',
-        resourceType: 'vacation_request',
-        resourceId: before.id,
-        before: { status: before.status },
-        after: { status },
-      });
-      await resolveNotificationsTx(tx, {
-        tenantId,
-        resources: [{ resourceType: 'vacation_request', resourceId: before.id }],
-      });
-      // iter87: Ergebnis an die antragstellende Person (Kind existierte seit
-      // jeher im Enum, wurde aber nie gesendet).
-      await notify(tx, {
-        tenantId,
-        staffId: before.staffId,
-        kind: 'VACATION_DECISION',
-        title: status === 'APPROVED' ? 'Urlaubsantrag genehmigt' : 'Urlaubsantrag abgelehnt',
-        body: parsed.data.note || null,
-        href: '/staff/absences',
-        resourceType: 'vacation_request',
-        resourceId: before.id,
-      });
-    },
-    { requirePermission: 'ABSENCE_DECIDE', revalidate: '/staff/absences' },
-  );
+  return datensatzAktion(URLAUBSANTRAG, {
+    guard: { requirePermission: 'ABSENCE_DECIDE' },
+    parse: () => parseFormData(DecideSchema, formData, { absentAsNull: true }),
+    aendern: entscheideUrlaubTx,
+  });
 }
+
+const CancelSchema = z
+  .object({ requestId: z.string().uuid() })
+  .transform(({ requestId }) => ({ id: requestId }));
 
 export async function cancelVacationAction(
   _previous: ActionResult | null,
   formData: FormData,
 ): Promise<ActionResult> {
-  // F6: UUID-Validation.
-  const parsed = parseFormData(z.object({ requestId: z.string().uuid() }), formData);
-  if (!parsed.ok) return parsed;
-  const { requestId: id } = parsed.data;
-
-  return withStaff(
-    async (tx, { tenantId, staffId, session, ctx }) => {
-      // N10: expliziter Tenant-Filter zusätzlich zur RLS — Defense in Depth.
-      // Schützt auch dann, wenn RLS-Policy versehentlich gelockert wird, und
-      // verhindert dass ein Bug im Tenant-Kontext fremde Mandanten-Daten
-      // erwischt. Zurückziehen darf die Person selbst oder ADMIN/PARTNER; anderen
-      // bleibt der Antrag verborgen.
-      const before = await tx.vacationRequest.findFirst({
-        where: { id, tenantId, ...(isStaffAdmin(session) ? {} : { staffId }) },
-      });
-      if (!before) throw new ActionError('Urlaubsantrag nicht gefunden.');
-      if (before.status === 'CANCELLED') return;
-      const cancelled = await tx.vacationRequest.updateMany({
-        where: { id, status: before.status },
-        data: { status: 'CANCELLED' },
-      });
-      if (cancelled.count === 0) return;
-      await audit(tx, ctx, {
-        action: 'vacation.cancel',
-        resourceType: 'vacation_request',
-        resourceId: before.id,
-        before: { status: before.status },
-        after: { status: 'CANCELLED' },
-      });
-      await resolveNotificationsTx(tx, {
-        tenantId,
-        resources: [{ resourceType: 'vacation_request', resourceId: before.id }],
-      });
-    },
-    { revalidate: '/staff/absences' },
-  );
+  return datensatzAktion(URLAUBSANTRAG, {
+    parse: () => parseFormData(CancelSchema, formData),
+    aendern: zieheUrlaubZurueckTx,
+  });
 }
 
-// iter87: generalisiert aus der Krankmeldung — eine Meldung je Abwesenheit
-// (SICKNESS = krank, OTHER = Fortbildung/Sonderurlaub/…). Der Grund (notes)
-// ist vertraulich: er erscheint NICHT im Audit-Payload und in keiner
-// Kalender-/Teamansicht; sichtbar nur für die meldende Person und
-// Entscheidungsträger.
 const AbsenceSchema = z.object({
   kind: z.enum(['SICKNESS', 'OTHER']).default('SICKNESS'),
   startDate: z.string().date(),
@@ -264,118 +84,31 @@ export async function reportAbsenceAction(
   _prev: ActionResult | null,
   formData: FormData,
 ): Promise<ActionResult> {
-  const parsed = parseFormData(AbsenceSchema, formData);
-  if (!parsed.ok) return parsed;
-  if (parsed.data.endDate && new Date(parsed.data.endDate) < new Date(parsed.data.startDate)) {
-    return { ok: false, error: 'Enddatum muss nach Startdatum liegen.' };
-  }
-
-  return withStaff(
-    async (tx, { tenantId, staffId, session, ctx }) => {
-      const absence = await tx.absence.create({
-        data: {
-          tenantId,
-          staffId,
-          kind: parsed.data.kind,
-          startDate: new Date(parsed.data.startDate),
-          endDate: parsed.data.endDate ? new Date(parsed.data.endDate) : null,
-          notes: parsed.data.notes || null,
-        },
-      });
-      await audit(tx, ctx, {
-        action: 'absence.report',
-        resourceType: 'absence',
-        resourceId: absence.id,
-        // Bewusst ohne notes — der Grund gehört nicht in die (für Admins
-        // einsehbare) Audit-Ansicht hinein; Art + Zeitraum genügen als Beleg.
-        after: {
-          kind: parsed.data.kind,
-          startDate: parsed.data.startDate,
-          endDate: parsed.data.endDate || null,
-        },
-      });
-      // iter87: Entscheidungsträger informieren — sie dürfen Art + Grund sehen.
-      await notifyMany(tx, await absenceDeciderIds(tx, tenantId, staffId), {
-        tenantId,
-        kind: 'ABSENCE_REPORTED',
-        title: `${parsed.data.kind === 'SICKNESS' ? 'Krankmeldung' : 'Abwesenheitsmeldung'}: ${session.user.fullName}`,
-        body: `${fmtIsoDate(parsed.data.startDate)} – ${fmtIsoDate(parsed.data.endDate || null) ?? 'offen'}`,
-        href: '/staff/absences',
-        resourceType: 'absence',
-        resourceId: absence.id,
-      });
-    },
-    { revalidate: '/staff/absences' },
-  );
+  return neuanlageAktion(EIGENE_ABWESENHEIT, {
+    parse: () => parseFormData(AbsenceSchema, formData),
+    mandant: () => OHNE_MANDANT,
+    anlegen: meldeAbwesenheitTx,
+  });
 }
 
-// iter87-Nachzieher: eine offene Abwesenheit beenden (Enddatum = heute). Nur
-// die eigene Meldung; ohne das blieben offene Meldungen für immer im Kalender
-// (läuft bis „heute") und in der Vertretungssicht stehen.
+const IdSchema = z.object({ id: z.string().uuid() });
+
 export async function endAbsenceAction(
   _previous: ActionResult | null,
   formData: FormData,
 ): Promise<ActionResult> {
-  const parsed = parseFormData(z.object({ id: z.string().uuid() }), formData);
-  if (!parsed.ok) return parsed;
-
-  return withStaff(
-    async (tx, { tenantId, staffId, ctx }) => {
-      const before = await tx.absence.findFirst({
-        where: { id: parsed.data.id, tenantId, staffId },
-      });
-      if (!before) throw new ActionError('Abwesenheitsmeldung nicht gefunden.');
-      // Bereits beendet: idempotent.
-      if (before.endDate) return;
-      // Enddatum nie vor dem Beginn: bei einer zukunftsdatierten offenen Meldung,
-      // die sofort beendet wird, würde „heute" < startDate ergeben (start > end →
-      // der Eintrag verschwände aus dem Kalender). Auf mindestens den Starttag
-      // klemmen. Die Spalte ist @db.Date und nimmt den UTC-Tag: „heute" ist der
-      // Berliner Kalendertag, sonst stünde kurz nach Mitternacht der Vortag.
-      const today = berlinTodayUtcMidnight();
-      const endDate = today < before.startDate ? before.startDate : today;
-      await tx.absence.update({ where: { id: parsed.data.id }, data: { endDate } });
-      await resolveNotificationsTx(tx, {
-        tenantId,
-        resources: [{ resourceType: 'absence', resourceId: parsed.data.id }],
-      });
-      await audit(tx, ctx, {
-        action: 'absence.end',
-        resourceType: 'absence',
-        resourceId: parsed.data.id,
-        after: { kind: before.kind },
-      });
-    },
-    { revalidate: '/staff/absences' },
-  );
+  return datensatzAktion(EIGENE_ABWESENHEIT, {
+    parse: () => parseFormData(IdSchema, formData),
+    aendern: beendeAbwesenheitTx,
+  });
 }
 
-// Eine eigene Abwesenheitsmeldung löschen (Korrektur einer Fehleingabe).
 export async function deleteAbsenceAction(
   _previous: ActionResult | null,
   formData: FormData,
 ): Promise<ActionResult> {
-  const parsed = parseFormData(z.object({ id: z.string().uuid() }), formData);
-  if (!parsed.ok) return parsed;
-
-  return withStaff(
-    async (tx, { tenantId, staffId, ctx }) => {
-      const before = await tx.absence.findFirst({
-        where: { id: parsed.data.id, tenantId, staffId },
-      });
-      if (!before) throw new ActionError('Abwesenheitsmeldung nicht gefunden.');
-      await resolveNotificationsTx(tx, {
-        tenantId,
-        resources: [{ resourceType: 'absence', resourceId: parsed.data.id }],
-      });
-      await tx.absence.delete({ where: { id: parsed.data.id } });
-      await audit(tx, ctx, {
-        action: 'absence.delete',
-        resourceType: 'absence',
-        resourceId: parsed.data.id,
-        before: { kind: before.kind },
-      });
-    },
-    { revalidate: '/staff/absences' },
-  );
+  return datensatzAktion(EIGENE_ABWESENHEIT, {
+    parse: () => parseFormData(IdSchema, formData),
+    aendern: loescheAbwesenheitTx,
+  });
 }

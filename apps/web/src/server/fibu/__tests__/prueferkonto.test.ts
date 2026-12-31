@@ -4,10 +4,9 @@
 // Kontoart FIBU_AUDITOR ohne Rollen und Einzelrechte, ein Mitarbeiterkonto
 // wird nie zum Prüferkonto, deaktivierte Prüferkonten werden nicht
 // wiederverwendet, das erste Passwort entsteht nur beim Anlegen, passt zum
-// gespeicherten bcrypt-Hash (Kosten wie Staff-Konten), erscheint genau einmal
+// gespeicherten Hash (Verfahren wie Staff-Konten), erscheint genau einmal
 // in der Rückgabe und nie im Audit-Ereignis. Die Trigger der Kontoart prüft
 // packages/db (staff-account-kind.test.ts) gegen PostgreSQL.
-import { compare, getRounds } from 'bcryptjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({
@@ -27,7 +26,8 @@ vi.mock('@taxtronik/db/tenant-context', () => ({
 }));
 
 import { ActionError } from '@/server/actions/action-error';
-import { STAFF_PASSWORD_HASH_COST } from '@/server/auth/staff-password';
+import { isOutdatedPasswordHash } from '@taxtronik/crypto/password-hash';
+import { compareStaffPassword } from '@/server/auth/staff-password';
 import {
   erstpasswortErzeugen,
   erstzugangErzeugen,
@@ -143,8 +143,8 @@ describe('prueferkontoAnlegen', () => {
     expect(select).toEqual({ id: true });
     const hash = data['passwordHash'] as string;
     expect(hash).not.toBe(angelegt.erstpasswort);
-    expect(getRounds(hash)).toBe(STAFF_PASSWORD_HASH_COST);
-    expect(await compare(angelegt.erstpasswort, hash)).toBe(true);
+    expect(isOutdatedPasswordHash(hash)).toBe(false);
+    expect(await compareStaffPassword(angelegt.erstpasswort, hash)).toBe(true);
     expect(m.audit).toHaveBeenCalledTimes(1);
     const [, auditCtx, ereignis] = m.audit.mock.calls[0]!;
     expect(auditCtx).toBe(CTX);

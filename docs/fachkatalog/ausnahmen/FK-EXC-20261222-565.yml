@@ -1,0 +1,13 @@
+id: FK-EXC-20261222-565
+date: '2026-12-22'
+paths:
+  - apps/web/src/server/dsgvo/workflow.ts
+rule_ids:
+  - DSGVO-REQUEST-EVIDENCE-001
+reason: >-
+  Nur der Wortlaut der Ablehnung eines unzulässigen Statuswechsels.
+  Nachweispflichten und zulässige Wechsel bleiben gleich. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/server/dsgvo/__tests__/workflow.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -221,10 +221,16 @@ GWG_INVARIANTS_044="044-legacy-guard-recovery.sql"
 #   2 = SQL-, Verbindungs- oder Dateifehler; beweist nichts ueber den Schutz
 #       und wird deshalb weder als erfuellt noch als "verletzt" gemeldet.
 run_gwg_invariant_check() {
-  local name="$1" file errors output violation status=0
-  file="$ROOT/packages/db/invariants/gwg/$name"
-  if [[ ! -f "$file" || ! -r "$file" ]]; then
-    warn "GwG-Invariantenpruefung $name nicht ausfuehrbar: Datei fehlt im Checkout ($file)."
+  local name="$1" path="packages/db/invariants/gwg/$1" sql errors output violation status=0
+  # Ein Rollback-Ziel vor diesen Dateien (v0.2.1) prueft die Fassung des Stands,
+  # von dem der Rollback ausgeht. Der Punkt bewahrt das Dateiende.
+  if [[ -r "$ROOT/$path" ]]; then
+    sql="$(cat -- "$ROOT/$path" && printf '.')" || sql=""
+  elif [[ -n "${_TAXTRONIK_ROLLBACK_SOURCE_COMMIT:-}" ]]; then
+    sql="$(git -C "$ROOT" show "$_TAXTRONIK_ROLLBACK_SOURCE_COMMIT:$path" && printf '.')" || sql=""
+  fi
+  if [[ -z "${sql:-}" ]]; then
+    warn "GwG-Invariantenpruefung $name nicht ausfuehrbar: Datei fehlt im Checkout ($ROOT/$path)."
     return 2
   fi
   errors="$(mktemp)" || {
@@ -233,9 +239,9 @@ run_gwg_invariant_check() {
   }
   # Der angehaengte Punkt bewahrt abschliessende Zeilenumbrueche: Auch eine
   # Verletzung mit leerem Namen bleibt eine Zeile und gilt nie als erfuellt.
-  output="$(compose --infra exec -T -e 'PGOPTIONS=-c default_transaction_read_only=on' postgres \
+  output="$(printf '%s' "${sql%.}" | compose --infra exec -T -e 'PGOPTIONS=-c default_transaction_read_only=on' postgres \
     psql -X -U taxtronik -d taxtronik -v ON_ERROR_STOP=1 -At -f - \
-    <"$file" 2>"$errors" && printf '.')" || status=$?
+    2>"$errors" && printf '.')" || status=$?
   if (( status != 0 )); then
     warn "GwG-Invariantenpruefung $name: SQL-/Verbindungsfehler (Exit $status), keine Aussage ueber den Schutz:"
     sed 's/^/    /' "$errors" >&2 || true

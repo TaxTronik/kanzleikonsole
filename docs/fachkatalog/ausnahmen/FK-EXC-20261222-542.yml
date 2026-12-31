@@ -1,0 +1,27 @@
+id: FK-EXC-20261222-542
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/portal/(protected)/forms/page.tsx
+  - apps/web/src/app/portal/(protected)/invoices/page.tsx
+  - apps/web/src/app/portal/(protected)/requests/page.tsx
+  - apps/web/src/app/staff/(protected)/admin/audit/audit-filters.tsx
+  - apps/web/src/app/staff/(protected)/invoices/page.tsx
+  - apps/web/src/app/staff/(protected)/tax-deadlines/page.tsx
+  - apps/web/src/app/staff/(protected)/tax-deadlines/group/page.tsx
+  - apps/web/src/server/dsgvo/client-retention.ts
+  - apps/web/src/server/risk/queries.ts
+  - apps/web/src/app/staff/(protected)/documents/page.tsx
+  - apps/web/src/server/documents/title-search.ts
+rule_ids:
+  - ACCESS-CLIENT-MODE-001
+  - ACCESS-SEARCH-SCOPE-001
+reason: >-
+  Filterformulare folgen dem aktiven Filter, Suchbegriffe gelten
+  wörtlich und Zähler entstehen nur für die geladene Seite.
+  Trefferumfang und Fachregeln der Listen bleiben gleich. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/components/__tests__/filter-form.test.tsx
+  - apps/web/src/server/db/__tests__/suchbegriffe-db.test.tsx
+  - apps/web/src/server/db/__tests__/listenzaehler-db.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

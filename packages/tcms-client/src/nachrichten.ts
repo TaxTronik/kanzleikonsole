@@ -17,9 +17,7 @@ import {
   type NachrichtUnzustellbarGrund,
   type OffeneNachricht,
 } from '@taxtronik/tcms-contract';
-import type { TcmsErgebnis } from './antwort';
-import type { TcmsAkteurAngaben, TcmsClient } from './client';
-import { rufeEndpunkt } from './endpunkt';
+import type { TcmsAkteurAngaben, TcmsClient, TcmsErgebnis } from './client';
 
 export type { NachrichtUnzustellbarGrund, OffeneNachricht } from '@taxtronik/tcms-contract';
 export { MAX_NACHRICHTEN_JE_ABRUF, NACHRICHT_UNZUSTELLBAR_GRUENDE } from '@taxtronik/tcms-contract';
@@ -34,7 +32,7 @@ export async function holeOffeneNachrichten(
   client: TcmsClient,
   eingabe: { akteur: TcmsAkteurAngaben; limit: number; nach?: string },
 ): Promise<TcmsErgebnis<{ nachrichten: OffeneNachricht[] }>> {
-  return rufeEndpunkt(client, ENDPUNKTE.nachrichtenOffenLesen, {
+  return client.rufe(ENDPUNKTE.nachrichtenOffenLesen, {
     params: {},
     query: {
       limit: String(eingabe.limit),
@@ -52,7 +50,7 @@ export async function meldeNachrichtZugestellt(
   client: TcmsClient,
   eingabe: { akteur: TcmsAkteurAngaben; nachrichtId: string },
 ): Promise<TcmsErgebnis<{ nachrichtId: string; zugestellt: true }>> {
-  return rufeEndpunkt(client, ENDPUNKTE.nachrichtZugestelltMelden, {
+  return client.rufe(ENDPUNKTE.nachrichtZugestelltMelden, {
     params: { nachrichtId: eingabe.nachrichtId },
     akteur: eingabe.akteur,
   });
@@ -70,7 +68,7 @@ export async function meldeNachrichtUnzustellbar(
 ): Promise<
   TcmsErgebnis<{ nachrichtId: string; unzustellbar: true; grund: NachrichtUnzustellbarGrund }>
 > {
-  return rufeEndpunkt(client, ENDPUNKTE.nachrichtUnzustellbarMelden, {
+  return client.rufe(ENDPUNKTE.nachrichtUnzustellbarMelden, {
     params: { nachrichtId: eingabe.nachrichtId },
     body: { grund: eingabe.grund },
     akteur: eingabe.akteur,

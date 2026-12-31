@@ -62,6 +62,7 @@ x-hardening: &hardening
     - no-new-privileges:true
   cap_drop:
     - ALL
+  pids_limit: 256
 
 x-logging: &logging
   logging:
@@ -73,16 +74,16 @@ x-logging: &logging
 services:
   # App und Worker sprechen fibu-api im eigenen Frontend-Netz an. Compose
   # vereinigt die Liste mit den Netzen aus docker-compose.app.yml (`dienste` mit
-  # ClamAV, `n8n`, bei app auch `proxy`); `default` (Postgres, Redis, SeaweedFS)
+  # ClamAV, `n8n`, bei app auch `proxy`); `daten` (Postgres, Redis, SeaweedFS)
   # steht der Deutlichkeit halber mit da. Zugangswerte und Secrets der Konsole
   # stehen in docker-compose.fibu-anbindung.yml.
   app:
     networks:
-      default: {}
+      daten: {}
       fibu-frontend: {}
   worker:
     networks:
-      default: {}
+      daten: {}
       fibu-frontend: {}
 
   fibu-db:

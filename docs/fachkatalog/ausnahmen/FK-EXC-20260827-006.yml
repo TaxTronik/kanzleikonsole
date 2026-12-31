@@ -1,0 +1,15 @@
+id: FK-EXC-20260827-006
+date: '2026-08-27'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/invite-section.tsx
+rule_ids:
+  - GWG-SELF-ONBOARDING-001
+reason: >-
+  Die Einladung wird ohne fachliche Änderung in den neuen Seitenaufbau
+  eingebettet. Das Zurückziehen verwendet den gemeinsamen App-Dialog statt
+  des nativen Browserdialogs; Ziel-ID, Server-Action, Bestätigungstext und
+  Wirkung der Aktion bleiben unverändert.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/gwg-layout.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
+reviewer: Codex (automatisierter technischer UI-Abgleich ohne fachliche Freigabe)

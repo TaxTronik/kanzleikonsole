@@ -1,72 +1,22 @@
 // =============================================================================
 // Seitenzahl einer PDF-Ausweisquelle (P-13)
 //
-// Die Prüfung eines Ausweisausschnitts braucht bei PDFs die Seitenzahl. Bisher
-// lud validateIdentityViewportsTx dafür die Originaldatei (bis 25 MiB) aus dem
-// Objektspeicher und parste sie im Hauptthread, während Lifecycle-Lock und
-// Zeilensperren gehalten wurden. Jetzt wird gezählt
+// Die Prüfung eines Ausweisausschnitts braucht bei PDFs die Seitenzahl. Gezählt wird
 //   • beim Upload einer GwG-PDF (gespeichert an der Dokumentversion) und
 //   • für Altbestand ohne gespeicherten Wert vor der gesperrten Transaktion,
-// beides im begrenzten Worker-Thread aus @taxtronik/mail (wie die
-// Mail-Anhangsprüfung). pdf-lib lädt mit denselben Optionen wie bisher im
-// Hauptthread, damit dieselben PDFs als lesbar gelten und dieselbe Seitenzahl
-// ergeben. Programm und Grenzen teilt die Web-App mit dem Nachtrag des Workers
-// (@taxtronik/mail/pdf-page-count, Job pdf-page-count-backfill).
+// beides im Lesedienst, wie im Nachtrag des Workers (Job pdf-page-count-backfill).
 // =============================================================================
 
-import { runBoundedWorker, type BoundedWorkerLimits } from '@taxtronik/mail/bounded-worker';
-import {
-  PDF_PAGE_COUNT_LIMITS,
-  PDF_PAGE_COUNT_PROGRAM_BODY,
-  pdfPageCountOutcome,
-  pdfPageCountValue,
-} from '@taxtronik/mail/pdf-page-count';
+import { LesedienstFehler, zaehlePdfSeiten } from '@taxtronik/lesedienst';
 import { log } from '@/server/logger';
-import { LOAD_PARSER_SOURCE, workerParserBases } from '@/server/util/worker-parser';
-
-/** Grenzen der Zählung (dieselben wie im Nachtrag des Workers). */
-export const IDENTITY_PDF_PAGE_COUNT_LIMITS: BoundedWorkerLimits = PDF_PAGE_COUNT_LIMITS;
-
-// Nur dieses feste Programm wird ausgewertet; die Dateibytes sind Daten.
-// pdf-lib wird außerhalb des try geladen: Fehlt der Parser, endet der Thread
-// mit einem Fehler statt mit einer scheinbar unlesbaren Datei.
-const PAGE_COUNT_WORKER = `
-const { parentPort, workerData } = require('node:worker_threads');
-${LOAD_PARSER_SOURCE}
-const { PDFDocument } = loadParser('pdf-lib');
-${PDF_PAGE_COUNT_PROGRAM_BODY}`;
-
-/**
- * Seitenzahl laut pdf-lib oder `null`, wenn die Datei nicht gelesen werden
- * konnte (beschädigt, verschlüsselt, Zeit- oder Speichergrenze überschritten).
- */
-export async function countIdentityPdfPages(
-  bytes: Uint8Array,
-  limits: BoundedWorkerLimits = IDENTITY_PDF_PAGE_COUNT_LIMITS,
-): Promise<number | null> {
-  const result = await runBoundedWorker<unknown>(
-    PAGE_COUNT_WORKER,
-    { bytes, parserBases: workerParserBases() },
-    limits,
-  );
-  if (!result.ok && (result.reason === 'error' || result.reason === 'spawn')) {
-    // Kein Dateiinhalt im Log: nur, dass Thread oder Parser nicht verfügbar war.
-    log.error(
-      { component: 'gwg-identity-pdf', reason: result.reason },
-      'PDF-Seitenzählung: Worker-Thread ohne Ergebnis',
-    );
-  }
-  return pdfPageCountValue(pdfPageCountOutcome(result));
-}
 
 const PDF_MAGIC = Buffer.from('%PDF-', 'latin1');
 
 /**
  * Seitenzahl für eine neue Dokumentversion: nur bei GwG-Belegen, die als PDF
- * gemeldet oder erkannt sind; sonst `null` ohne Parsing. Ein Fehlschlag
+ * gemeldet oder erkannt sind; sonst `null` ohne Lesen. Ein Fehlschlag
  * verhindert den Upload nicht (`null`): Die Ausschnittsprüfung zählt dann wie
- * beim Altbestand vor ihrer Transaktion und lehnt eine unlesbare PDF ab wie
- * bisher.
+ * beim Altbestand vor ihrer Transaktion und lehnt eine unlesbare PDF ab.
  */
 export async function identityPdfPageCountForUpload(input: {
   classification: string;
@@ -77,5 +27,17 @@ export async function identityPdfPageCountForUpload(input: {
   const looksLikePdf =
     input.mimeType === 'application/pdf' ||
     input.bytes.subarray(0, PDF_MAGIC.length).equals(PDF_MAGIC);
-  return looksLikePdf ? countIdentityPdfPages(input.bytes) : null;
+  if (!looksLikePdf) return null;
+  try {
+    return await zaehlePdfSeiten(input.bytes);
+  } catch (error) {
+    if (!(error instanceof LesedienstFehler)) throw error;
+    if (!error.urteil) {
+      log.error(
+        { component: 'gwg-identity-pdf', grund: error.grund },
+        'PDF-Seiten beim Upload nicht gezählt, der Nachtrag holt es nach',
+      );
+    }
+    return null;
+  }
 }

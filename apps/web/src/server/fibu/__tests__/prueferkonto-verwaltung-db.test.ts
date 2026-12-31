@@ -19,6 +19,7 @@ const revoke = vi.hoisted(() => vi.fn());
 vi.mock('@/server/auth/revocation', () => ({ revokeAllSessions: revoke }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 
+import { compareStaffPassword } from '@/server/auth/staff-password';
 import { erstzugangErzeugen, prueferkontoAnlegen } from '../prueferkonto';
 import {
   PRUEFERKONTO_VERWALTUNG_TEXTE,
@@ -176,8 +177,7 @@ dbSuite('E18: Prüferkonten nur mit FIBU_AUDITOR_MANAGE', () => {
 
     const { erstpasswort } = await prueferkontoZugangNeu(ctx('leitung'), k['pruefer2']!);
     const nachher = await owner.staffUser.findUniqueOrThrow({ where: { id: k['pruefer2'] } });
-    const { compare } = await import('bcryptjs');
-    expect(await compare(erstpasswort, nachher.passwordHash)).toBe(true);
+    expect(await compareStaffPassword(erstpasswort, nachher.passwordHash)).toBe(true);
     expect(nachher).toMatchObject({
       totpEnrolledAt: null,
       totpSecretEnc: null,

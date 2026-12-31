@@ -1,0 +1,13 @@
+id: FK-EXC-20261222-522
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/bwa/[periodId]/page.tsx
+rule_ids:
+  - BWA-TAX-ESTIMATE-001
+reason: >-
+  Auf der Periodenseite ändert sich nur die Schreibweise von Marge,
+  Personalquote und Anteil (Dezimalkomma). Steuerschätzung, Beträge
+  und Rechenwege bleiben unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/bwa/__tests__/import-db.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

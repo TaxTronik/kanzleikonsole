@@ -134,7 +134,8 @@ export function taxoneSuche<N extends SuchSicht>(
     limit: checkPortalReadLimit,
     parse: () => suchQuery(sicht, angaben),
     aufruf: async (dienst, query) => {
-      const { daten } = await dienst.rufe(ENDPUNKTE[sicht], { query });
+      const endpunkt: (typeof ENDPUNKTE)[SuchSicht] = ENDPUNKTE[sicht];
+      const { daten } = await dienst.rufe(endpunkt, { query });
       return { data: alsSicht(sicht, daten) };
     },
   });

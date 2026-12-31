@@ -11,7 +11,7 @@ import {
   pruefeAkteur,
   type PruefErgebnis,
 } from '@taxtronik/fibu-contract';
-import type { FibuClientOptionen } from '../client';
+import { PERSONEN_AKTEURE, type FibuClientOptionen } from '../client';
 
 export interface Empfangen {
   methode: string;
@@ -131,6 +131,7 @@ export function clientOptionen(
 ): FibuClientOptionen {
   return {
     config: { url, serviceToken: s.token, actorKeyId: s.kid, actorPrivateKey: s.privat },
+    akteurArten: PERSONEN_AKTEURE,
     wiederholung: { retries: 2, baseDelayMs: 0 },
     ...zusatz,
   };

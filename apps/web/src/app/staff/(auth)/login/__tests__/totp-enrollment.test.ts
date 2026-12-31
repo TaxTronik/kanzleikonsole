@@ -97,7 +97,7 @@ import {
   PasswordHashPoolSaturatedError,
   PasswordHashPoolUnavailableError,
 } from '@/server/auth/password-hash-pool';
-import { DUMMY_PASSWORD_HASH, STAFF_PASSWORD_HASH_COST } from '@/server/auth/staff-password';
+import { DUMMY_PASSWORD_HASH } from '@/server/auth/staff-password';
 import {
   issueStaffLoginTicket,
   type StaffLoginTicketPurpose,
@@ -239,11 +239,8 @@ describe('confirmTotpEnrollmentAction security gates', () => {
         authRevision: { increment: 1 },
       },
     });
-    // Alle acht Codes in einem Auftrag an den Pool, mit den Kosten der Passwörter.
-    expect(m.hashPasswords).toHaveBeenCalledExactlyOnceWith(
-      result.backupCodes,
-      STAFF_PASSWORD_HASH_COST,
-    );
+    // Alle acht Codes in einem Auftrag an den Pool.
+    expect(m.hashPasswords).toHaveBeenCalledExactlyOnceWith(result.backupCodes);
     expect(m.evidenceRecord).toHaveBeenCalledTimes(1);
     // R-04: Das Enrollment prüft kein Passwort mehr; die Passwort-Buckets hat
     // bereits der Passwortschritt geleert.
@@ -327,7 +324,10 @@ describe('confirmTotpEnrollmentAction security gates', () => {
 
 describe('Hardware-only Passwort-Fallback', () => {
   it('weist bereits den Passwort-Vorschritt generisch und nur gegen den Dummy-Hash ab', async () => {
-    m.staffFindFirst.mockResolvedValue(staff({ hardwareOnlyEnabledAt: NOW }));
+    // Zweite Abfrage: Kein Konto kann sich noch mit einem alten Hash anmelden.
+    m.staffFindFirst
+      .mockResolvedValueOnce(staff({ hardwareOnlyEnabledAt: NOW }))
+      .mockResolvedValueOnce(null);
 
     const result = await checkPasswordAction('admin@example.test', 'correct-password');
 

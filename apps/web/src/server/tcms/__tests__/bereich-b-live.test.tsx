@@ -49,7 +49,7 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
 }));
 
-import type { z } from 'zod';
+import type { Ausgang } from '@taxtronik/http-utils/dienst-client';
 import type { PrismaClient } from '@taxtronik/db';
 import { ENDPUNKTE, type Endpunkt } from '@taxtronik/tcms-contract';
 import { DEMO } from '@/__tests__/tcms-fixtures';
@@ -102,7 +102,7 @@ const BEGRUENDUNG = 'Live-Test Bereich B: Bewertung und Frequenz mit der Kanzlei
   });
 
   /** Antwort eines Lesepfads des Dienstes für Talwind als angemeldete Person. */
-  async function lies<E extends Endpunkt>(endpunkt: E): Promise<z.output<E['antwortSchema']>> {
+  async function lies<E extends Endpunkt>(endpunkt: E): Promise<Ausgang<E['antwortSchema']>> {
     const { tcmsLesen, tcmsMandantSeite } = await import('@/server/tcms/seite');
     const seite = await tcmsMandantSeite(DEMO.talwind);
     if (!seite.ok) throw new Error(`Seite: ${seite.zustand.art}`);

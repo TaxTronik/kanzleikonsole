@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 
+import { writeFileSync } from 'node:fs';
+import { loadExceptions, splitExceptions } from './ausnahmen.mjs';
 import {
   assertScopeCoverage,
   checkIndexes,
   loadCatalog,
+  renderFullJsonExport,
   reviewContentHash,
   writeIndexes,
 } from './lib.mjs';
@@ -11,9 +14,14 @@ import {
 const command = process.argv[2] ?? 'check';
 const rootDir = process.cwd();
 
-try {
+async function run() {
+  // Läuft auch mitten in einer Zusammenführung, wenn der Katalog noch nicht gültig ist.
+  if (command === 'split-exceptions') {
+    console.log(`Neue Ausnahmedateien: ${splitExceptions(rootDir, process.argv[3])}.`);
+    return;
+  }
   const rules = loadCatalog(rootDir);
-  assertScopeCoverage(rootDir, rules);
+  const scope = assertScopeCoverage(rootDir, rules);
   switch (command) {
     case 'validate':
       console.log(`Fachkatalog gültig: ${rules.length} Regeln.`);
@@ -26,10 +34,21 @@ try {
       await checkIndexes(rootDir, rules);
       console.log(`Fachkatalog-Indizes aktuell: ${rules.length} Regeln.`);
       break;
-    case 'check':
+    case 'check': {
       await checkIndexes(rootDir, rules);
-      console.log(`Fachkatalog gültig und aktuell: ${rules.length} Regeln.`);
+      const exceptions = loadExceptions(rootDir);
+      console.log(
+        `Fachkatalog gültig und aktuell: ${rules.length} Regeln, ${exceptions.length} Ausnahmen.`,
+      );
       break;
+    }
+    case 'export': {
+      const target = process.argv[3];
+      if (!target) throw new Error('Zieldatei für den Volltext-Export fehlt.');
+      writeFileSync(target, await renderFullJsonExport(rules, scope), 'utf8');
+      console.log(`Volltext-Export mit ${rules.length} Regeln geschrieben: ${target}`);
+      break;
+    }
     case 'review-hash': {
       const id = process.argv[3];
       const rule = rules.find((entry) => entry.id === id);
@@ -42,9 +61,13 @@ try {
     }
     default:
       throw new Error(
-        `Unbekannter Befehl „${command}“. Erlaubt: validate, generate, check-index, check, review-hash.`,
+        `Unbekannter Befehl „${command}“. Erlaubt: validate, generate, check-index, check, export, split-exceptions, review-hash.`,
       );
   }
+}
+
+try {
+  await run();
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;

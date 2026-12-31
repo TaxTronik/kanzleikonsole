@@ -22,6 +22,11 @@ const m = vi.hoisted(() => ({
   log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
 }));
 
+const rufe = async (...args: unknown[]) => {
+  m.reihenfolge.push('rufe');
+  return m.rufe(...args);
+};
+
 vi.mock('@/server/logger', () => ({ log: m.log }));
 vi.mock('@/server/auth/staff', () => ({
   staffAuth: vi.fn(async () => {
@@ -68,7 +73,7 @@ vi.mock('@taxtronik/db/tenant-context', () => ({
 vi.mock('../dienst', async (original) => ({
   ...(await original<typeof import('../dienst')>()),
   tcmsKonfiguriert: () => m.konfiguriert,
-  tcmsClient: () => (m.konfiguriert ? { client: true } : null),
+  tcmsClient: () => (m.konfiguriert ? { rufe } : null),
   tcmsAktivTx: async () => {
     m.reihenfolge.push('tcmsAktivTx');
     return m.aktiv;
@@ -83,13 +88,6 @@ vi.mock('../akteur', async (original) => ({
   portalAkteurTx: async (...args: unknown[]) => {
     m.reihenfolge.push('portalAkteurTx');
     return m.portalAkteurTx(...args);
-  },
-}));
-vi.mock('@taxtronik/tcms-client', async (original) => ({
-  ...(await original<typeof import('@taxtronik/tcms-client')>()),
-  rufeEndpunkt: async (...args: unknown[]) => {
-    m.reihenfolge.push('rufeEndpunkt');
-    return m.rufe(...args);
   },
 }));
 
@@ -314,8 +312,8 @@ describe('tcmsRouteLesen', () => {
       params: { nachweisId: NACHWEIS, mandantId: FREMD } as never,
     });
     expect(ergebnis).toEqual({ ok: true, daten: { ok: 'daten' }, requestId: 'req-1' });
-    expect(m.reihenfolge).toEqual(['rufeEndpunkt']);
-    const [, endpunkt, eingabe] = m.rufe.mock.calls[0]!;
+    expect(m.reihenfolge).toEqual(['rufe']);
+    const [endpunkt, eingabe] = m.rufe.mock.calls[0]!;
     expect(endpunkt).toBe(ENDPUNKTE.nachweisLesen);
     // Ein mandantId-Parameter des Handlers wird überschrieben, nie übernommen.
     expect(eingabe).toEqual({
@@ -327,7 +325,7 @@ describe('tcmsRouteLesen', () => {
   it('Portal-Route: Mandant der Sitzung, nur Portal-Endpunkte', async () => {
     const route = (await tcmsPortalRoute()) as TcmsPortalRoute;
     await tcmsRouteLesen(route, ENDPUNKTE.portalAnlageLesen, { params: { nachweisId: NACHWEIS } });
-    expect(m.rufe.mock.calls[0]![2]).toEqual({
+    expect(m.rufe.mock.calls[0]![1]).toEqual({
       params: { nachweisId: NACHWEIS, mandantId: MANDANT },
       akteur: PORTAL_AKTEUR,
     });

@@ -1,0 +1,19 @@
+id: FK-EXC-20261228-020
+date: '2026-12-28'
+paths:
+  - apps/web/src/server/actions/form-data.ts
+  - apps/web/src/server/actions/staff-action.ts
+rule_ids:
+  - ACCESS-STAFF-PERMISSION-001
+  - FIBU-AKTEUR-001
+  - TCMS-DIENST-001
+reason: >-
+  Technische Vorbereitung der Aktionen auf einem Datensatz: Das Gate nimmt als
+  Modul auch „keines“ an und prüft dann wie bisher ohne Modul; dazu kommt eine
+  Hilfsfunktion, die die erste Feldmeldung als Gesamtmeldung liefert. Rechte,
+  Bestätigung kritischer Aktionen und Zeichenzählung sind unverändert. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/server/actions/__tests__/datensatz-aktion.test.ts
+  - apps/web/src/server/actions/__tests__/staff-action.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

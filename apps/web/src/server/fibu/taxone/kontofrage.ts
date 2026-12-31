@@ -22,7 +22,7 @@ import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { log } from '@/server/logger';
 import type { FibuDienst } from '../aktion';
 import { ausgangOffen, fibuLogFelder } from '../zustand';
-import { taxoneFehlschlag } from './aktion';
+import { taxoneFehlschlag, type TaxoneDaten } from './aktion';
 import { fragenstandLesen, neueFrageOhneVerlauf, type Fragenstand } from './fragenstand';
 import {
   rueckfrageAnlegen,
@@ -75,7 +75,7 @@ async function wartendeBuchung(
  * Gibt die Buchung an die Kanzlei. Ist die Antwort von fibu verloren, zeigt der
  * Kontoauszug, ob die Buchung übergeben ist; sonst bleibt es beim offenen Ausgang.
  */
-async function uebergeben(dienst: FibuDienst, buchungId: string, body: unknown) {
+async function uebergeben(dienst: FibuDienst, buchungId: string, body: TaxoneDaten) {
   try {
     const { daten } = await dienst.rufe(ENDPUNKTE.portalKontobuchungBeantworten, {
       params: { buchungId },
@@ -115,7 +115,7 @@ export async function kontofrageStellen(
   dienst: FibuDienst,
   mandantin: Mandantin,
   buchungId: string,
-  body: unknown,
+  body: TaxoneDaten,
 ) {
   const buchung = await wartendeBuchung(dienst, buchungId);
   if (!buchung) return taxoneFehlschlag(RUECKFRAGE_TEXTE.buchungGeaendert, 'CONFLICT');

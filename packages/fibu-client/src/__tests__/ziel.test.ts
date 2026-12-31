@@ -2,8 +2,16 @@
 // kanonisch adressieren lassen; nicht kanonische Werte werden nie gesendet.
 import { ENDPUNKT_LISTE } from '@taxtronik/fibu-contract';
 import { describe, expect, it } from 'vitest';
+import {
+  baueZiel as ziel,
+  kodiereQueryKomponente,
+  type DienstQuery,
+} from '@taxtronik/http-utils/dienst-client';
+import { FIBU_PROFIL } from '../client';
 import { FibuUngueltig } from '../fehler';
-import { baueZiel, kodiereQueryKomponente } from '../ziel';
+
+const baueZiel = (muster: string, params?: Record<string, string>, query?: DienstQuery) =>
+  ziel(FIBU_PROFIL, muster, params, query);
 
 const UUID = 'a1000000-0000-4000-8000-000000004711';
 /** Gültige Beispielwerte je Pfadparameter (Schemas des Vertrags). */

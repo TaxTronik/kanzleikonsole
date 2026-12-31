@@ -2,39 +2,55 @@
 # =============================================================================
 # Aktivierung und ./taxtronik deploy — Teil der Operator-CLI (./taxtronik).
 #
-# Infra-/App-Start, Health-Smoke, Deploy-Readiness, Host-Werkzeuge
-# (Prisma/tsx) und die Kommandos deploy, config und bootstrap.
+# Infra-/App-Start, Health-Smoke, Deploy-Readiness und die Kommandos deploy,
+# config und bootstrap.
 #
 # Wird ausschliesslich von scripts/ops-lib.sh gesourcet und nutzt deren
 # Shell-Optionen, Pfade und Pins. Definiert nur Funktionen und
 # domaenenlokale Konstanten; beim Laden hat die Datei keine Seitenwirkung.
 # =============================================================================
 
-# app und worker brauchen ClamAV im Netz taxtronik-dienste; ohne ClamAV lehnt die
-# App jeden Upload ab, und /api/health meldet `degraded`. Aus dem aktuellen
+# app und worker brauchen Datenbank und Object-Store (taxtronik-daten) und ClamAV
+# (taxtronik-dienste), n8n seine Datenbank (taxtronik-n8n). Aus dem aktuellen
 # Stand erzeugte Container haengen dort von selbst. Zwei Faelle brauchen Hilfe:
-# - erstes Update auf die getrennten Netze: ClamAV zieht mit start_infra um, app
-#   und worker entstehen erst nach Build und Migration neu;
-# - Rollback auf einen Stand davor: Er stellt app und worker nur in das Netz
-#   taxtronik, die Infrastruktur bleibt unveraendert.
-attach_running_writers_to_service_network() {
-  local network="taxtronik-dienste" container networks
-  docker network inspect "$network" >/dev/null 2>&1 || return 0
-  for container in taxtronik-app taxtronik-worker; do
+# - Update von einem Stand mit nur einem Netz (taxtronik): Die Infrastruktur
+#   zieht mit start_infra um, app, worker und n8n entstehen erst nach Build und
+#   Migration neu;
+# - Rollback auf einen solchen Stand: Er stellt app, worker und n8n nur in das
+#   Netz taxtronik, die Infrastruktur bleibt unveraendert.
+attach_running_writers_to_networks() {
+  local container netz networks
+  while read -r container netz; do
     networks="$(docker inspect --format \
       '{{if .State.Running}}{{range $name, $net := .NetworkSettings.Networks}}{{$name}} {{end}}{{end}}' \
       "$container" 2>/dev/null || true)"
-    [[ -n "$networks" && " $networks" != *" $network "* ]] || continue
-    docker network connect "$network" "$container" || \
-      warn "$container konnte nicht mit $network verbunden werden; Virenscan und Uploads ruhen, bis der Container neu erstellt ist."
-  done
+    [[ -n "$networks" && " $networks" != *" $netz "* ]] || continue
+    docker network inspect "$netz" >/dev/null 2>&1 || continue
+    docker network connect "$netz" "$container" || \
+      warn "$container konnte nicht mit $netz verbunden werden; Datenbank, Uploads oder Virenscan ruhen, bis der Container neu erstellt ist."
+  done <<'NETZE'
+taxtronik-app taxtronik-daten
+taxtronik-app taxtronik-dienste
+taxtronik-worker taxtronik-daten
+taxtronik-worker taxtronik-dienste
+taxtronik-n8n taxtronik-n8n
+NETZE
 }
 
+# Ein laufender Redis bleibt bei start_infra, wie er ist: Neue Zugaenge oder ein
+# neues Image uebernimmt er erst mit redis_erneuern, unmittelbar bevor app und
+# worker mit den passenden Passwoertern entstehen. Sonst waere die alte App
+# waehrend Build und Migration ohne Redis.
 start_infra() {
+  local dienste
   info "Infra starten"
-  compose --infra up -d || return
-  attach_running_writers_to_service_network
+  dienste="$(compose --infra config --services)" || return
+  compose --infra up -d --no-recreate redis || return
+  # shellcheck disable=SC2086 # Dienstnamen, bewusst einzeln
+  compose --infra up -d ${dienste/redis/} || return
+  attach_running_writers_to_networks
 }
+redis_erneuern() { compose --infra up -d --no-deps --wait redis; }
 # Sicherung und Restore aus einer lokalen Datei brauchen nur die Datenbank. Compose
 # endet mit Fehler, wenn der Object Store nicht gesund wird (seaweedfs-init wartet
 # auf ihn). rc 1: PostgreSQL ist gestartet, die uebrige Infrastruktur nicht sicher.
@@ -44,31 +60,54 @@ start_infra_fuer_datenbank() {
   compose --infra up -d --no-deps postgres || die "PostgreSQL konnte nicht gestartet werden."
   return 1
 }
+lesedienst_vorgesehen() { grep -Eq '^  lesedienst:' "$APP"; }
+# --no-deps startet den Task-Runner nicht mit; ohne ihn haengen Code-Nodes. Ein
+# Rollback-Ziel vor n8n 3 kennt den Dienst nicht.
+n8n_dienste() {
+  printf 'n8n\n'
+  if grep -Eq '^  n8n-runner:' "$APP"; then printf 'n8n-runner\n'; fi
+}
+# Fehlende Images holen, solange App und Worker noch laufen: Ab redis_erneuern
+# steht der Betrieb, und das n8n-Image laedt Minuten.
+provide_fremd_images() {
+  local dienste
+  mapfile -t dienste < <(n8n_dienste)
+  compose pull --policy missing redis "${dienste[@]}"
+}
 start_apps()  {
   assert_writer_start_authorized
-  local services=(app worker n8n)
-  # --no-deps startet den Task-Runner nicht mit; ohne ihn haengen Code-Nodes. Ein
-  # Rollback-Ziel vor n8n 3 kennt den Dienst nicht.
-  if grep -Eq '^  n8n-runner:' "$APP"; then services+=(n8n-runner); fi
+  local services=(app worker)
+  mapfile -t -O 2 services < <(n8n_dienste)
+  # Ohne den Lesedienst blieben fremde Dateien ungelesen (docs/adr/0024).
+  if lesedienst_vorgesehen; then services+=(lesedienst); fi
   if [[ "$(deployment_method)" == "traefik" ]]; then
     services+=(traefik)
     info "App, Worker, n8n und verwaltetes Traefik starten/neu erzeugen"
   else
     info "App, Worker und n8n starten/neu erzeugen"
   fi
+  provide_fremd_images || return
   run_backup_dir_init
+  # Der Worker schliesst laufende Auftraege noch mit dem bisherigen Redis ab. Ohne
+  # ihn hinge er bis zum Ende seiner Frist (stop_grace_period, drei Minuten).
+  docker stop taxtronik-worker >/dev/null 2>&1 || true
+  redis_erneuern || return
   compose up -d --force-recreate --no-deps "${services[@]}" || return
-  attach_running_writers_to_service_network
+  attach_running_writers_to_networks
 }
 
-# Nach der Aktivierung haengt im Netz taxtronik nur noch, was deploy und update
-# nicht neu erstellen: meist ein eigener Reverse-Proxy (er erreicht n8n dort nicht
-# mehr, aber Object-Store und Redis) oder eine aeltere eric-bridge.
+# Nach der Aktivierung steht im abgeloesten Netz taxtronik nur noch, was deploy und
+# update nicht neu erstellen: meist ein eigener Reverse-Proxy (er erreicht app und
+# n8n dort nicht mehr) oder eine aeltere eric-bridge. Leer wird es entfernt;
+# `network rm` lehnt ein Netz mit laufenden Containern ab.
 report_foreign_data_network_containers() {
   local foreign
-  foreign="$(data_network_foreign_containers)" || return 0
-  [[ -z "$foreign" ]] || \
-    warn "Im Netz taxtronik erreichen Object-Store und Redis: $foreign. Abhilfe: $(data_network_hint "$foreign") (docs/operations/day-2-operations.md, Update auf getrennte Container-Netze)."
+  foreign="$(data_network_foreign_containers)" || true
+  if [[ -n "$foreign" ]]; then
+    warn "Nicht vorgesehen im Datennetz (taxtronik-daten) oder im abgeloesten Netz taxtronik: $foreign. Abhilfe: $(data_network_hint "$foreign") (docs/operations/day-2-operations.md, Update auf getrennte Container-Netze)."
+  elif [[ "$(docker network inspect --format '{{index .Labels "com.docker.compose.network"}}' taxtronik 2>/dev/null || true)" == "default" ]]; then
+    docker network rm taxtronik >/dev/null 2>&1 || true
+  fi
 }
 
 # Bash-`local` ist dynamisch sichtbar: start_apps und der darin aufgerufene
@@ -83,7 +122,9 @@ start_apps_for_activation() {
   start_apps
 }
 
-smoke_health() {
+smoke_health() { smoke_app && smoke_lesedienst; }
+
+smoke_app() {
   local url status
   url="http://127.0.0.1:$(app_port)/api/health"
   info "Health-Smoke: $url"
@@ -99,6 +140,22 @@ smoke_health() {
   compose ps
   compose logs app --tail 80 || true
   warn "Health-Smoke fehlgeschlagen (nur status=ok gilt als bereit)."
+  return 1
+}
+
+# /api/health meldet einen Ausfall des Lesediensts bewusst nicht (docs/adr/0024).
+# Eine Aktivierung ohne ihn gilt trotzdem als gescheitert: Fremde Dateien blieben
+# ungelesen. Ein Rollback-Ziel davor kennt den Dienst nicht.
+smoke_lesedienst() {
+  lesedienst_vorgesehen || return 0
+  local status=""
+  for _ in {1..30}; do
+    status="$(docker inspect --format '{{.State.Health.Status}}' taxtronik-lesedienst 2>/dev/null || true)"
+    if [[ "$status" == "healthy" ]]; then echo "Lesedienst: healthy"; return 0; fi
+    sleep 2
+  done
+  compose logs lesedienst --tail 40 || true
+  warn "Lesedienst nicht bereit (${status:-fehlt}); hochgeladene Dateien und Mails blieben ungelesen."
   return 1
 }
 
@@ -188,12 +245,11 @@ smoke_client_ip() {
 # tiefer und faengt prod-spezifische KONFIGURATIONS-Fehler (S3-Buckets fehlen /
 # kein Object-Lock, ClamAV-StreamMaxLength < Upload-Cap, keine ClamAV-Signaturen,
 # Storage-Schreib/Lese-Roundtrip kaputt) — genau die Klasse, die sonst erst beim
-# Kunden auffaellt (z. B. der GwG-Upload). Laeuft als Host-Tool gegen die
-# VEROEFFENTLICHTEN Ports (docker port), unabhaengig von den internen
-# Container-Endpunkten. Mit Retry: frisches ClamAV laedt die Signaturen (EICAR)
-# ggf. erst nach dem TCP-Up per freshclam.
+# Kunden auffaellt (z. B. der GwG-Upload). Laeuft im Werkzeug-Container. Mit
+# Retry: frisches ClamAV laedt die Signaturen (EICAR) ggf. erst nach dem TCP-Up
+# per freshclam.
 deploy_readiness() {
-  local s3_hp clam_hp s3_endpoint clam_host clam_port gwg_status=0
+  local gwg_status=0
   database_has_gwg_invariants_for_checkout || gwg_status=$?
   if (( gwg_status == 2 )); then
     warn "Deploy-Readiness fehlgeschlagen: GwG-Datenbankschutz konnte wegen eines SQL-/Verbindungsfehlers nicht geprueft werden (siehe oben)."
@@ -202,27 +258,13 @@ deploy_readiness() {
     warn "Deploy-Readiness fehlgeschlagen: GwG-Datenbankschutz entspricht nicht dem Migrationsstand dieses Checkouts."
     return 1
   fi
-  s3_hp="$(docker port taxtronik-seaweedfs 8333 2>/dev/null | head -n1 || true)"
-  clam_hp="$(docker port taxtronik-clamav 3310 2>/dev/null | head -n1 || true)"
-  if [[ -z "$s3_hp" || -z "$clam_hp" ]]; then
-    warn "Deploy-Readiness fehlgeschlagen: SeaweedFS/ClamAV-Hostports nicht ermittelbar."
-    return 1
-  fi
-  s3_endpoint="http://${s3_hp/0.0.0.0/127.0.0.1}"
-  clam_host="${clam_hp%%:*}"; clam_host="${clam_host/0.0.0.0/127.0.0.1}"
-  clam_port="${clam_hp##*:}"
+  # Vor den Versuchen: Ein fehlendes Image ist keine ClamAV-Wartezeit.
+  ( werkzeug_image >/dev/null ) || return 1
 
-  # Nach einem Update/Rollback koennen die Host-node_modules noch zum alten
-  # Checkout gehoeren. Vor dem Retry-Loop synchronisieren, damit ein pnpm-
-  # Workspace-Fehler nicht viermal faelschlich als ClamAV-Wartezeit erscheint.
-  ensure_host_tool_deps
-
-  info "Deploy-Readiness: S3=$s3_endpoint ClamAV=$clam_host:$clam_port"
+  info "Deploy-Readiness"
   local attempt
   for attempt in 1 2 3 4; do
-    if ( cd "$ROOT" && \
-         S3_ENDPOINT="$s3_endpoint" CLAMAV_HOST="$clam_host" CLAMAV_PORT="$clam_port" \
-         pnpm --filter @taxtronik/storage verify:deploy ); then
+    if werkzeug_verify_deploy; then
       info "Deploy-Readiness OK."
       return 0
     fi
@@ -235,75 +277,6 @@ deploy_readiness() {
   return 1
 }
 
-resolve_prisma_cli() {
-  local candidate
-  for candidate in \
-    "$ROOT/node_modules/prisma/build/index.js" \
-    "$ROOT/packages/db/node_modules/prisma/build/index.js"
-  do
-    [[ -f "$candidate" ]] && { printf '%s\n' "$candidate"; return 0; }
-  done
-  candidate="$(find "$ROOT/node_modules" "$ROOT/packages/db/node_modules" \
-    -path '*/prisma/build/index.js' -not -path '*/cache/*' 2>/dev/null | head -n1 || true)"
-  [[ -n "$candidate" && -f "$candidate" ]] && printf '%s\n' "$candidate"
-  return 0
-}
-
-resolve_tsx_cli() {
-  local candidate
-  for candidate in \
-    "$ROOT/node_modules/tsx/dist/cli.mjs" \
-    "$ROOT/apps/web/node_modules/tsx/dist/cli.mjs" \
-    "$ROOT/packages/db/node_modules/tsx/dist/cli.mjs"
-  do
-    [[ -f "$candidate" ]] && { printf '%s\n' "$candidate"; return 0; }
-  done
-  candidate="$(find "$ROOT/node_modules" "$ROOT/apps/web/node_modules" "$ROOT/packages/db/node_modules" \
-    -path '*/tsx/dist/cli.mjs' -not -path '*/cache/*' 2>/dev/null | head -n1 || true)"
-  [[ -n "$candidate" && -f "$candidate" ]] && printf '%s\n' "$candidate"
-  return 0
-}
-
-host_tool_deps_ready() {
-  [[ -n "$(resolve_prisma_cli)" && -n "$(resolve_tsx_cli)" ]]
-}
-
-host_tool_deps_current() {
-  host_tool_deps_ready || return 1
-  # `verifyDepsBeforeRun: error` schuetzt vor veralteten injected Workspace-
-  # Snapshots. Ein Checkout-Wechsel kann package.json-Dateien aendern, obwohl
-  # Prisma/tsx noch vorhanden sind; die reine Existenzpruefung reicht dann
-  # nicht. Der harmlose pnpm-Probe-Run nutzt exakt denselben Guard wie die
-  # anschliessenden Host-Kommandos, erzeugt aber keine Seiteneffekte.
-  ( cd "$ROOT" && pnpm --filter @taxtronik/storage exec node -e 'process.exit(0)' ) \
-    >/dev/null 2>&1
-}
-
-ensure_host_tool_deps() {
-  host_tool_deps_current && return 0
-  require_cmd pnpm
-  info "Host-Tool-Abhaengigkeiten mit aktuellem Checkout synchronisieren (Prisma/tsx/Readiness)"
-  # NODE_ENV=production laesst pnpm devDependencies sonst aus. Die Host-Tools
-  # laufen zwar auf einem Prod-Server, brauchen aber Prisma CLI + tsx aus den
-  # workspace-devDependencies. Der Install-Lauf aktualisiert zugleich pnpm's
-  # injected Workspace-Snapshots nach einem git-Checkout-Wechsel. Runtime
-  # bleibt trotzdem containerisiert.
-  (cd "$ROOT" && pnpm install --frozen-lockfile --prod=false \
-    --filter @taxtronik/web... --filter @taxtronik/web --filter @taxtronik/db)
-  host_tool_deps_current || \
-    die "Host-Tool-Abhaengigkeiten sind nach pnpm install nicht mit dem Checkout synchron. Bitte pnpm-Install-Log pruefen."
-}
-
-generate_prisma_client_for_host_tools() {
-  require_cmd node
-  ensure_host_tool_deps
-  local prisma_cli
-  prisma_cli="$(resolve_prisma_cli)"
-  [[ -n "$prisma_cli" ]] || die "Prisma CLI fehlt nach Host-Tool-Install."
-  info "Prisma Client generieren (Host-Tools)"
-  (cd "$ROOT/packages/db" && node "$prisma_cli" generate)
-}
-
 # Gemeinsame Deploy-Sequenz. Enthaelt die Erstinstall-Erkennung, sodass deploy
 # eine frische Installation komplett abdeckt.
 _deploy_core() {
@@ -311,7 +284,6 @@ _deploy_core() {
   prepare_source_version_for_checkout
   preflight_common; assert_production_env; require_release_version
   assert_no_database_restore_pending
-  ensure_host_tool_deps
   prepare_release_contract
   start_infra
   wait_postgres_healthy
@@ -356,6 +328,7 @@ cmd_config() {
 
 cmd_deploy() {
   configure_initial_deployment_interactive
+  ensure_node_for_env
   # Produktion nur ueber den Release-Kanal: vor Host-Installation,
   # .env-Vorbereitung, Backup, Build und Migration.
   refuse_source_channel_in_production Deploy

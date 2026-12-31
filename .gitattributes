@@ -17,6 +17,7 @@ infra/scripts/*   text eol=lf
 # rot. Die Garantie "LF im Repo" haengt an dieser Datei, nicht an Prettier: git
 # normalisiert beim Commit, unabhaengig davon, was in der Working-Copy steht.
 *.ts              text
+*.mts             text
 *.tsx             text
 *.js              text
 *.mjs             text

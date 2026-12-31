@@ -120,6 +120,8 @@ install.log
 **/vitest*.config.ts
 /.forgejo
 /scripts
+# Werkzeug-Container (Dockerfile.worker)
+!/scripts/restore-selftest.sh
 /infra/clamav
 /infra/compose
 /infra/docker

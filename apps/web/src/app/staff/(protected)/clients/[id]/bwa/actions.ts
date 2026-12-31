@@ -3,12 +3,12 @@
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { withTenantContext } from '@taxtronik/db';
+import { leseTabelle, LesedienstFehler, type Tabellenzeile } from '@taxtronik/lesedienst';
 import { parseAddisonBwaCsv, parseAddisonBwaCompactCsv } from '@/server/bwa/addison-parser';
-import { parseDatevBwaImThread } from '@/server/bwa/datev-thread';
+import { deuteDatevBwa } from '@/server/bwa/datev-parser';
 import { speichereBwaPeriodenTx } from '@/server/bwa/import-perioden';
 import { toActionError, assertClientAccessTx } from '@/server/auth/rbac';
 import { pruefeCsvText } from '@/lib/csv-text';
-import { XlsxReadError } from '@/lib/xlsx/read-xlsx';
 import { readUploadFile } from '@/server/documents/upload-file';
 import {
   staffAction,
@@ -137,20 +137,14 @@ export async function importDatevXlsxAction(
       const denied = await denyIfNoClientAccess(ctx, session, clientId);
       if (denied) return denied;
 
-      // Der Reader wirft bei defektem Container, fehlender Arbeitsmappe (z. B. eine
-      // in .xlsx umbenannte .xls) oder gesprengtem Zellbudget. Ungeklammert kaeme
-      // das als generischer Server-Action-Fehler an statt als lesbarer Hinweis.
-      let result: Awaited<ReturnType<typeof parseDatevBwaImThread>>;
+      let zeilen: Tabellenzeile[] | null;
       try {
-        result = await parseDatevBwaImThread(buffer);
+        zeilen = await leseTabelle(buffer);
       } catch (e) {
-        return {
-          ok: false,
-          // F-03: nur die bewusst formulierten Lesefehler durchreichen; alles andere
-          // ordnet toActionError ein (Original nur im Server-Log).
-          error: `XLSX konnte nicht gelesen werden: ${e instanceof XlsxReadError ? e.message : toActionError(e).error}`,
-        };
+        if (!(e instanceof LesedienstFehler) || e.grund !== 'unlesbar') throw e;
+        return { ok: false, error: `XLSX konnte nicht gelesen werden: ${e.message}` };
       }
+      const result = deuteDatevBwa(zeilen);
       if (result.periods.length === 0) {
         return {
           ok: false,

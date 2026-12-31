@@ -27,6 +27,7 @@
     "S3_BUCKET_BACKUPS",
     "CLAMAV_HOST",
     "CLAMAV_PORT",
+    "LESEDIENST_URL",
     "SMTP_HOST",
     "SMTP_PORT",
     "SMTP_USER",
@@ -74,12 +75,18 @@
         "$TURBO_ROOT$/.env",
         "$TURBO_ROOT$/eslint.config.mjs",
         "$TURBO_ROOT$/infra/n8n/workflows/*.json",
-        "$TURBO_ROOT$/scripts/ci/db-suites.mjs"
+        "$TURBO_ROOT$/scripts/ci/db-suites.mjs",
+        "$TURBO_ROOT$/scripts/ci/redis-zugaenge.mjs"
       ],
       "outputs": []
     },
     "@taxtronik/worker#build": {
       "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/web/scripts/*.ts",
+        "$TURBO_ROOT$/apps/web/src/**"
+      ],
       "outputs": ["dist/**"]
     },
     "transit": {
@@ -94,7 +101,8 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/eslint.config.mjs",
         "$TURBO_ROOT$/infra/n8n/workflows/*.json",
-        "$TURBO_ROOT$/scripts/ci/db-suites.mjs"
+        "$TURBO_ROOT$/scripts/ci/db-suites.mjs",
+        "$TURBO_ROOT$/scripts/ci/redis-zugaenge.mjs"
       ]
     },
     "test": {

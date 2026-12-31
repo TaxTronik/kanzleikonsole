@@ -37,7 +37,7 @@ vi.mock('@/server/container', async () => {
 import { prisma, prismaOwner as owner, withTenantContext, type TxClient } from '@taxtronik/db';
 import { sitzung, wartetAufSperre } from '@taxtronik/db/testing/sperren';
 import { lockUploadFolderTx } from '@/server/documents/folder-lock';
-import { ensureGwgPersonFolderTx } from '@/server/gwg-onboarding/document-folders';
+import { ensureGwgPersonFolderTx } from '@/server/gwg/document-folders';
 import {
   createFolderAction,
   deleteFolderAction,

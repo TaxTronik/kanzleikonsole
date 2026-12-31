@@ -1,76 +1,44 @@
 // =============================================================================
 // TCMS-Dienst in der Web-App (TCMS Stufe 2): Client einmal je Prozess und
-// Aktivierungs-Gate.
+// Aktivierungs-Gate (server/dienstanbindung/dienst.ts).
 //
-// Aktiv ist das TCMS für einen Tenant nur mit Modulschalter `tcms` an UND
-// TCMS_DEPLOYMENT != disabled (istTcmsAktiv aus @taxtronik/tcms-client; dieselbe
-// Regel im Worker: isWorkerTcmsActive in apps/worker/src/module-gate.ts).
-// Server-Aktionen rufen `assertTcmsAktivTx` vor jedem TCMS-Aufruf; die Akteursbestätigung kommt aus ./akteur.ts.
-//
-// Konfiguration und Client entstehen beim ersten Zugriff einmal: Der private
-// Schlüssel wird dabei genau einmal als KeyObject geladen (getTcmsConfig) und
-// bleibt im Client; das Boot-Gate hat dieselben Regeln schon beim Start geprüft.
+// Server-Aktionen, Seiten und Routen prüfen `tcmsAktivTx` bzw.
+// `assertTcmsAktivTx` vor jedem TCMS-Aufruf; die Akteursbestätigung kommt aus
+// ./akteur.ts. Die Web-App bestätigt nur Personen: Den Systemakteur bildet und
+// signiert allein der Zustell-Worker (Guard tcms-systemakteur-guard.test.ts).
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
-import { getTcmsConfig, type TcmsConfig } from '@taxtronik/config/env-schema';
-import { PERSONEN_AKTEURE, TcmsClient, istTcmsAktiv } from '@taxtronik/tcms-client';
-import { ActionError } from '@/server/actions/action-error';
+import { getTcmsConfig } from '@taxtronik/config/env-schema';
+import { PERSONEN_AKTEURE, TcmsClient } from '@taxtronik/tcms-client';
+import { webDienst } from '@/server/dienstanbindung/dienst';
 import { readModulesTx } from '@/server/settings/modules';
 
-interface Dienst {
-  config: TcmsConfig | null;
-  client: TcmsClient | null;
-}
-
-let dienst: Dienst | undefined;
-
-function laden(): Dienst {
-  if (!dienst) {
+const dienst = webDienst({
+  lade() {
     const config = getTcmsConfig();
-    // TCMS Stufe 4: Die Web-App bestätigt nur Personen; den Systemakteur bildet
-    // und signiert allein der Zustell-Worker (Guard tcms-systemakteur-guard.test.ts).
-    dienst = {
-      config,
-      client: config ? new TcmsClient({ config, akteurArten: PERSONEN_AKTEURE }) : null,
-    };
-  }
-  return dienst;
-}
+    return config && new TcmsClient({ config, akteurArten: PERSONEN_AKTEURE });
+  },
+  inaktiv: { name: 'TcmsInaktivError', text: 'Das Tax-CMS ist nicht aktiv.' },
+});
+
+export const TcmsInaktivError = dienst.InaktivError;
 
 /** Nur für Tests: Konfiguration beim nächsten Zugriff neu lesen. */
-export function tcmsDienstZuruecksetzen(): void {
-  dienst = undefined;
-}
+export const tcmsDienstZuruecksetzen = dienst.zuruecksetzen;
 
 /** Client des Prozesses oder `null` bei TCMS_DEPLOYMENT=disabled. */
-export function tcmsClient(): TcmsClient | null {
-  return laden().client;
-}
+export const tcmsClient = dienst.client;
 
 /**
  * Dienst konfiguriert (TCMS_DEPLOYMENT managed/external), unabhängig vom
- * Modulschalter des Tenants. Speist die Sichtbarkeit der Navigation
- * (`dienste.tcms`, TCMS Stufe 3); Seiten und Aktionen prüfen zusätzlich
- * `tcmsAktivTx` (Schalter UND Konfiguration).
+ * Modulschalter des Tenants. Speist die Sichtbarkeit der Navigation; Seiten und
+ * Aktionen prüfen zusätzlich `tcmsAktivTx` (Schalter UND Konfiguration).
  */
-export function tcmsKonfiguriert(): boolean {
-  return laden().config !== null;
-}
-
-/** Fachfehler mit UI-tauglicher Meldung (toActionError reicht sie durch). */
-export class TcmsInaktivError extends ActionError {
-  constructor() {
-    super('Das Tax-CMS ist nicht aktiv.');
-    this.name = 'TcmsInaktivError';
-  }
-}
+export const tcmsKonfiguriert = dienst.konfiguriert;
 
 /** Modul `tcms` an und Dienst konfiguriert – in einer laufenden Tenant-Transaktion. */
-export async function tcmsAktivTx(tx: TxClient, tenantId: string): Promise<boolean> {
-  return istTcmsAktiv((await readModulesTx(tx, tenantId)).tcms, laden().config);
-}
+export const tcmsAktivTx = async (tx: TxClient, tenantId: string): Promise<boolean> =>
+  dienst.aktiv((await readModulesTx(tx, tenantId)).tcms);
 
-export async function assertTcmsAktivTx(tx: TxClient, tenantId: string): Promise<void> {
-  if (!(await tcmsAktivTx(tx, tenantId))) throw new TcmsInaktivError();
-}
+export const assertTcmsAktivTx = dienst.verlange(tcmsAktivTx);

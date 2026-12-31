@@ -20,7 +20,8 @@
 // /api/health zum Status; ohne fibu (disabled) fehlt der Eintrag.
 //
 // Tax-CMS: `services.tcms` ebenso (checkTcms). Anders als fibu zählt es nur
-// hier zum Status, nicht zur Bereitschaft in /api/health.
+// hier zum Status, nicht zur Bereitschaft in /api/health. Für den Lesedienst
+// (`services.lesedienst`) gilt dasselbe; er gehört immer zur Installation.
 // =============================================================================
 
 import { NextResponse } from 'next/server';
@@ -31,6 +32,7 @@ import {
   checkRedis,
   checkObjectStore,
   checkClamAV,
+  checkLesedienst,
   checkSignalEngine,
   checkFibu,
   checkTcms,
@@ -49,20 +51,37 @@ export async function GET() {
   }
   const { tenantId, staffId } = session.user;
 
-  const [postgres, redis, objectStore, clamav, modules, signalRaw, maintenance, fibu, tcms] =
-    await Promise.all([
-      checkPostgres(),
-      checkRedis(),
-      checkObjectStore(),
-      checkClamAV(),
-      readModules({ tenantId, actorId: staffId, actorType: 'STAFF' }),
-      checkSignalEngine(),
-      getMaintenanceBacklogHealth(),
-      checkFibu(),
-      checkTcms(),
-    ]);
+  const [
+    postgres,
+    redis,
+    objectStore,
+    clamav,
+    lesedienst,
+    modules,
+    signalRaw,
+    maintenance,
+    fibu,
+    tcms,
+  ] = await Promise.all([
+    checkPostgres(),
+    checkRedis(),
+    checkObjectStore(),
+    checkClamAV(),
+    checkLesedienst(),
+    readModules({ tenantId, actorId: staffId, actorType: 'STAFF' }),
+    checkSignalEngine(),
+    getMaintenanceBacklogHealth(),
+    checkFibu(),
+    checkTcms(),
+  ]);
 
-  const services: Record<string, ServiceStatus> = { postgres, redis, objectStore, clamav };
+  const services: Record<string, ServiceStatus> = {
+    postgres,
+    redis,
+    objectStore,
+    clamav,
+    lesedienst,
+  };
   // Signal-Engine nur aufnehmen, wenn das Modul aktiv UND die Engine konfiguriert
   // ist (signalRaw === null → nicht konfiguriert → auslassen, kein Degraded).
   if (modules.signalEngine && signalRaw) services.signalEngine = signalRaw;

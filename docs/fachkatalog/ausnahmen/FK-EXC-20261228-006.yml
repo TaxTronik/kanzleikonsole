@@ -1,0 +1,13 @@
+id: FK-EXC-20261228-006
+date: '2026-12-28'
+paths:
+  - 'apps/web/src/app/staff/(protected)/documents/__tests__/page-labels.test.tsx'
+rule_ids:
+  - ACCESS-INTERNAL-DOCUMENT-001
+reason: >-
+  Der Test ersetzt das Modul mit der Rollenprüfung und braucht deshalb die
+  Funktion, die die Dokumentenseite jetzt zusätzlich aufruft. Geprüft wird
+  weiter nur die Beschriftung der Ablagepfade. Keine fachliche Freigabe.
+tests:
+  - 'apps/web/src/app/staff/(protected)/documents/__tests__/page-labels.test.tsx'
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -46,7 +46,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/gwg-page-data.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/gwg-page-assessment.tsx
   - apps/web/src/server/mandate-expansion/gwg-structure.ts
-  - apps/web/src/server/screening/gwg-gate.ts
+  - apps/web/src/server/gwg/screening-gate.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/decision-forms.tsx
   - packages/db/prisma/migrations/20260831102000_staff_professional/migration.sql
   - packages/db/prisma/migrations/20261228130000_festschreibung_abweichungen/migration.sql
@@ -56,6 +56,8 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/risk-assessment-form.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/conflict-notice.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/use-risk-answers.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/record-draft.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/use-page-state.ts
   - apps/web/src/server/gwg/verification.ts
   - apps/web/src/server/gwg/professional-review.ts
   - apps/web/src/server/gwg/review-snapshot.ts
@@ -71,10 +73,12 @@ test_refs:
   - apps/web/src/__tests__/verbindungsabbruch.test.tsx
   - apps/web/src/app/staff/(protected)/__tests__/eingaben-nach-ablehnung.test.tsx
   - apps/web/src/server/mandate-expansion/__tests__/service-db.test.ts
-  - apps/web/src/server/screening/__tests__/gwg-gate.test.ts
+  - apps/web/src/server/gwg/__tests__/screening-gate.test.ts
   - apps/web/src/server/gwg/__tests__/risk-score.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/record-draft.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/zwei-bearbeiter-db.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/decision-forms.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/form-parsing.test.ts
@@ -211,14 +215,17 @@ Die Staff-Action validiert jede Antwort und speichert Score, Stufe und
 Aufschlüsselung. Jede inhaltliche Änderung setzt eine laufende Einreichung auf
 `DRAFT` zurück. Nach einer Ablehnung oder ohne Antwort des Servers bleiben
 gewählte Antworten, Ablehnungsgrund und die ausdrückliche Bestätigung stehen; die
-Bestätigung gilt nur für den angezeigten Prüfstand und entfällt mit einem neuen.
+Bestätigung gilt nur für den angezeigten Prüfstand und entfällt mit einem neuen. Die Seite
+nennt das und bittet um erneute Prüfung; ein schon eingegebener Ablehnungsgrund bleibt auch
+dann stehen. Letzteres ist eine Produktannahme, von der Kanzlei noch zu bestätigen.
 
 Antworten und erwartete Revision des Risikoformulars gehören zusammen und gelten je
 Prüfung. Erreicht ein fremder Stand die offene Seite, übernimmt das Formular ihn
 nur, wenn noch nichts Eigenes gewählt ist. Andernfalls bleibt die eigene Auswahl
 stehen, Speichern ist gesperrt, und „Gespeicherten Stand übernehmen“ löst den
 Konflikt. Weist der Server das Speichern wegen eines fremden Stands ab, lädt die
-Seite diesen nach. Die Erfolgsmeldung steht nur, solange der angezeigte Stand der
+Seite diesen nach. Ein Seitenstand, dessen Laden vor dem eigenen Speichern begann, ändert das
+Formular nicht mehr (GWG-IDENTIFICATION-EVIDENCE-001). Die Erfolgsmeldung steht nur, solange der angezeigte Stand der
 eigene gespeicherte ist. Nach dem Abschluss der Prüfung zeigt das Formular allein die
 gespeicherte Bewertung. Auch die erste Bewertung, Einreichung und Entscheidung gelten nur für die
 Mandantenart, mit der die Seite geladen ist. Setzt eine Änderung an Personen oder Rechtsträger die Bewertung zurück,
@@ -304,7 +311,9 @@ Antworten, Widerspruchskontrollen und das einheitliche Entscheidungsgate. Die
 Action-Tests prüfen Zuordnung, Übergabe, Snapshot-CAS, Statusrennen und Audit.
 `risk-assessment-form.test.tsx` rendert Formular und Entscheidungsbereich neu für
 einen neuen Prüfzyklus, eine fremde Änderung mit und ohne eigene Eingabe, den
-Reset und die PEP-Angabe einer Vertretung.
+Reset und die PEP-Angabe einer Vertretung. `zwei-bearbeiter-db.test.tsx` belegt gegen
+PostgreSQL, dass eine zweite Bewertung die erste nicht überschreibt und ein Häkchen nicht für
+einen geänderten Prüfstand gilt.
 PostgreSQL-Tests prüfen konkurrierenden Merkmalsentzug und Zuordnungs-/Rollenlöschung
 gegen die tatsächlich verwendeten Lesesperren, ohne fachliche Freigaben zu erzeugen.
 Kein Test belegt die fachliche Eignung der Risikomatrix oder die Erfüllung

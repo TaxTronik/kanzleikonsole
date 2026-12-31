@@ -1755,7 +1755,7 @@ Beschreibung, Nachweis und Behebung stehen in der
       [Nachweis](2026-12-21-vollpruefung-nachweise/befunde-niedrig.md#n52) ·
       [Behebung](2026-12-21-vollpruefung-nachweise/behebung.md#n52)
 - [x] **N53:** Excel-Vorschau: Datumsbasis 1904 ignoriert und altes DM-Zahlenformat als Datum
-      gelesen. [read-xlsx.ts:442](../../apps/web/src/lib/xlsx/read-xlsx.ts) ·
+      gelesen. [read-xlsx.ts:442](../../packages/lesedienst/src/xlsx/read-xlsx.ts) ·
       [Nachweis](2026-12-21-vollpruefung-nachweise/befunde-niedrig.md#n53) ·
       [Behebung](2026-12-21-vollpruefung-nachweise/behebung.md#n53)
 - [x] **N54:** Vorschau-Auge für Textdateien öffnet nur „Keine Inline-Vorschau“.

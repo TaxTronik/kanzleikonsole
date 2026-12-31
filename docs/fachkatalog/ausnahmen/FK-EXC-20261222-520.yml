@@ -1,0 +1,14 @@
+id: FK-EXC-20261222-520
+date: '2026-12-22'
+paths:
+  - apps/web/src/server/invoicing/__tests__/create-draft.test.ts
+rule_ids:
+  - INV-NUMBER-ALLOCATION-001
+reason: >-
+  Nur das Bestandsabbild der StBVV-Übernahme erwartet jetzt leere
+  Hinweise und den Positionstext nach STBVV-CALCULATION-001.
+  Nummernvergabe, Rechnungsjahr und Fälligkeitsprüfung bleiben
+  unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/invoicing/__tests__/create-draft.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

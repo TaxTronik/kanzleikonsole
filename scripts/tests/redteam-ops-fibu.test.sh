@@ -162,7 +162,7 @@ test_rt_tampered_rotation_state_is_refused() {
       [[ "$variante" != doppelt ]] || printf 'phase=switched\n'
     } >"$state"
     if [[ "$variante" == rechte ]]; then chmod 0644 "$state"; else chmod 0600 "$state"; fi
-    if ( FIBU_ROTATION_STATE="$state"; fibu_read_rotation_state ) >"$out" 2>&1; then
+    if ( FIBU_ROTATION_STATE="$state"; dienst_rotation_lesen fibu ) >"$out" 2>&1; then
       test_fail "tampered rotation state accepted: $variante"
     fi
   done

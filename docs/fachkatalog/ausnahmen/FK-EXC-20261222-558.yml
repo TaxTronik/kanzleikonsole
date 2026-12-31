@@ -1,0 +1,14 @@
+id: FK-EXC-20261222-558
+date: '2026-12-22'
+paths:
+  - apps/web/src/server/requests/opened-mail.ts
+  - apps/web/src/server/workflows/execute-step.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/requests/actions.ts
+rule_ids:
+  - MAIL-OUTBOX-001
+reason: >-
+  Gemeinsamer Baustein für die vorhandene Mail; Workflow und Akte
+  versenden unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/interactions/__tests__/bescheid-rueckfrage-db.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

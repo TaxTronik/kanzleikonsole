@@ -117,4 +117,20 @@ describe('presentFibuHealth', () => {
     });
     expect(mit(aktiv, [])).toEqual({ ok: true, latencyMs: 4 });
   });
+
+  it('ein abweichender Vertragsstand ist ein Hinweis und steht auch neben einer Störung', () => {
+    const hinweis =
+      'fibu hat einen älteren Vertragsstand als die Konsole. Bitte fibu aktualisieren.';
+    const status = { ok: true, latencyMs: 4, hinweis };
+    expect(presentFibuHealth({ status, worker: aktiv, stoerungen: [] }).status).toEqual({
+      attention: true,
+      label: 'Vertragsstand abweichend',
+      reason: hinweis,
+    });
+    const gestoert = presentFibuHealth({ status, worker: aktiv, stoerungen: [stoerung] }).status;
+    expect(gestoert).toMatchObject({
+      label: 'Worker gestört',
+      reason: expect.stringMatching(/Code DB_57014\)\. fibu hat einen älteren Vertragsstand/),
+    });
+  });
 });

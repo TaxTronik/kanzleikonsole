@@ -206,7 +206,7 @@ function failedRedisResult(
 
 // Atomares INCR + (self-healing) EXPIRE in EINEM Round-Trip. Behebt zwei
 // Schwächen des früheren INCR → separates EXPIRE(nur bei count===1) → TTL:
-//   - Perf: 1 statt 2–3 sequenzielle Redis-RTs (läuft vor jedem bcrypt).
+//   - Perf: 1 statt 2–3 sequenzielle Redis-RTs (läuft vor jedem Passwortvergleich).
 //   - Robustheit: scheiterte das separate EXPIRE nach erfolgreichem INCR
 //     (Crash/Hiccup), blieb der Key OHNE TTL → der Bucket lief hoch und sperrte
 //     die IP DAUERHAFT (kein Reset). Das Skript setzt die TTL immer, wenn sie
@@ -258,8 +258,8 @@ export async function checkRateLimit(key: string, cfg: RateLimitConfig): Promise
  *  - Die Arbeit je Anfrage bleibt meist klein: ein bis zwei indizierte
  *    Lookups bzw. eine HMAC-Prüfung; Login-Mails haben eine eigene
  *    Versandobergrenze (requestMagicLink). Ausnahme ist der Staff-
- *    Passwortschritt: Seit S-09 kostet dort jede Anfrage genau einen
- *    bcrypt-Vergleich (Dummy-Hash für unbekannte oder unzulässige Konten und
+ *    Passwortschritt: Seit S-09 kostet dort jede Anfrage gleich viele
+ *    Hashvergleiche (Dummy-Hash für unbekannte oder unzulässige Konten und
  *    bei erschöpftem Passwortkontingent), damit die Antwortzeit kein Konto
  *    verrät. Ohne Client-IP bedeuten 10/s dort spürbare CPU-Last; sie bleibt im
  *    begrenzten Worker-Thread-Pool (password-hash-pool.ts).

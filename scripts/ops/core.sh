@@ -80,8 +80,11 @@ notfall_funktionen() { cat -- "$ROOT"/scripts/ops/*.sh; }
 
 # Alle Funktionen und nicht exportierten Variablen der Shell als Skript, das
 # "$1 <Argumente>" aufruft. Exportierte Variablen erbt der neue Prozess; was
-# bash selbst setzt, bleibt weg.
+# bash selbst setzt, bleibt weg. Die gelesene .env (Geheimnisse) ist darin leer,
+# das Aufraeumen liest sie bei Bedarf neu.
 notfall_skript() {
+  local _ENV_STAND=""
+  local -A _ENV_WERTE=()
   local -a _notfall_namen
   mapfile -t _notfall_namen < <(
     LC_ALL=C comm -23 <(compgen -v | LC_ALL=C sort -u) <(compgen -e | LC_ALL=C sort -u) | \

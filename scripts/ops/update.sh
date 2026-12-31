@@ -333,10 +333,6 @@ clear_update_handoff() {
 }
 
 continue_update_after_checkout() {
-  # package.json/Workspace-Exports des neuen Checkouts muessen vor jedem
-  # weiteren Host-pnpm-Kommando in node_modules gespiegelt sein. Andernfalls
-  # blockiert `verifyDepsBeforeRun: error` erst spaet im Readiness-Gate.
-  ensure_host_tool_deps
   # .env ggfs. aus dem aktualisierten Stand neu vervollstaendigen (Prod-Defaults,
   # fehlende Secrets, NEXTAUTH_URL) — wie bei deploy ohne Hand-Editiererei.
   prepare_env_interactive
@@ -427,8 +423,8 @@ cmd_update() {
     _TAXTRONIK_INTERNAL_UPDATE_SOURCE_COMMIT="$checkout_source_commit"
   fi
 
-  # Das Pflichtbackup muss vollstaendig mit dem bisher installierten Checkout
-  # und dessen Prisma-Client laufen. Neuer Anwendungscode darf das noch alte
+  # Das Pflichtbackup muss vollstaendig mit dem bisher installierten Stand und
+  # dessen Prisma-Client laufen. Neuer Anwendungscode darf das noch alte
   # DB-Schema vor dessen Migration nicht abfragen. Erst ein erfolgreiches
   # Backup autorisiert daher ueberhaupt fetch/merge und damit eine Aenderung des
   # Arbeitsbaums.
@@ -437,6 +433,10 @@ cmd_update() {
   prepare_source_version_for_checkout
   preflight_common; assert_production_env; require_release_version
   assert_no_database_restore_pending
+  # Vor dem neuen Vertrag festhalten: Das Pflichtbackup laeuft mit dem Image des
+  # installierten Stands.
+  local _TAXTRONIK_INTERNAL_WERKZEUG_IMAGE
+  _TAXTRONIK_INTERNAL_WERKZEUG_IMAGE="$(werkzeug_image)"
   # Beide Kanaele klaeren ihren Vertrauensanker vor dem Pflichtbackup: Release
   # das signierte Manifest, Source die gepinnten SSH-Signer (S-04).
   if images_from_registry; then resolve_release_contract; else assert_source_update_trust_ready; fi
@@ -447,6 +447,7 @@ cmd_update() {
   backup_tcms_with_upload || die "TCMS-Pflichtbackup fehlgeschlagen — Code und Arbeitsbaum bleiben unveraendert."
   # shellcheck disable=SC2119 # ohne Ziel: Standardverzeichnis
   backup_fibu_with_upload || die "fibu-Pflichtbackup fehlgeschlagen — Code und Arbeitsbaum bleiben unveraendert."
+  _TAXTRONIK_INTERNAL_WERKZEUG_IMAGE=""
 
   info "Code auf den freigegebenen Stand aktualisieren (git ff-only)"
   # shellcheck disable=SC2164 # ops-lib.sh setzt set -e: ein cd-Fehler beendet das Update

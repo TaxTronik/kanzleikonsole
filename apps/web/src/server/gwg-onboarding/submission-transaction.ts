@@ -53,7 +53,7 @@ import {
   type OnboardingMasterDataInput,
 } from './submission-master-data';
 import type { OnboardingExtraDocument, OnboardingSubmissionOwner } from './submission-validation';
-import { ensureGwgPersonFolderTx, ensureGwgRootFolderTx } from './document-folders';
+import { ensureGwgPersonFolderTx, ensureGwgRootFolderTx } from '@/server/gwg/document-folders';
 
 export class BoundInviteDraftChangedError extends Error {}
 

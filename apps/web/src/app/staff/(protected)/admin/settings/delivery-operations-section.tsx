@@ -75,6 +75,11 @@ export function DeliveryOperationsSection({
               </code>
             ))}
           </div>
+          {status.deliveryCounts.unrouted > status.recentUnroutedEvents.length && (
+            <p className="mt-2">
+              {`Einzeln zuordnen lassen sich hier die ${status.recentUnroutedEvents.length} neuesten von ${status.deliveryCounts.unrouted} Events.`}
+            </p>
+          )}
           <div className="mt-3 space-y-2">
             {status.recentUnroutedEvents.map((item) => (
               <div

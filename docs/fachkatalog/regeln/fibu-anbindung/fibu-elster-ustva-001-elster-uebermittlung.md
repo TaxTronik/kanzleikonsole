@@ -211,6 +211,9 @@ wird die Bestätigung nicht eingelöst. `server/fibu/elster.ts` ordnet den Ablau
    Beide Vermerke schreibt die Anwendung im Systemkontext mit der handelnden Person als Akteur;
    die Momentaufnahme davor braucht deren Mandantenzugriff.
 
+Die Seite der Voranmeldung zeigt das Protokoll vollständig, bis zum 28. Dezember 2026 nur die 50
+neuesten Einträge.
+
 Die Oberfläche (`steuern/_components/vat-advance-forms.tsx`) bietet die lokale Prüfung an, seit
 F6 auch für einen Arbeitsstand (DRAFT), den fibu inzwischen annimmt; den Testversand bietet sie wie
 der Quellstand nicht an (Portalzertifikat und PIN fehlen), die Aktion kennt ihn. Der Knopf für die

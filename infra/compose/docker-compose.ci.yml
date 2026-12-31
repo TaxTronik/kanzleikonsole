@@ -7,13 +7,13 @@
 # — bind-mountet man von dort eine einzelne Datei, legt Docker die fehlende Quelle
 # als leeres VERZEICHNIS an. Das Mounten eines Verzeichnisses auf die im Image
 # vorhandene Datei (z. B. /etc/clamav/clamd.conf) scheitert dann hart mit
-# "Are you trying to mount a directory onto a file". Betrifft alle drei Einzel-
-# datei-Mounts: clamd.conf, s3.json, init-storage.sh.
+# "Are you trying to mount a directory onto a file". Betrifft alle
+# Einzeldatei-Mounts: clamd.conf, Redis- und S3-Zugänge samt Entrypoint, init-storage.sh.
 #
-# Fix: Die drei Config-Artefakte werden per `build.dockerfile_inline` in kurzlebige
+# Fix: Die Config-Artefakte werden per `build.dockerfile_inline` in kurzlebige
 # CI-Images GEBACKT (der Build-Context wird von compose zum Daemon gestreamt und
 # ist damit host-pfad-unabhängig). `volumes: !override` ersetzt die komplette
-# Mount-Liste und wirft so den fragilen Datei-Bind raus. Ports/Command/Healthcheck/
+# Mount-Liste und wirft so den fragilen Datei-Bind raus. Command/Healthcheck/
 # Hardening bleiben aus der Basis-Datei — es wird DIESELBE Prod-Konfiguration
 # (identische Image-Digests + reale Init-/Config-/Workflow-Dateien) geprüft,
 # nur der Einschleusweg der Workspace-Dateien ist ein anderer.
@@ -32,6 +32,18 @@ services:
     image: ${TAXTRONIK_SMOKE_POSTGRES_IMAGE:-taxtronik-postgres-ci:latest}
     volumes: !override
       - postgres_data:/var/lib/postgresql
+
+  redis:
+    build:
+      context: ../scripts
+      dockerfile_inline: |
+        FROM redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        COPY redis-users.template.acl /etc/redis/users.template.acl
+        COPY redis-entrypoint.sh /usr/local/bin/taxtronik-redis-entrypoint.sh
+        RUN chmod 0555 /usr/local/bin/taxtronik-redis-entrypoint.sh
+    image: ${TAXTRONIK_SMOKE_REDIS_IMAGE:-taxtronik-redis-ci:latest}
+    volumes: !override
+      - redis_data:/data
 
   seaweedfs:
     build:

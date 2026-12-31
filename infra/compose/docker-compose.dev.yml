@@ -18,9 +18,31 @@ x-hardening: &hardening
     - no-new-privileges:true
   cap_drop:
     - ALL
+  pids_limit: 256
 
 services:
+  # App, Worker und Werkzeuge laufen lokal auf dem Host und brauchen die Dienste
+  # dort; die Ports sind an 127.0.0.1 gebunden (keine Anmeldung bei ClamAV).
+  postgres:
+    ports:
+      - '127.0.0.1:5432:5432'
+
+  seaweedfs:
+    ports:
+      # Nur die S3-API. Überschreibbar, falls 8333 auf dem Host belegt oder
+      # (Windows, Hyper-V/WSL) reserviert ist.
+      - '127.0.0.1:${SEAWEED_S3_PORT:-8333}:8333'
+
+  clamav:
+    ports:
+      - '127.0.0.1:${CLAMAV_HOST_PORT:-3310}:3310'
+
   redis:
+    # Lokal ohne Anmeldung (nur an 127.0.0.1): App und Worker teilen sich eine
+    # .env. Die Zugänge des Betriebs prüft die CI (e2e-paranoid, deploy-readiness).
+    entrypoint: ['docker-entrypoint.sh']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
     ports:
       # App und Worker laufen lokal auf dem Host und brauchen Redis dort.
       # Host-Port 6380 statt 6379, weil oft schon ein System-Redis-Daemon
@@ -120,6 +142,13 @@ volumes:
   n8n_data:
 
 networks:
+  # Host-Ports gelten nur in Netzen, die nicht `internal` sind.
+  daten:
+    internal: false
+  n8n:
+    internal: false
+  dienste:
+    internal: false
   n8n-runner:
     name: taxtronik-n8n-runner
     internal: true

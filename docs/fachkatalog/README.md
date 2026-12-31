@@ -107,12 +107,11 @@ Diese entsteht ausschließlich über die andere Achse.
   Attestation voraus. Ohne diese Repository-Governance ist `approved` nur eine
   dokumentierte, technisch nicht identitätsgeprüfte Behauptung.
 - [fachkatalog.json](fachkatalog.json) ist der kompakte, deterministisch
-  erzeugte Suchindex für KI-Werkzeuge; [fachkatalog-voll.json](fachkatalog-voll.json)
-  enthält zusätzlich den vollständigen Markdown-Regeltext jeder Regel. Beide
-  Exporte führen die aktiven und reservierten Scope-IDs, Sollzahlen und den
-  SHA-256-Wert der zugrunde liegenden Abdeckungsmatrix mit; der Volltext-Export
-  bettet zusätzlich die Matrix selbst ein. [INDEX.md](INDEX.md) ist der
-  entsprechende menschliche Einstieg.
+  erzeugte Suchindex für KI-Werkzeuge. Er führt die aktiven und reservierten
+  Scope-IDs, Sollzahlen und den SHA-256-Wert der zugrunde liegenden
+  Abdeckungsmatrix mit. [INDEX.md](INDEX.md) ist der entsprechende menschliche
+  Einstieg. Einen Volltext-Export mit dem Markdown-Regeltext jeder Regel und der
+  Matrix schreibt `pnpm fachkatalog:export <datei>`; er wird nicht eingecheckt.
 
 Der Fachkatalog ist nicht mit dem fachlich anderen Signal-Begriffs- und
 Normgraph-Katalog unter `release/catalog/` zu verwechseln.
@@ -135,9 +134,10 @@ Indizes.
 Ein zusätzliches Diff-Gate verlangt bei Änderungen an den erfassten Steuer-,
 Bescheid-, Fristen-, Rechnungs-, GwG-, Datenschutz-, Aufbewahrungs-,
 Vollmachts-, Zugriffs- und Nachweispfaden eine konkret über
-`code_refs`/`test_refs` zugeordnete geänderte Regel oder einen neuen,
-strukturierten Eintrag in [AENDERUNGEN.md](AENDERUNGEN.md). Ein beliebiger
-Katalogtext schaltet fremde Fachpfade nicht frei. Welche Präfixe und Dateien als
+`code_refs`/`test_refs` zugeordnete geänderte Regel oder eine neue,
+strukturierte Ausnahme unter `ausnahmen/`. Ein beliebiger Katalogtext schaltet
+fremde Fachpfade nicht frei. Format und Freistellung reiner Teständerungen
+beschreibt [AENDERUNGEN.md](AENDERUNGEN.md). Welche Präfixe und Dateien als
 Fachpfade gelten, steht in [pfade.json](pfade.json); das Werkzeug unter
 `scripts/fachkatalog/` ist für alle Repositories gleich und wird vom Dienst fibu
 als vendorte Kopie übernommen, mit eigener `pfade.json`. Historische Regel-IDs und

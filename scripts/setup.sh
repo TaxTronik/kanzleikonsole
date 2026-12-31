@@ -49,24 +49,24 @@ fi
 # -------------------------------------------------------------------- .env
 step ".env vorbereiten"
 if [[ ! -f .env ]]; then
-  node scripts/env-tool.mjs create .env .env.example SECRET_BOX_KEY 32 >/dev/null || fail ".env konnte nicht aus .env.example angelegt werden."
+  node scripts/ops/betrieb.mts env create .env .env.example SECRET_BOX_KEY 32 >/dev/null || fail ".env konnte nicht aus .env.example angelegt werden."
   done_ ".env aus .env.example angelegt."
 fi
 
 # .env lesen/schreiben und Secrets erzeugen ueber die gemeinsame Hilfe
-# scripts/env-tool.mjs (auch setup.ps1 und scripts/win/*.ps1): Werte werden
+# scripts/ops/betrieb.mts (auch setup.ps1 und scripts/win/*.ps1): Werte werden
 # woertlich geschrieben (kein sed-Escaping), nie per Kommandozeile uebergeben,
 # die .env behaelt Modus 0600. Secrets sind base64url (N-1: '/' oder '+' wuerden
 # DATABASE_URL zerschneiden).
 set_env() {
-  ENV_TOOL_VALUE="$2" node scripts/env-tool.mjs set .env "$1" >/dev/null
+  BETRIEB_WERT="$2" node scripts/ops/betrieb.mts env set .env "$1" >/dev/null
 }
 get_env() {
-  node scripts/env-tool.mjs get .env "$1"
+  node scripts/ops/betrieb.mts env get .env "$1"
 }
 ensure_secret() {
   local key="$1" bytes="$2" result
-  result="$(node scripts/env-tool.mjs ensure .env "$key" "$bytes")"
+  result="$(node scripts/ops/betrieb.mts env ensure .env "$key" "$bytes")"
   case "$result" in
     generated) done_ "$key generiert." ;;
     weak) warn "$key ist ein bekannter Dev-/CI-Default (Prod-Gate lehnt ihn ab); vor Produktivbetrieb neu erzeugen (docs/operations/secret-rotation.md)." ;;
@@ -196,7 +196,8 @@ ${green}=================================================================
 Nächste Schritte:
   1. Dev-Server starten:   pnpm --filter @taxtronik/web dev
   2. Worker starten:       pnpm --filter @taxtronik/worker dev
-  3. Login:                http://localhost:3000/staff/login
+  3. Lesedienst starten:   pnpm --filter @taxtronik/lesedienst dev
+  4. Login:                http://localhost:3000/staff/login
      (Demo-Admin aus Seed: siehe README)
 
 Hilfsdienste:

@@ -1,0 +1,19 @@
+id: FK-EXC-20261216-110
+date: '2026-12-16'
+paths:
+  - apps/web/next.config.mjs
+rule_ids:
+  - MAIL-INBOX-001
+  - INV-ARCHIVE-EINVOICE-001
+reason: >-
+  transpilePackages nennt zusätzlich @taxone/core, die vendorte Kopie
+  des taxone-Fachkerns, aus der XRechnung und ZUGFeRD der
+  In-App-Rechnungen seit diesem Stand kommen (INV-ARCHIVE-EINVOICE-001).
+  Der Produktionsbuild transpiliert das Workspace-Paket wie die übrigen.
+  Für MAIL-INBOX-001 ändern sich weder serverExternalPackages noch
+  Header oder Mail-Abhängigkeiten. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/invoicing/__tests__/xrechnung.test.ts
+  - apps/web/src/server/invoicing/__tests__/zugferd.test.ts
+  - scripts/tests/check-taxone-vendor.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

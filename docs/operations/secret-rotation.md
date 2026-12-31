@@ -27,38 +27,40 @@ Dieses Runbook beschreibt die Rotation produktiver Geheimnisse. Für
 
 ## Secret-Matrix
 
-| Secret                                                                         | Zweck                             | Rotation                                     | Auswirkung                                      |
-| ------------------------------------------------------------------------------ | --------------------------------- | -------------------------------------------- | ----------------------------------------------- |
-| `AUTH_SECRET`                                                                  | Session-Signing, TOTP-Encryption  | nur nach Auth-Runbook                        | Sessions ungültig, TOTP betroffen               |
-| `SECRET_BOX_KEY`                                                               | Wurzel der Secret-Box             | nur bei Kompromittierung                     | Checkpoints einmalig ungültig                   |
-| `SECRET_BOX_KEYRING`                                                           | Tenant-/Integrations-Secrets      | ohne Ausfallzeit mit Re-Wrap                 | gespeicherte Secrets sonst unlesbar             |
-| `POSTGRES_PASSWORD`                                                            | DB-Superuser (Migration/Restore)  | Wartungsfenster                              | Migrationen, Operator-Werkzeuge                 |
-| `TAXTRONIK_APP_PASSWORD`                                                       | App-DB-Rolle mit RLS              | Wartungsfenster                              | App/Worker DB-Zugriff                           |
-| `TAXTRONIK_OWNER_PASSWORD`                                                     | Owner-Rolle App/Worker (S-01)     | Wartungsfenster                              | Login, Callbacks, Worker-Jobs                   |
-| `TAXTRONIK_DRILL_PASSWORD`                                                     | Restore-Drill-Rolle (S-01)        | Wartungsfenster                              | monatlicher Restore-Drill                       |
-| `S3_ACCESS_KEY` / `S3_SECRET_KEY`                                              | SeaweedFS S3, Zugang des Betriebs | Wartungsfenster                              | Host-Backups, Restore; Name gilt für alle vier  |
-| `S3_SECRET_KEY_WEB`                                                            | SeaweedFS S3, Zugang der Web-App  | Wartungsfenster                              | Uploads, Downloads                              |
-| `S3_SECRET_KEY_WORKER`                                                         | SeaweedFS S3, Zugang des Workers  | Wartungsfenster                              | tägliche Sicherung, Aufräumen, Abholung         |
-| `S3_SECRET_KEY_INIT`                                                           | SeaweedFS S3, Bucket-Einrichtung  | Wartungsfenster                              | nächster Deploy                                 |
-| Outbound-HMAC je Tenant; `N8N_HMAC_SECRET` nur Legacy                          | TaxTronik→n8n Event-Signaturen    | koordiniert App/Worker+n8n                   | Event-Webhooks schlagen sonst fehl              |
-| n8n Callback-Key/-Token                                                        | n8n→TaxTronik Scoped Callback     | ohne Dual-Token-Fenster                      | Callbacks schlagen sonst fehl                   |
-| n8n API-Key (Tenant-Einstellung)                                               | Workflow-Verwaltung via `/api/v1` | überlappender Key-Wechsel                    | Import/Status gestört, Webhooks laufen          |
-| `N8N_ENCRYPTION_KEY`                                                           | n8n Credential-Store              | nur mit n8n-Backup                           | n8n kann Credentials verlieren                  |
-| `N8N_RUNNERS_AUTH_TOKEN`                                                       | n8n↔Task-Runner (Code-Nodes)      | n8n und Runner gemeinsam neu starten         | Code-Nodes kurz nicht ausführbar                |
-| `N8N_DB_PASSWORD`                                                              | n8n Postgres-Rolle                | Wartungsfenster                              | n8n startet sonst nicht                         |
-| `SMTP_PASSWORD`                                                                | SMTP-Relay                        | laufend möglich                              | Mailversand                                     |
-| `RISK_LAYER_TOKEN`                                                             | App↔Risk-Layer Bearer Auth        | koordiniert App+Engine                       | Subsumtion/Risk-Layer inaktiv                   |
-| `TCMS_SERVICE_TOKEN` / `TCMS_SERVICE_TOKENS`                                   | Dienst-Token app/worker→Tax-CMS   | `tcms rotate-token`, überlappend             | ohne Ausfall                                    |
-| `TCMS_ACTOR_PRIVATE_KEY` / `TCMS_ACTOR_PUBLIC_KEYS`                            | Ed25519-Akteursbestätigung        | `tcms rotate-key`, ≥ 5 min überlappend       | ohne Ausfall                                    |
-| `TCMS_CODE_SCHLUESSEL`                                                         | HMAC der Bestätigungscodes        | `tcms rotate-code-key`, ≥ 7 Tage überlappend | ohne Ausfall; vorzeitig: offene Codes laufen ab |
-| `TCMS_DB_SUPERUSER_PASSWORD`, `TCMS_DB_OWNER_PASSWORD`, `TCMS_DB_APP_PASSWORD` | Rollen der Tax-CMS-Datenbank      | Wartungsfenster                              | Tax-CMS kurz nicht verfügbar                    |
-| `FIBU_SERVICE_TOKEN` / `FIBU_SERVICE_TOKENS`                                   | Dienst-Token app/worker→fibu      | `fibu rotate-token`, überlappend             | ohne Ausfall                                    |
-| `FIBU_ACTOR_PRIVATE_KEY` / `FIBU_ACTOR_PUBLIC_KEYS`                            | Ed25519-Akteursbestätigung (fibu) | `fibu rotate-key`, ≥ 5 min überlappend       | ohne Ausfall                                    |
-| Siegel-Schlüsselring (`.taxtronik/fibu-geheim/`)                               | HMAC der fibu-Tagessiegel         | `fibu rotate-siegel`, alte Schlüssel bleiben | ohne Ausfall; nie einen Schlüssel entfernen     |
-| `FIBU_DB_SUPERUSER_PASSWORD`, `FIBU_DB_OWNER_PASSWORD`, `FIBU_DB_APP_PASSWORD` | Rollen der fibu-Datenbank         | Wartungsfenster                              | fibu kurz nicht verfügbar                       |
-| `BACKUP_OFFSITE_ACCESS_KEY` / `BACKUP_OFFSITE_SECRET_KEY`                      | getrenntes Offsite-S3             | mit überlappenden Zugangsdaten               | Full-Backup-Upload und Receipt-Prüfung          |
-| Backup-Manifest Private Key                                                    | Ed25519-Signatur des Full-Backups | geplante Key-Zeremonie                       | alte Public Keys für Altbackups nötig           |
-| Update-Manifest Private Key                                                    | Release-Manifest-Signatur         | Vendor-Prozess                               | Update-Check fail-closed                        |
+| Secret                                                                         | Zweck                                   | Rotation                                     | Auswirkung                                      |
+| ------------------------------------------------------------------------------ | --------------------------------------- | -------------------------------------------- | ----------------------------------------------- |
+| `AUTH_SECRET`                                                                  | Session-Signing, TOTP-Encryption        | nur nach Auth-Runbook                        | Sessions ungültig, TOTP betroffen               |
+| `SECRET_BOX_KEY`                                                               | Wurzel der Secret-Box                   | nur bei Kompromittierung                     | Checkpoints einmalig ungültig                   |
+| `SECRET_BOX_KEYRING`                                                           | Tenant-/Integrations-Secrets            | ohne Ausfallzeit mit Re-Wrap                 | gespeicherte Secrets sonst unlesbar             |
+| `POSTGRES_PASSWORD`                                                            | DB-Superuser (Migration/Restore)        | Wartungsfenster                              | Migrationen, Operator-Werkzeuge                 |
+| `TAXTRONIK_APP_PASSWORD`                                                       | App-DB-Rolle mit RLS                    | Wartungsfenster                              | App/Worker DB-Zugriff                           |
+| `TAXTRONIK_OWNER_PASSWORD`                                                     | Owner-Rolle App/Worker (S-01)           | Wartungsfenster                              | Login, Callbacks, Worker-Jobs                   |
+| `TAXTRONIK_DRILL_PASSWORD`                                                     | Restore-Drill-Rolle (S-01)              | Wartungsfenster                              | monatlicher Restore-Drill                       |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY`                                              | SeaweedFS S3, Zugang des Betriebs       | Wartungsfenster                              | Host-Backups, Restore; Name gilt für alle vier  |
+| `S3_SECRET_KEY_WEB`                                                            | SeaweedFS S3, Zugang der Web-App        | Wartungsfenster                              | Uploads, Downloads                              |
+| `S3_SECRET_KEY_WORKER`                                                         | SeaweedFS S3, Zugang des Workers        | Wartungsfenster                              | tägliche Sicherung, Aufräumen, Abholung         |
+| `S3_SECRET_KEY_INIT`                                                           | SeaweedFS S3, Bucket-Einrichtung        | Wartungsfenster                              | nächster Deploy                                 |
+| `REDIS_PASSWORD`                                                               | Redis, Zugang des Betriebs              | Wartungsfenster                              | `revoke-all-sessions`                           |
+| `REDIS_PASSWORD_WEB` / `REDIS_PASSWORD_WORKER`                                 | Redis, Zugang der Web-App / des Workers | Wartungsfenster                              | Anmeldung, Warteschlangen; kurzer Neustart      |
+| Outbound-HMAC je Tenant; `N8N_HMAC_SECRET` nur Legacy                          | TaxTronik→n8n Event-Signaturen          | koordiniert App/Worker+n8n                   | Event-Webhooks schlagen sonst fehl              |
+| n8n Callback-Key/-Token                                                        | n8n→TaxTronik Scoped Callback           | ohne Dual-Token-Fenster                      | Callbacks schlagen sonst fehl                   |
+| n8n API-Key (Tenant-Einstellung)                                               | Workflow-Verwaltung via `/api/v1`       | überlappender Key-Wechsel                    | Import/Status gestört, Webhooks laufen          |
+| `N8N_ENCRYPTION_KEY`                                                           | n8n Credential-Store                    | nur mit n8n-Backup                           | n8n kann Credentials verlieren                  |
+| `N8N_RUNNERS_AUTH_TOKEN`                                                       | n8n↔Task-Runner (Code-Nodes)            | n8n und Runner gemeinsam neu starten         | Code-Nodes kurz nicht ausführbar                |
+| `N8N_DB_PASSWORD`                                                              | n8n Postgres-Rolle                      | Wartungsfenster                              | n8n startet sonst nicht                         |
+| `SMTP_PASSWORD`                                                                | SMTP-Relay                              | laufend möglich                              | Mailversand                                     |
+| `RISK_LAYER_TOKEN`                                                             | App↔Risk-Layer Bearer Auth              | koordiniert App+Engine                       | Subsumtion/Risk-Layer inaktiv                   |
+| `TCMS_SERVICE_TOKEN` / `TCMS_SERVICE_TOKENS`                                   | Dienst-Token app/worker→Tax-CMS         | `tcms rotate-token`, überlappend             | ohne Ausfall                                    |
+| `TCMS_ACTOR_PRIVATE_KEY` / `TCMS_ACTOR_PUBLIC_KEYS`                            | Ed25519-Akteursbestätigung              | `tcms rotate-key`, ≥ 5 min überlappend       | ohne Ausfall                                    |
+| `TCMS_CODE_SCHLUESSEL`                                                         | HMAC der Bestätigungscodes              | `tcms rotate-code-key`, ≥ 7 Tage überlappend | ohne Ausfall; vorzeitig: offene Codes laufen ab |
+| `TCMS_DB_SUPERUSER_PASSWORD`, `TCMS_DB_OWNER_PASSWORD`, `TCMS_DB_APP_PASSWORD` | Rollen der Tax-CMS-Datenbank            | Wartungsfenster                              | Tax-CMS kurz nicht verfügbar                    |
+| `FIBU_SERVICE_TOKEN` / `FIBU_SERVICE_TOKENS`                                   | Dienst-Token app/worker→fibu            | `fibu rotate-token`, überlappend             | ohne Ausfall                                    |
+| `FIBU_ACTOR_PRIVATE_KEY` / `FIBU_ACTOR_PUBLIC_KEYS`                            | Ed25519-Akteursbestätigung (fibu)       | `fibu rotate-key`, ≥ 5 min überlappend       | ohne Ausfall                                    |
+| Siegel-Schlüsselring (`.taxtronik/fibu-geheim/`)                               | HMAC der fibu-Tagessiegel               | `fibu rotate-siegel`, alte Schlüssel bleiben | ohne Ausfall; nie einen Schlüssel entfernen     |
+| `FIBU_DB_SUPERUSER_PASSWORD`, `FIBU_DB_OWNER_PASSWORD`, `FIBU_DB_APP_PASSWORD` | Rollen der fibu-Datenbank               | Wartungsfenster                              | fibu kurz nicht verfügbar                       |
+| `BACKUP_OFFSITE_ACCESS_KEY` / `BACKUP_OFFSITE_SECRET_KEY`                      | getrenntes Offsite-S3                   | mit überlappenden Zugangsdaten               | Full-Backup-Upload und Receipt-Prüfung          |
+| Backup-Manifest Private Key                                                    | Ed25519-Signatur des Full-Backups       | geplante Key-Zeremonie                       | alte Public Keys für Altbackups nötig           |
+| Update-Manifest Private Key                                                    | Release-Manifest-Signatur               | Vendor-Prozess                               | Update-Check fail-closed                        |
 
 ## Standardablauf
 
@@ -90,7 +92,7 @@ openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
 
 ```bash
 ./taxtronik doctor
-pnpm verify:chain
+./taxtronik werkzeug verify-chain
 ```
 
 8. Fachlicher Smoke: Login, Upload, Mail/Test-Mail, n8n-Webhook, Backup-List.
@@ -184,6 +186,32 @@ Reihenfolge:
 5. Upload, Download, `./taxtronik backup` und anschließend einen neuen
    `backup-full`-Lauf testen. Die historische generated-Datei darf danach nicht
    existieren.
+
+## Redis
+
+Redis kennt drei Zugänge, der Standardnutzer ist abgeschaltet
+([ADR 0019](../adr/0019-redis-zugaenge-ausgangsnetze-prozessgrenzen.md)):
+
+| Zugang    | Passwort                | Darf                                                                       |
+| --------- | ----------------------- | -------------------------------------------------------------------------- |
+| `web`     | `REDIS_PASSWORD_WEB`    | Warteschlangen, Sitzungswiderruf, Anmeldezähler; Zustand des Workers lesen |
+| `worker`  | `REDIS_PASSWORD_WORKER` | Warteschlangen, eigener Zustand, Widerruf von Portalsitzungen              |
+| `betrieb` | `REDIS_PASSWORD`        | nur den Schlüssel `revoke:all` (`./taxtronik revoke-all-sessions`)         |
+
+`infra/scripts/redis-entrypoint.sh` rendert daraus beim Containerstart die
+ACL-Datei im flüchtigen `/run/redis`; dort stehen nur SHA-256-Werte. Fehlende
+Passwörter erzeugen `./taxtronik update`, `deploy` und `doctor --fix` selbst.
+
+Zum Rotieren den Wert in `.env` leeren (oder selbst setzen, mindestens
+32 Zeichen, alle drei verschieden) und `./taxtronik deploy` ausführen. Der Lauf
+startet Redis zusammen mit App und Worker neu. Warteschlangen und Widerrufe
+bleiben im Volume erhalten. Danach mit `./taxtronik doctor` prüfen.
+
+Zum Nachsehen meldet sich der Betrieb mit seinem Zugang an:
+
+```bash
+./taxtronik exec redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user betrieb ttl revoke:all'
+```
 
 ## n8n-Secrets
 
@@ -547,9 +575,9 @@ vorab vermerken.
 5. Bestand umstellen, mit derselben `.env` wie App und Worker:
 
    ```bash
-   pnpm secret-box:rewrap --dry-run   # prüft und zählt, schreibt nichts
-   pnpm secret-box:rewrap             # stellt um
-   pnpm secret-box:rewrap --dry-run   # Erwartung: „aktuell“ = „gesamt“ je Ablageort
+   ./taxtronik werkzeug secret-box-rewrap --dry-run   # prüft und zählt, schreibt nichts
+   ./taxtronik werkzeug secret-box-rewrap             # stellt um
+   ./taxtronik werkzeug secret-box-rewrap --dry-run   # Erwartung: „aktuell“ = „gesamt“ je Ablageort
    ```
 
    Das Kommando entschlüsselt jeden gespeicherten Wert und schreibt ihn mit
@@ -562,10 +590,8 @@ vorab vermerken.
    Betreiberprotokoll übernehmen. Exit-Code `0` = vollständig, `1` = nicht
    entschlüsselbare Werte (Ablageort, Tenant und Zeile stehen in der Ausgabe,
    der Wert bleibt unverändert), `2` = parallel geänderte Werte (erneut
-   ausführen). Voraussetzung auf dem Host sind die Host-Tool-Abhängigkeiten,
-   wie sie `./taxtronik reset-admin-password` installiert, und die
-   Host-Verbindung `DATABASE_URL` aus `.env` (Superuser `taxtronik`; die
-   Container nutzen seit S-01 `taxtronik_owner`).
+   ausführen). Es läuft im Einmal-Container mit dem Worker-Image und dem Superuser
+   `taxtronik`; app und worker nutzen seit S-01 `taxtronik_owner`.
    Den Inhalt offener Portal-Meldungen (`tcms_portal_report.payload_enc`)
    ändert die Datenbank nur in genau dieser Form (nur der Wert, Zeile
    gesendet) und nur für eine Rolle mit BYPASSRLS (Superuser bzw.
@@ -586,8 +612,8 @@ der Postfachanbindung, fünf Minuten) brauchen keinen Re-Wrap.
 Nur bei Verdacht auf Kompromittierung von `SECRET_BOX_KEY` oder beim
 erstmaligen Setzen in einer Altinstallation:
 
-1. Datenschlüssel wie oben rotieren, bis `pnpm secret-box:rewrap --dry-run`
-   je Ablageort „aktuell“ = „gesamt“ meldet. Danach hängt kein gespeicherter
+1. Datenschlüssel wie oben rotieren, bis
+   `./taxtronik werkzeug secret-box-rewrap --dry-run` je Ablageort „aktuell“ = „gesamt“ meldet. Danach hängt kein gespeicherter
    Wert mehr an der Wurzel (insbesondere keine `v1`-/`v2`-Werte mehr).
 2. `SECRET_BOX_KEY` auf den neuen Wert setzen und `./taxtronik deploy`.
 3. Der nächste Audit-Prüflauf meldet die Prüf-Checkpoints einmalig als nicht
@@ -605,7 +631,7 @@ und verlangt ein eigenes Wartungsfenster.
 
 `SECRET_BOX_KEY` nie durch bloßes Ändern der `.env` rotieren: Werte, die noch
 an der alten Wurzel hängen, wären danach unlesbar. Datenschlüssel werden über
-`SECRET_BOX_KEYRING` und `pnpm secret-box:rewrap` rotiert (Abschnitt
+`SECRET_BOX_KEYRING` und `./taxtronik werkzeug secret-box-rewrap` rotiert (Abschnitt
 [Secret-Box-Schlüssel](#secret-box-schlüssel)). Fehlt der Wert in einer
 bestehenden Installation, gilt das erstmalige Setzen als Wechsel der Wurzel vom
 Legacy-Fallback (`AUTH_SECRET`) auf den neuen Schlüssel.

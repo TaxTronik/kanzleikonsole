@@ -6,6 +6,7 @@
 # Pfade und alle Pins/Defaults und lädt danach die Domänendateien unter
 # scripts/ops/ in fester Reihenfolge (Source-Block am Dateiende):
 #   - core, env, compose: Ausgabe/Preflight, .env, docker-compose-Wrapper (ehemals ./dc)
+#   - werkzeug: Betriebswerkzeuge als Einmal-Container
 #   - traefik, signal, tcms, fibu, release, postgres: Oberfläche, Signal,
 #     Tax-CMS, Finanzbuchführung (fibu), Release-Vertrag, DB-Rollen
 #   - doctor: vorab .env-Validierung statt telemetrischem Mid-Deploy-Abbruch
@@ -40,6 +41,8 @@ TCMS_COMPOSE="$ROOT/infra/compose/docker-compose.tcms.yml"
 FIBU_ANBINDUNG_COMPOSE="$ROOT/infra/compose/docker-compose.fibu-anbindung.yml"
 FIBU_COMPOSE="$ROOT/infra/compose/docker-compose.fibu.yml"
 TRAEFIK_DYNAMIC="$ROOT/.taxtronik.traefik-dynamic.yml"
+# Einmal-Container der Betriebswerkzeuge (ADR 0018, scripts/ops/werkzeug.sh).
+WERKZEUG_COMPOSE="$ROOT/infra/compose/docker-compose.werkzeug.yml"
 # Compose-Override der Konfigurationspruefung (B-05): Web-Profil mit der ENV des
 # app-Dienstes im Worker-Image (run_app_env_check, scripts/ops/deploy.sh).
 ENV_CHECK_COMPOSE="$ROOT/scripts/ops/env-check.compose.yml"
@@ -99,7 +102,10 @@ TAXTRONIK_UPDATE_PUBLIC_KEY_DEFAULT="NE1YtBNNPFM545o1VqoBNTcKIPmZP0rmvLq22YyqKaU
 HOST_NODE_VERSION="24.24.0"
 HOST_NODE_LINUX_X64_SHA256="e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17"
 HOST_NODE_LINUX_ARM64_SHA256="1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31"
-HOST_PNPM_VERSION="12.26.0"
+# Quelltext fuer betrieb(), ab hier fest: update und rollback wechseln den
+# Checkout, waehrend der Lauf weiterarbeitet, und aeltere Staende kennen die Datei
+# nicht.
+BETRIEB_MTS="$(<"$ROOT/scripts/ops/betrieb.mts")"
 
 # Interne Autorisierungen gelten nur im dynamischen Scope der unten definierten
 # Aktivierungs-Wrapper. Geerbte Shell-Variablen duerfen einen Operator-Aufruf
@@ -112,9 +118,9 @@ unset _taxtronik_internal_name
 # ---------------------------------------------------------------------------
 # Domänendateien. Sie definieren nur Funktionen und domänenlokale Konstanten;
 # Seitenwirkungen beim Laden gibt es ausschließlich oben in dieser Datei. Die
-# Reihenfolge ist fest, für das Verhalten aber ohne Bedeutung: Funktionen
-# werden erst aufgerufen, nachdem alle Dateien geladen sind. Fehlt eine Datei,
-# bricht das Laden wegen `set -e` ab.
+# Reihenfolge ist fest, für die Funktionen aber ohne Bedeutung: Sie werden erst
+# aufgerufen, nachdem alle Dateien geladen sind. Fehlt eine Datei, bricht das
+# Laden wegen `set -e` ab.
 # ---------------------------------------------------------------------------
 # shellcheck source=ops/core.sh
 source "$ROOT/scripts/ops/core.sh"
@@ -122,10 +128,15 @@ source "$ROOT/scripts/ops/core.sh"
 source "$ROOT/scripts/ops/env.sh"
 # shellcheck source=ops/compose.sh
 source "$ROOT/scripts/ops/compose.sh"
+# shellcheck source=ops/werkzeug.sh
+source "$ROOT/scripts/ops/werkzeug.sh"
 # shellcheck source=ops/traefik.sh
 source "$ROOT/scripts/ops/traefik.sh"
 # shellcheck source=ops/signal.sh
 source "$ROOT/scripts/ops/signal.sh"
+# dienst.sh vor tcms.sh und fibu.sh: Beide tragen beim Laden ihre Angaben ein.
+# shellcheck source=ops/dienst.sh
+source "$ROOT/scripts/ops/dienst.sh"
 # shellcheck source=ops/tcms.sh
 source "$ROOT/scripts/ops/tcms.sh"
 # shellcheck source=ops/fibu.sh

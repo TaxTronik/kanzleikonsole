@@ -61,6 +61,13 @@ export function presentN8nHealth(n8n: N8nTenantStatus): N8nHealthPresentation {
   };
 }
 
+/** Erreichbar, aber Dienst und Konsole haben verschiedene Vertragsstände: Hinweis statt „Erreichbar“. */
+export function mitVertragshinweis(status: ServiceStatus): ServiceStatus | AttentionStatus {
+  return status.ok && status.hinweis !== undefined
+    ? { attention: true, label: 'Vertragsstand abweichend', reason: status.hinweis }
+    : status;
+}
+
 const FIBU_BEREICH: Record<FibuWorkerStoerung['bereich'], string> = {
   PLANER: 'Planung von Aufträgen',
   LAEUFER: 'Ausführung von Aufträgen',
@@ -114,7 +121,7 @@ export interface FibuHealthPresentation {
  */
 export function presentFibuHealth(stand: FibuDienstStand | null): FibuHealthPresentation {
   const hint =
-    'Dienst für Finanzbuchführung und Rechnungen (taxone). Geprüft werden Erreichbarkeit, Dienst-Token, Datenbank des Dienstes sowie Lebenszeichen und anhaltende Störungen seines Workers.';
+    'Dienst für Finanzbuchführung und Rechnungen (taxone). Geprüft werden Erreichbarkeit, Dienst-Token, Datenbank und Vertragsstand des Dienstes sowie Lebenszeichen und anhaltende Störungen seines Workers.';
   if (!stand) {
     return {
       endpoint: '— nicht konfiguriert —',
@@ -128,6 +135,7 @@ export function presentFibuHealth(stand: FibuDienstStand | null): FibuHealthPres
   }
   const stillstand = stillstandstext(stand.worker);
   const gruende = [...(stillstand ? [stillstand] : []), ...stand.stoerungen.map(stoerungstext)];
+  const { hinweis } = stand.status;
   return {
     endpoint: 'Dienst (über FIBU_URL)',
     status:
@@ -135,9 +143,9 @@ export function presentFibuHealth(stand: FibuDienstStand | null): FibuHealthPres
         ? {
             attention: true,
             label: stillstand ? 'Worker meldet sich nicht' : 'Worker gestört',
-            reason: gruende.join(' '),
+            reason: [...gruende, ...(hinweis === undefined ? [] : [hinweis])].join(' '),
           }
-        : stand.status,
+        : mitVertragshinweis(stand.status),
     hint,
     action: { href: '/staff/admin/jobs', label: 'Lebenszeichen der Worker' },
   };

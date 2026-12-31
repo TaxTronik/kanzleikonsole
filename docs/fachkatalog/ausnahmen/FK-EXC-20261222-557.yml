@@ -1,0 +1,12 @@
+id: FK-EXC-20261222-557
+date: '2026-12-22'
+paths:
+  - apps/web/src/server/fristen/__tests__/kontrollbuch-seite.test.ts
+rule_ids:
+  - TAX-CONTROL-STATUS-001
+reason: >-
+  Nur das Zeitlimit eines rechenintensiven Testfalls; Prüfungen und
+  Verhalten unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/fristen/__tests__/kontrollbuch-seite.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

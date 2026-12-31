@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
 import type { TcmsClient, TcmsAkteurAngaben } from '../client';
-import { rufeEndpunkt } from '../endpunkt';
 
 // Jeder Fall arbeitet mit einem eigenen Nachtrag. Das reguläre Original
 // und die Aufgaben aus den Bedienprüfungen bleiben auch bei Wiederholung verfügbar.
@@ -11,7 +10,7 @@ export async function neuerNachtrag(
   mandantId: string,
   akteur: TcmsAkteurAngaben,
 ) {
-  const { daten } = await rufeEndpunkt(client, ENDPUNKTE.kontextLesen, {
+  const { daten } = await client.rufe(ENDPUNKTE.kontextLesen, {
     params: { mandantId },
     akteur,
   });
@@ -19,14 +18,14 @@ export async function neuerNachtrag(
   for (const original of daten.durchfuehrungen.filter(
     (d) => d.code === code && !d.ausserplanmaessig && abgeschlossen.includes(d.status),
   )) {
-    const { daten: detail } = await rufeEndpunkt(client, ENDPUNKTE.durchfuehrungLesen, {
+    const { daten: detail } = await client.rufe(ENDPUNKTE.durchfuehrungLesen, {
       params: { mandantId, durchfuehrungId: original.id },
       akteur,
     });
     // Nach einem früheren Lauf trägt das Original schon einen Nachtrag; ob noch
     // einer zulässig ist, sagt der Dienst.
     if (!detail.rechte.nachtrag.erlaubt) continue;
-    const { daten: neu } = await rufeEndpunkt(client, ENDPUNKTE.nachtragAnlegen, {
+    const { daten: neu } = await client.rufe(ENDPUNKTE.nachtragAnlegen, {
       params: { mandantId, durchfuehrungId: original.id },
       body: {
         begruendung: 'Eigene Durchführung zur Prüfung des gesehenen Bearbeitungsstands.',
@@ -48,7 +47,7 @@ export async function ergaenzeTestnachweise(
   for (let i = 0; i < mindestNachweise; i++) {
     const dokumentId = randomUUID();
     const inhalt = Buffer.from(`Demo-Nachweis ${dokumentId}`);
-    await rufeEndpunkt(client, anhaengen, {
+    await client.rufe(anhaengen, {
       ...ziel,
       body: {
         verweis: {

@@ -1,3 +1,4 @@
+import { mitLesedienst } from '@taxtronik/lesedienst/testing';
 import { PDFDocument } from 'pdf-lib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -45,7 +46,7 @@ vi.mock('@/server/gwg-onboarding/invite-lifecycle', () => ({
   revalidateOpenGwgInviteRevisionTx: m.revalidateInvite,
   claimCurrentGwgInviteSubmitTx: vi.fn(),
 }));
-vi.mock('@/server/gwg-onboarding/document-folders', () => ({
+vi.mock('@/server/gwg/document-folders', () => ({
   ensureGwgRootFolderTx: m.ensureGwgRootFolder,
   ensureGwgPersonFolderTx: m.ensureGwgPersonFolder,
 }));
@@ -101,6 +102,8 @@ function uploadFile(input: {
 import { GENERIC_TOKEN_ERROR } from '@/server/gwg-onboarding/service';
 
 describe('GwG-Onboarding Ablauf-CAS bei Schreibaktionen', () => {
+  mitLesedienst();
+
   beforeEach(() => {
     vi.clearAllMocks();
     m.headers.mockResolvedValue(new Headers());

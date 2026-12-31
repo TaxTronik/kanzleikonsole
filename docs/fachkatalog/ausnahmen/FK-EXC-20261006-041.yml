@@ -1,0 +1,14 @@
+id: FK-EXC-20261006-041
+date: '2026-10-06'
+paths:
+  - .forgejo/workflows/ci.yml
+rule_ids:
+  - ASSURANCE-RELEASE-EVIDENCE-001
+reason: >-
+  Der Qualitäts-Job der CI installiert bei Bedarf shellcheck und prüft
+  taxtronik, scripts/*.sh, scripts/ops/*.sh und infra/scripts/*.sh
+  (.shellcheckrc, begründete Ausnahmen an der Fundstelle). Release-, Audit- und
+  Anker-Nachweise bleiben unverändert. Keine fachliche Freigabe.
+tests:
+  - scripts/tests/fachkatalog.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -1,7 +1,7 @@
 // =============================================================================
 // Prueft den Laufzeitbaum des Worker-Images (Dockerfile.worker) nach
 // `pnpm deploy --prod`, bevor er ins Runtime-Image kopiert wird:
-//   - beide Bundles (dist/index.js, dist/env-check.js) sind gebaut,
+//   - jedes Bundle aus entry-points.mjs ist gebaut,
 //   - jeder externe Import der Bundles loest dort zur selben Paketversion auf
 //     wie beim Buendeln (dist/runtime-packages.json, scripts/build.mjs),
 //   - der Prisma-Client ist fuer genau diesen Baum generiert,
@@ -13,6 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ENTRY_POINTS } from './entry-points.mjs';
 
 const workerRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const appRoot = resolve(process.argv[2] ?? '');
@@ -30,9 +31,10 @@ const FORBIDDEN = [
 const expected = JSON.parse(readFileSync(join(workerRoot, 'dist/runtime-packages.json'), 'utf8'));
 const problems = [];
 
-// Die Konfigurationspruefung (B-05) laeuft vor Backup und Migration im
-// Ziel-Image; fehlt ihr Bundle, koennte die Operator-CLI nicht pruefen.
-for (const bundle of ['dist/index.js', 'dist/env-check.js']) {
+// Konfigurationspruefung (B-05) und Betriebswerkzeuge laufen im Ziel-Image;
+// fehlt ein Bundle, scheiterte erst die Operator-CLI.
+for (const name of Object.keys(ENTRY_POINTS)) {
+  const bundle = `dist/${name}.js`;
   if (!existsSync(join(workerRoot, bundle))) problems.push(`Bundle fehlt: ${bundle}`);
 }
 
@@ -90,6 +92,6 @@ if (problems.length > 0) {
   );
 }
 console.log(
-  `[worker-runtime] OK: index + env-check, ${Object.keys(expected).length} externe Importe, ` +
+  `[worker-runtime] OK: ${Object.keys(ENTRY_POINTS).length} Bundles, ${Object.keys(expected).length} externe Importe, ` +
     'Prisma-Client, keine Build-/Testwerkzeuge.',
 );

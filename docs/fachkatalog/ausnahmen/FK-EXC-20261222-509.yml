@@ -1,0 +1,15 @@
+id: FK-EXC-20261222-509
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/invoices/actions.ts
+  - apps/web/src/app/staff/(protected)/invoices/new/form.tsx
+rule_ids:
+  - INV-VAT-TOTALS-001
+reason: >-
+  Beschreibung und Einheit einer Rechnungsposition sind im Formular
+  auf die unveränderte Höchstlänge des Servers begrenzt. Beträge,
+  Steuersummen und Nummernvergabe sind durch diese Änderung nicht
+  berührt. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/__tests__/eingabegrenzen.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

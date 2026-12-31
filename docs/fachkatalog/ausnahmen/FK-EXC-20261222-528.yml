@@ -1,0 +1,14 @@
+id: FK-EXC-20261222-528
+date: '2026-12-22'
+paths:
+  - apps/web/src/server/settings/access-policy.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/restore-gwg.test.ts
+rule_ids:
+  - ACCESS-CLIENT-MODE-001
+reason: >-
+  Ungenutzte Schreibvariante und veraltete Attrappe entfernt; der
+  verwendete Schreibweg bleibt unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/settings/__tests__/settings-atomicity-db.test.ts
+  - apps/web/src/app/staff/(protected)/documents/__tests__/restore-gwg.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

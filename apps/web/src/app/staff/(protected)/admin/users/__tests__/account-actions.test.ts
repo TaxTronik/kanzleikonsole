@@ -262,7 +262,7 @@ describe('ACCESS-STAFF-PERMISSION-001 / GWG-RISK-REVIEW-001: professional profil
 });
 
 describe('resetPasswordAction', () => {
-  it('prüft Admin-Rechte vor bcrypt', async () => {
+  it('prüft Admin-Rechte vor dem Passwort-Hash', async () => {
     mocks.staffActionGuard.mockResolvedValueOnce({ ok: false, error: 'Nur ADMIN/PARTNER.' });
 
     const result = await resetPasswordAction({
@@ -1305,7 +1305,7 @@ describe('F6: keine Rollen, Rechte oder Berufsträger-Angaben für Prüferkonten
 // entsperrt und setzt nur die Prüferkonten-Verwaltung zurück (Recht
 // FIBU_AUDITOR_MANAGE, /staff/prueferkonten). Die Kontoaktionen der
 // Benutzerverwaltung weisen sie ab, bevor sie schreiben, Sitzungen beenden oder
-// bcrypt rechnen – auch für ADMIN. Gegenprobe: Konten der Kanzlei unverändert.
+// Hashes rechnen – auch für ADMIN. Gegenprobe: Konten der Kanzlei unverändert.
 describe('E18: Kontoaktionen der Benutzerverwaltung weisen Prüferkonten ab', () => {
   const IN_VERWALTUNG = 'Prüferkonten werden unter „Prüferkonten“ gesperrt und zurückgesetzt.';
   const PRUEFERKONTO = { accountKind: 'FIBU_AUDITOR', roles: [] as Array<{ role: string }> };
@@ -1363,7 +1363,7 @@ describe('E18: Kontoaktionen der Benutzerverwaltung weisen Prüferkonten ab', ()
     });
   });
 
-  it('resetPasswordAction: kein Passwort für ein Prüferkonto, kein bcrypt', async () => {
+  it('resetPasswordAction: kein Passwort für ein Prüferkonto, kein Hash', async () => {
     const tx = mitTx({
       staffUser: {
         findUnique: vi.fn().mockResolvedValue({

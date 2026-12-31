@@ -24,6 +24,14 @@
 TAXTRONIK_REDIS_CONTAINER="${TAXTRONIK_REDIS_CONTAINER:-taxtronik-redis}"
 SESSION_REVOCATION_TTL_SEC=2592000
 
+# redis-cli mit dem Zugang des Betriebs (ADR 0019). Das Passwort liest die Shell im
+# Container aus dessen Umgebung; es steht in keiner Befehlszeile.
+redis_betrieb() {
+  # shellcheck disable=SC2016 # Die Variable gehoert der Shell im Container.
+  docker exec "$TAXTRONIK_REDIS_CONTAINER" sh -c \
+    'REDISCLI_AUTH="$REDIS_PASSWORD" exec redis-cli --user betrieb --raw "$@"' sh "$@"
+}
+
 cmd_revoke_all_sessions() {
   [[ $# -eq 0 ]] || die "Nutzung: ./taxtronik revoke-all-sessions"
   require_cmd docker
@@ -49,12 +57,12 @@ LUA
 )"
   [[ "$(docker inspect --format '{{.State.Running}}' "$TAXTRONIK_REDIS_CONTAINER" 2>/dev/null || true)" == "true" ]] ||
     die "Redis-Container $TAXTRONIK_REDIS_CONTAINER laeuft nicht. Erst ./taxtronik --infra up -d redis."
-  result="$(docker exec "$TAXTRONIK_REDIS_CONTAINER" redis-cli --raw EVAL "$lua" 1 revoke:all "$SESSION_REVOCATION_TTL_SEC")" ||
+  result="$(redis_betrieb EVAL "$lua" 1 revoke:all "$SESSION_REVOCATION_TTL_SEC")" ||
     die "Globaler Sitzungswiderruf fehlgeschlagen; es wurde nichts bestaetigt."
   [[ "$result" == "OK" ]] || die "Globaler Sitzungswiderruf: unerwartete Redis-Antwort: $result"
-  cutoff="$(docker exec "$TAXTRONIK_REDIS_CONTAINER" redis-cli --raw GET revoke:all)" ||
+  cutoff="$(redis_betrieb GET revoke:all)" ||
     die "Globaler Sitzungswiderruf konnte nicht nachgelesen werden."
-  ttl="$(docker exec "$TAXTRONIK_REDIS_CONTAINER" redis-cli --raw TTL revoke:all)" ||
+  ttl="$(redis_betrieb TTL revoke:all)" ||
     die "Globaler Sitzungswiderruf konnte nicht nachgelesen werden."
   [[ "$cutoff" =~ ^[1-9][0-9]{12,15}$ && "$ttl" =~ ^[0-9]+$ && "$ttl" -gt 86400 ]] ||
     die "Globaler Sitzungswiderruf nicht belastbar gespeichert (Wert: $cutoff, TTL: $ttl)."

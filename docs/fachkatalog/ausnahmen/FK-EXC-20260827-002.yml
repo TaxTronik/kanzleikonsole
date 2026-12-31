@@ -1,0 +1,52 @@
+id: FK-EXC-20260827-002
+date: '2026-08-27'
+paths:
+  - apps/web/src/app/api/portal/documents/[id]/download/route.ts
+  - apps/web/src/app/api/portal/documents/[id]/preview-url/route.ts
+  - apps/web/src/app/api/staff/documents/[id]/download/route.ts
+  - apps/web/src/app/api/staff/documents/[id]/preview-url/route.ts
+  - apps/web/src/app/staff/(protected)/admin/audit/actions.ts
+  - apps/web/src/app/staff/(protected)/admin/audit/page.tsx
+  - apps/web/src/server/compliance/verfahrensdoku.ts
+  - apps/web/src/server/privacy/consent-catalog.ts
+  - apps/web/src/server/privacy/notice.ts
+  - apps/web/src/server/risk/los.ts
+  - apps/web/src/server/settings/access-policy.ts
+  - apps/worker/src/jobs/audit-anchor.ts
+  - apps/worker/src/jobs/audit-rotate.ts
+  - apps/worker/src/jobs/audit-verify-check.ts
+  - packages/db/src/staff-client-access.ts
+  - packages/evidence/src/cli/verify.ts
+  - apps/web/src/app/api/staff/documents/__tests__/delivery-access.test.ts
+  - apps/web/src/server/documents/__tests__/delivery.test.ts
+  - apps/web/src/server/documents/delivery.ts
+rule_ids:
+  - ACCESS-CLIENT-MODE-001
+  - ACCESS-NOTIFICATION-RECIPIENT-001
+  - AUDIT-VERIFY-ALERT-001
+  - DOC-PORTAL-SHARING-001
+  - DSGVO-CONSENT-SNAPSHOT-001
+  - RISK-AI-SUGGESTION-001
+  - TCMS-SAMPLE-PROOF-001
+reason: >-
+  Gemeinsame Dokumentauslieferungs- und Tenant-Setting-Bausteine ersetzen
+  duplizierte Prisma-, Storage-, Lese- und Upsert-Sequenzen. Portal-Freigabefilter,
+  Staff-Zugriffsgate, Audit-Reihenfolge, MIME-Policy, Schlüssel, Werte und
+  Normalisierung bleiben explizit an den bisherigen Aufrufern erhalten.
+  Der bereits vorgesehene Best-effort-Audit der Staff-Vorschau läuft nun
+  korrekt in einer eigenen Transaktion; dies ändert keine fachliche
+  Zugriffs- oder Freigabeentscheidung.
+tests:
+  - apps/web/src/app/api/portal/documents/__tests__/read-rate-limit.test.ts
+  - apps/web/src/app/api/staff/documents/__tests__/delivery-access.test.ts
+  - apps/web/src/server/documents/__tests__/delivery.test.ts
+  - apps/web/src/server/compliance/__tests__/verfahrensdoku.test.ts
+  - apps/web/src/server/privacy/__tests__/consent-catalog.test.ts
+  - apps/web/src/server/privacy/__tests__/consent-display.test.ts
+  - apps/web/src/server/risk/__tests__/los.test.ts
+  - apps/web/src/server/settings/__tests__/access-policy.test.ts
+  - apps/web/src/server/settings/__tests__/access-policy.property.test.ts
+  - apps/worker/src/jobs/__tests__/audit-rotate.test.ts
+  - apps/worker/src/jobs/__tests__/audit-verify-check.test.ts
+  - packages/db/src/__tests__/tenant-settings.test.ts
+reviewer: Codex (automatisierter technischer Refactoring-Abgleich)

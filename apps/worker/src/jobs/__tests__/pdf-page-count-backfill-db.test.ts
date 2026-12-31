@@ -47,14 +47,17 @@ vi.mock('@taxtronik/storage', () => ({
     return Buffer.from(String(object));
   },
 }));
-vi.mock('@taxtronik/mail/pdf-page-count-node', () => ({
-  countPdfPagesInWorkerThread: async (bytes: Buffer) => {
-    const text = bytes.toString();
-    return text === 'unreadable'
-      ? { status: 'unreadable', reason: 'parser' }
-      : { status: 'counted', pages: Number(text) };
-  },
-}));
+vi.mock('@taxtronik/lesedienst', async () => {
+  const { LesedienstFehler } = await import('@taxtronik/lesedienst/fehler');
+  return {
+    LesedienstFehler,
+    zaehlePdfSeiten: async (bytes: Buffer) => {
+      const text = bytes.toString();
+      if (text === 'unreadable') throw new LesedienstFehler('unlesbar');
+      return Number(text);
+    },
+  };
+});
 
 import { prismaOwner } from '../../prisma-owner';
 import { runPdfPageCountBackfill } from '../pdf-page-count-backfill';

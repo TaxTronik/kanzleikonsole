@@ -78,7 +78,11 @@ Danach starten:
 ```bash
 pnpm --filter @taxtronik/web dev
 pnpm --filter @taxtronik/worker dev
+pnpm --filter @taxtronik/lesedienst dev   # BWA, PDF, DOCX und Mail auswerten
 ```
+
+Ohne den Lesedienst läuft die App, meldet beim Auswerten fremder Dateien aber eine
+Störung. Tests starten ihn selbst.
 
 App: <http://localhost:3000/staff/login>
 
@@ -241,7 +245,7 @@ Traefik/Let's Encrypt für **komplett leere** Linux-/Docker-Maschinen. Er fragt
 Bezugsweg, Domains, Admin/Kanzlei, SMTP und Signal ab, zeigt vor jeder Änderung
 eine Zusammenfassung und verlangt eine wörtliche Bestätigung. Auf Debian/Ubuntu
 installiert der bestätigte 1-Klick-Weg fehlende Basispakete, Docker/Compose und
-die gepinnte Node-/pnpm-Laufzeit selbst. Details und Voraussetzungen:
+die gepinnte Node-Laufzeit selbst; pnpm braucht der Server nicht. Details und Voraussetzungen:
 [Erstinstallation](docs/operations/initial-deploy.md).
 
 `bootstrap` bleibt nur als veralteter Kompatibilitätsalias für `deploy` erhalten.
@@ -258,6 +262,8 @@ Im Normalfall danach:
 ./taxtronik restore --list
 ./taxtronik restore --latest --target-url <postgres-url>
 ./taxtronik restore --file backups/<dump> --target-url <postgres-url>
+./taxtronik werkzeug verify-chain      # Audit-Kette prüfen
+./taxtronik werkzeug restore-selftest  # Sicherung in eine Wegwerf-Datenbank einspielen und prüfen
 ./taxtronik doctor      # .env prüfen (--fix generiert fehlende Secrets)
 ./taxtronik rollback    # zurück auf den vorherigen Stand (keine Migration)
 ./taxtronik tcms setup  # Tax-CMS verwalten/anbinden/abschalten (docs/operations/tcms-betrieb.md)
@@ -564,6 +570,7 @@ packages/
   evidence/    Audit-Hash-Chain, Archive, Verify-CLI
   gwg/         GwG-Regeln mit tx-Signatur (Check-Lebenszyklus, Aufbewahrung, Ablauf) für Web + Worker
   http-utils/  Safe Fetch, SSRF-Guards, Netzwerk-Utilities
+  lesedienst/  Auswertung fremder Dateien (XLSX, PDF, DOCX, Mail) als eigener Dienst
   mail/        Template-Mail-Versand (SMTP, Dispatch, Safe-Markdown) für Web + Worker
   n8n-shared/  Eventkatalog, HMAC-Signatur und Outbox-Enqueue-Kern für App/Worker -> n8n
   risk-layer/  Zustandsloser §4-Engine-Client (Risk Analysis)

@@ -1,0 +1,24 @@
+id: FK-EXC-20260906-002
+date: '2026-09-06'
+paths:
+  - apps/web/src/server/bwa/liquidity.ts
+  - apps/web/src/server/bwa/tax-estimator.ts
+  - apps/web/src/server/bwa/__tests__/liquidity.test.ts
+  - packages/tax/src/materialize.ts
+rule_ids:
+  - BWA-TAX-ESTIMATE-001
+  - BWA-PROJECTION-001
+  - TAX-DEADLINE-AUTOREQUEST-001
+  - TAX-DEADLINE-WORKDAY-001
+reason: >-
+  Bestehende Berechnungsschritte, Optionsdefaults und Datensatzabbildungen
+  werden unverändert in benannte Helfer aufgeteilt. Formeln, Tarifwerte,
+  Vorzeichen, Rundungen, Terminregeln, Anspruchs- und Anforderungsauswahl,
+  Tenantfilter und Transaktionsgrenzen bleiben erhalten. Der zusätzliche
+  Liquiditätstest fixiert die bereits bestehende Berechnung; die laufenden
+  Steuer- und Materialisierungstests prüfen Ergebnisse und Nebenwirkungen.
+tests:
+  - apps/web/src/server/bwa/__tests__/liquidity.test.ts
+  - apps/web/src/server/bwa/__tests__/tax-estimator.test.ts
+  - packages/tax/src/__tests__/materialize.test.ts
+reviewer: Codex (technischer Strukturabgleich, keine fachliche Freigabe)

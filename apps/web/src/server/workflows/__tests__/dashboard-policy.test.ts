@@ -1,10 +1,10 @@
 // Fachkatalog: YEAR-END-CAMPAIGN-001, CLIENT-FEEDBACK-001, FORM-SCHEMA-SNAPSHOT-001.
 import { describe, expect, it } from 'vitest';
+import { formAnswerProgress } from '@/server/forms/answer-progress';
 import {
   campaignSubmissionPhase,
   feedbackMonthlyTrend,
   feedbackMonthWindow,
-  formAnswerProgress,
 } from '../dashboard-policy';
 const field = (key: string, type: string, required = false) => ({
   id: key,

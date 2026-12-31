@@ -1,0 +1,35 @@
+id: FK-EXC-20261222-580
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/legal-entity-details-form.tsx
+  - apps/web/src/components/tcms/formular.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/einrichtung/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/einrichtung/schritte.tsx
+  - apps/web/src/app/staff/(protected)/mandate-expansion/structure/editor.tsx
+  - apps/web/src/app/staff/(protected)/mandate-expansion/vdb/page.tsx
+  - apps/web/src/components/mandate-expansion/gwg-structure-panel.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/[did]/ansicht.tsx
+  - apps/web/src/components/tcms/durchfuehrung/editor.tsx
+rule_ids:
+  - GWG-REPRESENTATIVE-AUTHORITY-001
+  - TCMS-DIENST-001
+  - TCMS-AKTEUR-001
+  - MANDATE-STRUCTURE-001
+  - VDB-PREPARATION-001
+  - GWG-BENEFICIAL-OWNERS-001
+  - TCMS-NACHWEIS-001
+reason: >-
+  Nur die Anzeige ändert sich: Die Erfolgsmeldung bleibt nach dem
+  Neuaufbau des Formulars stehen und erhält den Tastaturfokus, das
+  Dateifeld behält nach einem Teilerfolg seine Auswahl, und das
+  Speichern eines Kontrollentwurfs baut das Nachweisformular nicht
+  mehr neu auf. Eingaben, Prüfungen, Revisionen und gespeicherte Daten
+  sind unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/components/__tests__/saved-message.test.tsx
+  - apps/web/src/components/__tests__/speichermeldung-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/einrichtung/__tests__/seite.test.tsx
+  - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/erfolgsmeldung-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/durchfuehrungen/__tests__/seiten.test.tsx
+  - apps/web/src/components/tcms/portal/__tests__/anlagen-upload.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

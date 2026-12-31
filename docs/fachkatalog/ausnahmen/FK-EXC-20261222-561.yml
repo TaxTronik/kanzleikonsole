@@ -1,0 +1,111 @@
+id: FK-EXC-20261222-561
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/gwg-onboarding/actions.ts
+  - apps/web/src/app/payroll/employee/actions.ts
+  - apps/web/src/app/payroll/employee/page.tsx
+  - apps/web/src/app/portal/(protected)/payroll/actions.ts
+  - apps/web/src/app/staff/(auth)/login/page.tsx
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/[id]/export-button.tsx
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/add-id-doc-form.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/gwg-page-evidence.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/identity-subjects-context.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/stbvv/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/actions.ts
+  - apps/web/src/app/staff/(protected)/gwg/page.tsx
+  - apps/web/src/app/staff/(protected)/interactions/actions.ts
+  - apps/web/src/app/staff/(protected)/invoices/new/external-form.tsx
+  - apps/web/src/app/staff/(protected)/invoices/new/form.tsx
+  - apps/web/src/app/staff/(protected)/mailbox/page.tsx
+  - apps/web/src/app/staff/(protected)/mandate-expansion/vdb/page.tsx
+  - apps/web/src/app/staff/(protected)/payroll/actions.ts
+  - apps/web/src/app/staff/(protected)/poa/_signing-shared.ts
+  - apps/web/src/app/staff/(protected)/year-end/actions.ts
+  - apps/web/src/app/staff/(protected)/year-end/page.tsx
+  - apps/web/src/components/form-revision-history.tsx
+  - apps/web/src/components/gwg-submission-summary.tsx
+  - apps/web/src/lib/domain-labels.ts
+  - apps/web/src/lib/fmt.ts
+  - apps/web/src/lib/gwg/identity-ocr.ts
+  - apps/web/src/server/auth/token-hash.ts
+  - apps/web/src/server/client-assistance/definitions.ts
+  - apps/web/src/server/compliance/__tests__/verfahrensdoku-db.test.ts
+  - apps/web/src/server/compliance/__tests__/verfahrensdoku.test.ts
+  - apps/web/src/server/compliance/verfahrensdoku.ts
+  - apps/web/src/server/forms/validate-answers.ts
+  - apps/web/src/server/forms/zahlen-und-grenzen.ts
+  - apps/web/src/server/fristen/kontrollbuch.ts
+  - apps/web/src/server/gwg-onboarding/draft.ts
+  - apps/web/src/server/gwg-onboarding/invite-draft-revision.ts
+  - apps/web/src/server/gwg/__tests__/identity-subject.test.ts
+  - apps/web/src/server/gwg/control-list.ts
+  - apps/web/src/server/gwg/identity-subject.ts
+  - apps/web/src/server/gwg/review-snapshot.ts
+  - apps/web/src/server/gwg/snapshot-normalize.ts
+  - apps/web/src/server/gwg/verification.ts
+  - apps/web/src/server/inbox/attachment-delivery.ts
+  - apps/web/src/server/payroll/definition.ts
+  - apps/web/src/server/payroll/service.ts
+  - apps/web/src/server/payroll/upload-form.ts
+  - apps/web/src/server/poa/create-poa.ts
+  - apps/web/src/server/reminders/service.ts
+  - apps/web/src/server/risk/research.ts
+  - apps/web/src/server/workflows/interaction-policy.ts
+  - apps/web/src/server/workflows/year-end-overview.ts
+  - apps/worker/src/jobs/audit-anchor.ts
+  - apps/worker/src/jobs/audit-verify-check.ts
+  - apps/worker/src/jobs/evidence-seal.ts
+  - apps/worker/src/jobs/gwg-expiry-check.ts
+  - apps/worker/src/jobs/poa-expiry-check.ts
+  - packages/db/src/staff-step-up.ts
+  - packages/evidence/src/__tests__/tsa-policy.test.ts
+  - packages/evidence/src/anchor-schedule.ts
+  - packages/evidence/src/cli/verify.ts
+  - packages/evidence/src/tsa-policy.ts
+  - packages/gwg/package.json
+  - packages/gwg/src/id-document-labels.ts
+  - packages/gwg/src/index.ts
+  - packages/tax/src/engine.ts
+  - packages/tax/src/index.ts
+  - packages/tax/src/kalender.ts
+  - packages/tax/src/materialize.ts
+rule_ids:
+  - GWG-RISK-REVIEW-001
+  - GWG-SELF-ONBOARDING-001
+  - GWG-REVERIFICATION-VALIDITY-001
+  - GWG-IDENTIFICATION-EVIDENCE-001
+  - POA-SIGNING-CONFIRMATION-001
+  - PAYROLL-INTAKE-001
+  - YEAR-END-CAMPAIGN-001
+  - TAX-DEADLINE-AUTOREQUEST-001
+  - DSGVO-REQUEST-EVIDENCE-001
+  - AUDIT-RFC3161-ANCHOR-001
+  - GOBD-VERFAHRENSDOKU-001
+  - TAX-CONTROL-STATUS-001
+  - INV-VAT-TOTALS-001
+  - RISK-EXTERNAL-ANONYMIZATION-001
+  - RISK-ARCHIVE-SNAPSHOT-001
+  - TAX-NOTICE-APPEAL-001
+reason: >-
+  Gleiche Hilfsfunktionen, Wertelisten, Beschriftungen und
+  Datumsausgaben zusammengeführt. Vergleichswerte und Prüfhashes sind
+  durch Festwerte aus dem alten Code belegt; Zeitpunkte erscheinen in
+  Berliner Zeit statt in Serverzeit, Dateigrößen in deutscher
+  Schreibweise. Fristen, Schwellen, Beträge und Freigaben bleiben
+  unverändert. Keine fachliche Freigabe.
+tests:
+  - apps/web/src/server/gwg/__tests__/revisions.test.ts
+  - apps/web/src/server/gwg/__tests__/review-snapshot.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/invite-draft-revision.test.ts
+  - apps/web/src/__tests__/beschriftungstabellen.test.ts
+  - apps/web/src/__tests__/datumsausgabe-kanzleizeit.test.ts
+  - apps/web/src/server/payroll/__tests__/upload-form.test.ts
+  - packages/tax/src/__tests__/engine.test.ts
+  - packages/evidence/src/__tests__/tsa-policy.test.ts
+  - apps/web/src/server/compliance/__tests__/verfahrensdoku.test.ts
+  - apps/web/src/lib/__tests__/list-page.test.ts
+  - apps/web/src/lib/__tests__/fmt.test.ts
+  - apps/worker/src/jobs/__tests__/evidence-seal.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

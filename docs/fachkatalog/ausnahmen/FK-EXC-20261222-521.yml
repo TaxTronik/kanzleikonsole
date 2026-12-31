@@ -1,0 +1,14 @@
+id: FK-EXC-20261222-521
+date: '2026-12-22'
+paths:
+  - packages/db/prisma/schema.prisma
+rule_ids:
+  - INV-TIME-ENTRY-CLAIM-001
+reason: >-
+  Im Schema ändert sich an TimeEntry.hourlyRate nur der Kommentar: Die
+  Spalte bleibt für den Rollback stehen und wird nicht mehr gelesen.
+  Verhalten und Grenzen stehen in der geänderten Regel. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/billing/__tests__/page-db.test.tsx
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -55,7 +55,7 @@ nicht Compose selbst: Compose interpoliert keinen geheimen Wert.
 | `fibu-migrate`  | `${TAXTRONIK_IMAGE_PREFIX}/fibu-migrate:<fibu-Version>@…` | `fibu-backend`                  | kurzlebig: `migrate-start.sh` → `/opt/fibu/betrieb/migrate.sh` (Rollen, Migrationen, Prüfung)                  |
 | `fibu-api`      | `${TAXTRONIK_IMAGE_PREFIX}/fibu-api:<fibu-Version>@…`     | `fibu-backend`, `fibu-frontend` | Dienst auf Port 3300 (nur intern)                                                                              |
 | `fibu-worker`   | `${TAXTRONIK_IMAGE_PREFIX}/fibu-worker:<fibu-Version>@…`  | `fibu-backend`, `fibu-egress`   | Aufträge, Planer, Tagessiegel (HMAC; Zeitstempel holt die Konsole), BillBee, Shop, KI-Lesedienst (AWS Bedrock) |
-| `app`, `worker` | unverändert                                               | `default`, `fibu-frontend`      | sprechen `http://fibu-api:3300` an                                                                             |
+| `app`, `worker` | unverändert                                               | `daten`, `fibu-frontend`        | sprechen `http://fibu-api:3300` an                                                                             |
 
 - `fibu-backend` und `fibu-frontend` sind `internal: true`
   (`taxtronik-fibu-backend`, `taxtronik-fibu-frontend`): kein Weg ins Internet,
@@ -230,6 +230,10 @@ Start ab. Das Initialsetup fragt (noch) nicht nach fibu.
   aller Siegel im Ring (`FEHLT` sonst), Siegel ohne Zeitstempel älter als 36 h
   (`WARN`), Zeitplan und Alter der letzten Sicherung, Laufzeitdateien
   (Abschnitt 5),
+- Vertragsstand (`FIBU_VERTRAG`): gleich → `OK`, sonst `WARN` mit der älteren
+  Seite, die zu aktualisieren ist. Bei `managed` aus der Ausgabe des Healthchecks
+  von `fibu-api`, bei `external` aus der Antwort von `GET /v1/health`; dieselbe
+  Angabe zeigt `fibu status`,
 - `external`: `https`-URL, Token- und Schlüsselformat, Laufzeitdateien,
   `GET /v1/health` mit Token (Token nur über stdin an `curl --config -`).
 
@@ -663,7 +667,7 @@ bzw. einen Endpunkt des Dienstes, sobald es ihn gibt; Abschnitt 12) und
 
 **Vollständiges DR.** Reihenfolge:
 
-1. Auf einem neuen Host zuerst Docker Engine mit Compose v2, Git, Node.js, pnpm,
+1. Auf einem neuen Host zuerst Docker Engine mit Compose v2, Git, Node.js,
    `curl` und `cron` selbst installieren: Mit zurückgelegtem `.taxtronik.state`
    prüft `deploy` die Werkzeuge nur noch.
 2. Aus dem Full-Backup zurücklegen: `.env`, `.taxtronik.state`,
@@ -685,6 +689,7 @@ bzw. einen Endpunkt des Dienstes, sobald es ihn gibt; Abschnitt 12) und
 8. `./taxtronik deploy`: plant die tägliche Sicherung in der crontab und startet ein
    verwaltetes Signal; `rollback` tut beides nicht.
 9. `./taxtronik doctor`: `FIBU_BACKUP_ZEITPLAN` und `FIBU_BACKUP` müssen `OK` melden.
+   Meldet er `FIBU_BACKUP_NODE`, Node als root nach `/usr/local/bin/node` verlinken.
 
 Derselbe Zeitpunkt ist nötig, weil fibu Tenant-, Personen- und Mandanten-IDs der
 Konsole referenziert und die Konsole Dateien, die in fibu entstanden sind, aus der
@@ -857,6 +862,7 @@ Entwicklung möglich) bleiben die Siegel offen.
 | `Siegel mit den Schluessel-IDs … sind mit dem vorhandenen Ring nicht pruefbar` (restore)                        | Vor dem Tausch erkannt, die bisherige Datenbank ist unverändert. Ring desselben Zeitpunkts zurücklegen und den Restore wiederholen; ist er endgültig verloren: `--confirm-siegel-unpruefbar` (Abschnitt 7).                                                                                                       |
 | doctor: `FIBU_SIEGEL … fehlen im Ring`                                                                          | Wie oben; neue Siegel entstehen weiter, ältere sind ohne den alten Schlüssel nicht prüfbar.                                                                                                                                                                                                                       |
 | doctor: `FIBU_ZEITSTEMPEL … Siegel ohne RFC-3161-Zeitstempel`                                                   | Abschnitt 10.                                                                                                                                                                                                                                                                                                     |
+| doctor: `WARN FIBU_VERTRAG …`; mit älterem externem fibu auch `Health-Smoke fehlgeschlagen` in deploy/update    | fibu und Konsole haben verschiedene Vertragsstände; die Konsole weist Antworten mit fehlenden oder unbekannten Feldern ab. Die genannte ältere Seite aktualisieren, bei `external` beide im selben Wartungsfenster und fibu zuerst.                                                                               |
 | doctor: `haengt im fibu-Backend- oder Ausgangsnetz`                                                             | app/worker wurden außerhalb der CLI mit falschem Netz gestartet; `./taxtronik fibu setup managed` erzeugt sie neu.                                                                                                                                                                                                |
 | doctor: `gleicht TCMS_SERVICE_TOKEN` / `gleicht TCMS_ACTOR_PRIVATE_KEY`                                         | Werte kopiert; `FIBU_SERVICE_TOKEN` bzw. das fibu-Schlüsselpaar leeren und `fibu setup` ausführen (bei `managed` danach rotieren).                                                                                                                                                                                |
 | `SHA-256 des Dumps stimmt nicht …` (restore)                                                                    | Dump beschädigt oder falsche Prüfsummendatei; anderen Dump wählen.                                                                                                                                                                                                                                                |

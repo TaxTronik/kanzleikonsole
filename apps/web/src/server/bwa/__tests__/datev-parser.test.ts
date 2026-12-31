@@ -7,14 +7,16 @@
 // nicht importiert werden duerfen, sowie Betraege als Formel und als Text.
 // =============================================================================
 
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { zipSync, strToU8 } from 'fflate';
+import { leseTabelle } from '@taxtronik/lesedienst';
+import { mitLesedienst } from '@taxtronik/lesedienst/testing';
+import { deuteDatevBwa } from '../datev-parser';
 
-vi.mock('node:worker_threads', async (original) =>
-  (await import('@/__tests__/worker-aus-quelle')).mitTsx(await original()),
-);
-import { parseDatevBwaXlsx as parseDirekt } from '../datev-parser';
-import { parseDatevBwaImThread } from '../datev-thread';
+mitLesedienst();
+
+/** Derselbe Weg wie im Import: Der Lesedienst liest die Datei, der Parser deutet ihre Zeilen. */
+const parseDatevBwaXlsx = async (datei: Uint8Array) => deuteDatevBwa(await leseTabelle(datei));
 
 interface Row {
   cells: (string | number | null)[];
@@ -108,11 +110,7 @@ const FIXTURE: Row[] = [
   },
 ];
 
-// Die Action liest im Worker-Thread. Beide Wege müssen dieselben Sollwerte liefern.
-describe.each([
-  ['parseDatevBwaXlsx', parseDirekt],
-  ['parseDatevBwaImThread', parseDatevBwaImThread],
-])('%s', (_weg, parseDatevBwaXlsx) => {
+describe('DATEV-BWA', () => {
   it('importiert nur Hauptpositionen und erkennt Monats- und Jahresspalten', async () => {
     const result = await parseDatevBwaXlsx(buildBwaXlsx(FIXTURE));
 
@@ -250,43 +248,60 @@ describe.each([
   });
 });
 
-describe('Übergabe aus dem Worker-Thread', () => {
-  it('ändert weder Werte noch Typen', async () => {
-    const mappen = [
-      buildBwaXlsx(FIXTURE),
-      // Zahlen als Datumszellen: die Bezeichnung wird zum ISO-Text, Beträge entfallen.
+describe('Zeilen aus dem Lesedienst', () => {
+  it('behalten Werte und Typen', async () => {
+    // Zahlen als Datumszellen: Die Bezeichnung wird zum ISO-Text, Beträge entfallen.
+    const datum = await parseDatevBwaXlsx(
       buildBwaXlsx(
-        [...FIXTURE, { index: 9, cells: ['1300', null, 45_992.25, '10,00', 20] }],
+        [FIXTURE[1]!, { index: 9, cells: ['1300', null, 45_992.25, '10,00', 20] }],
         'yyyy\\-mm\\-dd',
       ),
+    );
+    expect(datum.periods.map(({ periodKey, positions }) => [periodKey, positions])).toEqual([
+      [
+        '2025-12',
+        [{ number: 1300, label: '2025-12-01T06:00:00.000Z', amount: 10, sharePct: null }],
+      ],
+    ]);
+
+    const zahlen = await parseDatevBwaXlsx(
       buildBwaXlsx([
         { index: 1, cells: ['Zeile', 'Konto', 'Bezeichnung', 'Mrz/2024', 'Feb/2023 - Jan/2024'] },
         { index: 2, cells: ['1020', null, 'Erlöse “Bäckerei” 😀 e\u0301', 0.1 + 0.2, -1e-7] },
         { index: 3, cells: [1060, null, 45_992.25, 9_007_199_254_740_991, '-0,00'] },
-        { index: 4, cells: ['1280', null, 'Kosten', 0, '1,234.56'] },
       ]),
-      buildBwaXlsx([]),
-    ];
-    for (const mappe of mappen) {
-      const direkt = await parseDirekt(mappe);
-      const thread = await parseDatevBwaImThread(mappe);
-      expect(thread).toStrictEqual(direkt);
-      for (const { fromDate, toDate } of thread.periods) {
-        expect(fromDate).toBeInstanceOf(Date);
-        expect(toDate).toBeInstanceOf(Date);
-      }
-    }
+    );
+    expect(zahlen.periods.map(({ positions }) => positions)).toEqual([
+      [
+        { number: 1020, label: 'Erlöse “Bäckerei” 😀 e\u0301', amount: 0.1 + 0.2, sharePct: null },
+        { number: 1060, label: '45992.25', amount: 9_007_199_254_740_991, sharePct: null },
+      ],
+      [
+        { number: 1020, label: 'Erlöse “Bäckerei” 😀 e\u0301', amount: -1e-7, sharePct: null },
+        { number: 1060, label: '45992.25', amount: 0, sharePct: null },
+      ],
+    ]);
   });
 
-  it('nennt bei einem Absturz des Parsers die Art des Fehlers', async () => {
-    // Seriennummer außerhalb des Datumsbereichs: Die Bezeichnung hat keinen ISO-Text.
-    const mappe = buildBwaXlsx(
-      [FIXTURE[1]!, { index: 9, cells: ['1300', null, 1e12, '10,00'] }],
-      'yyyy\\-mm\\-dd',
-    );
-    await expect(parseDirekt(mappe)).rejects.toThrow(RangeError);
-    await expect(parseDatevBwaImThread(mappe)).rejects.toThrow(
-      'DATEV-BWA: Worker-Thread ohne Ergebnis (RangeError)',
-    );
+  it('gelten nur in den ersten zehn Zeilen des Blatts als Kopf der Tabelle', async () => {
+    const mitKopfIn = (index: number) =>
+      parseDatevBwaXlsx(
+        buildBwaXlsx([
+          { index, cells: ['Zeile', 'Konto', 'Bezeichnung', 'Jan/2026'] },
+          { index: index + 1, cells: ['1020', null, 'Umsatzerlöse', 100] },
+        ]),
+      );
+    expect((await mitKopfIn(10)).periods).toHaveLength(1);
+    expect(await mitKopfIn(11)).toEqual({
+      periods: [],
+      warnings: ['Header-Zeile (Spalte A = "Zeile") nicht gefunden.'],
+    });
+  });
+
+  it('fehlen, wenn die Mappe kein Blatt hat', () => {
+    expect(deuteDatevBwa(null)).toEqual({
+      periods: [],
+      warnings: ['Keine Arbeitsblätter im XLSX gefunden.'],
+    });
   });
 });

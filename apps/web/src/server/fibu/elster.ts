@@ -766,7 +766,6 @@ export async function elsterProtokollTx(
   const zeilen = await tx.elsterUebermittlung.findMany({
     where: { tenantId: k.tenantId, clientId: k.mandantId, fibuSnapshotId: k.fibuSnapshotId },
     orderBy: { createdAt: 'desc' },
-    take: 50,
     select: {
       id: true,
       mode: true,

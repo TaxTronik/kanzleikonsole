@@ -952,6 +952,8 @@ Pro Mitarbeiter abonnierte RSS-Feeds — aus dem ursprünglichen
   / Kosten / Vorl. Ergebnis als Spaltenüberschriften)
 - CSV in UTF-8 oder Windows-1252; UTF-16 wird mit Hinweis abgelehnt. Fehlende
   Standardspalten, unlesbare Beträge und doppelte Positionen werden benannt
+- XLSX liest der Lesedienst außerhalb der App; ist er ausgefallen, sagt der Import das und
+  speichert nichts
 - Umsatz nur aus DATEV 1020, Ergebnis vor Steuern nur aus DATEV 1345; fehlt die
   Position, bleibt die Kennzahl leer. Gesamtleistung (1051) und Betriebsergebnis
   (1300) ersetzen sie nicht
@@ -1465,7 +1467,7 @@ Technik: [Anbindung](docs/development/tcms-anbindung.md),
     externer Antwort bleibt prinzipbedingt ein kleines, sichtbares Fenster.
 - Tagesversiegelung mit RFC-3161-Zeitstempel (TSA-Adapter) bleibt als
   zusätzlicher, unabhängiger Defense-in-Depth-Nachweis der Tageskettenspitze
-- Verifikations-CLI: `pnpm verify:chain`
+- Verifikations-CLI: `./taxtronik werkzeug verify-chain` (Entwicklung: `pnpm verify:chain`)
 - **Persistiertes Chain-Verify-Ergebnis**: der tägliche
   `audit-verify-check`-Worker legt das Ergebnis als `TenantSetting`
   (`audit_verify_result`) ab; `/staff/admin/audit` zeigt es an (intakt /
@@ -1474,6 +1476,7 @@ Technik: [Anbindung](docs/development/tcms-anbindung.md),
   neuen Lauf als BullMQ-Job an
 - **Auth-/System-Ereignisse in der Audit-Chain**: `auth.login.success` /
   `.failure` / `.lockout`, `auth.totp.enroll`, `auth.backup_code.consume`,
+  `auth.password_hash.renew`,
   `auth.magic_link.consume` (Portal-Anmeldung) sowie `backup.run` — das
   OPEN-Zugriffsmodell wird mit Audit-Nachvollziehbarkeit begründet, also
   stehen auch Logins manipulationsevident in der Chain (kein Audit-Event
@@ -1517,8 +1520,7 @@ Technik: [Anbindung](docs/development/tcms-anbindung.md),
 ## Backups & Disaster Recovery
 
 - Postgres-Dump als lokale Operator-Kopie unter `backups/` und Upload in den
-  S3-Backup-Bucket — manuell (`./taxtronik backup` /
-  `pnpm --filter @taxtronik/web backup:run`) oder per Operator-Cron; jeder Lauf
+  S3-Backup-Bucket — manuell (`./taxtronik backup`) oder per Operator-Cron; jeder Lauf
   wird als `backup.run` in der Audit-Chain dokumentiert
 - Automatischer Worker-Lauf `backup-run` täglich um 01:00 UTC: streamt den
   Postgres-Dump direkt nach S3 (ohne lokale Air-Gap-Kopie und ohne
@@ -1556,10 +1558,10 @@ Technik: [Anbindung](docs/development/tcms-anbindung.md),
   Audit-Hash-Chain auf der wiederhergestellten Datenbank
   (Art.-32-Nachweis)
 - **Health-Alarme**: Worker `health-alert` prüft alle 5 Minuten
-  Postgres / Redis / Object-Store / ClamAV und schickt Ops-Mails bei
+  Postgres / Redis / Object-Store / ClamAV / Lesedienst und schickt Ops-Mails bei
   Ausfall und Erholung
 - Produktions-Provisionierung ohne Demodaten:
-  `pnpm --filter @taxtronik/db provision` legt Tenant,
+  `./taxtronik deploy` legt bei der Erstinstallation Tenant,
   Default-Dokumenttypen und Admin-Konto an (Dev-Seed verweigert in
   Produktion, Doppel-Provisionierung wird erkannt)
 - Disaster-Recovery-Runbook in `docs/operations/disaster-recovery.md`
@@ -1885,6 +1887,9 @@ bleibt das Modul inaktiv (gleiches Muster wie der Risk-Layer).
 - Reproduzierbare Release-Pins: SeaweedFS 4.54 und n8n 3.7.4 jeweils per
   Image-Digest, BullMQ 6.7.15 im pnpm-Lockfile
 - ClamAV-Synchron-Scan vor jedem Upload (`prepareBytesCommitWithTier`)
+- Fremde XLSX, PDF, DOCX und Mails wertet ein eigener Dienst aus (`lesedienst`): ohne
+  Zugangsdaten, ohne Internet, je Datei ein Prozess mit Zeit- und Speichergrenze; ohne
+  ihn gilt eine Datei als nicht gelesen
 - Eigenständige Packages: `@taxtronik/db`, `@taxtronik/config`,
   `@taxtronik/evidence`, `@taxtronik/storage`, `@taxtronik/tax`,
   `@taxtronik/crypto` (AES-256-GCM Secret-Box mit HKDF-domain-getrenntem Key,

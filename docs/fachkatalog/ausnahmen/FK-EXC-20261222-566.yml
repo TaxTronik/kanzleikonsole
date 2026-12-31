@@ -1,0 +1,17 @@
+id: FK-EXC-20261222-566
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/notice-transition.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/notice-row-vm.ts
+rule_ids:
+  - TAX-NOTICE-APPEAL-001
+  - TAX-CONTROL-STATUS-001
+  - TAX-NOTICE-DATARETRIEVAL-001
+reason: >-
+  Bezeichnungen statt Codes in Bescheidzeile und Ablehnung.
+  Fristberechnung, Status und zulässige Wechsel bleiben gleich. Keine
+  fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-row-vm.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-transition.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

@@ -14,9 +14,9 @@
 //      `@/server/tcms/route`,
 //   4. greift nicht selbst auf Client, Akteur, Dienst, Seiten-/Aktions-Helfer
 //      oder Sitzung zu (nur über den Einstieg).
-// Zusätzlich prüft der Test die Reihenfolge im Einstieg selbst: Sitzung
-// zuerst, Modulbereich `tcms`, Mandantenzugriff (canAccessClientTx) vor der
-// Akteursbestätigung. Die Semantik prüft server/tcms/__tests__/route.test.ts.
+// Den Einstieg selbst (Sitzung zuerst, Modulbereich, Mandantenzugriff vor der
+// Akteursbestätigung) prüft dienstrouten-einstieg.test.ts; die Semantik
+// server/tcms/__tests__/route.test.ts.
 //
 // Statischer Check über den TS-AST, ohne DB.
 // Fachkatalog: TCMS-AKTEUR-001, ACCESS-CLIENT-MODE-001
@@ -30,7 +30,6 @@ import { describe, expect, it } from 'vitest';
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..');
 const APP_DIR = join(SRC, 'app');
-const ROUTE_HELFER = join(SRC, 'server', 'tcms', 'route.ts');
 const ROUTE_MODUL = '@/server/tcms/route';
 
 /** Direkte Zugänge, die ein TCMS-Route-Handler nicht selbst nutzen darf. */
@@ -154,17 +153,6 @@ function ausgefuehrt(body: ts.Node): ts.Node[] {
   };
   ts.forEachChild(body, visit);
   return nodes.sort((a, b) => a.getStart() - b.getStart());
-}
-
-/** Alle Aufrufe in Quelltext-Reihenfolge, auch in verschachtelten Funktionen (Einstieg). */
-function alleAufrufe(body: ts.Node): ts.CallExpression[] {
-  const aufrufe: ts.CallExpression[] = [];
-  const visit = (node: ts.Node) => {
-    if (ts.isCallExpression(node)) aufrufe.push(node);
-    ts.forEachChild(node, visit);
-  };
-  ts.forEachChild(body, visit);
-  return aufrufe.sort((a, b) => a.getStart() - b.getStart());
 }
 
 function aufrufName(node: ts.Node): string | null {
@@ -296,62 +284,9 @@ function routeVerstoesse(relPfad: string, text: string): string[] {
   ];
 }
 
-/** Reihenfolge im Einstieg server/tcms/route.ts. */
-function helferVerstoesse(text: string): string[] {
-  const source = parse('route.ts', text);
-  const export_ = exporte(source);
-  const verstoesse: string[] = [];
-  const pruefe = (
-    name: string,
-    sitzung: string,
-    vorAkteur: string | null,
-    akteur: string,
-  ): void => {
-    const fn = export_.get(name);
-    if (!fn || !fn.body) {
-      verstoesse.push(`${name} fehlt`);
-      return;
-    }
-    const aufrufe = alleAufrufe(fn.body);
-    const erster = aufrufe[0];
-    if (!erster || aufrufName(erster) !== sitzung || !ts.isAwaitExpression(erster.parent)) {
-      verstoesse.push(`${name}: erster Aufruf ist nicht await ${sitzung}()`);
-    }
-    const modul = aufrufe.find(
-      (c) =>
-        aufrufName(c) === 'isModuleAreaEnabled' &&
-        c.arguments[1] !== undefined &&
-        ts.isStringLiteral(c.arguments[1]) &&
-        c.arguments[1].text === 'tcms',
-    );
-    if (!modul) verstoesse.push(`${name}: prüft den Modulbereich tcms nicht`);
-    const akteurAufruf = aufrufe.find((c) => aufrufName(c) === akteur);
-    if (!akteurAufruf) {
-      verstoesse.push(`${name}: ruft ${akteur} nicht`);
-      return;
-    }
-    if (modul && modul.getStart() > akteurAufruf.getStart()) {
-      verstoesse.push(`${name}: Modulprüfung erst nach ${akteur}`);
-    }
-    if (vorAkteur) {
-      const zugriff = aufrufe.find((c) => aufrufName(c) === vorAkteur);
-      if (!zugriff || zugriff.getStart() > akteurAufruf.getStart()) {
-        verstoesse.push(`${name}: ${vorAkteur} nicht vor ${akteur}`);
-      }
-    }
-  };
-  pruefe('tcmsMandantRoute', 'staffAuth', 'canAccessClientTx', 'kanzleiAkteurTx');
-  pruefe('tcmsPortalRoute', 'portalAuth', null, 'portalAkteurTx');
-  return verstoesse;
-}
-
 const TCMS_ROUTEN = walk(APP_DIR).filter((file) => istTcmsRoute(rel(file)));
 
 describe('Route Handler des Tax-CMS beginnen mit dem gemeinsamen Einstieg', () => {
-  it('Einstieg: Sitzung zuerst, Modul tcms, Zugriff vor der Akteursbestätigung', () => {
-    expect(helferVerstoesse(readFileSync(ROUTE_HELFER, 'utf8'))).toEqual([]);
-  });
-
   for (const file of TCMS_ROUTEN) {
     it(`${rel(file)}: ${rel(file).startsWith('api/portal/') ? 'tcmsPortalRoute' : 'tcmsMandantRoute'} zuerst, nur GET`, () => {
       expect(routeVerstoesse(rel(file), readFileSync(file, 'utf8'))).toEqual([]);
@@ -437,29 +372,5 @@ describe('Guard erkennt Verstöße (Selbsttest)', () => {
         importPortal + get('const route = await tcmsPortalRoute(MANDANT);\nreturn route;'),
       ),
     ).toEqual([`${PORTAL}#GET: tcmsPortalRoute nimmt keinen Mandanten an (nur aus der Sitzung)`]);
-  });
-
-  it('findet eine falsche Reihenfolge im Einstieg', () => {
-    const helfer = readFileSync(ROUTE_HELFER, 'utf8');
-    const ohneZugriff = helfer.replace(
-      /if \(!\(await canAccessClientTx\(tx, session, mandantId\)\)\) return abbruch\('NICHT_GEFUNDEN'\);/,
-      '',
-    );
-    expect(ohneZugriff).not.toBe(helfer);
-    expect(helferVerstoesse(ohneZugriff)).toEqual([
-      'tcmsMandantRoute: canAccessClientTx nicht vor kanzleiAkteurTx',
-    ]);
-    const modulAus = helfer.replaceAll("'tcms')) return abbruch", "'risk')) return abbruch");
-    expect(helferVerstoesse(modulAus)).toEqual([
-      'tcmsMandantRoute: prüft den Modulbereich tcms nicht',
-      'tcmsPortalRoute: prüft den Modulbereich tcms nicht',
-    ]);
-    const sitzungSpaet = helfer.replace(
-      'const session = await staffAuth();',
-      'await readModules(null as never);\n  const session = await staffAuth();',
-    );
-    expect(helferVerstoesse(sitzungSpaet)).toEqual([
-      'tcmsMandantRoute: erster Aufruf ist nicht await staffAuth()',
-    ]);
   });
 });

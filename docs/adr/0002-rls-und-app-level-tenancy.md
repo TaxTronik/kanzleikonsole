@@ -36,7 +36,7 @@ Reine Postgres-RLS ist robuster, aber:
 3. **Rollenmodell** (präzisiert 2026-10-06, Review-Befund S-01):
    - `taxtronik` ist Superuser und Eigentümer aller Objekte. Ihn nutzen nur
      die Postgres-Initialisierung, der `migrate`-Container (DDL, Grants) und
-     die Host-Werkzeuge der Operator-CLI (Backup vor Migrationen, Restore,
+     die Einmal-Container der Operator-CLI (Backup vor Migrationen, Restore,
      `psql`).
    - `taxtronik_app` (`DATABASE_APP_URL`, ohne BYPASSRLS) bedient den
      App-Client: `withTenantContext`/`withSystemContext`, RLS greift.

@@ -21,6 +21,7 @@ export const CLIENT_REQUESTS_CAP = 50;
 export const CLIENT_DONE_PHONE_NOTES_CAP = 20;
 const CLIENT_TAX_DEADLINES_CAP = 12;
 const CLIENT_APPOINTMENTS_CAP = 5;
+const CLIENT_WORKFLOWS_CAP = 6;
 export const CLIENT_DOCUMENTS_PAGE_SIZE = 50;
 export const CLIENT_DOCUMENTS_SEARCH_MAX = 200;
 
@@ -235,15 +236,20 @@ export function loadStaffOptionsTx(tx: TxClient) {
   return tx.staffUser.findMany(STAFF_OPTION_QUERY);
 }
 
-export function loadWorkflowsBlockTx(tx: TxClient, clientId: string) {
-  return tx.workflowInstance.findMany({
+/** Die zuletzt gestarteten aktiven Workflows; `moreWorkflows` sagt, ob es weitere gibt. */
+export async function loadWorkflowsBlockTx(tx: TxClient, clientId: string) {
+  const workflows = await tx.workflowInstance.findMany({
     where: { clientId, status: 'ACTIVE' },
     orderBy: { startedAt: 'desc' },
-    take: 6,
+    take: CLIENT_WORKFLOWS_CAP + 1,
     include: {
       items: { select: { id: true, doneAt: true, dueDate: true } },
     },
   });
+  return {
+    workflows: workflows.slice(0, CLIENT_WORKFLOWS_CAP),
+    moreWorkflows: workflows.length > CLIENT_WORKFLOWS_CAP,
+  };
 }
 
 /**
@@ -383,7 +389,9 @@ function startBlockQueries(
     modules.appointments || modules.reminders || modules.phoneNotes
       ? loadStaffOptionsTx(tx)
       : Promise.resolve([]);
-  const workflows = modules.workflows ? loadWorkflowsBlockTx(tx, clientId) : Promise.resolve([]);
+  const workflows = modules.workflows
+    ? loadWorkflowsBlockTx(tx, clientId)
+    : Promise.resolve({ workflows: [], moreWorkflows: false });
   const reminders = modules.reminders ? loadRemindersBlockTx(tx, clientId) : Promise.resolve([]);
   const phoneNotes = modules.phoneNotes ? loadPhoneNotesBlockTx(tx, clientId) : Promise.resolve([]);
   const binders = modules.binders ? loadBindersBlockTx(tx, clientId) : Promise.resolve([]);

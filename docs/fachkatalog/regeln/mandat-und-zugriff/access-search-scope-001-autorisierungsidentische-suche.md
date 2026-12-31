@@ -46,6 +46,7 @@ code_refs:
   - apps/web/src/server/inbox/search.ts
   - apps/web/src/app/portal/(protected)/requests/page.tsx
   - apps/web/src/app/api/staff/search/route.ts
+  - apps/web/src/components/global-search.tsx
   - packages/db/prisma/schema.prisma
   - packages/db/prisma/migrations/20260901001000_portal_inbox/migration.sql
   - packages/db/prisma/migrations/20261007160200_portal_inbox_staff_search_candidates/migration.sql
@@ -76,6 +77,7 @@ test_refs:
   - apps/web/src/server/inbox/__tests__/portal-search-db.test.ts
   - packages/db/src/__tests__/rls-cross-tenant.test.ts
   - apps/web/src/app/api/staff/search/__tests__/route.test.ts
+  - apps/web/src/components/__tests__/global-search-a11y.test.tsx
   - apps/web/src/app/staff/(protected)/knowledge/__tests__/articles-db.test.tsx
   - apps/web/src/app/portal/(protected)/__tests__/list-ux.test.ts
   - apps/web/src/server/inbox/__tests__/queries.test.ts
@@ -248,6 +250,8 @@ liefert sie nichts. Vorher gab sie Kennungen aus der ganzen Kanzlei zurück; ang
 wurden sie nicht, weil die Anwendung danach filterte. Wer nur wenige Mandanten sieht,
 findet bei häufigen Begriffen jetzt auch Treffer, die sonst hinter den ersten tausend
 Kandidaten der Kanzlei lagen.
+Die Kanzleisuche zeigt je Art höchstens fünf Treffer. Sie sucht einen mehr und
+sagt in der Liste und im Live-Status, wenn es weitere gibt (`limited`).
 
 Suchbegriffe gelten wörtlich: `%`, `_` und der umgekehrte Schrägstrich sind keine
 Platzhalter. Prisma maskiert sie nicht; alle Textfilter entstehen deshalb über

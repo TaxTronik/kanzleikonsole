@@ -44,6 +44,10 @@ code_refs:
   - apps/worker/src/jobs/reminder-done-notify.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/reminders/actions.ts
   - apps/web/src/app/staff/(protected)/phone-notes/actions.ts
+  - apps/web/src/server/reminders/bearbeiten.ts
+  - apps/web/src/server/reminders/rueckmeldung.ts
+  - apps/web/src/server/reminders/rechercheergebnis.ts
+  - apps/web/src/server/phone-notes/bearbeiten.ts
   - apps/web/src/app/staff/(protected)/phone-notes/page.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/phone-notes-list.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/cockpit-blocks.tsx
@@ -51,7 +55,7 @@ code_refs:
   - apps/web/src/server/risk/delegate.ts
   - apps/web/src/server/risk/markings.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/actions.ts
-  - apps/web/src/server/documents/reminder-upload-guard.ts
+  - apps/web/src/server/reminders/upload-guard.ts
   - apps/web/src/app/api/staff/documents/commit/route.ts
   - apps/web/src/app/api/staff/clients/[id]/reminders/route.ts
   - apps/web/src/app/staff/(protected)/reminders/new-reminder-form.tsx
@@ -73,8 +77,9 @@ test_refs:
   - apps/web/src/app/staff/(protected)/phone-notes/__tests__/telefonzettel-db.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/__tests__/phone-notes-list-zustaendige.test.tsx
   - apps/web/src/server/actions/__tests__/calendar-date-input.test.ts
+  - apps/web/src/__tests__/zugriffsfaelle/workflows-wiedervorlagen-db.test.ts
   - apps/web/src/lib/__tests__/reminder-ticket-references.test.ts
-  - apps/web/src/server/documents/__tests__/reminder-upload-guard.test.ts
+  - apps/web/src/server/reminders/__tests__/upload-guard.test.ts
   - apps/web/src/server/risk/__tests__/delegate.test.ts
   - apps/web/src/server/risk/__tests__/markierung-verantwortlich-db.test.ts
   - packages/db/src/__tests__/reminder-tickets.test.ts
@@ -242,6 +247,11 @@ beschreibbar. Die Anwendungsrolle kann Referenzkanten lesen und ergänzen,
 aber nicht überschreiben oder entfernen. Die obligatorische Sicherheitsprüfung
 nach einem Restore prüft diese Tabellenrechte und die gesperrten direkten
 Aufrufe der Triggerfunktionen mit.
+
+Alle Änderungen an einem Ticket stehen in `server/reminders/` und laufen über denselben
+Baustein (`server/actions/datensatz-aktion.ts`): laden und sperren, Zugriff prüfen, ändern
+und protokollieren. Ohne Mandant prüft er statt der Mandantenpolicy, ob die Person an der
+Aufgabe beteiligt ist oder zur Leitung gehört.
 
 Archivierung und Mutationen sperren die betreffende Datenbankzeile. Der
 Dokumentupload prüft Zugriffsrechte und Archivstatus vor dem Speichern der

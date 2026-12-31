@@ -33,8 +33,8 @@ import {
   FibuNichtVerfuegbar,
   FibuProtokollFehler,
   FibuUngueltig,
-  type FibuAusfallGrund,
 } from '@taxtronik/fibu-client';
+import type { AusfallGrund } from '@taxtronik/http-utils/dienst-client';
 import {
   statusUrsache,
   type AuftragFehlercode,
@@ -451,7 +451,7 @@ function konfliktErgebnis(fehler: FibuKonflikt): FibuFehlschlag {
  * des Dienstes: Ein Proxy hat geantwortet, fibu kann vorher gespeichert haben. `INTERN` sendet
  * fibu auch für einen Fehler nach dem COMMIT.
  */
-const OHNE_AUSSAGE: ReadonlySet<FibuAusfallGrund> = new Set([
+const OHNE_AUSSAGE: ReadonlySet<AusfallGrund> = new Set([
   'TRANSPORT',
   'ZEITLIMIT',
   'STATUS',

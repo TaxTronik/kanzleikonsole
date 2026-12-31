@@ -8,8 +8,19 @@ import {
   type IdentitySubjectOption,
 } from '@/server/gwg/identity-subject';
 import type { IdentityViewport } from '@/lib/gwg/identity-viewport';
-import { discardedInput } from './discarded-input';
 import type { OwnIdentitySet } from './own-identity-sets';
+import {
+  applySave,
+  dismissConflict,
+  enterInput,
+  hasOpenInput,
+  openDraft,
+  openInput,
+  replaceStored,
+  shownRecord,
+  type RecordDraft,
+  type StoredVersion,
+} from './record-draft';
 
 export interface IdentityReviewDocument {
   id: string;
@@ -59,14 +70,15 @@ export interface ChosenPerson {
 /** Eingaben einer Karte. */
 export type IdentityReviewInput = IdentityReviewEditableFields & { person: ChosenPerson };
 
-/** Gespeicherter Ausweissatz, wie ihn die Seite oder das eigene Speichern nennt. */
-export interface StoredIdentitySet {
-  revision: string;
-  fields: IdentityReviewEditableFields;
+/** Gespeicherte Angaben eines Ausweissatzes. */
+export interface IdentityRecord extends IdentityReviewEditableFields {
   /** Gespeicherter Personenbezug; bei einer Doppelrolle kann er die Owner-ID nennen. */
   assignedKey: string | null;
   ownerName: string;
 }
+
+/** Gespeicherter Ausweissatz, wie ihn die Seite oder das eigene Speichern nennt. */
+export type StoredIdentitySet = StoredVersion<IdentityRecord>;
 
 /** Ergebnis von „Angaben speichern“ und „Als geprüft markieren“. */
 export interface IdentityReviewSave {
@@ -78,53 +90,49 @@ export interface IdentityReviewSave {
 }
 
 export interface IdentityReviewState {
-  stored: StoredIdentitySet;
-  fields: IdentityReviewEditableFields;
+  /**
+   * Angaben des Satzes. Welcher Seitenstand ein eigenes Speichern schon enthält, entscheidet
+   * own-identity-sets.ts für die ganze Seite; `savedAt` bleibt hier leer.
+   */
+  draft: RecordDraft<IdentityRecord>;
   /**
    * Abweichend gewählte Person. `null`: Es gilt die gespeicherte Zuordnung. Leer: Die
    * gewählte Person ist nicht mehr erfasst; keine andere rückt für sie nach.
    */
   chosen: string | null;
+  /** Gewählte Person, die ein fremder Stand ersetzt hat oder die nicht mehr erfasst ist. */
+  lostPerson: ChosenPerson | null;
   confirmedRevision: string | null;
   /**
    * Warum das letzte Speichern nicht ging. Wechselt die Karte mit derselben Antwort den
    * Abschnitt, steht der Grund sonst nirgends. Fremde Änderungen meldet `GwgConflictNotice`.
    */
   rejection: string | null;
-  /** Eigene Eingaben, die ein fremder Stand ersetzt hat. */
-  discarded: Partial<IdentityReviewInput>;
-  /**
-   * Anlass, den Hinweis darauf aufzudecken: je Ersetzung ein neues Objekt. `discarded` taugt
-   * dafür nicht, denn darin wechselt auch der Text der genannten Person.
-   */
-  replacedBy: object | null;
 }
 
 export function storedIdentitySet(group: IdentityReviewGroup): StoredIdentitySet {
   const first = group.documents[0]!;
   return {
     revision: group.revision,
-    fields: {
+    value: {
       type: first.type,
       number: first.number ?? '',
       issuedBy: first.issuedBy ?? '',
       issueDate: first.issueDate ?? '',
       expiryDate: first.expiryDate ?? '',
+      assignedKey: subjectKeyForAssignment(first),
+      ownerName: first.ownerName,
     },
-    assignedKey: subjectKeyForAssignment(first),
-    ownerName: first.ownerName,
   };
 }
 
 export function openIdentityReview(stored: StoredIdentitySet): IdentityReviewState {
   return {
-    stored,
-    fields: stored.fields,
+    draft: openDraft(stored),
     chosen: null,
+    lostPerson: null,
     confirmedRevision: null,
     rejection: null,
-    discarded: {},
-    replacedBy: null,
   };
 }
 
@@ -146,43 +154,22 @@ export function isChosenPerson(
 }
 
 /** Die genannte Person bleibt dieselbe, auch wenn ihre Kennung oder ihr Text wechselt. */
-export function followChosenPerson<Input extends Partial<IdentityReviewInput>>(
-  input: Input,
+export function followChosenPerson(
+  { key, text }: ChosenPerson,
   previous: IdentitySubjectOption[],
   subjects: IdentitySubjectOption[],
-): Input {
-  if (!input.person) return input;
-  const { key, text } = input.person;
-  const followed = chosenPerson(followSubjectKey(key, previous, subjects), subjects);
-  return { ...input, person: followed ?? { key: '', text } };
+): ChosenPerson {
+  return chosenPerson(followSubjectKey(key, previous, subjects), subjects) ?? { key: '', text };
 }
 
-/** Eigene Eingaben, die der fremde Stand ersetzt. */
-function discardedReviewInput(
-  { stored, fields, chosen, discarded }: IdentityReviewState,
-  page: StoredIdentitySet,
-  subjects: IdentitySubjectOption[],
-): IdentityReviewState['discarded'] {
-  const known = discardedInput(discarded, {
-    open: fields,
-    stored: stored.fields,
-    next: page.fields,
-  });
-  const person = chosenPerson(chosen, subjects);
-  if (!person || person.key === storedSubjectKey(page, subjects)) return known;
-  return { ...known, person };
-}
-
-/** Eingegebene Felder, die vom gespeicherten Stand abweichen. */
-function openFields({
-  stored,
-  fields,
-}: IdentityReviewState): Partial<IdentityReviewEditableFields> {
-  return Object.fromEntries(
-    Object.entries(fields).filter(
-      ([field, value]) => stored.fields[field as keyof IdentityReviewEditableFields] !== value,
-    ),
-  );
+/** Eigene Eingaben, die ein fremder Stand ersetzt hat. */
+export function lostIdentityInput({
+  draft: { conflict },
+  lostPerson,
+}: IdentityReviewState): Partial<IdentityReviewInput> {
+  const fields: Partial<IdentityReviewEditableFields> =
+    conflict?.kind === 'replaced' ? conflict.lost : {};
+  return { ...fields, ...(lostPerson && { person: lostPerson }) };
 }
 
 /** Alle noch nicht gespeicherten Eingaben samt der bereits ersetzten. */
@@ -191,7 +178,7 @@ function unsavedIdentityReviewInput(
   subjects: IdentitySubjectOption[],
 ): Partial<IdentityReviewInput> {
   const person = chosenPerson(state.chosen, subjects);
-  return { ...state.discarded, ...openFields(state), ...(person && { person }) };
+  return { ...lostIdentityInput(state), ...openInput(state.draft), ...(person && { person }) };
 }
 
 /** Offene Eingaben an einem Ausweis, den die Seite nicht mehr als aktuell zeigt. */
@@ -208,11 +195,12 @@ export function endedIdentityReview(
   previous: IdentitySubjectOption[],
   subjects: IdentitySubjectOption[],
 ): EndedIdentityReview {
-  const { assignedKey } = state.stored;
+  const { assignedKey } = state.draft.stored;
+  const { person, ...fields } = unsavedIdentityReviewInput(state, previous);
   return {
-    input: followChosenPerson(unsavedIdentityReviewInput(state, previous), previous, subjects),
+    input: person ? { ...fields, person: followChosenPerson(person, previous, subjects) } : fields,
     subjectKey: (assignedKey && followSubjectKey(assignedKey, previous, subjects)) || '',
-    number: state.fields.number,
+    number: shownRecord(state.draft).number,
   };
 }
 
@@ -222,27 +210,27 @@ export function endedIdentityReview(
  * sich auch bei Eheleuten.
  */
 export function storedSetShowsInput(
-  stored: StoredIdentitySet,
+  { value: stored }: StoredIdentitySet,
   { input, subjectKey, number }: EndedIdentityReview,
   subjects: IdentitySubjectOption[],
 ): boolean {
   const storedKey = storedSubjectKey(stored, subjects);
   const samePerson = subjectKey !== '' && subjectKey === storedKey;
-  if (!samePerson && (number === '' || number !== stored.fields.number)) return false;
+  if (!samePerson && (number === '' || number !== stored.number)) return false;
   const { person, ...fields } = input;
   const assigned = subjects.find((option) => option.key === storedKey);
   if (person && !isChosenPerson(person, assigned)) return false;
   return Object.entries(fields).every(
-    ([field, value]) => stored.fields[field as keyof IdentityReviewEditableFields] === value,
+    ([field, value]) => stored[field as keyof IdentityReviewEditableFields] === value,
   );
 }
 
 /**
- * Neuer Stand der Seite. Ein anderer Stand als der angezeigte gilt vollständig, auch
- * wenn er früher schon einmal galt: So kommt eine Rücknahme an. Ersetzte Eingaben nennt die
- * Karte (`discarded`). Solange der eigene Stand
- * der gezeigte ist, bleiben offene Eingaben stehen: Die Seite nennt ihn, oder sie wurde vor
- * dem eigenen Speichern geladen und ist überholt.
+ * Neuer Stand der Seite. Ein anderer Stand als der angezeigte gilt vollständig, auch wenn nur
+ * Dateien oder die Bestätigung gewechselt haben oder er früher schon einmal galt: So kommt
+ * eine Rücknahme an. Ersetzte Eingaben nennt die Karte (`lostIdentityInput`). Solange der
+ * eigene Stand der gezeigte ist, bleiben offene Eingaben stehen: Die Seite nennt ihn, oder sie
+ * wurde vor dem eigenen Speichern geladen und ist überholt.
  */
 export function adoptIdentityReviewPage(
   state: IdentityReviewState,
@@ -250,13 +238,22 @@ export function adoptIdentityReviewPage(
   subjects: IdentitySubjectOption[],
   own?: Pick<OwnIdentitySet, 'revision'>,
 ): IdentityReviewState {
-  if (page.revision === state.stored.revision) return state;
+  const { draft, chosen, lostPerson } = state;
+  if (page.revision === draft.revision) return state;
   if (!own) {
-    const discarded = discardedReviewInput(state, page, subjects);
-    return { ...openIdentityReview(page), discarded, replacedBy: page };
+    const person = chosenPerson(chosen, subjects);
+    const replaced = person && person.key !== storedSubjectKey(page.value, subjects);
+    return {
+      ...openIdentityReview(page),
+      draft: replaceStored(draft, page),
+      lostPerson: replaced ? person : lostPerson,
+    };
   }
   if (page.revision !== own.revision) return state;
-  return { ...state, stored: page, fields: { ...page.fields, ...openFields(state) } };
+  return {
+    ...state,
+    draft: { ...draft, stored: page.value, revision: page.revision, input: openInput(draft) },
+  };
 }
 
 export function applyIdentityReviewSave(
@@ -264,22 +261,26 @@ export function applyIdentityReviewSave(
   { saved, revision, verified }: Omit<IdentityReviewSave, 'savedAt'>,
 ): IdentityReviewState {
   const { type, number, issuedBy, issueDate, expiryDate, assignedKey, ownerName } = saved;
-  const fields = { type, number, issuedBy, issueDate, expiryDate };
+  const value: IdentityRecord = {
+    type,
+    number,
+    issuedBy,
+    issueDate,
+    expiryDate,
+    assignedKey,
+    ownerName,
+  };
   return {
-    stored: { revision, fields, assignedKey, ownerName },
-    fields,
-    chosen: null,
+    ...openIdentityReview({ value, revision }),
+    draft: applySave(state.draft, { value, revision }),
     // Ohne Änderung bleibt die Revision und mit ihr eine eben erteilte Bestätigung.
     confirmedRevision: verified || state.confirmedRevision === revision ? revision : null,
-    rejection: null,
-    discarded: {},
-    replacedBy: null,
   };
 }
 
 /** Der Hinweis auf ersetzte Eingaben ist gelesen. */
 export function dismissDiscardedInput(state: IdentityReviewState): IdentityReviewState {
-  return { ...state, discarded: {} };
+  return { ...state, draft: dismissConflict(state.draft), lostPerson: null };
 }
 
 export function rejectIdentityReview(
@@ -293,11 +294,14 @@ export function patchIdentityReview(
   state: IdentityReviewState,
   patch: Partial<IdentityReviewEditableFields>,
 ): IdentityReviewState {
-  return { ...state, fields: { ...state.fields, ...patch } };
+  return { ...state, draft: enterInput<IdentityRecord>(state.draft, patch) };
 }
 
-function storedSubjectKey(stored: StoredIdentitySet, subjects: IdentitySubjectOption[]): string {
-  return (stored.assignedKey && selectableSubjectKey(stored.assignedKey, subjects)) || '';
+function storedSubjectKey(
+  { assignedKey }: IdentityRecord,
+  subjects: IdentitySubjectOption[],
+): string {
+  return (assignedKey && selectableSubjectKey(assignedKey, subjects)) || '';
 }
 
 export function selectIdentityReviewSubject(
@@ -305,7 +309,7 @@ export function selectIdentityReviewSubject(
   subjectKey: string,
   subjects: IdentitySubjectOption[],
 ): IdentityReviewState {
-  const isStored = subjectKey === storedSubjectKey(state.stored, subjects);
+  const isStored = subjectKey === storedSubjectKey(state.draft.stored, subjects);
   return { ...state, chosen: isStored ? null : subjectKey };
 }
 
@@ -315,8 +319,10 @@ export function followIdentityReviewSubjects(
   previous: IdentitySubjectOption[],
   subjects: IdentitySubjectOption[],
 ): IdentityReviewState {
-  const discarded = followChosenPerson(state.discarded, previous, subjects);
-  const shown = discarded === state.discarded ? state : { ...state, discarded };
+  const { lostPerson } = state;
+  const shown = lostPerson
+    ? { ...state, lostPerson: followChosenPerson(lostPerson, previous, subjects) }
+    : state;
   if (!state.chosen) return shown;
   const followed = followSubjectKey(state.chosen, previous, subjects) ?? '';
   return followed
@@ -336,8 +342,14 @@ export function noteRemovedSubject(
   if (state.chosen !== '' || !before?.chosen) return state;
   const removed = chosenPerson(before.chosen, previous);
   if (!removed) return state;
-  const person = { key: '', text: removed.text };
-  return { ...state, discarded: { ...state.discarded, person }, replacedBy: person };
+  const { conflict } = state.draft;
+  // Ein neuer Anlass, damit sich der Hinweis auch neben einem schon gelesenen aufdeckt.
+  const lost = conflict?.kind === 'replaced' ? conflict.lost : {};
+  return {
+    ...state,
+    draft: { ...state.draft, conflict: { kind: 'replaced', lost } },
+    lostPerson: { key: '', text: removed.text },
+  };
 }
 
 /**
@@ -348,19 +360,15 @@ export function identityReviewSubjects(
   state: IdentityReviewState,
   subjects: IdentitySubjectOption[],
 ) {
-  const storedKey = storedSubjectKey(state.stored, subjects);
+  const storedKey = storedSubjectKey(state.draft.stored, subjects);
   const selectable = selectableIdentitySubjectOptions(subjects);
   const client = selectable.find((option) => option.kind === 'NATURAL_CLIENT');
   return { storedKey, selectedKey: state.chosen ?? (storedKey || (client?.key ?? '')) };
 }
 
-function hasOpenFields(state: IdentityReviewState): boolean {
-  return Object.keys(openFields(state)).length > 0;
-}
-
 /** Selbst eingegeben und noch nicht gespeichert; eine Vorbelegung zählt nicht. */
 export function identityReviewHasOpenInput(state: IdentityReviewState): boolean {
-  return state.chosen !== null || hasOpenFields(state);
+  return state.chosen !== null || hasOpenInput(state.draft);
 }
 
 export function identityReviewHasUnsavedChanges(
@@ -368,5 +376,5 @@ export function identityReviewHasUnsavedChanges(
   subjects: IdentitySubjectOption[],
 ): boolean {
   const { storedKey, selectedKey } = identityReviewSubjects(state, subjects);
-  return selectedKey !== storedKey || hasOpenFields(state);
+  return selectedKey !== storedKey || hasOpenInput(state.draft);
 }

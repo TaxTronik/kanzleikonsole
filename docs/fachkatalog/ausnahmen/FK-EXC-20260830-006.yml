@@ -1,0 +1,25 @@
+id: FK-EXC-20260830-006
+date: '2026-08-30'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/new/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/requests/new/form.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/requests/new/page.tsx
+  - apps/web/src/app/staff/(protected)/tax-deadlines/page.tsx
+rule_ids:
+  - TAX-NOTICE-APPEAL-001
+  - TAX-NOTICE-DATARETRIEVAL-001
+  - REQ-LIFECYCLE-001
+  - TAX-CONTROL-STATUS-001
+  - TAX-DEADLINE-AUTOREQUEST-001
+reason: >-
+  Formularbeschriftungen werden über stabile IDs mit ihren bestehenden
+  Feldern verbunden, Symbol-Links erhalten zugängliche Namen und aktive
+  Filter nutzen die semantische Kontrastfarbe. Feldnamen, Werte,
+  Pflichtlogik, Bescheid- und Fristberechnung, Anforderungsstatus,
+  Versandautomatik, Actions und Persistenz bleiben unverändert.
+tests:
+  - apps/e2e/tests/12-accessibility.spec.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-assessment.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/requests/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/actions.test.ts
+reviewer: Codex (automatisierter technischer UI-Abgleich ohne fachliche Freigabe)

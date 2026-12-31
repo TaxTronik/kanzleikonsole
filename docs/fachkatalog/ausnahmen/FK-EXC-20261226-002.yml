@@ -1,0 +1,15 @@
+id: FK-EXC-20261226-002
+date: '2026-12-26'
+paths:
+  - scripts/ci/scan-service-images.mjs
+rule_ids:
+  - ASSURANCE-RELEASE-EVIDENCE-001
+reason: >-
+  Der Hinweis zum Anfragelimit einer abgelehnten Herstellerabfrage
+  kommt jetzt aus den gespeicherten Antwortköpfen, weil curl 7.81 auf
+  dem Runner die bisherige Ausgabeform nicht kennt. Abgefragte
+  Quellen, Bewertung und Sperrwirkung des Scans sind unverändert.
+  Keine fachliche Freigabe.
+tests:
+  - scripts/tests/service-image-security.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

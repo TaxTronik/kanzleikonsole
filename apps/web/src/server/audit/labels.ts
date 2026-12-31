@@ -435,6 +435,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'auth.login.lockout': 'Konto gesperrt (Fehlversuche)',
   'auth.totp.enroll': 'TOTP eingerichtet',
   'auth.backup_code.consume': 'Backup-Code verwendet (Recovery)',
+  'auth.password_hash.renew': 'Passwort-Hash auf das aktuelle Verfahren umgestellt',
   'auth.magic_link.consume': 'Portal-Anmeldung (Magic-Link)',
   'auth.portal.profile.switch': 'Mandantenprofil gewechselt',
   // Erneute Anmeldung vor kritischen Aktionen (F5; Vertragsregel FIBU-POST-STEPUP-001)

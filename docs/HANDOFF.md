@@ -40,11 +40,12 @@ je nach Umgebung so:
 .\scripts\setup.ps1
 ```
 
-Danach können Web-App und Worker getrennt gestartet werden:
+Danach können Web-App, Worker und Lesedienst getrennt gestartet werden:
 
 ```bash
 pnpm --filter @taxtronik/web dev
 pnpm --filter @taxtronik/worker dev
+pnpm --filter @taxtronik/lesedienst dev
 ```
 
 Die vollständigen Setup-, Reset- und Diensthinweise stehen im

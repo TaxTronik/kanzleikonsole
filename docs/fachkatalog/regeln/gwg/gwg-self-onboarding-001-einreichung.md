@@ -53,6 +53,7 @@ code_refs:
   - apps/web/src/app/gwg-onboarding/page.tsx
   - apps/web/src/server/gwg-onboarding/draft.ts
   - apps/web/src/server/gwg-onboarding/invite-lifecycle.ts
+  - apps/web/src/server/gwg/open-invites.ts
   - apps/web/src/server/gwg-onboarding/owner-submission.ts
   - apps/web/src/server/gwg-onboarding/representative-submission.ts
   - apps/web/src/server/gwg-onboarding/service.ts

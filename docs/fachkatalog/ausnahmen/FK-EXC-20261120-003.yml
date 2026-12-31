@@ -1,0 +1,15 @@
+id: FK-EXC-20261120-003
+date: '2026-11-20'
+paths:
+  - packages/storage/src/clamav-ping.ts
+  - packages/storage/src/__tests__/clamav-ping.test.ts
+rule_ids:
+  - DOC-UPLOAD-JOURNAL-001
+reason: >-
+  App und Betriebsalarm prüfen die Erreichbarkeit von clamd mit zPING und
+  erwarten ein vollständiges PONG innerhalb des Zeitlimits. Die Probe
+  überträgt keine Dokumente und schreibt keine Scan- oder Freigabestatus.
+  Die Uploadpipeline prüft Dokumentinhalte weiterhin beim eigentlichen Scan.
+tests:
+  - packages/storage/src/__tests__/clamav-ping.test.ts
+reviewer: Codex (technischer Abgleich ohne fachliche Freigabe)

@@ -21,6 +21,8 @@ Nachrichten sind unbestätigte Eingangsdaten. Absender, Empfänger, Alias und Be
 
 Pro Nachricht gelten maximal 25 MiB und 50 Anhänge. Nur unterstützte, anhand der Originalbytes erkannte PDF-/Bild-/XML-Formate werden geprüft. Archive, Office-Container, unbekannte Dateitypen und erkannte verschlüsselte PDFs werden gesperrt; es findet keine automatische Entpackung statt. Ein Scannerausfall hält den Import offen und sperrt die Bereitstellung. Infizierte Bytes werden nicht bereitgestellt. Vorläufige Ablagepfade werden vor dem Object-Write gespeichert und anhand von Prüfsummen wieder aufgenommen.
 
+Nachrichten zerlegt und PDF-Anhänge prüft der Lesedienst ([ADR 0024](../../adr/0024-lesedienst-fuer-fremde-dateien.md)). Ist er ausgefallen, hält der Abruf an der Nachricht an und nennt den Grund am Postfach.
+
 Erst eine berechtigte Mitarbeiteraktion bestätigt Mandant und Dokumenttyp. Sie scannt erneut, verifiziert den Originalhash und verwendet die vorhandene wiederaufnehmbare Dokumentablage. Die Zuordnung wird beim ersten Archivierungsjournal fest gebunden. Wiederholungen erzeugen kein zweites Archivdokument. Es wird keine Portalfreigabe gesetzt. Die Liste zeigt 50 Nachrichten je Seite; der Filter „Anhang noch nicht zugeordnet“ zeigt nur Nachrichten mit geprüftem, noch nicht abgelegtem Anhang und nennt ihre Zahl. Ist ein bereits zugeordneter Mandant nicht mehr sichtbar, ist auch die zugehörige Nachricht über die Datenbankpolicy unsichtbar.
 
 ## Betrieb und Grenzen

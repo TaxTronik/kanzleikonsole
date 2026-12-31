@@ -1,0 +1,14 @@
+id: FK-EXC-20261222-572
+date: '2026-12-22'
+paths:
+  - apps/web/src/app/staff/(protected)/stbvv/actions.ts
+rule_ids:
+  - STBVV-CALCULATION-001
+  - INV-NUMBER-ALLOCATION-001
+reason: >-
+  Nur der Wortlaut der Ablehnung außerhalb des Rechnungsmodus
+  „In-App“. Berechnung, Übernahme und Nummernvergabe bleiben gleich.
+  Keine fachliche Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/stbvv/__tests__/actions.test.ts
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

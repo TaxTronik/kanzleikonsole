@@ -28,6 +28,7 @@ x-hardening: &hardening
     - no-new-privileges:true
   cap_drop:
     - ALL
+  pids_limit: 256
 
 x-logging: &logging
   logging:
@@ -38,15 +39,15 @@ x-logging: &logging
 
 services:
   # App und Worker sprechen tcms-api im eigenen Frontend-Netz an. Compose
-  # vereinigt die Liste mit den Netzen aus docker-compose.app.yml; `default`
+  # vereinigt die Liste mit den Netzen aus docker-compose.app.yml; `daten`
   # (Postgres, Redis, SeaweedFS) steht der Deutlichkeit halber mit da.
   app:
     networks:
-      default: {}
+      daten: {}
       tcms-frontend: {}
   worker:
     networks:
-      default: {}
+      daten: {}
       tcms-frontend: {}
 
   tcms-db:

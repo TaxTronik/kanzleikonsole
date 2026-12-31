@@ -24,7 +24,7 @@ import { revalidatePath } from 'next/cache';
 // reinen Unit-Tests heraus, die dieses Modul transitiv ziehen (wie rbac.ts).
 import { withTenantContext } from '@taxtronik/db/tenant-context';
 import type { TenantContext, TenantTransactionOptions, TxClient } from '@taxtronik/db';
-import { staffAuth, type StaffSession } from '@/server/auth/staff';
+import { staffAuth, type StaffCtx } from '@/server/auth/staff';
 import {
   isStaffAdmin,
   hasStaffPermission,
@@ -56,12 +56,7 @@ export type { ActionFailure, ActionParseResult } from './action-runner';
 // damit der bestehende Import-Pfad '@/server/actions/staff-action' stabil bleibt.
 export type { ActionResult } from './types';
 
-export interface StaffCtx {
-  session: StaffSession;
-  ctx: TenantContext;
-  tenantId: string;
-  staffId: string;
-}
+export type { StaffCtx };
 
 export type StaffGuardResult = ({ ok: true } & StaffCtx) | ActionErrorResult;
 export type StaffGuardOptions = {
@@ -73,7 +68,8 @@ export type StaffGuardOptions = {
    * „Keine Berechtigung (…).". „Nicht eingeloggt." und Modulmeldungen bleiben.
    */
   deniedMessage?: string;
-  module?: BooleanModuleKey;
+  /** `null`: Bereich ohne eigenen Schalter. */
+  module?: BooleanModuleKey | null;
   /** Module mit Betriebsmodus (OFF = vollständig deaktiviert). */
   modeModule?: ModeModuleKey;
 };

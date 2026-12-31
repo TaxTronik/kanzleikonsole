@@ -1,0 +1,20 @@
+id: FK-EXC-20260830-007
+date: '2026-08-30'
+paths:
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/editor-toolbar.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/export-panel.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/page.tsx
+rule_ids:
+  - RISK-AI-SUGGESTION-001
+  - RISK-ARCHIVE-SNAPSHOT-001
+reason: >-
+  Die Formatierleiste erhält Toolbar-, Zustands- und Tastatursemantik; das
+  Exportpanel erhält Fokus-Rückgabe, Escape-Bedienung und benannte
+  Beziehungen, der Zurück-Link einen zugänglichen Namen. Editorbefehle,
+  Exportauswahl und -payload, Vorschlagsprovenienz, Archivierung,
+  Inhaltsguards und gespeicherte Ergebnisse bleiben unverändert.
+tests:
+  - apps/e2e/tests/12-accessibility.spec.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/compose-editor-structure.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/guards-tx.test.ts
+reviewer: Codex (automatisierter technischer UI-Abgleich ohne fachliche Freigabe)

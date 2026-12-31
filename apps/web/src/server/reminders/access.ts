@@ -79,10 +79,12 @@ export async function assertReminderAccessTx(
   session: StaffSession,
   reminder: ReminderAccessSubject,
 ): Promise<void> {
-  if (reminder.clientId) {
-    await assertClientAccessTx(tx, session, reminder.clientId);
-    return;
-  }
+  if (reminder.clientId) await assertClientAccessTx(tx, session, reminder.clientId);
+  else assertInterneAufgabe(session, reminder);
+}
+
+/** Interne Aufgabe ohne Mandant: nur Beteiligte sowie Admin/Partner. */
+export function assertInterneAufgabe(session: StaffSession, reminder: ReminderAccessSubject): void {
   if (istBeteiligt(session.user.staffId, reminder) || isStaffAdmin(session)) return;
   throw new ForbiddenError('Diese interne Aufgabe gehört dir nicht.');
 }

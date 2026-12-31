@@ -8,7 +8,7 @@ import {
   konsoleWorkerLebenszeichen,
   type LebenszeichenStatus,
   type WorkerLebenszeichenAnzeige,
-} from '@/server/jobs/worker-lebenszeichen';
+} from '@/server/health/worker-lebenszeichen';
 
 // Nicht cachen: der Status soll bei jedem Aufruf frisch aus Redis kommen.
 

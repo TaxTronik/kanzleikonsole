@@ -61,7 +61,7 @@ code_refs:
   - apps/web/src/server/gwg-onboarding/invite-availability.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/cockpit-cards.tsx
   - apps/web/src/app/staff/(protected)/clients/onboarding/[id]/actions.ts
-  - apps/web/src/server/screening/gwg-gate.ts
+  - apps/web/src/server/gwg/screening-gate.ts
   - apps/web/src/server/n8n/operations.ts
   - apps/web/src/app/staff/(protected)/dashboard/widgets/list-widgets.tsx
   - packages/mail/src/outbox-relevance.ts

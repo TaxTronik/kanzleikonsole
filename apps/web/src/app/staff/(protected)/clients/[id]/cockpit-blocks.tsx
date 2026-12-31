@@ -251,7 +251,7 @@ function UpcomingRowItem({ row: r, now }: { row: UpcomingRow; now: Date }) {
 }
 
 export async function WorkflowsCockpitBlock({
-  data,
+  data: load,
   clientId,
   now,
 }: {
@@ -259,8 +259,8 @@ export async function WorkflowsCockpitBlock({
   clientId: string;
   now: Date;
 }) {
-  const workflowInstances = await data;
-  if (!workflowInstances) return null;
+  const data = await load;
+  if (!data) return null;
   return (
     <div key="workflows" className="card overflow-hidden">
       <div className="card-header">
@@ -272,7 +272,7 @@ export async function WorkflowsCockpitBlock({
           Alle ansehen →
         </Link>
       </div>
-      {workflowInstances.length === 0 ? (
+      {data.workflows.length === 0 ? (
         <p className="px-6 py-3 text-sm text-disabled">
           Keine laufenden Workflows.{' '}
           <Link
@@ -284,7 +284,7 @@ export async function WorkflowsCockpitBlock({
         </p>
       ) : (
         <ul className="divide-y divide-border-subtle">
-          {workflowInstances.map((inst) => {
+          {data.workflows.map((inst) => {
             const total = inst.items.length;
             const done = inst.items.filter((it) => it.doneAt).length;
             const pct = total > 0 ? Math.round((done / total) * 100) : 0;
@@ -321,6 +321,16 @@ export async function WorkflowsCockpitBlock({
             );
           })}
         </ul>
+      )}
+      {data.moreWorkflows && (
+        <div className="card-footer">
+          <Link
+            href={`/staff/clients/${clientId}/workflows`}
+            className="text-brand-700 hover:underline"
+          >
+            Weitere aktive Workflows
+          </Link>
+        </div>
       )}
     </div>
   );

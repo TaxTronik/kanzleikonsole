@@ -22,6 +22,7 @@ packages/tcms-domain/
 # Aus dem fibu-Repository vendort und über VENDOR.json an die Quelle gebunden
 # (guard:fibu-contract); die Formatierung folgt der Quelle.
 packages/fibu-contract/src/
+packages/fibu-contract/vertragsstand.json
 # Aus dem taxone-Repository vendort und über VENDOR.json an die Quelle gebunden
 # (guard:taxone-vendor); die Formatierung folgt der Quelle. taxone formatiert
 # mit Prettier 3.8, dieses Repo mit 3.10; die Ausgaben unterscheiden sich.

@@ -72,7 +72,7 @@ describe('GET /api/staff/search — Modul- und Mandanten-Gates', () => {
     expect(response.status).toBe(200);
     expect(m.invoice).not.toHaveBeenCalled();
     expect(candidateCalls().map(([kind]) => kind)).not.toContain('invoice');
-    await expect(response.json()).resolves.toEqual({ count: 0, results: [] });
+    await expect(response.json()).resolves.toEqual({ count: 0, results: [], limited: false });
   });
 
   it('lädt nur Kandidaten-IDs, mit Sichtbarkeitsregel und unverändertem Suchfilter', async () => {
@@ -116,7 +116,7 @@ describe('GET /api/staff/search — Modul- und Mandanten-Gates', () => {
       OR: [{ clientId: null }, { client: access }],
     });
     for (const query of [m.client, m.request, m.document, m.invoice]) {
-      expect(query.mock.calls[0]![0].take).toBe(5);
+      expect(query.mock.calls[0]![0].take).toBe(6);
     }
     // Keine NOT-IN-Liste gesperrter Mandanten (P-09).
     expect(JSON.stringify(m.client.mock.calls)).not.toContain('notIn');
@@ -160,6 +160,21 @@ describe('GET /api/staff/search — Modul- und Mandanten-Gates', () => {
     ]);
   });
 
+  it.each([
+    [5, false],
+    [6, true],
+  ])('%i passende Mandanten: fünf in der Liste, weitere genannt: %s', async (treffer, limited) => {
+    m.readModules.mockResolvedValue({ invoiceMode: 'OFF', knowledge: false });
+    m.client.mockImplementation(async ({ take }: { take: number }) =>
+      Array.from({ length: treffer }, (_, i) => ({ id: `c${i}`, name: 'Muster GmbH' })).slice(
+        0,
+        take,
+      ),
+    );
+
+    await expect((await GET(request())).json()).resolves.toMatchObject({ count: 5, limited });
+  });
+
   it('fragt ohne Kandidaten keine Detaildaten ab', async () => {
     m.readModules.mockResolvedValue({ invoiceMode: 'EXTERNAL', knowledge: false });
     m.queryRaw.mockResolvedValue([]);
@@ -169,6 +184,6 @@ describe('GET /api/staff/search — Modul- und Mandanten-Gates', () => {
     for (const query of [m.client, m.request, m.document, m.invoice]) {
       expect(query).not.toHaveBeenCalled();
     }
-    await expect(response.json()).resolves.toEqual({ count: 0, results: [] });
+    await expect(response.json()).resolves.toEqual({ count: 0, results: [], limited: false });
   });
 });

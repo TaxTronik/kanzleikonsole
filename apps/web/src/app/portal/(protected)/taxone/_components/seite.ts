@@ -29,14 +29,14 @@ export function nurGueltig(wert: string | string[] | undefined, muster: RegExp):
 export function queryAus<S extends z.ZodObject>(
   schema: S,
   werte: { [K in keyof z.input<S>]?: string | number | null | undefined },
-): Partial<Record<keyof z.input<S> & string, string>> {
+): Partial<z.input<S>> {
   const query: Record<string, string> = {};
   for (const [name, wert] of Object.entries(werte)) {
     if (wert === null || wert === undefined) continue;
     const text = String(wert);
     if (schema.shape[name]?.safeParse(text).success) query[name] = text;
   }
-  return query as Partial<Record<keyof z.input<S> & string, string>>;
+  return query as Partial<z.input<S>>;
 }
 
 /** Zustand des ersten gescheiterten Lesezugriffs (Aufruf nur, wenn einer scheiterte). */

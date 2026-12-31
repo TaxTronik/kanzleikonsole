@@ -607,7 +607,7 @@ const ALLOWED_PRISMA_OWNER_IMPORTS = new Set<string>([
   // DB-Suite der GwG-Freigabesperre (GWG-SCREENING-001): Der Owner legt nur Fixtures in
   // frischen Tenants an und liest Sperren aus pg_stat_activity; die Prüfung läuft als
   // App-Rolle im Kanzleikontext. Kein App-Request-Pfad.
-  'apps/web/src/server/screening/__tests__/gwg-gate-db.test.ts <- @taxtronik/db',
+  'apps/web/src/server/gwg/__tests__/screening-gate-db.test.ts <- @taxtronik/db',
   // DB-Suiten der GwG-Freigabe und der GwG-Einladung (GWG-ACTIVATION-GATE-001,
   // GWG-SELF-ONBOARDING-001): Der Owner legt nur Fixtures in frischen Tenants an und liest
   // Ergebnisse gegen; Services, Actions und Datenbankfunktionen laufen als App-Rolle.
@@ -647,6 +647,7 @@ const ALLOWED_PRISMA_OWNER_IMPORTS = new Set<string>([
   'apps/web/src/components/__tests__/speichermeldung-db.test.tsx <- @taxtronik/db',
   'apps/web/src/app/staff/(protected)/admin/privacy/__tests__/consent-options-db.test.tsx <- @taxtronik/db',
   'apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/rollenbereich-db.test.tsx <- @taxtronik/db',
+  'apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/zwei-bearbeiter-db.test.tsx <- @taxtronik/db',
   // GWG-BENEFICIAL-OWNERS-001 (Gegenprüfung 2026-12-23): Owner legt Kanzlei, Mandant und
   // Prüfungen an und liest sie; GwG-Seite und Actions laufen mit der App-Rolle.
   'apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/mandantenart-db.test.tsx <- @taxtronik/db',

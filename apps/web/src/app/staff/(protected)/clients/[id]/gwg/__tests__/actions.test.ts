@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { mitLesedienst } from '@taxtronik/lesedienst/testing';
 import { PDFDocument } from 'pdf-lib';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -38,7 +39,7 @@ vi.mock('@/server/auth/rbac', async () => ({
 }));
 vi.mock('@/server/auth/revocation', () => ({ revokeAllSessions: m.revokeAllSessions }));
 vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: m.emitN8nEvent }));
-vi.mock('@/server/gwg-onboarding/invite-lifecycle', () => ({
+vi.mock('@/server/gwg/open-invites', () => ({
   cancelOpenGwgInvitesTx: m.cancelOpenGwgInvites,
 }));
 vi.mock('@/server/mail/outbox', () => ({
@@ -51,7 +52,7 @@ vi.mock('@/server/gwg/evidence-documents', () => ({
   findCleanGwgEvidenceDocumentsTx: m.findCleanGwgDocuments,
   lockCleanGwgEvidenceDocumentsTx: m.lockCleanGwgDocuments,
 }));
-vi.mock('@/server/gwg-onboarding/document-folders', () => ({
+vi.mock('@/server/gwg/document-folders', () => ({
   organizeGwgDocumentsTx: m.organizeGwgDocuments,
 }));
 vi.mock('@/server/actions/staff-action', async () => {
@@ -356,6 +357,8 @@ beforeEach(() => {
 });
 
 describe('atomare GwG-Bearbeitung', () => {
+  mitLesedienst();
+
   it('verwirft eine verspätete Risikospeicherung nach parallelem Statuswechsel', async () => {
     const tx = {
       gwgCheck: {
@@ -2575,6 +2578,7 @@ describe('atomare GwG-Bearbeitung', () => {
       ok: true,
       reviewReset: true,
       revision: expect.any(String),
+      savedAt: expect.any(Number),
     });
     expect(tx.gwgCheck.updateMany).toHaveBeenCalledTimes(1);
     expect(tx.gwgCheck.updateMany).toHaveBeenCalledWith(
