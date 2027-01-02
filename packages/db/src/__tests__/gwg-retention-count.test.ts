@@ -115,6 +115,9 @@ async function evidence(clientId: string, extra: Record<string, unknown> = {}) {
         title: `Beleg ${randomUUID().slice(0, 8)}`,
         classification: 'GWG_EVIDENCE',
         mimeType: 'image/jpeg',
+        // Fest im Jahr 2026: Die Frist zählt ab dem Jahr der Erfassung, die Stichtage
+        // dieses Tests passen nur zu diesem Jahr.
+        createdAt: new Date('2026-04-01T00:00:00Z'),
         ...extra,
       },
     });

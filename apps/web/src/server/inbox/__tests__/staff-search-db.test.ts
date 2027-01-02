@@ -136,6 +136,8 @@ dbSuite('P-10: Staff-Posteingangssuche mit vielen Treffern', () => {
           clientId: fremd.clientId,
           subject: 'Belege Fahrtenbuch fremd',
           createdByContactId: fremd.contactId,
+          // Beide fest: Die letzte Aktivität darf nicht vor der Anlage liegen.
+          createdAt: new Date(Date.UTC(2026, 0, 1)),
           lastMessageAt: new Date(Date.UTC(2027, 0, 1)),
         },
       })

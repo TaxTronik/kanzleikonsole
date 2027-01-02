@@ -1,0 +1,14 @@
+id: FK-EXC-20270102-001
+date: '2027-01-02'
+paths:
+  - .forgejo/workflows/ci.yml
+rule_ids:
+  - ASSURANCE-RELEASE-EVIDENCE-001
+reason: >-
+  Der Job upgrade-path schaltet fsync am Wegwerf-Server ab, wie es der Job db
+  schon tut. CREATE und DROP DATABASE der DB-Suiten warteten sonst auf die Platte
+  des Runners und rissen unter Last ihre Zeitgrenzen. Pflichtjobs, Prüfschritte
+  und Nachweise bleiben unverändert. Keine fachliche Freigabe.
+tests:
+  - scripts/tests/fachkatalog.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

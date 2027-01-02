@@ -160,6 +160,12 @@ describe('Portal an Speicherorten und Prüfergebnissen', () => {
       );
       await welt.admin.query('COMMIT');
       ergebnis[`${tabelle}.${spalte}`] = await code(fassung('general', key));
+      // Die Zeile trägt Zufallskennungen. Bliebe sie stehen, fände eine spätere Testdatei
+      // derselben Datenbankkopie (migrationsabbrueche) einen Anhang ohne Mandanten.
+      await welt.admin.query('BEGIN');
+      await welt.admin.query('SET LOCAL session_replication_role = replica');
+      await welt.admin.query(`DELETE FROM public.${tabelle} WHERE ${spalte} = $1`, [key]);
+      await welt.admin.query('COMMIT');
     }
     expect(
       Object.entries(ergebnis)

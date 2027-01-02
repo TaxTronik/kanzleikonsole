@@ -671,6 +671,13 @@ jobs:
       - name: Setup (Abhängigkeiten, Prisma-Client, PostgreSQL-Client)
         run: bash scripts/ci/setup.sh install prisma pg-client
 
+      # Wegwerf-Server wie im Job db: Mit fsync warten CREATE und DROP DATABASE der
+      # DB-Suiten auf die Platte und rissen unter Last ihre Zeitgrenzen (Lauf 1941:
+      # role-settings 33 statt 1 Sekunde).
+      - name: PostgreSQL des Jobs ohne fsync betreiben
+        run: |
+          psql -X -q -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET fsync = off' -c 'SELECT pg_reload_conf()'
+
       # Fachkatalog: GWG-ACTIVATION-GATE-001 (Migration 034 beendet
       # unvollständige Alt-Checks fail-closed und legt einen Folge-Review an).
       - name: Altbestand vor GwG-Migration 034 (Cutoff-Test)
