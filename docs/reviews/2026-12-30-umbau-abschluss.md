@@ -59,7 +59,7 @@ Seit `v0.2.1` gab es kein Release. Alles kommt deshalb in einem Update.
 
 ### Reihenfolge der Übernahme
 
-1. **fibu und Tax-CMS zuerst nach `main`,** ohne Squash und ohne Rebase: fibu `efd0a78a7`, Tax-CMS `2c7771fc2`. Auf genau diese Commits verweisen die Dateien `VENDOR.json` der
+1. **fibu und Tax-CMS zuerst nach `main`,** ohne Squash und ohne Rebase: fibu `f4269e469`, Tax-CMS `2c7771fc2`. Auf genau diese Commits verweisen die Dateien `VENDOR.json` der
    Konsole, und deren CI holt sie.
 2. **Dann ihre Images bauen und die Digests eintragen.** `infra/compose/tcms-release.env` und `fibu-release.env` sind leer, auch in `main`; so starten verwaltete Dienste im
    Release-Kanal nicht.
@@ -202,6 +202,7 @@ Einträge in vier Listen; fehlt einer, melden es Tests, bei der vierten ist das 
 - [x] **Suche nach Geheimnissen** (Job `secrets`): vor der Übernahme an der zusammengefassten Historie, 1.522 Commits ohne Fund.
 - [ ] **fibu und Tax-CMS:** Übernahme, Tags, Images und Digests wie unter [Reihenfolge](#reihenfolge-der-übernahme). Grund: gehört in deren Repositories. Beide Vertragssuiten sind mit
       den Commits am Endstand grün. Ausstehend: CI-Lauf der Konsole gegen die gemergten Commits.
+      **Nachtrag 2. Januar 2027:** alle drei Repositories sind in `main`, Tags, Images und Digests fehlen noch ([Nachtrag](#nachtrag-vom-2-januar-2027-übernahme-nach-main)).
 
 ### Vor dem Release
 
@@ -250,3 +251,28 @@ Die vollständige Liste mit Grund und nächstem Schritt steht in [Etappe 6](2026
       Ausstehend: Entscheidung eines Berufsträgers, danach Regel oder Programm samt Test anpassen.
 - [ ] **Vorschlag zu `AGENTS.md`:** „Abhängigkeiten und Deployment“ Nr. 4 nennt einen pnpm-Pin in `scripts/ops-lib.sh`, den es dort nicht mehr gibt. Grund: Die Datei enthält
       Vorgaben des Inhabers und ist nicht geändert. Ausstehend: Satz streichen oder bestätigen.
+
+## Nachtrag vom 2. Januar 2027: Übernahme nach main
+
+- [x] **Alle drei Repositories stehen in `main`,** durch Vorspulen und ohne Merge-Commit: Tax-CMS `2c7771fc2`, fibu `efd0a78a7`, Konsole `3a6221ccb`. Nachweis: Kennungen nach
+      dem Push auf dem Server abgefragt.
+
+Der erste Lauf in Forgejo war danach in fibu und in der Konsole rot. Ursache waren Tests, eine Abhängigkeit und der Workflow; am Programm der Konsole und von fibu war nichts zu
+ändern.
+
+- [x] **js-yaml in fibu:** 4.3.2 hat die hohe Meldung GHSA-2xrw-5p2q-h55j, und an der Abhängigkeitsprüfung hängt auch der Bau der Images. Ursache: Die Meldung ist jünger als der
+      letzte grüne Lauf von fibu. In der Konsole war sie schon [behoben](2026-12-29-umbau-etappe-6.md), fibu wurde dabei nicht mitgeprüft. Behoben mit 4.3.3, direkt und über
+      xmlbuilder2. Weitere Einstiege: `pnpm audit --prod` ist in Tax-CMS und Konsole ohne hohe Meldung. Nachweis: derselbe Befehl in fibu grün, dazu frische Installation mit
+      leerem Store.
+- [x] **Tests, die mit dem Jahreswechsel rot wurden:** drei in fibu (Widerruf einer Prüferfreigabe zweimal, FIBU-AUDITOR-ACCESS-001; Ablieferung eines Zeitstempels) und zwei in der
+      Konsole (`gwg-retention-count`, GWG-RETENTION-DESTRUCTION-001; `staff-search-db`). Ursache: Sie mischten feste Zeitpunkte um den 1. Januar 2027 mit der echten Uhr. Regeln und
+      Umsetzung sind unverändert; Belege aus 2027 werden richtig erst 2033 löschreif. Nachweis: alle DB-Suiten am 2. Januar 2027 grün, in der Konsole 6.065 Tests, in fibu und
+      Tax-CMS je zwei Durchgänge.
+- [x] **`migrationsabbrueche` je nach Reihenfolge rot:** `angriff-portal-speicherorte` ließ einen Postfach-Anhang ohne gültigen Mandanten zurück, den spätere Dateien derselben
+      Datenbankkopie erbten. Gesucht wurde mit einer Abfrage nach jeder der 200 Testdateien: nur diese eine. Nachweis: in fester Reihenfolge ohne die Korrektur drei Fehler, mit ihr
+      keiner.
+- [ ] **Zeitgrenzen im Job `upgrade-path`:** Er betrieb PostgreSQL mit fsync, der Job `db` nicht. `role-settings` brauchte 33 statt 1 Sekunde, `client-access-comparison` riss 60
+      Sekunden. Der Schritt des Jobs `db` steht jetzt auch dort. Grund: Lokal traten die Zeitüberschreitungen nie auf. Ausstehend: grüner Lauf des Jobs auf dem Runner.
+- **Maßgeblich für Tag und Images von fibu ist jetzt `f4269e469`,** nicht mehr `efd0a78a7`. Die Vertragsdateien sind unverändert, `VENDOR.json` nennt den neuen Commit. Images und
+  Laufprobe waren am Commit davor (`50901b39e`) lokal grün; seither kam nur ein Eintrag im Fachkatalog dazu. Er hatte beim ersten Push gefehlt, das Diff-Gate war dort rot.
+- [ ] **CI in Forgejo.** Grund: Der Lauf mit diesen Korrekturen beginnt erst mit ihrem Push. Ausstehend: Ergebnis aller Jobs in den drei Repositories ansehen.

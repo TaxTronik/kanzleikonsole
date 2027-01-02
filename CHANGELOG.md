@@ -667,7 +667,7 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   ([Umstieg](docs/operations/subdomain-trennung.md#umstieg-von-einem-webdienst),
   [Prüfbericht](docs/reviews/2026-12-29-umbau-etappe-5.md#beim-ausrollen-beachten)).
 - **Konsole, Tax-CMS und fibu müssen gemeinsam ausgerollt werden** (Verträge auf Stand `2c7771fc2` und
-  `efd0a78a7`). Bei gemischten Ständen melden die Seiten des Tax-CMS „derzeit nicht erreichbar“, bei fibu
+  `f4269e469`). Bei gemischten Ständen melden die Seiten des Tax-CMS „derzeit nicht erreichbar“, bei fibu
   enden `deploy` und `update` am Health-Smoke. Beide Dienste unterscheiden Zugänge für Kanzlei und Portal;
   wer sie extern betreibt, aktualisiert sie zuerst und hinterlegt dort den Portalzugang. Beim Speichern
   der Würdigungsangaben sendet die Konsole das Merkmal des gelesenen Stands statt der bisherigen Werte
@@ -4286,7 +4286,7 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   laufen darin ohne Zugriff auf die Anwendung. Bisher ersetzte der Proxy der Anwendung sie
   (DOC-PORTAL-SHARING-001; [Prüfbericht](docs/reviews/2026-12-31-csp-der-datei-routen.md)).
 - js-yaml 4.3.3 schließt GHSA-2xrw-5p2q-h55j (hoher Verbrauch von Rechenzeit und Speicher durch
-  präparierte YAML-Dateien).
+  präparierte YAML-Dateien), auch in fibu (Stand `f4269e469`).
 - Verwaltetes Traefik von 3.7.19 auf 3.8.3 aktualisiert. Das schließt zehn Sicherheitsmeldungen des
   Herstellers; mit der ausgelieferten Konfiguration war keine davon erreichbar. HIGH-Paketbefunde im
   Image: 19 → 3. Wer einen eigenen Traefik betreibt, aktualisiert ihn selbst
