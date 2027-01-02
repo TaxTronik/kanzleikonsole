@@ -397,7 +397,7 @@ services:
     # n8n 3.x gibt es nur noch als Container-Image; ein Wechsel zurück auf 2.x
     # ist kein unterstützter Weg, sondern ein Restore aus `backup-full`
     # (docs/operations/day-2-operations.md, Abschnitt "n8n-Major-Update").
-    image: n8nio/n8n:3.7.4@sha256:4081c664e5529bf7c67ef82a95c843a3d2ab7e338f710e8ce6c69d4719e0105c
+    image: n8nio/n8n:3.8.6@sha256:592fd649373ab832def7de269a7cbfa9b623c49172ce686d4cd995463b4b2335
     container_name: taxtronik-n8n
     restart: unless-stopped
     mem_limit: ${N8N_MEM_LIMIT:-1g}
@@ -496,7 +496,7 @@ services:
   # Internet. Der Runner hat weder das n8n-Volume noch Credentials.
   n8n-runner:
     <<: [*hardening, *logging]
-    image: n8nio/runners:3.7.4-distroless@sha256:304790db261cb45174e9ab773ce839d3a0c3c8735f40fa27261feec73c79e7de
+    image: n8nio/runners:3.8.6-distroless@sha256:3a998e0c9308c4a0a8be1dcf800c4df49aab8de7a370d23317226294bc054daf
     container_name: taxtronik-n8n-runner
     restart: unless-stopped
     mem_limit: ${N8N_RUNNER_MEM_LIMIT:-512m}
