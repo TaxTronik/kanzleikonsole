@@ -29,8 +29,10 @@ export async function mitAdminVerbindung<T>(
 ): Promise<T> {
   const admin = new PrismaClient({
     adapter: createPostgresAdapter(adminUrl()),
-    // Die Vorgabe von 2 s reicht auf einem ausgelasteten Rechner nicht für den Verbindungsaufbau.
-    transactionOptions: { maxWait: 20_000 },
+    // Die Vorgaben (2 s für den Verbindungsaufbau, 5 s für die Transaktion) reichen auf einem
+    // ausgelasteten Rechner nicht, etwa für 40.000 Belege in einer Anweisung. Hier entstehen nur
+    // Fixtures; die Zeitgrenzen des Programms gelten für dessen eigene Verbindungen.
+    transactionOptions: { maxWait: 20_000, timeout: 120_000 },
   });
   try {
     return await run(admin);

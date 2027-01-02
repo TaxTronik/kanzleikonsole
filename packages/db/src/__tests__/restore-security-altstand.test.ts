@@ -104,14 +104,14 @@ beforeAll(async () => {
     started_at timestamptz NOT NULL DEFAULT now(), applied_steps_count integer NOT NULL DEFAULT 0)`);
   // Wie restore.ts vor pg_restore: Rolleneinstellungen gehören nicht zum Dump.
   await mitRollensperre(() => applyCanonicalRoleSettings(scratchUrl, probeFor));
-}, 60_000);
+});
 
 afterAll(async () => {
   await pruefer.$disconnect();
   await db?.end();
   await mitRollensperre(() => admin.query(`DROP DATABASE IF EXISTS ${scratch} WITH (FORCE)`));
   await admin.end();
-}, 60_000);
+});
 
 describe('Restore-Abnahme an jedem Stand ab der Owner-Rolle', () => {
   it('weist einen Stand vor der Owner-Rolle mit Anleitung ab', async () => {

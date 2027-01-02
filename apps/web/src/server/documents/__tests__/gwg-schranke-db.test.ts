@@ -237,7 +237,7 @@ dbSuite('GwG-Schranke vor dem Speichern (PostgreSQL)', () => {
     }
     // GWG_EVIDENCE: 12 Lagen mit offener Einladung, dazu 8 mit offener Prüfung allein.
     expect(erlaubt).toBe(20);
-  });
+  }, 120_000);
 
   it('Neue Fassung: von der Schranke nicht erfasst, geht auch nach dem Entzug', async () => {
     const { clientId } = await createInboxClient(owner, f.tenantId, f.adminId, 'Muster GmbH');

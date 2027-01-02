@@ -351,7 +351,7 @@ class Zuruecksetzen extends Error {}
 /** Legt die Zeilen an, führt `messen` aus und rollt alles zurück. */
 export async function inProbewelt<T>(
   messen: (welt: Probewelt) => Promise<T>,
-  { timeout = 60_000 } = {},
+  { timeout = 280_000 } = {},
 ): Promise<T> {
   let ergebnis: { wert: T } | undefined;
   try {

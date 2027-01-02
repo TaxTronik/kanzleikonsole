@@ -323,7 +323,7 @@ async function orakel(
       }
       return { verraten, beispiele, aufrufe };
     },
-    { timeout: 240_000 },
+    { timeout: 580_000 },
   );
 }
 
@@ -347,7 +347,7 @@ describe('mehrere Parameter zugleich', () => {
         expect(unerwartet(verraten), beispiele.join('\n')).toEqual({});
         expect(aufrufe).toBeGreaterThan(100);
       },
-      250_000,
+      600_000,
     );
   });
 });

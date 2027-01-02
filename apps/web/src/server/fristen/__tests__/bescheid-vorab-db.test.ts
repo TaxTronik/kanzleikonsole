@@ -631,5 +631,5 @@ dbSuite('Bescheid-Vorabfragen gegen PostgreSQL', () => {
     expect(geprueft).toBe(2 * 3 * 2 * 2 * 2);
     // Der Bestand enthält tatsächlich mehrseitige Erledigt-Listen.
     expect(erledigtGesehen).toBeGreaterThan(100);
-  }, 180_000);
+  }, 600_000);
 });

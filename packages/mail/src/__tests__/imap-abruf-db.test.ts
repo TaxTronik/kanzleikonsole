@@ -344,14 +344,15 @@ dbSuite('Postfachabruf gegen IMAP-Attrappe und PostgreSQL (MAIL-INBOX-001)', () 
     it('arbeitet 100 Mails in einem Lauf ab und lädt jeden Kopfdatensatz einmal', async () => {
       server.mails = rueckstand(100);
       const id = await postfach();
-      await pollMailbox(tenantId, id);
+      // Das Zeitbudget prüft der nächste Test; hier zählt nur, dass ein Lauf genügt.
+      await pollMailbox(tenantId, id, { budgetMs: 600_000 });
       expect(await lesePostfach(id)).toMatchObject({ lastUid: 100, lastError: null });
       expect(await owner.inboundMessage.count({ where: { mailboxId: id } })).toBe(100);
       expect(server.kopfzeilen).toBe(100);
       expect(kopfabrufe()).toEqual(Array.from({ length: 10 }, () => 10));
       expect(server.befehle.filter((befehl) => befehl.startsWith('UID SEARCH'))).toHaveLength(1);
       // Der Lesedienst startet je Mail einen Prozess, hier aus der Quelle übersetzt.
-    }, 120_000);
+    }, 600_000);
 
     it('beendet den Lauf bei erschöpftem Zeitbudget nach einem Stapel und setzt fort', async () => {
       server.mails = rueckstand(25);

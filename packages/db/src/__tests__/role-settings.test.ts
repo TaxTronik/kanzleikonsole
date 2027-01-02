@@ -243,5 +243,5 @@ describe('Welle 15: kanonische Rolleneinstellungen gegen echtes PostgreSQL', () 
         owner.$executeRawUnsafe(`DROP DATABASE IF EXISTS ${scratch} WITH (FORCE)`),
       );
     }
-  }, 30_000);
+  });
 });

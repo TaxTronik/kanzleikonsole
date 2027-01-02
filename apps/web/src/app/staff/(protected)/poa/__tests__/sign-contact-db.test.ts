@@ -293,35 +293,42 @@ dbSuite('Signaturweg der Vollmacht gegen PostgreSQL', () => {
   });
 
   // Ein übernommener Kanzleiprozess kennt den Link, liest die Vollmacht und probiert jeden Code.
-  it('speichert den Code so, dass ihn die Kanzlei nicht aus der Zeile errechnet', async () => {
-    const poa = await sentPoa();
-    await requestSigningOtpAction({ rawToken: poa.rawToken, consentAccepted: true });
-    const alsKanzlei = <T>(work: (tx: TxClient) => Promise<T>) =>
-      imKanzleiprozess(() => withTenantContext(staff.ctx, work, { timeout: 60_000 }));
-    const treffer = await alsKanzlei(
-      (tx) => tx.$queryRaw<Array<{ hash: string; code: string | null }>>`
+  it(
+    'speichert den Code so, dass ihn die Kanzlei nicht aus der Zeile errechnet',
+    { timeout: 90_000 },
+    async () => {
+      const poa = await sentPoa();
+      await requestSigningOtpAction({ rawToken: poa.rawToken, consentAccepted: true });
+      const alsKanzlei = <T>(work: (tx: TxClient) => Promise<T>) =>
+        imKanzleiprozess(() => withTenantContext(staff.ctx, work, { timeout: 60_000 }));
+      const treffer = await alsKanzlei(async (tx) => {
+        // Eine Million Codes in einer Anweisung: reine Rechenzeit des Angriffs, kein Weg des Programms.
+        await tx.$executeRaw`SET LOCAL statement_timeout = '60s'`;
+        return tx.$queryRaw<Array<{ hash: string; code: string | null }>>`
         SELECT vollmacht.signing_otp_hash AS hash,
                (SELECT lpad(n::text, 6, '0') FROM generate_series(0, 999999) n
                  WHERE encode(sha256(lpad(n::text, 6, '0')::bytea), 'hex') = vollmacht.signing_otp_hash
                     OR encode(sha256((vollmacht.id || ':' || lpad(n::text, 6, '0'))::bytea), 'hex')
                        = vollmacht.signing_otp_hash) AS code
-          FROM power_of_attorney vollmacht WHERE vollmacht.id = ${poa.id}::uuid`,
-    );
-    expect(treffer).toEqual([{ hash: expect.stringMatching(/^[0-9a-f]{64}$/), code: null }]);
-    await dbAbgewiesen(
-      alsKanzlei((tx) => tx.$queryRaw`SELECT code_salt FROM poa_signing_code`),
-      { sqlState: '42501', meldung: 'permission denied for table poa_signing_code' },
-    );
-    await dbAbgewiesen(
-      alsKanzlei(
-        (tx) => tx.$queryRaw`SELECT app.poa_signing_code_hash(${poa.id}::uuid, ${'0'.repeat(64)})`,
-      ),
-      { sqlState: '42501', meldung: 'permission denied for function poa_signing_code_hash' },
-    );
-    expect(
-      await signPoaAction({ rawToken: poa.rawToken, otp: lastOtp(), consentAccepted: true }),
-    ).toEqual({ ok: true });
-  });
+          FROM power_of_attorney vollmacht WHERE vollmacht.id = ${poa.id}::uuid`;
+      });
+      expect(treffer).toEqual([{ hash: expect.stringMatching(/^[0-9a-f]{64}$/), code: null }]);
+      await dbAbgewiesen(
+        alsKanzlei((tx) => tx.$queryRaw`SELECT code_salt FROM poa_signing_code`),
+        { sqlState: '42501', meldung: 'permission denied for table poa_signing_code' },
+      );
+      await dbAbgewiesen(
+        alsKanzlei(
+          (tx) =>
+            tx.$queryRaw`SELECT app.poa_signing_code_hash(${poa.id}::uuid, ${'0'.repeat(64)})`,
+        ),
+        { sqlState: '42501', meldung: 'permission denied for function poa_signing_code_hash' },
+      );
+      expect(
+        await signPoaAction({ rawToken: poa.rawToken, otp: lastOtp(), consentAccepted: true }),
+      ).toEqual({ ok: true });
+    },
+  );
 
   it('führt auch eine Vollmacht mit PDF und Ansprechpartner bis SIGNED', async () => {
     m.poaMode = 'PDF_TEMPLATE';

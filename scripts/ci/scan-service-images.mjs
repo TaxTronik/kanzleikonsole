@@ -298,10 +298,14 @@ export function readSource(url) {
         '--show-error',
         '--dump-header',
         headerFile,
+        // Die NVD antwortet zeitweise minutenlang mit 503. Ein Ausfall darüber hinaus bleibt
+        // ein Fehler: Ohne Herstellerstand gibt es kein grünes Ergebnis.
         '--retry',
-        '3',
-        '--max-time',
+        '6',
+        '--retry-delay',
         '30',
+        '--max-time',
+        '60',
         '--user-agent',
         'TaxTronik-service-image-CI',
         url,

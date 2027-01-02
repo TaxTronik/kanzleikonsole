@@ -271,8 +271,23 @@ Der erste Lauf in Forgejo war danach in fibu und in der Konsole rot. Ursache war
 - [x] **`migrationsabbrueche` je nach Reihenfolge rot:** `angriff-portal-speicherorte` ließ einen Postfach-Anhang ohne gültigen Mandanten zurück, den spätere Dateien derselben
       Datenbankkopie erbten. Gesucht wurde mit einer Abfrage nach jeder der 200 Testdateien: nur diese eine. Nachweis: in fester Reihenfolge ohne die Korrektur drei Fehler, mit ihr
       keiner.
-- [ ] **Zeitgrenzen im Job `upgrade-path`:** Er betrieb PostgreSQL mit fsync, der Job `db` nicht. `role-settings` brauchte 33 statt 1 Sekunde, `client-access-comparison` riss 60
-      Sekunden. Der Schritt des Jobs `db` steht jetzt auch dort. Grund: Lokal traten die Zeitüberschreitungen nie auf. Ausstehend: grüner Lauf des Jobs auf dem Runner.
+- [x] **Zeitgrenzen im Job `upgrade-path`:** Er betrieb PostgreSQL mit fsync, der Job `db` nicht. `role-settings` brauchte 33 statt 1 Sekunde, `client-access-comparison` riss 60
+      Sekunden. Der Schritt des Jobs `db` steht jetzt auch dort. Nachweis: Der Job ist auf dem Runner an `c9b762662` grün (Lauf 1944).
 - **Maßgeblich für Tag und Images von fibu ist jetzt `f4269e469`,** nicht mehr `efd0a78a7`. Die Vertragsdateien sind unverändert, `VENDOR.json` nennt den neuen Commit. Images und
   Laufprobe waren am Commit davor (`50901b39e`) lokal grün; seither kam nur ein Eintrag im Fachkatalog dazu. Er hatte beim ersten Push gefehlt, das Diff-Gate war dort rot.
-- [ ] **CI in Forgejo.** Grund: Der Lauf mit diesen Korrekturen beginnt erst mit ihrem Push. Ausstehend: Ergebnis aller Jobs in den drei Repositories ansehen.
+
+Der zweite Lauf (1944 und 1945, Konsole `c9b762662`) bestätigte diese Korrekturen und war noch in drei Jobs rot. Wieder lag es an Tests und am Prüfskript, nicht am Programm.
+
+- [x] **Zeitgrenzen der DB-Suiten auf dem Runner:** Ein Test legt 40.000 Belege in einer Transaktion an und riss die Vorgabe von Prisma (5 Sekunden) um eine halbe. Ursache: Der
+      Runner ist zeitweise mehrmals langsamer als der Entwicklungsrechner. Gesucht wurde auf zwei Wegen: gegnerisch geprüfte Durchsicht des Codes, und alle DB-Suiten mit gebremster
+      CPU, im Mittel 4,5-mal langsamer als der Runner. Angehoben sind die Grenzen der Testverbindungen und der betroffenen Tests, nie die des Programms. `role-settings` und weitere
+      warteten bis zu 30 Sekunden auf eine Sperre, die ein anderer Test so lange hält; das Warten zählt jetzt mit Reserve. Nachweis: dieselben gebremsten Läufe, 6.065 Tests; was
+      dabei noch riss, ist korrigiert und einzeln wiederholt.
+- [x] **Ops-Tests fragten den echten Port 3001 ab:** Sie spielen ein Deployment durch und brachen ab, wenn auf dem Runner gerade ein anderer Job dort lauschte. Nachweis: mit belegten
+      Ports vorher 16 Tests rot (14 in `ops-lib`, je einer in `ops-tcms` und `ops-fibu`), jetzt keiner von 400. Die echte Portprüfung behält ihren eigenen Test.
+- [x] **Job „Produktionsimages und ClamAV-Engine“:** Die NVD antwortete mit 503, ohne Herstellerstand endet die Prüfung zu Recht rot. Kein Image hatte einen blockierenden Befund. Das
+      Skript wartet jetzt zwischen sechs Wiederholungen je 30 Sekunden. Ein längerer Ausfall bleibt ein Fehler.
+- [ ] **Zeitgrenzen in fibu:** Die Durchsicht nennt acht Stellen, die bei fünffacher Dauer reißen könnten: `migrate.db.test.ts`, `mandant.testhilfe.ts`,
+      `portal-monatslauf.db.test.ts`, `festschreibmenge.db.test.ts`, `werkstatt.db.test.ts`, `grosse-bestaende.db.test.ts`, `export-erzeugen.db.test.ts` und `beenden.db.test.ts`.
+      Grund: Auf dem Runner riss keine davon, und eine Änderung verschöbe den Commit für Tag und Images. Ausstehend: mit der nächsten Änderung an fibu anheben.
+- [ ] **CI in Forgejo.** Grund: Der Lauf mit den letzten Korrekturen beginnt erst mit ihrem Push. Ausstehend: Ergebnis aller Jobs der Konsole ansehen; Tax-CMS ist an `2c7771fc2` in allen Jobs grün.

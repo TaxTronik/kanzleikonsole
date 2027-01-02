@@ -22,7 +22,7 @@ describe('Schutzklassen', () => {
   let messung: Messung;
   beforeAll(async () => {
     messung = await schutzprobe(mandantentabellen(), SONDERZEILEN);
-  }, 60_000);
+  }, 300_000);
 
   it('jede Tabelle hat genau eine Klasse', () => {
     expect(Object.keys(SCHUTZKLASSEN).sort()).toEqual(Object.keys(messung.bild).sort());

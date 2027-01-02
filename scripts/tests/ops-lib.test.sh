@@ -9,6 +9,12 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 # shellcheck source=../ops-lib.sh
 source "$REPO_ROOT/scripts/ops-lib.sh"
+
+# Ob auf diesem Rechner gerade etwas an Port 3001 lauscht (auf dem Runner ein anderer Job), ist
+# fuer die Ablauftests ohne Belang. Die echte Pruefung testet
+# test_portal_port_check_sees_a_real_listener ueber echte_portal_port_belegt.
+eval "echte_$(declare -f portal_port_belegt)"
+portal_port_belegt() { return 1; }
 # Das Aufraeumen nach einem Abbruch laeuft in einer frischen bash: Die Attrappen
 # der Tests stehen nur im Speicher.
 notfall_funktionen() { declare -f; }
@@ -4355,9 +4361,9 @@ test_portal_port_check_sees_a_real_listener() {
   local pid=$!
   for _ in {1..100}; do [[ -s "$TMP_DIR/portal-port" ]] && break; sleep 0.1; done
   port="$(<"$TMP_DIR/portal-port")"
-  ( PORTAL_BIND_PORT="$port"; portal_port_belegt ) || test_fail "an occupied port was reported as free"
+  ( PORTAL_BIND_PORT="$port"; echte_portal_port_belegt ) || test_fail "an occupied port was reported as free"
   kill "$pid"; wait "$pid" 2>/dev/null || true
-  if ( PORTAL_BIND_PORT="$port"; portal_port_belegt ); then test_fail "a free port was reported as occupied"; fi
+  if ( PORTAL_BIND_PORT="$port"; echte_portal_port_belegt ); then test_fail "a free port was reported as occupied"; fi
   pass "the port check recognizes a listener on the portal port"
 }
 

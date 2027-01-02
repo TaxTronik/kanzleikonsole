@@ -10,7 +10,12 @@
 // =============================================================================
 
 import { Client } from 'pg';
+import { vi } from 'vitest';
 import { requireDatabaseUrl } from '../prisma-adapter';
+
+// Das Warten auf die Sperre zählt zum Test. Der längste Halter braucht auf dem Runner über 20 s,
+// die Vorgabe von 30 s reichte für einen Wartenden nicht sicher.
+vi.setConfig({ testTimeout: 180_000, hookTimeout: 180_000 });
 
 const SPERRE = "hashtextextended('taxtronik-tests/dienstrollen', 0)";
 

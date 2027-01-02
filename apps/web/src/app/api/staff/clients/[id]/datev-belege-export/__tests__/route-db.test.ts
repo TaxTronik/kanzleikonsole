@@ -223,7 +223,7 @@ dbSuite('DATEV-Belegexport gegen PostgreSQL', () => {
 
   // ACCESS-TENANT-RLS-001: Was ein übernommenes Portal in Massen ablegt, darf einen Export
   // weder scheitern lassen noch den Prozess beenden. Früher luden diese Fälle alles.
-  describe('sehr viele oder sehr lange Belege', () => {
+  describe('sehr viele oder sehr lange Belege', { timeout: 120_000 }, () => {
     /** Belege ohne Fassung, wie das Portal sie anlegen könnte; `lohn` nur für Lohnberechtigte. */
     const viele = (anzahl: number, titel: number, dateityp = 15, lohn = false) =>
       ohneSchutztrigger(

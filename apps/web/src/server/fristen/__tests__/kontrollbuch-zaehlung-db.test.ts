@@ -270,7 +270,7 @@ dbSuite('Zählung des Fristenkontrollbuchs', () => {
     ] as const) {
       await pruefePlan(tabelle, index);
     }
-  });
+  }, 120_000);
 
   async function pruefePlan(tabelle: string, index: string): Promise<void> {
     const { gelesen, plaene } = await lesen(async (tx) => {

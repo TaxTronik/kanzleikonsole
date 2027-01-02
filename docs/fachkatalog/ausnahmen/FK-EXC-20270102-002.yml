@@ -1,0 +1,31 @@
+id: FK-EXC-20270102-002
+date: '2027-01-02'
+paths:
+  - apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts
+  - apps/web/src/server/documents/__tests__/gwg-schranke-db.test.ts
+  - apps/web/src/server/fristen/__tests__/bescheid-vorab-db.test.ts
+  - apps/web/src/server/fristen/__tests__/kontrollbuch-zaehlung-db.test.ts
+  - packages/evidence/src/__tests__/portal-eintrag-groesse-db.test.ts
+  - scripts/ci/scan-service-images.mjs
+rule_ids:
+  - ASSURANCE-RELEASE-EVIDENCE-001
+  - AUDIT-HASH-CHAIN-001
+  - GWG-ACTIVATION-GATE-001
+  - POA-SIGNING-CONFIRMATION-001
+  - TAX-CONTROL-STATUS-001
+  - TAX-NOTICE-APPEAL-001
+reason: >-
+  Nur Zeitgrenzen: Fünf DB-Tests bekommen mehr Zeit für Testdaten und Proben,
+  weil der Runner zeitweise mehrmals langsamer ist als der
+  Entwicklungsrechner. Die Erwartungen der Tests und die Grenzen des Programms
+  sind unverändert. Die Imageprüfung wiederholt eine gescheiterte Abfrage des
+  Herstellerstands länger; ohne Ergebnis bleibt sie rot. Keine fachliche
+  Freigabe.
+tests:
+  - apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts
+  - apps/web/src/server/documents/__tests__/gwg-schranke-db.test.ts
+  - apps/web/src/server/fristen/__tests__/bescheid-vorab-db.test.ts
+  - apps/web/src/server/fristen/__tests__/kontrollbuch-zaehlung-db.test.ts
+  - packages/evidence/src/__tests__/portal-eintrag-groesse-db.test.ts
+  - scripts/tests/service-image-security.test.mjs
+reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)

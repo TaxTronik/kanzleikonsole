@@ -544,7 +544,7 @@ describeWithDatabase('Titelsuche der Dokumentenseite: Datenbank', () => {
       expect((await candidates(tx, scopes[2]![1], 'rechnung')).ids).toEqual([f.docs.maerz]);
       expect((await candidates(tx, scopes[4]![1], 'rechnung')).ids).toEqual([f.docs.kanzlei]);
     });
-  });
+  }, 130_000);
 
   it('liefert nur den Tenant aus dem Kontext und nur aktiven Kanzleipersonen', async () => {
     await inRollback(async (tx) => {

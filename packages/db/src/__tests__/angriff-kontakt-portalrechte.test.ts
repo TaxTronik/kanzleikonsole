@@ -182,8 +182,8 @@ describe('Portalrechte und Datenbank', () => {
   let unterschiede: Unterschied[];
 
   beforeAll(async () => {
-    unterschiede = await alsAngreifer(vergleich, { timeout: 280_000 });
-  }, 300_000);
+    unterschiede = await alsAngreifer(vergleich, { timeout: 580_000 });
+  }, 600_000);
 
   it('gibt dem Kontakt in keiner Tabelle mehr Zeilen als die Liste', () => {
     expect(unterschiede.filter((u) => u.datenbank === 'weiter')).toEqual(NUR_OHNE_FREMDSCHLUESSEL);

@@ -20,6 +20,11 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 # shellcheck source=../ops-lib.sh
 source "$REPO_ROOT/scripts/ops-lib.sh"
+
+# Ob auf diesem Rechner gerade etwas an Port 3001 lauscht (auf dem Runner ein anderer Job), ist
+# fuer die Ablauftests ohne Belang. Die echte Pruefung testet
+# test_portal_port_check_sees_a_real_listener in ops-lib.test.sh.
+portal_port_belegt() { return 1; }
 # Das Aufraeumen nach einem Abbruch laeuft in einer frischen bash: Die Attrappen
 # der Tests stehen nur im Speicher (test_cleanup_script_reproduces_the_shell
 # prueft die echte Fassung).

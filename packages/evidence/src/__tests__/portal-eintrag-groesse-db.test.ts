@@ -58,6 +58,9 @@ dbSuite('Übergroßer Protokolleintrag eines Kontakts', () => {
           `INSERT INTO portal_session (secret_hash, tenant_id, contact_id, origin_contact_id, expires_at) VALUES ($1,$2,$3,$3, now() + interval '1 hour')`,
           [createHash('sha256').update(g).digest(), k, kt],
         );
+        // Hier zählt die Größe. Das Zeitlimit der Rolle (20 s) prüft portal-haengt; auf einem
+        // ausgelasteten Rechner käme es dem Abweisen sonst zuvor.
+        await portal.query('SET transaction_timeout = 0');
         await portal.query(`SELECT set_config('app.portal_session',$1,false)`, [g]);
         const geschrieben = await portal
           .query(

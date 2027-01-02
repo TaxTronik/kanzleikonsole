@@ -91,6 +91,9 @@ const threads: Record<string, string> = {};
 
 type Actor = { id: string | null; type: 'STAFF' | 'CLIENT_CONTACT' | 'SYSTEM' };
 
+/** Der Vergleich mit der bisherigen Liste stellt in einer Transaktion weit über hundert Abfragen. */
+const LANG = { timeout: 60_000 };
+
 function asActor<T>(tenant: string | null, actor: Actor, work: (tx: TxClient) => Promise<T>) {
   return app.$transaction(async (tx) => {
     if (tenant !== null) {
@@ -99,7 +102,7 @@ function asActor<T>(tenant: string | null, actor: Actor, work: (tx: TxClient) =>
         set_config('app.current_actor_type', ${actor.type}, true)`;
     }
     return work(tx as TxClient);
-  });
+  }, LANG);
 }
 
 async function candidates(
