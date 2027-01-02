@@ -27,16 +27,16 @@
     "test:db": "vitest run --config vitest.db.config.ts"
   },
   "dependencies": {
-    "@azure/msal-node": "7.2.4",
+    "@azure/msal-node": "7.2.5",
     "@prisma/client": "7.9.1",
     "@taxtronik/config": "workspace:*",
     "@taxtronik/crypto": "workspace:*",
     "@taxtronik/db": "workspace:*",
     "@taxtronik/n8n-shared": "workspace:*",
     "@taxtronik/storage": "workspace:*",
-    "imapflow": "2.12.2",
-    "mailparser": "3.15.1",
-    "nodemailer": "10.6.2",
+    "imapflow": "2.15.2",
+    "mailparser": "3.15.13",
+    "nodemailer": "10.6.11",
     "pdf-lib": "1.17.1"
   },
   "devDependencies": {

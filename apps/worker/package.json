@@ -35,7 +35,7 @@
     "@taxtronik/tcms-client": "workspace:*",
     "bullmq": "^6.7.15",
     "ioredis": "^5.11.1",
-    "nodemailer": "10.6.2",
+    "nodemailer": "10.6.11",
     "pino": "^10.4.0",
     "pino-pretty": "^13.2.0"
   },
